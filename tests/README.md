@@ -1,0 +1,301 @@
+# minimap2 Unit Tests
+
+This directory contains unit tests for minimap2 using Google Test (gtest) framework.
+
+## Directory Structure
+
+```
+tests/
+├── README.md          # This file
+├── CMakeLists.txt     # Test configuration
+└── core/              # Core functionality tests
+    ├── CMakeLists.txt
+    ├── test_mm128.cpp      # Tests for mm128_t data structure
+    └── test_kalloc.cpp     # Tests for memory pool allocator
+```
+
+## Building and Running Tests
+
+### Prerequisites
+
+- CMake 3.18 or higher
+- C++11 compatible compiler
+- Google Test (automatically fetched by CMake)
+
+### Quick Start
+
+```bash
+# Build and run tests (GPU - gfx942)
+cmake --preset test-gpu
+cmake --build --preset test-gpu -j$(nproc)
+ctest --test-dir out/test-gpu/build --output-on-failure
+
+# Alternative: Use coverage preset (CPU-only with coverage instrumentation)
+cmake --preset coverage
+cmake --build --preset coverage -j$(nproc)
+ctest --test-dir out/coverage/build --output-on-failure
+```
+
+### Available Test Presets
+
+| Preset      | Description                           | GPU Support |
+|-------------|---------------------------------------|-------------|
+| `test-gpu`  | GPU build (gfx942) with tests         | Yes         |
+| `coverage`  | CPU-only build with coverage & tests  | No          |
+
+## Code Coverage
+
+### Generating Coverage Reports
+
+Use the automated coverage script:
+
+```bash
+# Generate coverage report (incremental build)
+./scripts/coverage.sh
+
+# Generate coverage report (clean build)
+./scripts/coverage.sh --clean
+
+# View help
+./scripts/coverage.sh --help
+```
+
+The script will:
+1. Build minimap2 with coverage instrumentation
+2. Run all unit tests
+3. Capture coverage data
+4. Generate HTML report with branch coverage
+
+### Coverage Output
+
+- **HTML Report**: `out/coverage/build/coverage_html/index.html`
+- **Coverage Data**: `out/coverage/build/coverage_filtered.info`
+
+### Manual Coverage Generation
+
+If you prefer manual steps:
+
+```bash
+# 1. Configure with coverage
+cmake --preset coverage
+
+# 2. Build with coverage flags
+cmake --build --preset coverage -j$(nproc)
+
+# 3. Run tests to generate .gcda files
+ctest --test-dir out/coverage/build --output-on-failure
+
+# 4. Capture baseline coverage (all instrumented files)
+cd out/coverage/build
+lcov --capture --initial --directory . --output-file coverage_base.info \
+     --rc branch_coverage=1 --ignore-errors mismatch,source
+
+# 5. Capture test execution coverage
+lcov --capture --directory . --output-file coverage_test.info \
+     --rc branch_coverage=1 --ignore-errors mismatch,source
+
+# 6. Combine baseline and test coverage
+lcov -a coverage_base.info -a coverage_test.info -o coverage.info \
+     --rc branch_coverage=1 --ignore-errors mismatch
+
+# 7. Filter out external dependencies
+lcov --remove coverage.info '/usr/*' '*/tests/*' '*/cJSON/*' \
+     '*/_deps/*' '*/googletest/*' \
+     --output-file coverage_filtered.info --rc branch_coverage=1
+
+# 8. Generate HTML report
+genhtml coverage_filtered.info --output-directory coverage_html \
+        --rc branch_coverage=1 --title "minimap2 Code Coverage" --legend
+```
+
+### Understanding Coverage Metrics
+
+The coverage report provides three metrics:
+
+- **Line Coverage**: Percentage of executable lines that were executed
+- **Function Coverage**: Percentage of functions that were called
+- **Branch Coverage**: Percentage of conditional branches that were taken
+
+**Example Output:**
+```
+Summary:
+  lines......: 1.3% (65 of 4932 lines)
+  functions..: 2.6% (7 of 271 functions)
+  branches...: 0.7% (32 of 4830 branches)
+```
+
+### Coverage Best Practices
+
+1. **Baseline Coverage**: The script captures both baseline (all compiled files) and test execution coverage to show 0% for untested files
+2. **Filtered Results**: External dependencies (googletest, system headers, cJSON) are excluded from the report
+3. **Branch Coverage**: Enabled to ensure conditional logic is thoroughly tested
+4. **Incremental Builds**: Coverage can be regenerated quickly without `--clean` flag
+
+## Writing New Tests
+
+### Test File Template
+
+Create a new test file in `tests/core/`:
+
+```cpp
+#include <gtest/gtest.h>
+
+extern "C" {
+#include "minimap.h"
+#include "your_module.h"
+}
+
+// Test fixture for your module
+class YourModuleTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        // Setup code here
+    }
+    
+    void TearDown() override {
+        // Cleanup code here
+    }
+};
+
+TEST_F(YourModuleTest, TestName) {
+    // Your test code here
+    EXPECT_EQ(expected, actual);
+}
+```
+
+### Adding Tests to Build
+
+1. Create your test file: `tests/core/test_yourmodule.cpp`
+2. Add it to `tests/core/CMakeLists.txt`:
+
+```cmake
+add_executable(test_core_basics
+    test_mm128.cpp
+    test_kalloc.cpp
+    test_yourmodule.cpp  # Add your test here
+)
+```
+
+3. Rebuild and run tests
+
+### Test Naming Conventions
+
+- **Test Files**: `test_<module>.cpp`
+- **Test Fixtures**: `<Module>Test`
+- **Test Cases**: Descriptive names using PascalCase (e.g., `SimpleAllocation`, `EdgeCaseHandling`)
+
+### Common Test Assertions
+
+```cpp
+// Equality
+EXPECT_EQ(expected, actual);    // Non-fatal
+ASSERT_EQ(expected, actual);    // Fatal
+
+// Boolean
+EXPECT_TRUE(condition);
+EXPECT_FALSE(condition);
+
+// Null checks
+EXPECT_NE(ptr, nullptr);
+EXPECT_EQ(ptr, nullptr);
+
+// Floating point comparison
+EXPECT_DOUBLE_EQ(expected, actual);
+EXPECT_NEAR(expected, actual, tolerance);
+
+// String comparison
+EXPECT_STREQ("expected", actual);
+```
+
+## Current Test Coverage
+
+### Tested Modules
+
+| Module     | File          | Lines | Functions | Branches | Status |
+|------------|---------------|-------|-----------|----------|--------|
+| kalloc     | kalloc.c      | 62.5% | 70.0%     | 42.1%    | ✅     |
+| mm128      | minimap.h     | N/A   | N/A       | N/A      | ✅     |
+
+### Untested Modules (TODO)
+
+The following modules need test coverage:
+
+- [ ] **bseq** - Sequence I/O and parsing
+- [ ] **sketch** - Minimizer sketching
+- [ ] **index** - Index construction and loading
+- [ ] **map** - Core mapping algorithm
+- [ ] **lchain** - Chaining anchors
+- [ ] **align** - Sequence alignment
+- [ ] **seed** - Seed generation
+- [ ] **format** - Output formatting
+- [ ] **hit** - Hit processing
+- [ ] **options** - Command-line options
+- [ ] **misc** - Utility functions
+- [ ] **kthread** - Threading utilities
+- [ ] **pe** - Paired-end mapping
+- [ ] **esterr** - Error estimation
+- [ ] **splitidx** - Index splitting
+- [ ] **sdust** - Low-complexity filtering
+
+## Continuous Integration
+
+Tests can be integrated into CI pipelines:
+
+```bash
+# Run tests and fail on any error
+cmake --preset test-cpu
+cmake --build --preset test-cpu -j$(nproc)
+ctest --test-dir out/test-cpu/build --output-on-failure
+if [ $? -ne 0 ]; then
+    echo "Tests failed!"
+    exit 1
+fi
+```
+
+## Debugging Tests
+
+### Run Specific Tests
+
+```bash
+# Run a specific test by name
+ctest --test-dir out/test-cpu/build -R KallocTest.SimpleAllocation -V
+
+# Run tests matching a pattern
+ctest --test-dir out/test-cpu/build -R Kalloc -V
+```
+
+### Run with Valgrind
+
+```bash
+# Check for memory leaks
+ctest --test-dir out/test-cpu/build -T memcheck
+```
+
+### Run with GDB
+
+```bash
+# Debug a failing test
+gdb out/test-cpu/build/tests/core/test_core_basics
+(gdb) run --gtest_filter=KallocTest.SimpleAllocation
+```
+
+## Resources
+
+- [Google Test Documentation](https://google.github.io/googletest/)
+- [CMake CTest Documentation](https://cmake.org/cmake/help/latest/manual/ctest.1.html)
+- [LCOV Documentation](http://ltp.sourceforge.net/coverage/lcov.php)
+- [minimap2 Paper](https://doi.org/10.1093/bioinformatics/bty191)
+
+## Contributing
+
+When adding new features:
+
+1. Write unit tests for new functionality
+2. Ensure existing tests still pass
+3. Run coverage report to verify test coverage
+4. Update this README if adding new test modules
+
+Target coverage goals:
+- **Critical paths**: 90%+ coverage
+- **Core functionality**: 80%+ coverage
+- **Utility functions**: 70%+ coverage

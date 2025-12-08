@@ -3,6 +3,8 @@ project(minimap2 VERSION 2.0 LANGUAGES C CXX)
 
 # Options
 option(BUILD_EXTRA "Build extra programs (sdust, minimap2-lite)" OFF)
+option(BUILD_TESTING "Build unit tests" OFF)
+option(ENABLE_COVERAGE "Enable code coverage" OFF)
 option(ENABLE_ASAN "Enable AddressSanitizer" OFF)
 option(ENABLE_TSAN "Enable ThreadSanitizer" OFF)
 set(GPU "AMD" CACHE STRING "GPU backend: AMD or NONE for CPU-only")
@@ -40,6 +42,13 @@ elseif(DEBUG_MODE STREQUAL "verbose")
     set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${CDEBUG_FLAGS} -DDEBUG_CHECK -DDEBUG_PRINT -DDEBUG_VERBOSE")
 else()
     set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${CFLAGS_NDEBUG}")
+endif()
+
+# Code Coverage
+if(ENABLE_COVERAGE)
+    add_compile_options(-g -O0 --coverage -fprofile-arcs -ftest-coverage)
+    add_link_options(--coverage)
+    message(STATUS "Code coverage enabled")
 endif()
 
 # Sanitizers
@@ -331,3 +340,23 @@ message(STATUS "SSE2 Only: ${SSE2_ONLY}")
 message(STATUS "AddressSanitizer: ${ENABLE_ASAN}")
 message(STATUS "ThreadSanitizer: ${ENABLE_TSAN}")
 message(STATUS "Build Extra: ${BUILD_EXTRA}")
+message(STATUS "Build Testing: ${BUILD_TESTING}")
+
+# Testing support
+if(BUILD_TESTING)
+    enable_testing()
+    
+    # Fetch Google Test
+    include(FetchContent)
+    FetchContent_Declare(
+        googletest
+        GIT_REPOSITORY https://github.com/google/googletest.git
+        GIT_TAG v1.15.2
+    )
+    # For Windows: Prevent overriding the parent project's compiler/linker settings
+    set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+    FetchContent_MakeAvailable(googletest)
+    
+    # Add test subdirectory
+    add_subdirectory(tests)
+endif()
