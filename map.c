@@ -531,6 +531,16 @@ void mm_map_chain(const mm_idx_t *mi, const mm_mapopt_t *opt,
     uint64_t **u = &read_->u;
     mm128_t **a = &read_->a;
 
+#ifdef MM_DEBUG_CHAIN_VERBOSE
+    // Debug: print input anchors before chaining
+    fprintf(stderr, "DEBUG_CHAIN_INPUT: qname=%s n_seg=%d qlen_sum=%d n_anchors=%lld rep_len=%d n_mini_pos=%d\n",
+            qname ? qname : "(null)", n_segs, *qlen_sum, (long long)*n_a, *rep_len, *n_mini_pos);
+    for (int64_t di = 0; di < *n_a; di++) {
+        fprintf(stderr, "DEBUG_CHAIN_ANCHOR_IN: %lld x=0x%llx y=0x%llx\n",
+                (long long)di, (unsigned long long)(*a)[di].x, (unsigned long long)(*a)[di].y);
+    }
+#endif
+
     int i;
 	int max_chain_gap_qry, max_chain_gap_ref, is_splice = !!(opt->flag & MM_F_SPLICE), is_sr = !!(opt->flag & MM_F_SR);
 	mm128_v mv = {0,0,0};
@@ -594,6 +604,33 @@ void mm_map_chain(const mm_idx_t *mi, const mm_mapopt_t *opt,
 		}
 	}
 	*frag_gap = max_chain_gap_ref;
+
+#ifdef MM_DEBUG_CHAIN_VERBOSE
+    // Debug: print chains after chaining
+    fprintf(stderr, "\n=== mm_map_chain Results ===\n");
+    fprintf(stderr, "Query: %s (length: %d)\n", qname ? qname : "(null)", *qlen_sum);
+    fprintf(stderr, "Number of chains: %d\n", *n_regs0);
+    fprintf(stderr, "Fragment gap: %d\n", *frag_gap);
+    
+    int64_t anchor_offset = 0;
+    for (i = 0; i < *n_regs0; i++) {
+        int32_t chain_len = (int32_t)((*u)[i]);
+        int32_t chain_score = (int32_t)((*u)[i] >> 32);
+        fprintf(stderr, "\nChain %d: score=%d, anchors=%d\n", i, chain_score, chain_len);
+        
+        if (chain_len > 0) {
+            uint32_t first_qpos = (uint32_t)((*a)[anchor_offset].y & 0xFFFFFFFF);
+            uint32_t first_tpos = (uint32_t)((*a)[anchor_offset].x);
+            uint32_t last_qpos = (uint32_t)((*a)[anchor_offset + chain_len - 1].y & 0xFFFFFFFF);
+            uint32_t last_tpos = (uint32_t)((*a)[anchor_offset + chain_len - 1].x);
+            fprintf(stderr, "  First anchor: qpos=%u, tpos=%u\n", first_qpos, first_tpos);
+            fprintf(stderr, "  Last anchor:  qpos=%u, tpos=%u\n", last_qpos, last_tpos);
+            fprintf(stderr, "  Span: query=%u, target=%u\n", last_qpos - first_qpos, last_tpos - first_tpos);
+        }
+        anchor_offset += chain_len;
+    }
+    fprintf(stderr, "============================\n\n");
+#endif
 }
 
 void mm_map_align(const mm_idx_t *mi, const mm_mapopt_t *opt,

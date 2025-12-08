@@ -1,92 +1,11 @@
-#include <gtest/gtest.h>
-#include "mmpriv.h"
-#include "bseq.h"
-#include "kalloc.h"
-#include <cstring>
-#include <algorithm>
-#include <cstdio>
-#include <fstream>
+#include "test_map_common.h"
 #include "expected_anchors_MT.h"
-#include "embedded_mt_sequences.h"
 
-// Temp file paths used across tests
-static const char* TMP_REF_PATH = "/tmp/mt_human.fa";
-static const char* TMP_QUERY_PATH = "/tmp/mt_orang.fa";
-
-// Helper: write sequence to FASTA file with 70bp line wrapping
-static bool writeFasta(const char* path, const char* name, const char* seq) {
-    std::ofstream ofs(path);
-    if (!ofs) return false;
-    ofs << '>' << name << '\n';
-    size_t n = strlen(seq);
-    for (size_t i = 0; i < n; i += 70) {
-        ofs.write(seq + i, std::min<size_t>(70, n - i));
-        ofs << '\n';
-    }
-    return ofs.good();
-}
-
-class MapSeedTest : public ::testing::Test {
+// Use unique temp file paths to avoid collision with other tests
+class MapSeedTest : public MapTestFixture {
 protected:
-    mm_idx_t* mi = nullptr;
-    mm_mapopt_t opt;
-    mm_idxopt_t iopt;
-    mm_tbuf_t* tbuf = nullptr;
-
-    void SetUp() override {
-        // Initialize index options
-        mm_idxopt_init(&iopt);
-        mm_mapopt_init(&opt);
-        
-        // Build index from embedded MT-human sequence
-        ASSERT_TRUE(writeFasta(TMP_REF_PATH, MT_HUMAN_NAME, MT_HUMAN_SEQ))
-            << "Failed to create temp reference file";
-        // Also write query file for tests that need it
-        ASSERT_TRUE(writeFasta(TMP_QUERY_PATH, MT_ORANG_NAME, MT_ORANG_SEQ))
-            << "Failed to create temp query file";
-
-        mm_idx_reader_t* idx_rdr = mm_idx_reader_open(TMP_REF_PATH, &iopt, nullptr);
-        if (idx_rdr) {
-            mi = mm_idx_reader_read(idx_rdr, 1);
-            mm_idx_reader_close(idx_rdr);
-        }
-        
-        // Update mapopt based on index
-        if (mi) {
-            mm_mapopt_update(&opt, mi);
-            mm_idx_index_name(mi);
-        }
-        
-        // Create thread buffer
-        tbuf = mm_tbuf_init();
-    }
-
-    void TearDown() override {
-        if (mi) mm_idx_destroy(mi);
-        if (tbuf) mm_tbuf_destroy(tbuf);
-        // Clean up temp files
-        std::remove(TMP_REF_PATH);
-        std::remove(TMP_QUERY_PATH);
-    }
-    
-    // Helper to create chain_read_t from sequence
-    chain_read_t createRead(const char* name, const char* seq, void* km) {
-        chain_read_t read;
-        memset(&read, 0, sizeof(chain_read_t));
-        
-        read.n_seg = 1;
-        read.qlens = (int*)kmalloc(km, sizeof(int));
-        read.qlens[0] = strlen(seq);
-        
-        read.qseqs = (const char**)kmalloc(km, sizeof(char*));
-        read.qseqs[0] = seq;
-        
-        strncpy(read.seq.name, name, 199);
-        read.seq.name[199] = '\0';
-        read.seq.qlen_sum = read.qlens[0];
-        
-        return read;
-    }
+    const char* getRefPath() const override { return "/tmp/mt_human_seed.fa"; }
+    const char* getQueryPath() const override { return "/tmp/mt_orang_seed.fa"; }
 };
 
 // Parameterized test for k and w values
@@ -104,12 +23,8 @@ TEST_P(MapSeedParamTest, MapWithParamK_W) {
     KWParam p = GetParam();
     (void)p; // Suppress unused warning; kept for future index parameterization
 
-    // Query file written in SetUp
-    mm_bseq_file_t* fp = mm_bseq_open(TMP_QUERY_PATH);
-    ASSERT_NE(fp, nullptr);
     int n_seq = 0;
-    mm_bseq1_t* seqs = mm_bseq_read(fp, 1024, 0, &n_seq);
-    mm_bseq_close(fp);
+    mm_bseq1_t* seqs = readQuerySeqs(n_seq);
     ASSERT_NE(seqs, nullptr);
     ASSERT_GT(n_seq, 0);
 
@@ -131,13 +46,7 @@ TEST_P(MapSeedParamTest, MapWithParamK_W) {
 
     // Cleanup
     km_destroy(km);
-    for (int i = 0; i < n_seq; i++) {
-        free(seqs[i].name);
-        free(seqs[i].seq);
-        if (seqs[i].qual) free(seqs[i].qual);
-        if (seqs[i].comment) free(seqs[i].comment);
-    }
-    free(seqs);
+    freeSeqs(seqs, n_seq);
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -166,14 +75,8 @@ TEST_F(MapSeedTest, LoadTestData) {
 
 // Test that we can map a real sequence and get anchors
 TEST_F(MapSeedTest, MapRealSequence) {
-    // Query file already written in SetUp
-    mm_bseq_file_t* fp = mm_bseq_open(TMP_QUERY_PATH);
-    ASSERT_NE(fp, nullptr) << "Failed to open MT-orang.fa";
-    
-    // Read sequences
     int n_seq = 0;
-    mm_bseq1_t* seqs = mm_bseq_read(fp, 1024, 0, &n_seq);
-    mm_bseq_close(fp);
+    mm_bseq1_t* seqs = readQuerySeqs(n_seq);
     ASSERT_NE(seqs, nullptr);
     ASSERT_GT(n_seq, 0);
     
@@ -220,26 +123,16 @@ TEST_F(MapSeedTest, MapRealSequence) {
     
     // Cleanup
     km_destroy(km);
-    for (int i = 0; i < n_seq; i++) {
-        free(seqs[i].name);
-        free(seqs[i].seq);
-        if (seqs[i].qual) free(seqs[i].qual);
-        if (seqs[i].comment) free(seqs[i].comment);
-    }
-    free(seqs);
+    freeSeqs(seqs, n_seq);
 }
 
 // Test mm_map_seed with substring of query
 TEST_F(MapSeedTest, MapSubsequence) {
     ASSERT_NE(mi, nullptr);
     
-    // Read query from temp file written in SetUp
-    mm_bseq_file_t* fp = mm_bseq_open(TMP_QUERY_PATH);
-    ASSERT_NE(fp, nullptr);
-    
     int n_seq = 0;
-    mm_bseq1_t* seqs = mm_bseq_read(fp, 100, 0, &n_seq);
-    mm_bseq_close(fp);
+    mm_bseq1_t* seqs = readQuerySeqs(n_seq, 100);
+    ASSERT_NE(seqs, nullptr);
     ASSERT_GT(n_seq, 0);
     
     // Use first 1000 bp as query
@@ -271,13 +164,7 @@ TEST_F(MapSeedTest, MapSubsequence) {
     // Cleanup
     free(subseq);
     km_destroy(km);
-    for (int i = 0; i < n_seq; i++) {
-        free(seqs[i].name);
-        free(seqs[i].seq);
-        if (seqs[i].qual) free(seqs[i].qual);
-        if (seqs[i].comment) free(seqs[i].comment);
-    }
-    free(seqs);
+    freeSeqs(seqs, n_seq);
 }
 
 // Test mm_map_seed with empty query
