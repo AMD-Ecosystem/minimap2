@@ -20,3 +20,5 @@ nsys
 workloads
 .cmake/**
 .depend
+build
+out

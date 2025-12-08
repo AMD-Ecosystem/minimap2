@@ -1,0 +1,333 @@
+cmake_minimum_required(VERSION 3.18)
+project(minimap2 VERSION 2.0 LANGUAGES C CXX)
+
+# Options
+option(BUILD_EXTRA "Build extra programs (sdust, minimap2-lite)" OFF)
+option(ENABLE_ASAN "Enable AddressSanitizer" OFF)
+option(ENABLE_TSAN "Enable ThreadSanitizer" OFF)
+set(GPU "AMD" CACHE STRING "GPU backend: AMD or NONE for CPU-only")
+set(GPUARCH "" CACHE STRING "GPU architecture (e.g., gfx942, gfx90a)")
+set(MAX_MICRO_BATCH "" CACHE STRING "Maximum micro batch size")
+set(DEBUG_MODE "NONE" CACHE STRING "Debug mode: NONE, info, analyze, verbose")
+set(SUFFIX "" CACHE STRING "Suffix for executable name")
+
+# Architecture options
+option(SSE2_ONLY "Build for SSE2 only (no SSE4.1)" OFF)
+
+# Set C standard
+set(CMAKE_C_STANDARD 99)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+
+# Compiler flags
+set(CFLAGS_NDEBUG "-DNDEBUG -O3")
+set(CDEBUG_FLAGS "-g -O2")
+
+# Base definitions
+add_compile_definitions(HAVE_KALLOC)
+
+# MAX_MICRO_BATCH definition
+if(MAX_MICRO_BATCH)
+    add_compile_definitions(MAX_MICRO_BATCH=${MAX_MICRO_BATCH})
+    set(CONFIG_DEFS "-DMICRO_BATCH=${MAX_MICRO_BATCH}")
+endif()
+
+# Debug mode configuration
+if(DEBUG_MODE STREQUAL "info")
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${CFLAGS_NDEBUG} -DDEBUG_PRINT")
+elseif(DEBUG_MODE STREQUAL "analyze")
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${CFLAGS_NDEBUG} -DDEBUG_CHECK -DDEBUG_PRINT")
+elseif(DEBUG_MODE STREQUAL "verbose")
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${CDEBUG_FLAGS} -DDEBUG_CHECK -DDEBUG_PRINT -DDEBUG_VERBOSE")
+else()
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${CFLAGS_NDEBUG}")
+endif()
+
+# Sanitizers
+if(ENABLE_ASAN)
+    add_compile_options(-fsanitize=address)
+    add_link_options(-fsanitize=address)
+endif()
+
+if(ENABLE_TSAN)
+    add_compile_options(-fsanitize=thread)
+    add_link_options(-fsanitize=thread)
+endif()
+
+# Find required packages
+find_package(ZLIB REQUIRED)
+find_package(Threads REQUIRED)
+
+# GPU compiler setup
+if(GPU STREQUAL "AMD")
+    # Detect GPU architecture if not specified
+    if(NOT GPUARCH)
+        execute_process(
+            COMMAND bash -c "rocminfo | grep -m 1 -E 'gfx[^0]{1}' | sed -e 's/ *Name: *//'"
+            OUTPUT_VARIABLE GPUARCH
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET
+        )
+        if(NOT GPUARCH)
+            set(GPUARCH "gfx942")
+            message(WARNING "Could not detect GPU architecture, defaulting to ${GPUARCH}")
+        endif()
+        # Cache the detected architecture
+        set(GPUARCH "${GPUARCH}" CACHE STRING "GPU architecture" FORCE)
+    endif()
+    message(STATUS "GPU Architecture: ${GPUARCH}")
+    
+    find_program(HIPCC hipcc REQUIRED)
+    set(GPU_COMPILER ${HIPCC})
+    set(GPU_FLAGS "-DUSEHIP --offload-arch=${GPUARCH}")
+    set(GPU_ANALYZE_FLAGS "-Rpass-analysis=kernel-resource-usage")
+    set(GPU_TEST_FLAGS "-G -ggdb")
+    
+    # Define __AMD_SPLIT_KERNELS__ for AMD GPU builds
+    add_compile_definitions(__AMD_SPLIT_KERNELS__)
+    
+    # Find HIP runtime library (required)
+    find_library(HIP_RT_LIB amdhip64 HINTS ${ROCM_PATH}/lib /opt/rocm/lib REQUIRED)
+    set(GPU_LIBS ${HIP_RT_LIB})
+    
+    # Find ROCm profiling libraries (optional)
+    find_library(ROCTX_LIB roctx64 HINTS ${ROCM_PATH}/lib /opt/rocm/lib)
+    find_library(ROCTRACER_LIB roctracer64 HINTS ${ROCM_PATH}/lib /opt/rocm/lib)
+    if(ROCTX_LIB AND ROCTRACER_LIB)
+        list(APPEND GPU_LIBS ${ROCTX_LIB} ${ROCTRACER_LIB})
+        message(STATUS "Found ROCm profiling libraries")
+    else()
+        message(STATUS "ROCm profiling libraries not found (optional)")
+    endif()
+elseif(GPU STREQUAL "NONE")
+    message(STATUS "Building CPU-only version (no GPU support)")
+    set(GPU_COMPILER ${CMAKE_C_COMPILER})
+    set(GPU_FLAGS "")
+    set(GPU_LIBS "")
+else()
+    message(FATAL_ERROR "Invalid GPU option: ${GPU}. Must be AMD or NONE")
+endif()
+
+# Add analyze/verbose flags if needed
+if(DEBUG_MODE STREQUAL "analyze" OR DEBUG_MODE STREQUAL "verbose")
+    set(GPU_FLAGS "${GPU_FLAGS} ${GPU_ANALYZE_FLAGS}")
+endif()
+if(DEBUG_MODE STREQUAL "verbose")
+    set(GPU_FLAGS "${GPU_FLAGS} ${GPU_TEST_FLAGS}")
+endif()
+
+# Include directories (will be set per-target for better encapsulation)
+
+# Core source files
+set(CORE_SOURCES
+    kthread.c
+    kalloc.c
+    misc.c
+    bseq.c
+    sketch.c
+    sdust.c
+    options.c
+    index.c
+    lchain.c
+    align.c
+    hit.c
+    seed.c
+    map.c
+    format.c
+    pe.c
+    esterr.c
+    splitidx.c
+)
+
+# GPU source files
+set(GPU_OBJECTS "")
+
+# Compile GPU sources (only if GPU support is enabled)
+if(GPU STREQUAL "AMD")
+    file(GLOB GPU_SOURCES "gpu/*.cu")
+    foreach(GPU_SRC ${GPU_SOURCES})
+        get_filename_component(GPU_OBJ_NAME ${GPU_SRC} NAME_WE)
+        set(GPU_OBJ ${CMAKE_CURRENT_BINARY_DIR}/${GPU_OBJ_NAME}.o)
+        
+        # Separate CMAKE_C_FLAGS into a list to avoid space issues
+        separate_arguments(C_FLAGS_LIST UNIX_COMMAND "${CMAKE_C_FLAGS}")
+        
+        add_custom_command(
+            OUTPUT ${GPU_OBJ}
+            COMMAND ${GPU_COMPILER} -c ${GPU_FLAGS} ${C_FLAGS_LIST} -fPIC 
+                    -DHAVE_KALLOC -D__AMD_SPLIT_KERNELS__ ${CONFIG_DEFS}
+                    -I${CMAKE_SOURCE_DIR} -I${CMAKE_SOURCE_DIR}/cJSON -I${CMAKE_SOURCE_DIR}/gpu 
+                    ${GPU_SRC} -o ${GPU_OBJ}
+            DEPENDS ${GPU_SRC}
+            COMMENT "Compiling GPU source ${GPU_SRC}"
+            VERBATIM
+        )
+        list(APPEND GPU_OBJECTS ${GPU_OBJ})
+    endforeach()
+endif()
+
+# cJSON library
+add_library(cjson OBJECT cJSON/cJSON.c)
+target_include_directories(cjson PRIVATE ${CMAKE_SOURCE_DIR})
+
+# KSW2 SSE sources with architecture-specific flags
+if(SSE2_ONLY)
+        # SSE2 only versions
+        add_library(ksw2_extz2_sse OBJECT ksw2_extz2_sse.c)
+        target_compile_options(ksw2_extz2_sse PRIVATE -msse2)
+        
+        add_library(ksw2_extd2_sse OBJECT ksw2_extd2_sse.c)
+        target_compile_options(ksw2_extd2_sse PRIVATE -msse2)
+        
+        add_library(ksw2_exts2_sse OBJECT ksw2_exts2_sse.c)
+        target_compile_options(ksw2_exts2_sse PRIVATE -msse2)
+        
+        set(KSW2_OBJECTS 
+            $<TARGET_OBJECTS:ksw2_extz2_sse>
+            $<TARGET_OBJECTS:ksw2_extd2_sse>
+            $<TARGET_OBJECTS:ksw2_exts2_sse>
+        )
+        
+        # ksw2_ll_sse with SSE2
+        add_library(ksw2_ll_sse OBJECT ksw2_ll_sse.c)
+        target_compile_options(ksw2_ll_sse PRIVATE -msse2)
+        list(APPEND KSW2_OBJECTS $<TARGET_OBJECTS:ksw2_ll_sse>)
+else()
+    # CPU dispatch with SSE2 and SSE4.1 versions
+        # SSE4.1 versions
+        add_library(ksw2_extz2_sse41 OBJECT ksw2_extz2_sse.c)
+        target_compile_options(ksw2_extz2_sse41 PRIVATE -msse4.1)
+        target_compile_definitions(ksw2_extz2_sse41 PRIVATE KSW_CPU_DISPATCH)
+        
+        add_library(ksw2_extd2_sse41 OBJECT ksw2_extd2_sse.c)
+        target_compile_options(ksw2_extd2_sse41 PRIVATE -msse4.1)
+        target_compile_definitions(ksw2_extd2_sse41 PRIVATE KSW_CPU_DISPATCH)
+        
+        add_library(ksw2_exts2_sse41 OBJECT ksw2_exts2_sse.c)
+        target_compile_options(ksw2_exts2_sse41 PRIVATE -msse4.1)
+        target_compile_definitions(ksw2_exts2_sse41 PRIVATE KSW_CPU_DISPATCH)
+        
+        # SSE2 versions
+        add_library(ksw2_extz2_sse2 OBJECT ksw2_extz2_sse.c)
+        target_compile_options(ksw2_extz2_sse2 PRIVATE -msse2 -mno-sse4.1)
+        target_compile_definitions(ksw2_extz2_sse2 PRIVATE KSW_CPU_DISPATCH KSW_SSE2_ONLY)
+        
+        add_library(ksw2_extd2_sse2 OBJECT ksw2_extd2_sse.c)
+        target_compile_options(ksw2_extd2_sse2 PRIVATE -msse2 -mno-sse4.1)
+        target_compile_definitions(ksw2_extd2_sse2 PRIVATE KSW_CPU_DISPATCH KSW_SSE2_ONLY)
+        
+        add_library(ksw2_exts2_sse2 OBJECT ksw2_exts2_sse.c)
+        target_compile_options(ksw2_exts2_sse2 PRIVATE -msse2 -mno-sse4.1)
+        target_compile_definitions(ksw2_exts2_sse2 PRIVATE KSW_CPU_DISPATCH KSW_SSE2_ONLY)
+        
+        # Dispatch object
+        add_library(ksw2_dispatch OBJECT ksw2_dispatch.c)
+        target_compile_options(ksw2_dispatch PRIVATE -msse4.1)
+        target_compile_definitions(ksw2_dispatch PRIVATE KSW_CPU_DISPATCH)
+        
+        set(KSW2_OBJECTS 
+            $<TARGET_OBJECTS:ksw2_extz2_sse41>
+            $<TARGET_OBJECTS:ksw2_extd2_sse41>
+            $<TARGET_OBJECTS:ksw2_exts2_sse41>
+            $<TARGET_OBJECTS:ksw2_extz2_sse2>
+            $<TARGET_OBJECTS:ksw2_extd2_sse2>
+            $<TARGET_OBJECTS:ksw2_exts2_sse2>
+            $<TARGET_OBJECTS:ksw2_dispatch>
+        )
+        
+        # ksw2_ll_sse with SSE2
+        add_library(ksw2_ll_sse OBJECT ksw2_ll_sse.c)
+        target_compile_options(ksw2_ll_sse PRIVATE -msse2)
+        list(APPEND KSW2_OBJECTS $<TARGET_OBJECTS:ksw2_ll_sse>)
+endif()
+# Note: SSE2/SSE4.1 CPU dispatch is the default
+
+# Build libminimap2.a
+add_library(minimap2_lib STATIC 
+    ${CORE_SOURCES}
+    ${KSW2_OBJECTS}
+    $<TARGET_OBJECTS:cjson>
+    ${GPU_OBJECTS}
+)
+
+set_target_properties(minimap2_lib PROPERTIES 
+    OUTPUT_NAME minimap2
+    PUBLIC_HEADER minimap.h
+)
+target_include_directories(minimap2_lib PUBLIC 
+    ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/cJSON
+    ${CMAKE_SOURCE_DIR}/gpu
+)
+target_link_libraries(minimap2_lib PUBLIC ZLIB::ZLIB Threads::Threads m ${GPU_LIBS})
+
+# Main executable
+add_executable(minimap2${SUFFIX} main.c)
+target_link_libraries(minimap2${SUFFIX} PRIVATE minimap2_lib)
+if(GPU STREQUAL "AMD")
+    target_link_libraries(minimap2${SUFFIX} PRIVATE stdc++)
+endif()
+
+# Extra programs
+if(BUILD_EXTRA)
+    # minimap2-lite
+    add_executable(minimap2-lite example.c)
+    target_link_libraries(minimap2-lite PRIVATE minimap2_lib)
+    if(GPU STREQUAL "AMD")
+        target_link_libraries(minimap2-lite PRIVATE stdc++)
+    endif()
+    
+    # sdust
+    add_executable(sdust sdust.c)
+    target_sources(sdust PRIVATE kalloc.c)
+    target_compile_definitions(sdust PRIVATE _SDUST_MAIN)
+    target_link_libraries(sdust PRIVATE ZLIB::ZLIB)
+endif()
+
+# Install targets
+include(GNUInstallDirs)
+
+# Runtime components (executables)
+install(TARGETS minimap2${SUFFIX}
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+)
+
+if(BUILD_EXTRA)
+    install(TARGETS minimap2-lite sdust
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+    )
+endif()
+
+# Development components (library and headers)
+install(TARGETS minimap2_lib
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    PUBLIC_HEADER DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+)
+
+# Documentation (man page)
+install(FILES minimap2.1
+    DESTINATION ${CMAKE_INSTALL_MANDIR}/man1
+)
+
+# Install documentation
+install(FILES README.md LICENSE.txt NEWS.md
+    DESTINATION ${CMAKE_INSTALL_DOCDIR}
+    COMPONENT Documentation
+)
+
+# Install CMake build documentation
+install(FILES CMAKE_BUILD.md
+    DESTINATION ${CMAKE_INSTALL_DOCDIR}
+    COMPONENT Documentation
+)
+
+# Print configuration summary
+message(STATUS "=== minimap2 Build Configuration ===")
+message(STATUS "GPU Backend: ${GPU}")
+if(GPU STREQUAL "AMD")
+    message(STATUS "GPU Architecture: ${GPUARCH}")
+endif()
+message(STATUS "Debug Mode: ${DEBUG_MODE}")
+message(STATUS "SSE2 Only: ${SSE2_ONLY}")
+message(STATUS "AddressSanitizer: ${ENABLE_ASAN}")
+message(STATUS "ThreadSanitizer: ${ENABLE_TSAN}")
+message(STATUS "Build Extra: ${BUILD_EXTRA}")

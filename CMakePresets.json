@@ -1,0 +1,215 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 18,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "default",
+      "hidden": true,
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/out/${presetName}/build",
+      "cacheVariables": {
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "CMAKE_INSTALL_PREFIX": "${sourceDir}/out/${presetName}/install"
+      }
+    },
+    {
+      "name": "amd-default",
+      "displayName": "AMD GPU (Auto-detect)",
+      "description": "Build for AMD GPU with auto-detected architecture",
+      "inherits": "default",
+      "cacheVariables": {
+        "GPU": "AMD"
+      }
+    },
+    {
+      "name": "gfx942",
+      "displayName": "gfx942 Architecture",
+      "description": "Build for gfx942 architecture (MI300X, MI300A)",
+      "inherits": "default",
+      "cacheVariables": {
+        "GPU": "AMD",
+        "GPUARCH": "gfx942"
+      }
+    },
+    {
+      "name": "cpu-only",
+      "displayName": "CPU Only Build",
+      "description": "Build without GPU support (CPU-only mode)",
+      "inherits": "default",
+      "cacheVariables": {
+        "GPU": "NONE"
+      }
+    },
+    {
+      "name": "debug-info",
+      "displayName": "Debug Info",
+      "description": "Build with debug print statements",
+      "inherits": "default",
+      "cacheVariables": {
+        "DEBUG_MODE": "info",
+        "GPU": "AMD"
+      }
+    },
+    {
+      "name": "debug-analyze",
+      "displayName": "Debug Analyze",
+      "description": "Build with debug checks and kernel analysis",
+      "inherits": "default",
+      "cacheVariables": {
+        "DEBUG_MODE": "analyze",
+        "GPU": "AMD"
+      }
+    },
+    {
+      "name": "debug-verbose",
+      "displayName": "Debug Verbose",
+      "description": "Build with full debug info and verbose output",
+      "inherits": "default",
+      "cacheVariables": {
+        "DEBUG_MODE": "verbose",
+        "GPU": "AMD"
+      }
+    },
+    {
+      "name": "asan",
+      "displayName": "AddressSanitizer",
+      "description": "Build with AddressSanitizer",
+      "inherits": "default",
+      "cacheVariables": {
+        "ENABLE_ASAN": "ON",
+        "GPU": "AMD"
+      }
+    },
+    {
+      "name": "tsan",
+      "displayName": "ThreadSanitizer",
+      "description": "Build with ThreadSanitizer",
+      "inherits": "default",
+      "cacheVariables": {
+        "ENABLE_TSAN": "ON",
+        "GPU": "AMD"
+      }
+    },
+    {
+      "name": "sse2-only",
+      "displayName": "SSE2 Only",
+      "description": "Build with SSE2 only (no SSE4.1)",
+      "inherits": "default",
+      "cacheVariables": {
+        "SSE2_ONLY": "ON",
+        "GPU": "AMD"
+      }
+    },
+    {
+      "name": "with-extras",
+      "displayName": "With Extra Tools",
+      "description": "Build with sdust and minimap2-lite",
+      "inherits": "default",
+      "cacheVariables": {
+        "BUILD_EXTRA": "ON",
+        "GPU": "AMD"
+      }
+    },
+    {
+      "name": "release",
+      "displayName": "Release Build",
+      "description": "Optimized release build",
+      "inherits": "default",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "GPU": "AMD"
+      }
+    },
+    {
+      "name": "release-gfx942",
+      "displayName": "Release Build (gfx942)",
+      "description": "Optimized release build for gfx942 architecture",
+      "inherits": "default",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "GPU": "AMD",
+        "GPUARCH": "gfx942"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "default",
+      "configurePreset": "amd-default",
+      "jobs": 0
+    },
+    {
+      "name": "amd-default",
+      "configurePreset": "amd-default",
+      "jobs": 0
+    },
+    {
+      "name": "gfx942",
+      "configurePreset": "gfx942",
+      "jobs": 0
+    },
+    {
+      "name": "cpu-only",
+      "configurePreset": "cpu-only",
+      "jobs": 0
+    },
+    {
+      "name": "debug-info",
+      "configurePreset": "debug-info",
+      "jobs": 0
+    },
+    {
+      "name": "debug-analyze",
+      "configurePreset": "debug-analyze",
+      "jobs": 0
+    },
+    {
+      "name": "debug-verbose",
+      "configurePreset": "debug-verbose",
+      "jobs": 0
+    },
+    {
+      "name": "asan",
+      "configurePreset": "asan",
+      "jobs": 0
+    },
+    {
+      "name": "tsan",
+      "configurePreset": "tsan",
+      "jobs": 0
+    },
+    {
+      "name": "sse2-only",
+      "configurePreset": "sse2-only",
+      "jobs": 0
+    },
+    {
+      "name": "with-extras",
+      "configurePreset": "with-extras",
+      "jobs": 0
+    },
+    {
+      "name": "release",
+      "configurePreset": "release",
+      "jobs": 0
+    },
+    {
+      "name": "release-gfx942",
+      "configurePreset": "release-gfx942",
+      "jobs": 0
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "default",
+      "configurePreset": "amd-default",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}
