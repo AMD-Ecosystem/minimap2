@@ -109,6 +109,7 @@ void mm_est_err(const mm_idx_t *mi, int qlen, int n_regs, mm_reg1_t *regs, const
 #if defined(__AMD_SPLIT_KERNELS__)
 void mm_map_seed(const mm_idx_t *mi, const mm_mapopt_t *opt, chain_read_t *read_, mm_tbuf_t *b, void *km);
 void mm_map_chain(const mm_idx_t *mi, const mm_mapopt_t *opt, chain_read_t *read_, mm_tbuf_t *b, void *km);
+void mm_map_align(const mm_idx_t *mi, const mm_mapopt_t *opt, chain_read_t *read_, mm_reg1_t **regs, int *n_regs, mm_tbuf_t *b, void *km);
 #endif
 
 mm_seg_t *mm_seg_gen(void *km, uint32_t hash, int n_segs, const int *qlens, int n_regs0, const mm_reg1_t *regs0, int *n_regs, mm_reg1_t **regs, const mm128_t *a);

@@ -648,6 +648,28 @@ void mm_map_align(const mm_idx_t *mi, const mm_mapopt_t *opt,
     uint64_t *u = read_->u;
     mm128_t *a = read_->a;
 
+#ifdef MM_DEBUG_ALIGN_VERBOSE
+    fprintf(stderr, "DEBUG_ALIGN_INPUT: qname=%s n_seg=%d qlen_sum=%d n_chains=%d rep_len=%d frag_gap=%d n_mini_pos=%d\n",
+            qname, n_segs, qlen_sum, *n_regs0, rep_len, frag_gap, n_mini_pos);
+    // Print chain info (u array)
+    int64_t anchor_offset = 0;
+    for (int ci = 0; ci < *n_regs0; ci++) {
+        int32_t chain_len = (int32_t)(u[ci] & 0xFFFFFFFF);
+        int32_t chain_score = (int32_t)(u[ci] >> 32);
+        fprintf(stderr, "DEBUG_ALIGN_CHAIN_IN: %d score=%d len=%d\n", ci, chain_score, chain_len);
+        // Print first and last anchor of each chain
+        if (chain_len > 0) {
+            uint32_t first_qpos = (uint32_t)(a[anchor_offset].y & 0xFFFFFFFF);
+            uint32_t first_tpos = (uint32_t)(a[anchor_offset].x);
+            uint32_t last_qpos = (uint32_t)(a[anchor_offset + chain_len - 1].y & 0xFFFFFFFF);
+            uint32_t last_tpos = (uint32_t)(a[anchor_offset + chain_len - 1].x);
+            fprintf(stderr, "  First anchor: qpos=%u, tpos=%u; Last anchor: qpos=%u, tpos=%u\n",
+                    first_qpos, first_tpos, last_qpos, last_tpos);
+        }
+        anchor_offset += chain_len;
+    }
+#endif
+
     int i, j;
     int max_chain_gap_ref = frag_gap;
 	int is_sr = !!(opt->flag & MM_F_SR);
@@ -699,6 +721,23 @@ void mm_map_align(const mm_idx_t *mi, const mm_mapopt_t *opt,
 			mm_pair(km, max_chain_gap_ref, opt->pe_bonus, opt->a * 2 + opt->b, opt->a, qlens, n_regs, regs); // pairing
 	}
 	timers[MM_TIME_ALIGN] += realtime() - t1;
+
+#ifdef MM_DEBUG_ALIGN_VERBOSE
+    fprintf(stderr, "\n=== mm_map_align Results ===\n");
+    fprintf(stderr, "Query: %s (length: %d, n_segs: %d)\n", qname, qlen_sum, n_segs);
+    for (i = 0; i < n_segs; ++i) {
+        fprintf(stderr, "Segment %d: n_regs=%d\n", i, n_regs[i]);
+        for (j = 0; j < n_regs[i]; ++j) {
+            mm_reg1_t *r = &regs[i][j];
+            fprintf(stderr, "  Reg %d: rid=%d, score=%d, qs=%d, qe=%d, rs=%d, re=%d, mapq=%d, rev=%d\n",
+                    j, r->rid, r->score, r->qs, r->qe, r->rs, r->re, r->mapq, r->rev);
+            if (r->p) {
+                fprintf(stderr, "    CIGAR: dp_score=%d, n_cigar=%d\n", r->p->dp_score, r->p->n_cigar);
+            }
+        }
+    }
+    fprintf(stderr, "============================\n\n");
+#endif
 
 	kfree(km, a);
 	kfree(km, u);

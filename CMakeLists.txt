@@ -7,6 +7,9 @@ option(BUILD_TESTING "Build unit tests" OFF)
 option(ENABLE_COVERAGE "Enable code coverage" OFF)
 option(ENABLE_ASAN "Enable AddressSanitizer" OFF)
 option(ENABLE_TSAN "Enable ThreadSanitizer" OFF)
+option(MM_DEBUG_SEED_VERBOSE "Enable verbose debug output for mm_map_seed" OFF)
+option(MM_DEBUG_CHAIN_VERBOSE "Enable verbose debug output for mm_map_chain" OFF)
+option(MM_DEBUG_ALIGN_VERBOSE "Enable verbose debug output for mm_map_align" OFF)
 set(GPU "AMD" CACHE STRING "GPU backend: AMD or NONE for CPU-only")
 set(GPUARCH "" CACHE STRING "GPU architecture (e.g., gfx942, gfx90a)")
 set(MAX_MICRO_BATCH "" CACHE STRING "Maximum micro batch size")
@@ -26,6 +29,20 @@ set(CDEBUG_FLAGS "-g -O2")
 
 # Base definitions
 add_compile_definitions(HAVE_KALLOC)
+
+# Debug verbose flags for split kernel functions
+if(MM_DEBUG_SEED_VERBOSE)
+    add_compile_definitions(MM_DEBUG_SEED_VERBOSE)
+    message(STATUS "MM_DEBUG_SEED_VERBOSE enabled")
+endif()
+if(MM_DEBUG_CHAIN_VERBOSE)
+    add_compile_definitions(MM_DEBUG_CHAIN_VERBOSE)
+    message(STATUS "MM_DEBUG_CHAIN_VERBOSE enabled")
+endif()
+if(MM_DEBUG_ALIGN_VERBOSE)
+    add_compile_definitions(MM_DEBUG_ALIGN_VERBOSE)
+    message(STATUS "MM_DEBUG_ALIGN_VERBOSE enabled")
+endif()
 
 # MAX_MICRO_BATCH definition
 if(MAX_MICRO_BATCH)
