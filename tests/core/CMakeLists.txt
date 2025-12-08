@@ -4,6 +4,7 @@
 add_executable(test_core_basics
     test_mm128.cpp
     test_kalloc.cpp
+    test_map_seed.cpp
 )
 
 target_link_libraries(test_core_basics

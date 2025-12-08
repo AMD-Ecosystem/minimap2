@@ -370,6 +370,21 @@ void mm_map_seed(const mm_idx_t *mi, const mm_mapopt_t *opt,
 	double *timers = b->timers;
 	double t1 = realtime();
 
+#ifdef MM_DEBUG_SEED_VERBOSE
+    // DEBUG: Print input values
+    fprintf(stderr, "\n=== mm_map_seed INPUT ===\n");
+    fprintf(stderr, "qname: %s\n", qname);
+    fprintf(stderr, "n_segs: %d\n", n_segs);
+    for (i = 0; i < n_segs && i < 3; ++i) {
+        fprintf(stderr, "qlens[%d]: %d\n", i, qlens[i]);
+        if (seqs[i]) {
+            fprintf(stderr, "seq[%d] (first 50bp): %.50s...\n", i, seqs[i]);
+        }
+    }
+    fprintf(stderr, "Initial n_a: %lld\n", (long long)*n_a);
+    fprintf(stderr, "Initial rep_len: %d\n", *rep_len);
+#endif
+
     for (i = 0, *qlen_sum = 0; i < n_segs; ++i) *qlen_sum += qlens[i];
 
     if (*qlen_sum == 0 || n_segs <= 0 || n_segs > MM_MAX_SEG) return;
@@ -386,6 +401,25 @@ void mm_map_seed(const mm_idx_t *mi, const mm_mapopt_t *opt,
 			fprintf(stderr, "SD\t%s\t%d\t%c\t%d\t%d\t%d\n", mi->seq[(*a)[i].x<<1>>33].name, (int32_t)(*a)[i].x, "+-"[(*a)[i].x>>63], (int32_t)(*a)[i].y, (int32_t)((*a)[i].y>>32&0xff),
 					i == 0? 0 : ((int32_t)(*a)[i].y - (int32_t)(*a)[i-1].y) - ((int32_t)(*a)[i].x - (int32_t)(*a)[i-1].x));
 	}
+
+#ifdef MM_DEBUG_SEED_VERBOSE
+    // DEBUG: Print output values
+    fprintf(stderr, "\n=== mm_map_seed OUTPUT ===\n");
+    fprintf(stderr, "qlen_sum: %d\n", *qlen_sum);
+    fprintf(stderr, "n_a (number of anchors): %lld\n", (long long)*n_a);
+    fprintf(stderr, "rep_len: %d\n", *rep_len);
+    fprintf(stderr, "n_mini_pos: %d\n", *n_mini_pos);
+    fprintf(stderr, "mv.n (minimizers): %lld\n", (long long)mv.n);
+    if (*n_a > 0) {
+        fprintf(stderr, "All %lld anchors:\n", (long long)*n_a);
+        for (i = 0; i < *n_a; ++i) {
+            fprintf(stderr, "  a[%d]: x=%llu, y=%u\n", 
+                    i, (unsigned long long)(*a)[i].x, (uint32_t)(*a)[i].y);
+        }
+    }
+    fprintf(stderr, "=========================\n\n");
+#endif
+
 	kfree(km, mv.a);
 	timers[MM_TIME_SEED] += realtime() - t1;
 }
