@@ -1,16 +1,27 @@
-#ifndef EXPECTED_ANCHORS_MT_H
-#define EXPECTED_ANCHORS_MT_H
+/**
+ * Expected anchor positions for MT-human vs MT-orang alignment tests.
+ * 
+ * Generated from mm_map_seed debug output using test/MT-human.fa as reference
+ * and test/MT-orang.fa as query with default index parameters (k=15, w=10).
+ * 
+ * Anchor encoding:
+ * - x: Encoded reference position and strand (lower bits = position, high bit = strand)
+ * - y: Query position (note: in mm128_t.y, this is encoded with q_span in upper 32 bits)
+ * 
+ * Chain structure:
+ * - Anchors 0-3: Isolated anchors near the end of the query (outside main chain)
+ * - Anchors 4-345: Primary chain (342 anchors, score 3187)
+ *   - First anchor: x=651 (ref pos), y=75 (query pos)
+ *   - Last anchor: x=16561 (ref pos), y=16017 (query pos)
+ * 
+ * These values serve as regression tests to detect any changes in seeding behavior.
+ */
+#ifndef MT_HUMAN_ORANG_EXPECTED_ANCHORS_H
+#define MT_HUMAN_ORANG_EXPECTED_ANCHORS_H
 
-#include <cstdint>
+#include "../test_case_types.h"
 
-// Expected anchor values for MT-human vs MT-orang
-// Generated from mm_map_seed debug output
-struct ExpectedAnchor {
-    uint64_t x;  // Encoded reference position and strand
-    uint32_t y;  // Query position
-};
-
-const ExpectedAnchor expected_anchors_MT[] = {
+const ExpectedAnchor expected_anchors_mt_human_orang[] = {
     {40, 16065},
     {46, 16071},
     {119, 16143},
@@ -359,6 +370,6 @@ const ExpectedAnchor expected_anchors_MT[] = {
     {16561, 16017},
 };
 
-const size_t num_expected_anchors_MT = sizeof(expected_anchors_MT) / sizeof(expected_anchors_MT[0]);
+const size_t num_expected_anchors_mt_human_orang = sizeof(expected_anchors_mt_human_orang) / sizeof(expected_anchors_mt_human_orang[0]);
 
-#endif // EXPECTED_ANCHORS_MT_H
+#endif // MT_HUMAN_ORANG_EXPECTED_ANCHORS_H

@@ -1,56 +1,52 @@
+/**
+ * Tests for mm_map_chain function
+ * 
+ * mm_map_chain takes anchors (from mm_map_seed) and groups them into chains.
+ * A chain represents a candidate alignment region with colinear anchors.
+ * 
+ * All tests are parameterized to run against ALL_TEST_CASES.
+ */
 #include "test_map_common.h"
+#include <vector>
 
-// Expected chain values for MT-human vs MT-orang (for regression testing)
-static const int32_t EXPECTED_CHAIN0_SCORE = 3187;
-static const int32_t EXPECTED_CHAIN0_LEN = 342;
-static const uint32_t EXPECTED_FIRST_QPOS = 75;
-static const uint32_t EXPECTED_FIRST_TPOS = 651;
-static const uint32_t EXPECTED_LAST_QPOS = 16017;
-static const uint32_t EXPECTED_LAST_TPOS = 16561;
+// ============================================================================
+// Parameterized chain test fixture
+// ============================================================================
 
-// Use unique temp file paths to avoid collision with other tests
-class MapChainTest : public MapTestFixture {
+class MapChainParamTest : public MapParamTestFixture {
 protected:
-    const char* getRefPath() const override { return "/tmp/mt_human_chain.fa"; }
-    const char* getQueryPath() const override { return "/tmp/mt_orang_chain.fa"; }
+    const char* getRefPath() const override { return "/tmp/test_ref_chain.fa"; }
+    const char* getQueryPath() const override { return "/tmp/test_query_chain.fa"; }
     
     // Helper: Run seed -> chain pipeline
     void runChainPipeline(chain_read_t& read, void* km) {
         mm_map_seed(mi, &opt, &read, tbuf, km);
         mm_map_chain(mi, &opt, &read, tbuf, km);
     }
-    
-    // Helper: Get chain score from u array
-    static int32_t getChainScore(uint64_t u) {
-        return (int32_t)(u >> 32);
-    }
-    
-    // Helper: Get chain length from u array
-    static int32_t getChainLen(uint64_t u) {
-        return (int32_t)(u & 0xFFFFFFFF);
-    }
 };
 
-// Test that mm_map_chain produces valid chains from mm_map_seed output
-TEST_F(MapChainTest, ChainRealSequence) {
+// ============================================================================
+// Parameterized tests - run against all test cases
+// ============================================================================
+
+// Test that mm_map_chain produces valid chains from constant anchor input
+TEST_P(MapChainParamTest, ChainFromConstantAnchors) {
+    const MappingTestCase& tc = getTestCase();
     ASSERT_NE(mi, nullptr) << "Index should be loaded";
     
-    int n_seq = 0;
-    mm_bseq1_t* seqs = readQuerySeqs(n_seq);
-    ASSERT_NE(seqs, nullptr) << "Failed to read query sequences";
-    ASSERT_GT(n_seq, 0);
+    const ExpectedChain* expected_chain = tc.getPrimaryChain();
+    ASSERT_NE(expected_chain, nullptr) << "Test case should have expected chain";
     
-    // Create chain_read_t structure
     void* km = km_init();
-    chain_read_t read = createRead(seqs[0].name, seqs[0].seq, km);
+    chain_read_t read = createMinimalRead(tc.query_name, tc.query_len, km);
     
-    // Step 1: Run mm_map_seed to get anchors
-    mm_map_seed(mi, &opt, &read, tbuf, km);
-    ASSERT_GT(read.n, 0) << "Should have anchors after mm_map_seed";
+    // Populate anchors from constants (skip seeding!)
+    populateAnchorsFromConstants(read, km, tc);
+    ASSERT_EQ(read.n, (int64_t)tc.n_expected_anchors) << "Should have expected number of anchors";
+    
     int64_t n_anchors_before = read.n;
-    EXPECT_GT(read.n_mini_pos, 0) << "Should have minimizer positions";
     
-    // Step 2: Run mm_map_chain to chain the anchors
+    // Run mm_map_chain directly on constant anchors
     mm_map_chain(mi, &opt, &read, tbuf, km);
     
     // Verify chain outputs
@@ -78,34 +74,29 @@ TEST_F(MapChainTest, ChainRealSequence) {
     int32_t chain0_len = getChainLen(read.u[0]);
     int32_t chain0_score = getChainScore(read.u[0]);
     
-    EXPECT_EQ(chain0_score, EXPECTED_CHAIN0_SCORE) << "Chain 0 score mismatch";
-    EXPECT_EQ(chain0_len, EXPECTED_CHAIN0_LEN) << "Chain 0 anchor count mismatch";
+    EXPECT_EQ(chain0_score, expected_chain->score) << "Chain 0 score mismatch";
+    EXPECT_EQ(chain0_len, expected_chain->length) << "Chain 0 anchor count mismatch";
     
-    // Verify anchor positions
-    uint32_t first_qpos = (uint32_t)(read.a[0].y & 0xFFFFFFFF);
+    // Verify anchor positions after chaining (anchors are reordered)
+    uint32_t first_qpos = getAnchorQPos(read.a[0].y);
     uint32_t first_tpos = (uint32_t)(read.a[0].x);
-    EXPECT_EQ(first_qpos, EXPECTED_FIRST_QPOS) << "First anchor query position mismatch";
-    EXPECT_EQ(first_tpos, EXPECTED_FIRST_TPOS) << "First anchor target position mismatch";
+    EXPECT_EQ(first_qpos, expected_chain->first_qpos) << "First anchor query position mismatch";
+    EXPECT_EQ(first_tpos, expected_chain->first_tpos) << "First anchor target position mismatch";
     
-    uint32_t last_qpos = (uint32_t)(read.a[chain0_len - 1].y & 0xFFFFFFFF);
+    uint32_t last_qpos = getAnchorQPos(read.a[chain0_len - 1].y);
     uint32_t last_tpos = (uint32_t)(read.a[chain0_len - 1].x);
-    EXPECT_EQ(last_qpos, EXPECTED_LAST_QPOS) << "Last anchor query position mismatch";
-    EXPECT_EQ(last_tpos, EXPECTED_LAST_TPOS) << "Last anchor target position mismatch";
-    
-    // Verify span
-    EXPECT_EQ(last_qpos - first_qpos, EXPECTED_LAST_QPOS - EXPECTED_FIRST_QPOS) << "Query span mismatch";
-    EXPECT_EQ(last_tpos - first_tpos, EXPECTED_LAST_TPOS - EXPECTED_FIRST_TPOS) << "Target span mismatch";
+    EXPECT_EQ(last_qpos, expected_chain->last_qpos) << "Last anchor query position mismatch";
+    EXPECT_EQ(last_tpos, expected_chain->last_tpos) << "Last anchor target position mismatch";
     
     // Verify strand (forward strand: high bit of x should be 0)
     EXPECT_EQ(read.a[0].x >> 63, 0u) << "First anchor should be on forward strand";
     
-    // Cleanup
     km_destroy(km);
-    freeSeqs(seqs, n_seq);
 }
 
 // Test chaining with a subsequence
-TEST_F(MapChainTest, ChainSubsequence) {
+TEST_P(MapChainParamTest, ChainSubsequence) {
+    const MappingTestCase& tc = getTestCase();
     ASSERT_NE(mi, nullptr);
     
     int n_seq = 0;
@@ -120,12 +111,10 @@ TEST_F(MapChainTest, ChainSubsequence) {
     subseq[qlen] = '\0';
     
     void* km = km_init();
-    chain_read_t read = createRead("MT_orang_2000bp", subseq, km);
+    chain_read_t read = createRead("query_2000bp", subseq, km);
     
-    // Run pipeline
     runChainPipeline(read, km);
     
-    // Validate chain outputs
     ASSERT_GT(read.n_u, 0) << "Should have at least one chain";
     
     // Verify chain anchors are within query bounds
@@ -134,50 +123,42 @@ TEST_F(MapChainTest, ChainSubsequence) {
         int32_t chain_len = getChainLen(read.u[i]);
         for (int32_t j = 0; j < chain_len; j++) {
             uint32_t q_pos = (uint32_t)(read.a[anchor_offset + j].y & 0xFFFFFFFF);
-            EXPECT_LT(q_pos, (uint32_t)qlen) 
-                << "Query position should be within bounds";
+            EXPECT_LT(q_pos, (uint32_t)qlen) << "Query position should be within bounds";
         }
         anchor_offset += chain_len;
     }
     
-    // Cleanup
     free(subseq);
     km_destroy(km);
     freeSeqs(seqs, n_seq);
 }
 
 // Test chaining with empty input (no anchors)
-TEST_F(MapChainTest, ChainEmptyInput) {
+TEST_P(MapChainParamTest, ChainEmptyInput) {
     ASSERT_NE(mi, nullptr);
     
-    const char* short_seq = "NNNNNNNN"; // Very short, unlikely to match
+    const char* short_seq = "NNNNNNNN";
     void* km = km_init();
     chain_read_t read = createRead("no_match_query", short_seq, km);
     
-    // Run pipeline (may produce no anchors/chains)
     runChainPipeline(read, km);
     
-    // Should handle gracefully - either 0 chains or empty results
     EXPECT_GE(read.n_u, 0) << "Chain count should be non-negative";
     
     km_destroy(km);
 }
 
 // Test that chains are sorted by score (descending)
-TEST_F(MapChainTest, ChainsSortedByScore) {
+TEST_P(MapChainParamTest, ChainsSortedByScore) {
+    const MappingTestCase& tc = getTestCase();
     ASSERT_NE(mi, nullptr);
     
-    int n_seq = 0;
-    mm_bseq1_t* seqs = readQuerySeqs(n_seq);
-    ASSERT_NE(seqs, nullptr);
-    ASSERT_GT(n_seq, 0);
-    
     void* km = km_init();
-    chain_read_t read = createRead(seqs[0].name, seqs[0].seq, km);
+    chain_read_t read = createMinimalRead(tc.query_name, tc.query_len, km);
     
-    runChainPipeline(read, km);
+    populateAnchorsFromConstants(read, km, tc);
+    mm_map_chain(mi, &opt, &read, tbuf, km);
     
-    // Verify chains are sorted by score (descending)
     if (read.n_u > 1) {
         for (int i = 1; i < read.n_u; i++) {
             int32_t prev_score = getChainScore(read.u[i-1]);
@@ -187,41 +168,66 @@ TEST_F(MapChainTest, ChainsSortedByScore) {
         }
     }
     
-    // Cleanup
     km_destroy(km);
-    freeSeqs(seqs, n_seq);
 }
 
 // Test chain score and length relationship
-TEST_F(MapChainTest, ChainScoreAndLength) {
+TEST_P(MapChainParamTest, ChainScoreAndLength) {
+    const MappingTestCase& tc = getTestCase();
     ASSERT_NE(mi, nullptr);
     
-    int n_seq = 0;
-    mm_bseq1_t* seqs = readQuerySeqs(n_seq);
-    ASSERT_NE(seqs, nullptr);
-    ASSERT_GT(n_seq, 0);
-    
     void* km = km_init();
-    chain_read_t read = createRead(seqs[0].name, seqs[0].seq, km);
+    chain_read_t read = createMinimalRead(tc.query_name, tc.query_len, km);
     
-    runChainPipeline(read, km);
+    populateAnchorsFromConstants(read, km, tc);
+    mm_map_chain(mi, &opt, &read, tbuf, km);
     
-    // For each chain, score should generally correlate with length
-    // (though not strictly linear due to gap penalties)
     for (int i = 0; i < read.n_u; i++) {
         int32_t chain_len = getChainLen(read.u[i]);
         int32_t chain_score = getChainScore(read.u[i]);
         
-        // Score should be at least min_chain_score (from opt)
         EXPECT_GE(chain_score, opt.min_chain_score) 
             << "Chain " << i << " score should meet minimum threshold";
-        
-        // Length should be at least min_cnt (from opt)
         EXPECT_GE(chain_len, opt.min_cnt) 
             << "Chain " << i << " length should meet minimum count";
     }
     
-    // Cleanup
     km_destroy(km);
-    freeSeqs(seqs, n_seq);
 }
+
+// Test that mm_map_chain produces deterministic results
+TEST_P(MapChainParamTest, ChainDeterminism) {
+    const MappingTestCase& tc = getTestCase();
+    ASSERT_NE(mi, nullptr);
+    
+    auto runChaining = [&]() {
+        void* km = km_init();
+        chain_read_t read = createMinimalRead(tc.query_name, tc.query_len, km);
+        
+        populateAnchorsFromConstants(read, km, tc);
+        mm_map_chain(mi, &opt, &read, tbuf, km);
+        
+        std::vector<uint64_t> chains(read.u, read.u + read.n_u);
+        km_destroy(km);
+        return chains;
+    };
+    
+    auto chains1 = runChaining();
+    auto chains2 = runChaining();
+    
+    ASSERT_EQ(chains1.size(), chains2.size()) << "Chain count should be deterministic";
+    for (size_t i = 0; i < chains1.size(); i++) {
+        EXPECT_EQ(chains1[i], chains2[i]) << "Chain " << i << " should be deterministic";
+    }
+}
+
+// ============================================================================
+// Instantiate parameterized tests for all test cases
+// ============================================================================
+
+INSTANTIATE_TEST_SUITE_P(
+    AllTestCases,
+    MapChainParamTest,
+    ::testing::ValuesIn(ALL_TEST_CASES, ALL_TEST_CASES + NUM_TEST_CASES),
+    testCaseNameGenerator
+);

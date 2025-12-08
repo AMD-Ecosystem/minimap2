@@ -8,10 +8,20 @@ This directory contains unit tests for minimap2 using Google Test (gtest) framew
 tests/
 ├── README.md          # This file
 ├── CMakeLists.txt     # Test configuration
-└── core/              # Core functionality tests
-    ├── CMakeLists.txt
-    ├── test_mm128.cpp      # Tests for mm128_t data structure
-    └── test_kalloc.cpp     # Tests for memory pool allocator
+├── core/              # Core functionality tests
+│   ├── CMakeLists.txt
+│   ├── test_kalloc.cpp              # Tests for memory pool allocator
+│   ├── test_map_seed.cpp            # Tests for mm_map_seed (seeding)
+│   ├── test_map_chain.cpp           # Tests for mm_map_chain (chaining)
+│   ├── test_map_align.cpp           # Tests for mm_map_align (alignment)
+│   ├── test_map_common.h            # Common test fixtures and helpers
+│   ├── test_cases.h                 # Test case aggregation
+│   ├── test_case_types.h            # Test case type definitions
+│   └── mt_human_orang/              # MT-human vs MT-orang test case
+│       ├── test_case.h              # Test case definition
+│       ├── sequences.h              # Embedded sequences
+│       └── expected_anchors.h       # Expected anchor values
+└── gpu/               # GPU-specific tests
 ```
 
 ## Building and Running Tests
@@ -169,9 +179,11 @@ TEST_F(YourModuleTest, TestName) {
 2. Add it to `tests/core/CMakeLists.txt`:
 
 ```cmake
-add_executable(test_core_basics
-    test_mm128.cpp
+add_executable(test_core
     test_kalloc.cpp
+    test_map_seed.cpp
+    test_map_chain.cpp
+    test_map_align.cpp
     test_yourmodule.cpp  # Add your test here
 )
 ```
@@ -211,10 +223,33 @@ EXPECT_STREQ("expected", actual);
 
 ### Tested Modules
 
-| Module     | File          | Lines | Functions | Branches | Status |
-|------------|---------------|-------|-----------|----------|--------|
-| kalloc     | kalloc.c      | 62.5% | 70.0%     | 42.1%    | ✅     |
-| mm128      | minimap.h     | N/A   | N/A       | N/A      | ✅     |
+| Module     | File          | Description                            | Status |
+|------------|---------------|----------------------------------------|--------|
+| kalloc     | kalloc.c      | Memory pool allocator                  | ✅     |
+| mm_map_seed| map.c, seed.c | Seeding (k-mer matching)               | ✅     |
+| mm_map_chain| lchain.c     | Chaining (anchor grouping)             | ✅     |
+| mm_map_align| align.c      | Alignment (DP scoring, CIGAR)          | ✅     |
+
+### Test Architecture
+
+All mapping pipeline tests use parameterized testing:
+- **MapParamTestFixture**: Base fixture that runs tests against ALL_TEST_CASES
+- **MappingTestCase**: Complete test case with input sequences and expected outputs
+- Adding a new test case to ALL_TEST_CASES automatically runs all 27+ tests against it
+
+### Adding New Test Cases
+
+1. Create a new test case file: `test_case_<name>.h`
+2. Define sequences in: `sequences_<name>.h`
+3. Define expected anchors in: `expected_anchors_<name>.h`
+4. Add to `test_cases.h`:
+   ```cpp
+   #include "test_case_<name>.h"
+   static const MappingTestCase* ALL_TEST_CASES[] = {
+       &MT_HUMAN_VS_ORANG,
+       &YOUR_NEW_TEST_CASE,  // Add here
+   };
+   ```
 
 ### Untested Modules (TODO)
 
@@ -223,10 +258,6 @@ The following modules need test coverage:
 - [ ] **bseq** - Sequence I/O and parsing
 - [ ] **sketch** - Minimizer sketching
 - [ ] **index** - Index construction and loading
-- [ ] **map** - Core mapping algorithm
-- [ ] **lchain** - Chaining anchors
-- [ ] **align** - Sequence alignment
-- [ ] **seed** - Seed generation
 - [ ] **format** - Output formatting
 - [ ] **hit** - Hit processing
 - [ ] **options** - Command-line options
