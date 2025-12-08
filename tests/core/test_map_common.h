@@ -8,10 +8,11 @@
 #include "mmpriv.h"
 #include "bseq.h"
 #include "kalloc.h"
-#include <cstring>
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
+#include <string>
 #include "embedded_mt_sequences.h"
 
 // Helper: write sequence to FASTA file with 70bp line wrapping

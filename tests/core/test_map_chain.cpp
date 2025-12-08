@@ -13,6 +13,22 @@ class MapChainTest : public MapTestFixture {
 protected:
     const char* getRefPath() const override { return "/tmp/mt_human_chain.fa"; }
     const char* getQueryPath() const override { return "/tmp/mt_orang_chain.fa"; }
+    
+    // Helper: Run seed -> chain pipeline
+    void runChainPipeline(chain_read_t& read, void* km) {
+        mm_map_seed(mi, &opt, &read, tbuf, km);
+        mm_map_chain(mi, &opt, &read, tbuf, km);
+    }
+    
+    // Helper: Get chain score from u array
+    static int32_t getChainScore(uint64_t u) {
+        return (int32_t)(u >> 32);
+    }
+    
+    // Helper: Get chain length from u array
+    static int32_t getChainLen(uint64_t u) {
+        return (int32_t)(u & 0xFFFFFFFF);
+    }
 };
 
 // Test that mm_map_chain produces valid chains from mm_map_seed output
@@ -46,8 +62,8 @@ TEST_F(MapChainTest, ChainRealSequence) {
     // Verify chain structure and count total anchors
     int64_t total_chained_anchors = 0;
     for (int i = 0; i < read.n_u; i++) {
-        int32_t chain_len = (int32_t)(read.u[i] & 0xFFFFFFFF);
-        int32_t chain_score = (int32_t)(read.u[i] >> 32);
+        int32_t chain_len = getChainLen(read.u[i]);
+        int32_t chain_score = getChainScore(read.u[i]);
         
         EXPECT_GT(chain_len, 0) << "Chain " << i << " should have positive length";
         EXPECT_GT(chain_score, 0) << "Chain " << i << " should have positive score";
@@ -59,8 +75,8 @@ TEST_F(MapChainTest, ChainRealSequence) {
         << "Total chained anchors should not exceed input anchors";
     
     // Verify chain 0 matches expected values
-    int32_t chain0_len = (int32_t)(read.u[0] & 0xFFFFFFFF);
-    int32_t chain0_score = (int32_t)(read.u[0] >> 32);
+    int32_t chain0_len = getChainLen(read.u[0]);
+    int32_t chain0_score = getChainScore(read.u[0]);
     
     EXPECT_EQ(chain0_score, EXPECTED_CHAIN0_SCORE) << "Chain 0 score mismatch";
     EXPECT_EQ(chain0_len, EXPECTED_CHAIN0_LEN) << "Chain 0 anchor count mismatch";
@@ -106,19 +122,16 @@ TEST_F(MapChainTest, ChainSubsequence) {
     void* km = km_init();
     chain_read_t read = createRead("MT_orang_2000bp", subseq, km);
     
-    // Seed then chain
-    mm_map_seed(mi, &opt, &read, tbuf, km);
-    ASSERT_GT(read.n, 0) << "Should have anchors for 2000bp query";
-    
-    mm_map_chain(mi, &opt, &read, tbuf, km);
+    // Run pipeline
+    runChainPipeline(read, km);
     
     // Validate chain outputs
-    EXPECT_GT(read.n_u, 0) << "Should have at least one chain";
+    ASSERT_GT(read.n_u, 0) << "Should have at least one chain";
     
     // Verify chain anchors are within query bounds
     int64_t anchor_offset = 0;
     for (int i = 0; i < read.n_u; i++) {
-        int32_t chain_len = (int32_t)(read.u[i] & 0xFFFFFFFF);
+        int32_t chain_len = getChainLen(read.u[i]);
         for (int32_t j = 0; j < chain_len; j++) {
             uint32_t q_pos = (uint32_t)(read.a[anchor_offset + j].y & 0xFFFFFFFF);
             EXPECT_LT(q_pos, (uint32_t)qlen) 
@@ -141,11 +154,8 @@ TEST_F(MapChainTest, ChainEmptyInput) {
     void* km = km_init();
     chain_read_t read = createRead("no_match_query", short_seq, km);
     
-    // Seed - may produce no anchors
-    mm_map_seed(mi, &opt, &read, tbuf, km);
-    
-    // Chain even if no anchors
-    mm_map_chain(mi, &opt, &read, tbuf, km);
+    // Run pipeline (may produce no anchors/chains)
+    runChainPipeline(read, km);
     
     // Should handle gracefully - either 0 chains or empty results
     EXPECT_GE(read.n_u, 0) << "Chain count should be non-negative";
@@ -165,14 +175,13 @@ TEST_F(MapChainTest, ChainsSortedByScore) {
     void* km = km_init();
     chain_read_t read = createRead(seqs[0].name, seqs[0].seq, km);
     
-    mm_map_seed(mi, &opt, &read, tbuf, km);
-    mm_map_chain(mi, &opt, &read, tbuf, km);
+    runChainPipeline(read, km);
     
     // Verify chains are sorted by score (descending)
     if (read.n_u > 1) {
         for (int i = 1; i < read.n_u; i++) {
-            int32_t prev_score = (int32_t)(read.u[i-1] >> 32);
-            int32_t curr_score = (int32_t)(read.u[i] >> 32);
+            int32_t prev_score = getChainScore(read.u[i-1]);
+            int32_t curr_score = getChainScore(read.u[i]);
             EXPECT_GE(prev_score, curr_score) 
                 << "Chains should be sorted by score descending at index " << i;
         }
@@ -195,14 +204,13 @@ TEST_F(MapChainTest, ChainScoreAndLength) {
     void* km = km_init();
     chain_read_t read = createRead(seqs[0].name, seqs[0].seq, km);
     
-    mm_map_seed(mi, &opt, &read, tbuf, km);
-    mm_map_chain(mi, &opt, &read, tbuf, km);
+    runChainPipeline(read, km);
     
     // For each chain, score should generally correlate with length
     // (though not strictly linear due to gap penalties)
     for (int i = 0; i < read.n_u; i++) {
-        int32_t chain_len = (int32_t)(read.u[i] & 0xFFFFFFFF);
-        int32_t chain_score = (int32_t)(read.u[i] >> 32);
+        int32_t chain_len = getChainLen(read.u[i]);
+        int32_t chain_score = getChainScore(read.u[i]);
         
         // Score should be at least min_chain_score (from opt)
         EXPECT_GE(chain_score, opt.min_chain_score) 

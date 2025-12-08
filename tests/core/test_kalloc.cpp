@@ -112,3 +112,56 @@ TEST(KallocNullTest, DirectCalloc) {
     
     kfree(NULL, ptr);
 }
+
+TEST_F(KallocTest, Realloc) {
+    // Initial allocation
+    void* ptr = kmalloc(km, 50);
+    ASSERT_NE(ptr, nullptr);
+    
+    // Write pattern
+    unsigned char* bytes = (unsigned char*)ptr;
+    for (int i = 0; i < 50; ++i) {
+        bytes[i] = (unsigned char)(i & 0xFF);
+    }
+    
+    // Realloc to larger size
+    ptr = krealloc(km, ptr, 100);
+    ASSERT_NE(ptr, nullptr);
+    
+    // Original data should be preserved
+    bytes = (unsigned char*)ptr;
+    for (int i = 0; i < 50; ++i) {
+        EXPECT_EQ(bytes[i], (unsigned char)(i & 0xFF)) << "Data should be preserved at index " << i;
+    }
+}
+
+TEST_F(KallocTest, ReallocShrink) {
+    // Initial allocation
+    void* ptr = kmalloc(km, 100);
+    ASSERT_NE(ptr, nullptr);
+    
+    // Write pattern
+    unsigned char* bytes = (unsigned char*)ptr;
+    for (int i = 0; i < 100; ++i) {
+        bytes[i] = (unsigned char)(i & 0xFF);
+    }
+    
+    // Realloc to smaller size
+    ptr = krealloc(km, ptr, 50);
+    ASSERT_NE(ptr, nullptr);
+    
+    // Data within new size should be preserved
+    bytes = (unsigned char*)ptr;
+    for (int i = 0; i < 50; ++i) {
+        EXPECT_EQ(bytes[i], (unsigned char)(i & 0xFF)) << "Data should be preserved at index " << i;
+    }
+}
+
+TEST_F(KallocTest, ReallocNull) {
+    // Realloc with NULL should behave like malloc
+    void* ptr = krealloc(km, nullptr, 100);
+    ASSERT_NE(ptr, nullptr);
+    
+    // Should be usable
+    memset(ptr, 0xAB, 100);
+}
