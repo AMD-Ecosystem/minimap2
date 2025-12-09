@@ -370,6 +370,21 @@ void mm_map_seed(const mm_idx_t *mi, const mm_mapopt_t *opt,
 	double *timers = b->timers;
 	double t1 = realtime();
 
+#ifdef MM_DEBUG_SEED_VERBOSE
+    // DEBUG: Print input values
+    fprintf(stderr, "\n=== mm_map_seed INPUT ===\n");
+    fprintf(stderr, "qname: %s\n", qname);
+    fprintf(stderr, "n_segs: %d\n", n_segs);
+    for (i = 0; i < n_segs && i < 3; ++i) {
+        fprintf(stderr, "qlens[%d]: %d\n", i, qlens[i]);
+        if (seqs[i]) {
+            fprintf(stderr, "seq[%d] (first 50bp): %.50s...\n", i, seqs[i]);
+        }
+    }
+    fprintf(stderr, "Initial n_a: %lld\n", (long long)*n_a);
+    fprintf(stderr, "Initial rep_len: %d\n", *rep_len);
+#endif
+
     for (i = 0, *qlen_sum = 0; i < n_segs; ++i) *qlen_sum += qlens[i];
 
     if (*qlen_sum == 0 || n_segs <= 0 || n_segs > MM_MAX_SEG) return;
@@ -386,6 +401,25 @@ void mm_map_seed(const mm_idx_t *mi, const mm_mapopt_t *opt,
 			fprintf(stderr, "SD\t%s\t%d\t%c\t%d\t%d\t%d\n", mi->seq[(*a)[i].x<<1>>33].name, (int32_t)(*a)[i].x, "+-"[(*a)[i].x>>63], (int32_t)(*a)[i].y, (int32_t)((*a)[i].y>>32&0xff),
 					i == 0? 0 : ((int32_t)(*a)[i].y - (int32_t)(*a)[i-1].y) - ((int32_t)(*a)[i].x - (int32_t)(*a)[i-1].x));
 	}
+
+#ifdef MM_DEBUG_SEED_VERBOSE
+    // DEBUG: Print output values
+    fprintf(stderr, "\n=== mm_map_seed OUTPUT ===\n");
+    fprintf(stderr, "qlen_sum: %d\n", *qlen_sum);
+    fprintf(stderr, "n_a (number of anchors): %lld\n", (long long)*n_a);
+    fprintf(stderr, "rep_len: %d\n", *rep_len);
+    fprintf(stderr, "n_mini_pos: %d\n", *n_mini_pos);
+    fprintf(stderr, "mv.n (minimizers): %lld\n", (long long)mv.n);
+    if (*n_a > 0) {
+        fprintf(stderr, "All %lld anchors:\n", (long long)*n_a);
+        for (i = 0; i < *n_a; ++i) {
+            fprintf(stderr, "  a[%d]: x=%llu, y=%u\n", 
+                    i, (unsigned long long)(*a)[i].x, (uint32_t)(*a)[i].y);
+        }
+    }
+    fprintf(stderr, "=========================\n\n");
+#endif
+
 	kfree(km, mv.a);
 	timers[MM_TIME_SEED] += realtime() - t1;
 }
@@ -497,6 +531,16 @@ void mm_map_chain(const mm_idx_t *mi, const mm_mapopt_t *opt,
     uint64_t **u = &read_->u;
     mm128_t **a = &read_->a;
 
+#ifdef MM_DEBUG_CHAIN_VERBOSE
+    // Debug: print input anchors before chaining
+    fprintf(stderr, "DEBUG_CHAIN_INPUT: qname=%s n_seg=%d qlen_sum=%d n_anchors=%lld rep_len=%d n_mini_pos=%d\n",
+            qname ? qname : "(null)", n_segs, *qlen_sum, (long long)*n_a, *rep_len, *n_mini_pos);
+    for (int64_t di = 0; di < *n_a; di++) {
+        fprintf(stderr, "DEBUG_CHAIN_ANCHOR_IN: %lld x=0x%llx y=0x%llx\n",
+                (long long)di, (unsigned long long)(*a)[di].x, (unsigned long long)(*a)[di].y);
+    }
+#endif
+
     int i;
 	int max_chain_gap_qry, max_chain_gap_ref, is_splice = !!(opt->flag & MM_F_SPLICE), is_sr = !!(opt->flag & MM_F_SR);
 	mm128_v mv = {0,0,0};
@@ -560,6 +604,33 @@ void mm_map_chain(const mm_idx_t *mi, const mm_mapopt_t *opt,
 		}
 	}
 	*frag_gap = max_chain_gap_ref;
+
+#ifdef MM_DEBUG_CHAIN_VERBOSE
+    // Debug: print chains after chaining
+    fprintf(stderr, "\n=== mm_map_chain Results ===\n");
+    fprintf(stderr, "Query: %s (length: %d)\n", qname ? qname : "(null)", *qlen_sum);
+    fprintf(stderr, "Number of chains: %d\n", *n_regs0);
+    fprintf(stderr, "Fragment gap: %d\n", *frag_gap);
+    
+    int64_t anchor_offset = 0;
+    for (i = 0; i < *n_regs0; i++) {
+        int32_t chain_len = (int32_t)((*u)[i]);
+        int32_t chain_score = (int32_t)((*u)[i] >> 32);
+        fprintf(stderr, "\nChain %d: score=%d, anchors=%d\n", i, chain_score, chain_len);
+        
+        if (chain_len > 0) {
+            uint32_t first_qpos = (uint32_t)((*a)[anchor_offset].y & 0xFFFFFFFF);
+            uint32_t first_tpos = (uint32_t)((*a)[anchor_offset].x);
+            uint32_t last_qpos = (uint32_t)((*a)[anchor_offset + chain_len - 1].y & 0xFFFFFFFF);
+            uint32_t last_tpos = (uint32_t)((*a)[anchor_offset + chain_len - 1].x);
+            fprintf(stderr, "  First anchor: qpos=%u, tpos=%u\n", first_qpos, first_tpos);
+            fprintf(stderr, "  Last anchor:  qpos=%u, tpos=%u\n", last_qpos, last_tpos);
+            fprintf(stderr, "  Span: query=%u, target=%u\n", last_qpos - first_qpos, last_tpos - first_tpos);
+        }
+        anchor_offset += chain_len;
+    }
+    fprintf(stderr, "============================\n\n");
+#endif
 }
 
 void mm_map_align(const mm_idx_t *mi, const mm_mapopt_t *opt,
@@ -576,6 +647,28 @@ void mm_map_align(const mm_idx_t *mi, const mm_mapopt_t *opt,
     uint64_t **mini_pos = &read_->mini_pos;
     uint64_t *u = read_->u;
     mm128_t *a = read_->a;
+
+#ifdef MM_DEBUG_ALIGN_VERBOSE
+    fprintf(stderr, "DEBUG_ALIGN_INPUT: qname=%s n_seg=%d qlen_sum=%d n_chains=%d rep_len=%d frag_gap=%d n_mini_pos=%d\n",
+            qname, n_segs, qlen_sum, *n_regs0, rep_len, frag_gap, n_mini_pos);
+    // Print chain info (u array)
+    int64_t anchor_offset = 0;
+    for (int ci = 0; ci < *n_regs0; ci++) {
+        int32_t chain_len = (int32_t)(u[ci] & 0xFFFFFFFF);
+        int32_t chain_score = (int32_t)(u[ci] >> 32);
+        fprintf(stderr, "DEBUG_ALIGN_CHAIN_IN: %d score=%d len=%d\n", ci, chain_score, chain_len);
+        // Print first and last anchor of each chain
+        if (chain_len > 0) {
+            uint32_t first_qpos = (uint32_t)(a[anchor_offset].y & 0xFFFFFFFF);
+            uint32_t first_tpos = (uint32_t)(a[anchor_offset].x);
+            uint32_t last_qpos = (uint32_t)(a[anchor_offset + chain_len - 1].y & 0xFFFFFFFF);
+            uint32_t last_tpos = (uint32_t)(a[anchor_offset + chain_len - 1].x);
+            fprintf(stderr, "  First anchor: qpos=%u, tpos=%u; Last anchor: qpos=%u, tpos=%u\n",
+                    first_qpos, first_tpos, last_qpos, last_tpos);
+        }
+        anchor_offset += chain_len;
+    }
+#endif
 
     int i, j;
     int max_chain_gap_ref = frag_gap;
@@ -628,6 +721,23 @@ void mm_map_align(const mm_idx_t *mi, const mm_mapopt_t *opt,
 			mm_pair(km, max_chain_gap_ref, opt->pe_bonus, opt->a * 2 + opt->b, opt->a, qlens, n_regs, regs); // pairing
 	}
 	timers[MM_TIME_ALIGN] += realtime() - t1;
+
+#ifdef MM_DEBUG_ALIGN_VERBOSE
+    fprintf(stderr, "\n=== mm_map_align Results ===\n");
+    fprintf(stderr, "Query: %s (length: %d, n_segs: %d)\n", qname, qlen_sum, n_segs);
+    for (i = 0; i < n_segs; ++i) {
+        fprintf(stderr, "Segment %d: n_regs=%d\n", i, n_regs[i]);
+        for (j = 0; j < n_regs[i]; ++j) {
+            mm_reg1_t *r = &regs[i][j];
+            fprintf(stderr, "  Reg %d: rid=%d, score=%d, qs=%d, qe=%d, rs=%d, re=%d, mapq=%d, rev=%d\n",
+                    j, r->rid, r->score, r->qs, r->qe, r->rs, r->re, r->mapq, r->rev);
+            if (r->p) {
+                fprintf(stderr, "    CIGAR: dp_score=%d, n_cigar=%d\n", r->p->dp_score, r->p->n_cigar);
+            }
+        }
+    }
+    fprintf(stderr, "============================\n\n");
+#endif
 
 	kfree(km, a);
 	kfree(km, u);

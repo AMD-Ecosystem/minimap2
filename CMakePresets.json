@@ -75,6 +75,17 @@
       }
     },
     {
+      "name": "coverage",
+      "displayName": "Code Coverage",
+      "description": "Build with code coverage support",
+      "inherits": "default",
+      "cacheVariables": {
+        "BUILD_TESTING": "ON",
+        "ENABLE_COVERAGE": "ON",
+        "GPU": "NONE"
+      }
+    },
+    {
       "name": "asan",
       "displayName": "AddressSanitizer",
       "description": "Build with AddressSanitizer",
@@ -134,6 +145,17 @@
         "GPU": "AMD",
         "GPUARCH": "gfx942"
       }
+    },
+    {
+      "name": "test-gpu",
+      "displayName": "Test GPU (gfx942)",
+      "description": "GPU build with unit tests enabled (gfx942)",
+      "inherits": "default",
+      "cacheVariables": {
+        "GPU": "AMD",
+        "GPUARCH": "gfx942",
+        "BUILD_TESTING": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -173,6 +195,11 @@
       "jobs": 0
     },
     {
+      "name": "coverage",
+      "configurePreset": "coverage",
+      "jobs": 0
+    },
+    {
       "name": "asan",
       "configurePreset": "asan",
       "jobs": 0
@@ -201,12 +228,17 @@
       "name": "release-gfx942",
       "configurePreset": "release-gfx942",
       "jobs": 0
+    },
+    {
+      "name": "test-gpu",
+      "configurePreset": "test-gpu",
+      "jobs": 0
     }
   ],
   "testPresets": [
     {
-      "name": "default",
-      "configurePreset": "amd-default",
+      "name": "test-gpu",
+      "configurePreset": "test-gpu",
       "output": {
         "outputOnFailure": true
       }
