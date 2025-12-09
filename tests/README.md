@@ -40,10 +40,29 @@ cmake --preset test-gpu
 cmake --build --preset test-gpu -j$(nproc)
 ctest --test-dir out/test-gpu/build --output-on-failure
 
-# Alternative: Use coverage preset (CPU-only with coverage instrumentation)
+# Alternative: Use coverage preset (with coverage instrumentation)
 cmake --preset coverage
 cmake --build --preset coverage -j$(nproc)
 ctest --test-dir out/coverage/build --output-on-failure
+```
+
+### Running Specific Tests
+
+```bash
+# Run tests matching a pattern (using ctest)
+ctest --test-dir out/coverage/build -R "Kalloc" --output-on-failure
+
+# Run specific test directly with gtest filter
+./out/coverage/build/tests/core/test_core --gtest_filter="KallocTest.*"
+
+# Run a single test
+./out/coverage/build/tests/core/test_core --gtest_filter="KallocTest.SimpleAllocation"
+
+# Run parameterized tests for a specific test data
+./out/coverage/build/tests/core/test_core --gtest_filter="*MT_human_vs_orang*"
+
+# List all available tests
+./out/coverage/build/tests/core/test_core --gtest_list_tests
 ```
 
 ### Available Test Presets
@@ -51,7 +70,7 @@ ctest --test-dir out/coverage/build --output-on-failure
 | Preset      | Description                           | GPU Support |
 |-------------|---------------------------------------|-------------|
 | `test-gpu`  | GPU build (gfx942) with tests         | Yes         |
-| `coverage`  | CPU-only build with coverage & tests  | No          |
+| `coverage`  | GPU build with coverage & tests       | Yes         |
 
 ## Code Coverage
 
@@ -274,9 +293,9 @@ Tests can be integrated into CI pipelines:
 
 ```bash
 # Run tests and fail on any error
-cmake --preset test-cpu
-cmake --build --preset test-cpu -j$(nproc)
-ctest --test-dir out/test-cpu/build --output-on-failure
+cmake --preset coverage
+cmake --build --preset coverage -j$(nproc)
+ctest --test-dir out/coverage/build --output-on-failure
 if [ $? -ne 0 ]; then
     echo "Tests failed!"
     exit 1
@@ -289,24 +308,24 @@ fi
 
 ```bash
 # Run a specific test by name
-ctest --test-dir out/test-cpu/build -R KallocTest.SimpleAllocation -V
+ctest --test-dir out/coverage/build -R KallocTest.SimpleAllocation -V
 
 # Run tests matching a pattern
-ctest --test-dir out/test-cpu/build -R Kalloc -V
+ctest --test-dir out/coverage/build -R Kalloc -V
 ```
 
 ### Run with Valgrind
 
 ```bash
 # Check for memory leaks
-ctest --test-dir out/test-cpu/build -T memcheck
+ctest --test-dir out/coverage/build -T memcheck
 ```
 
 ### Run with GDB
 
 ```bash
 # Debug a failing test
-gdb out/test-cpu/build/tests/core/test_core_basics
+gdb out/coverage/build/tests/core/test_core
 (gdb) run --gtest_filter=KallocTest.SimpleAllocation
 ```
 
