@@ -2,12 +2,12 @@
  * Common test fixture and helpers for mm_map_* tests.
  * 
  * This header provides:
- * - MapTestFixture: Base fixture that creates index from test case reference sequence
- * - MapParamTestFixture: Parameterized fixture for testing against all test cases
+ * - MapTestFixture: Base fixture that creates index from test data reference sequence
+ * - MapParamTestFixture: Parameterized fixture for testing against all test datas
  * - Helper functions for reading/writing FASTA files
  * - Utility functions for chain data extraction
  * 
- * Test case data (inputs and expected values) is defined in test_cases.h.
+ * Test data data (inputs and expected values) is defined in test_data.h.
  */
 #ifndef TEST_MAP_COMMON_H
 #define TEST_MAP_COMMON_H
@@ -21,13 +21,13 @@
 #include <cstring>
 #include <fstream>
 #include <string>
-#include "test_cases.h"
+#include "test_data.h"
 
 // ============================================================================
-// Default test case reference (for non-parameterized tests)
+// Default test data reference (for non-parameterized tests)
 // ============================================================================
 
-static const MappingTestCase& DEFAULT_TEST_CASE = *ALL_TEST_CASES[0];
+static const MappingTestData& DEFAULT_TEST_DATA = *ALL_TEST_DATA[0];
 
 // ============================================================================
 // Utility functions for chain data extraction
@@ -79,11 +79,11 @@ inline void freeSeqs(mm_bseq1_t* seqs, int n_seq) {
 }
 
 // ============================================================================
-// Generate sanitized test name from test case name
+// Generate sanitized test name from test data name
 // ============================================================================
 
-inline std::string testCaseNameGenerator(
-    const ::testing::TestParamInfo<const MappingTestCase*>& info) {
+inline std::string testDataNameGenerator(
+    const ::testing::TestParamInfo<const MappingTestData*>& info) {
     std::string name = info.param->name;
     std::replace(name.begin(), name.end(), ' ', '_');
     std::replace(name.begin(), name.end(), '-', '_');
@@ -91,12 +91,12 @@ inline std::string testCaseNameGenerator(
 }
 
 // ============================================================================
-// Base test fixture (non-parameterized, uses DEFAULT_TEST_CASE)
+// Base test fixture (non-parameterized, uses DEFAULT_TEST_DATA)
 // ============================================================================
 
 /**
  * Common test fixture for mapping tests.
- * Creates index from DEFAULT_TEST_CASE reference sequence and provides helpers.
+ * Creates index from DEFAULT_TEST_DATA reference sequence and provides helpers.
  */
 class MapTestFixture : public ::testing::Test {
 protected:
@@ -109,17 +109,17 @@ protected:
     virtual const char* getRefPath() const { return "/tmp/test_ref.fa"; }
     virtual const char* getQueryPath() const { return "/tmp/test_query.fa"; }
     
-    // Get test case (override in parameterized tests)
-    virtual const MappingTestCase& getTestCase() const { return DEFAULT_TEST_CASE; }
+    // Get test data (override in parameterized tests)
+    virtual const MappingTestData& getTestData() const { return DEFAULT_TEST_DATA; }
 
     void SetUp() override {
-        const MappingTestCase& tc = getTestCase();
+        const MappingTestData& tc = getTestData();
         
         // Initialize index options
         mm_idxopt_init(&iopt);
         mm_mapopt_init(&opt);
         
-        // Build index from test case reference sequence
+        // Build index from test data reference sequence
         ASSERT_TRUE(writeFasta(getRefPath(), tc.ref_name, tc.ref_seq))
             << "Failed to create temp reference file";
         ASSERT_TRUE(writeFasta(getQueryPath(), tc.query_name, tc.query_seq))
@@ -193,11 +193,11 @@ protected:
     }
     
     /**
-     * Populate chain_read_t with constant anchor data from test case.
+     * Populate chain_read_t with constant anchor data from test data.
      * This allows skipping mm_map_seed and testing mm_map_chain in isolation.
      */
     void populateAnchorsFromConstants(chain_read_t& read, void* km, 
-                                       const MappingTestCase& tc, uint32_t q_span = 0) {
+                                       const MappingTestData& tc, uint32_t q_span = 0) {
         if (q_span == 0) q_span = tc.getKmerSize();
         
         read.n = tc.n_expected_anchors;
@@ -217,12 +217,12 @@ protected:
      * Create a chain_read_t with constant chain data for testing mm_map_align.
      * This skips both seeding and chaining, using pre-computed chain anchors.
      */
-    void createReadWithConstantChain(chain_read_t& read, void* km, const MappingTestCase& tc) {
+    void createReadWithConstantChain(chain_read_t& read, void* km, const MappingTestData& tc) {
         const ExpectedChain* chain = tc.getPrimaryChain();
         
         memset(&read, 0, sizeof(chain_read_t));
         
-        // Set up sequence info from test case
+        // Set up sequence info from test data
         read.n_seg = 1;
         read.qlens = (int*)kmalloc(km, sizeof(int));
         read.qlens[0] = tc.query_len;
@@ -293,17 +293,17 @@ protected:
 };
 
 // ============================================================================
-// Parameterized test fixture - tests run against ALL_TEST_CASES
+// Parameterized test fixture - tests run against ALL_TEST_DATA
 // ============================================================================
 
 /**
  * Parameterized test fixture for mapping tests.
- * Runs each test against all test cases in ALL_TEST_CASES.
+ * Runs each test against all test datas in ALL_TEST_DATA.
  */
 class MapParamTestFixture : public MapTestFixture,
-                            public ::testing::WithParamInterface<const MappingTestCase*> {
+                            public ::testing::WithParamInterface<const MappingTestData*> {
 protected:
-    const MappingTestCase& getTestCase() const override {
+    const MappingTestData& getTestData() const override {
         return *GetParam();
     }
 };

@@ -1,5 +1,5 @@
 /**
- * Test case: MT-human vs MT-orang
+ * Test data: MT-human vs MT-orang
  * 
  * Tests mapping orangutan mitochondrial genome against human mitochondrial genome.
  * These sequences share ~91-93% identity, producing a single strong alignment.
@@ -7,10 +7,10 @@
  * Reference: MT-human.fa (16569 bp)
  * Query: MT-orang.fa (16499 bp)
  */
-#ifndef MT_HUMAN_ORANG_TEST_CASE_H
-#define MT_HUMAN_ORANG_TEST_CASE_H
+#ifndef MT_HUMAN_ORANG_TEST_DATA_H
+#define MT_HUMAN_ORANG_TEST_DATA_H
 
-#include "../test_case_types.h"
+#include "../test_data_types.h"
 #include "sequences.h"
 #include "expected_anchors.h"
 
@@ -50,10 +50,10 @@ static const ExpectedAlignment MT_EXPECTED_ALIGNMENTS[] = {
 };
 
 // ============================================================================
-// Complete Test Case Definition
+// Complete Test Data Definition
 // ============================================================================
 
-static const MappingTestCase MT_HUMAN_VS_ORANG = {
+static const MappingTestData MT_HUMAN_VS_ORANG = {
     .name = "MT-human-vs-orang",
     .description = "Human vs Orangutan mitochondrial genomes (~91-93% identity)",
     
@@ -78,4 +78,4 @@ static const MappingTestCase MT_HUMAN_VS_ORANG = {
     .w = 0   // Use default (10)
 };
 
-#endif // MT_HUMAN_ORANG_TEST_CASE_H
+#endif // MT_HUMAN_ORANG_TEST_DATA_H

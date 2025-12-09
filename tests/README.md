@@ -15,10 +15,10 @@ tests/
 │   ├── test_map_chain.cpp           # Tests for mm_map_chain (chaining)
 │   ├── test_map_align.cpp           # Tests for mm_map_align (alignment)
 │   ├── test_map_common.h            # Common test fixtures and helpers
-│   ├── test_cases.h                 # Test case aggregation
-│   ├── test_case_types.h            # Test case type definitions
-│   └── mt_human_orang/              # MT-human vs MT-orang test case
-│       ├── test_case.h              # Test case definition
+│   ├── test_data.h                  # Test data aggregation
+│   ├── test_data_types.h            # Test data type definitions
+│   └── mt_human_orang/              # MT-human vs MT-orang test data
+│       ├── test_data.h              # Test data definition
 │       ├── sequences.h              # Embedded sequences
 │       └── expected_anchors.h       # Expected anchor values
 └── gpu/               # GPU-specific tests
@@ -233,21 +233,21 @@ EXPECT_STREQ("expected", actual);
 ### Test Architecture
 
 All mapping pipeline tests use parameterized testing:
-- **MapParamTestFixture**: Base fixture that runs tests against ALL_TEST_CASES
-- **MappingTestCase**: Complete test case with input sequences and expected outputs
-- Adding a new test case to ALL_TEST_CASES automatically runs all 27+ tests against it
+- **MapParamTestFixture**: Base fixture that runs tests against ALL_TEST_DATA
+- **MappingTestData**: Complete test data with input sequences and expected outputs
+- Adding a new test data to ALL_TEST_DATA automatically runs all 27+ tests against it
 
-### Adding New Test Cases
+### Adding New Test Data
 
-1. Create a new test case file: `test_case_<name>.h`
+1. Create a new test data file: `test_data_<name>.h`
 2. Define sequences in: `sequences_<name>.h`
 3. Define expected anchors in: `expected_anchors_<name>.h`
-4. Add to `test_cases.h`:
+4. Add to `test_data.h`:
    ```cpp
-   #include "test_case_<name>.h"
-   static const MappingTestCase* ALL_TEST_CASES[] = {
+   #include "test_data_<name>.h"
+   static const MappingTestData* ALL_TEST_DATA[] = {
        &MT_HUMAN_VS_ORANG,
-       &YOUR_NEW_TEST_CASE,  // Add here
+       &YOUR_NEW_TEST_DATA,  // Add here
    };
    ```
 

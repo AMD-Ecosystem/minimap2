@@ -4,7 +4,7 @@
  * mm_map_chain takes anchors (from mm_map_seed) and groups them into chains.
  * A chain represents a candidate alignment region with colinear anchors.
  * 
- * All tests are parameterized to run against ALL_TEST_CASES.
+ * All tests are parameterized to run against ALL_TEST_DATA.
  */
 #include "test_map_common.h"
 #include <vector>
@@ -26,16 +26,16 @@ protected:
 };
 
 // ============================================================================
-// Parameterized tests - run against all test cases
+// Parameterized tests - run against all test datas
 // ============================================================================
 
 // Test that mm_map_chain produces valid chains from constant anchor input
 TEST_P(MapChainParamTest, ChainFromConstantAnchors) {
-    const MappingTestCase& tc = getTestCase();
+    const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr) << "Index should be loaded";
     
     const ExpectedChain* expected_chain = tc.getPrimaryChain();
-    ASSERT_NE(expected_chain, nullptr) << "Test case should have expected chain";
+    ASSERT_NE(expected_chain, nullptr) << "Test data should have expected chain";
     
     void* km = km_init();
     chain_read_t read = createMinimalRead(tc.query_name, tc.query_len, km);
@@ -96,7 +96,7 @@ TEST_P(MapChainParamTest, ChainFromConstantAnchors) {
 
 // Test chaining with a subsequence
 TEST_P(MapChainParamTest, ChainSubsequence) {
-    const MappingTestCase& tc = getTestCase();
+    const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
     int n_seq = 0;
@@ -150,7 +150,7 @@ TEST_P(MapChainParamTest, ChainEmptyInput) {
 
 // Test that chains are sorted by score (descending)
 TEST_P(MapChainParamTest, ChainsSortedByScore) {
-    const MappingTestCase& tc = getTestCase();
+    const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
     void* km = km_init();
@@ -173,7 +173,7 @@ TEST_P(MapChainParamTest, ChainsSortedByScore) {
 
 // Test chain score and length relationship
 TEST_P(MapChainParamTest, ChainScoreAndLength) {
-    const MappingTestCase& tc = getTestCase();
+    const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
     void* km = km_init();
@@ -197,7 +197,7 @@ TEST_P(MapChainParamTest, ChainScoreAndLength) {
 
 // Test that mm_map_chain produces deterministic results
 TEST_P(MapChainParamTest, ChainDeterminism) {
-    const MappingTestCase& tc = getTestCase();
+    const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
     auto runChaining = [&]() {
@@ -222,12 +222,12 @@ TEST_P(MapChainParamTest, ChainDeterminism) {
 }
 
 // ============================================================================
-// Instantiate parameterized tests for all test cases
+// Instantiate parameterized tests for all test datas
 // ============================================================================
 
 INSTANTIATE_TEST_SUITE_P(
-    AllTestCases,
+    AllTestData,
     MapChainParamTest,
-    ::testing::ValuesIn(ALL_TEST_CASES, ALL_TEST_CASES + NUM_TEST_CASES),
-    testCaseNameGenerator
+    ::testing::ValuesIn(ALL_TEST_DATA, ALL_TEST_DATA + NUM_TEST_DATA),
+    testDataNameGenerator
 );

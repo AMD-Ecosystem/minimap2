@@ -4,43 +4,43 @@
  * mm_map_seed takes a query sequence and finds anchors (k-mer matches) against
  * the indexed reference. Anchors are the starting point for chaining and alignment.
  * 
- * All tests are parameterized to run against ALL_TEST_CASES.
+ * All tests are parameterized to run against ALL_TEST_DATA.
  */
 #include "test_map_common.h"
 #include <vector>
 #include <utility>
 
 // ============================================================================
-// Test Case Validation: Ensure ALL_TEST_CASES is properly configured
+// Test Data Validation: Ensure ALL_TEST_DATA is properly configured
 // ============================================================================
 
-TEST(TestCaseValidation, AllTestCasesNotEmpty) {
-    ASSERT_GT(NUM_TEST_CASES, 0u) << "ALL_TEST_CASES must contain at least one test case";
+TEST(TestCaseValidation, AllTestDataNotEmpty) {
+    ASSERT_GT(NUM_TEST_DATA, 0u) << "ALL_TEST_DATA must contain at least one test data";
 }
 
 TEST(TestCaseValidation, TestCaseDataComplete) {
-    for (size_t i = 0; i < NUM_TEST_CASES; i++) {
-        const MappingTestCase* tc = ALL_TEST_CASES[i];
-        ASSERT_NE(tc, nullptr) << "Test case " << i << " is null";
+    for (size_t i = 0; i < NUM_TEST_DATA; i++) {
+        const MappingTestData* tc = ALL_TEST_DATA[i];
+        ASSERT_NE(tc, nullptr) << "Test data " << i << " is null";
         
         // Verify identification
-        EXPECT_NE(tc->name, nullptr) << "Test case " << i << " missing name";
-        EXPECT_NE(tc->description, nullptr) << "Test case " << i << " missing description";
+        EXPECT_NE(tc->name, nullptr) << "Test data " << i << " missing name";
+        EXPECT_NE(tc->description, nullptr) << "Test data " << i << " missing description";
         
         // Verify reference data
-        EXPECT_NE(tc->ref_name, nullptr) << "Test case " << i << " missing ref_name";
-        EXPECT_NE(tc->ref_seq, nullptr) << "Test case " << i << " missing ref_seq";
-        EXPECT_GT(tc->ref_len, 0) << "Test case " << i << " has invalid ref_len";
+        EXPECT_NE(tc->ref_name, nullptr) << "Test data " << i << " missing ref_name";
+        EXPECT_NE(tc->ref_seq, nullptr) << "Test data " << i << " missing ref_seq";
+        EXPECT_GT(tc->ref_len, 0) << "Test data " << i << " has invalid ref_len";
         
         // Verify query data
-        EXPECT_NE(tc->query_name, nullptr) << "Test case " << i << " missing query_name";
-        EXPECT_NE(tc->query_seq, nullptr) << "Test case " << i << " missing query_seq";
-        EXPECT_GT(tc->query_len, 0) << "Test case " << i << " has invalid query_len";
+        EXPECT_NE(tc->query_name, nullptr) << "Test data " << i << " missing query_name";
+        EXPECT_NE(tc->query_seq, nullptr) << "Test data " << i << " missing query_seq";
+        EXPECT_GT(tc->query_len, 0) << "Test data " << i << " has invalid query_len";
         
         // Verify expected data exists
-        EXPECT_TRUE(tc->hasAnchors()) << "Test case " << i << " has no expected anchors";
-        EXPECT_TRUE(tc->hasChains()) << "Test case " << i << " has no expected chains";
-        EXPECT_TRUE(tc->hasAlignments()) << "Test case " << i << " has no expected alignments";
+        EXPECT_TRUE(tc->hasAnchors()) << "Test data " << i << " has no expected anchors";
+        EXPECT_TRUE(tc->hasChains()) << "Test data " << i << " has no expected chains";
+        EXPECT_TRUE(tc->hasAlignments()) << "Test data " << i << " has no expected alignments";
         
         // Verify helper methods work
         if (tc->hasChains()) {
@@ -69,12 +69,12 @@ protected:
 };
 
 // ============================================================================
-// Parameterized tests - run against all test cases
+// Parameterized tests - run against all test datas
 // ============================================================================
 
 // Test that we can load the test data
 TEST_P(MapSeedParamTest, LoadTestData) {
-    const MappingTestCase& tc = getTestCase();
+    const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr) << "Failed to load reference index";
     
     EXPECT_GT(mi->n_seq, 0) << "Index should have at least one sequence";
@@ -87,7 +87,7 @@ TEST_P(MapSeedParamTest, LoadTestData) {
 
 // Test that we can map a real sequence and get anchors
 TEST_P(MapSeedParamTest, MapRealSequence) {
-    const MappingTestCase& tc = getTestCase();
+    const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
     int n_seq = 0;
@@ -133,7 +133,7 @@ TEST_P(MapSeedParamTest, MapRealSequence) {
 
 // Test mm_map_seed with substring of query
 TEST_P(MapSeedParamTest, MapSubsequence) {
-    const MappingTestCase& tc = getTestCase();
+    const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
     int n_seq = 0;
@@ -183,7 +183,7 @@ TEST_P(MapSeedParamTest, EmptyQuery) {
 
 // Test mm_map_seed with very short query (shorter than k-mer)
 TEST_P(MapSeedParamTest, ShortQuery) {
-    const MappingTestCase& tc = getTestCase();
+    const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
     // Create a query shorter than k-mer size
@@ -201,7 +201,7 @@ TEST_P(MapSeedParamTest, ShortQuery) {
 
 // Test that mm_map_seed produces deterministic results
 TEST_P(MapSeedParamTest, Determinism) {
-    const MappingTestCase& tc = getTestCase();
+    const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
     // First run
@@ -232,7 +232,7 @@ TEST_P(MapSeedParamTest, Determinism) {
 
 // Test seeding with N-containing sequence
 TEST_P(MapSeedParamTest, SequenceWithNs) {
-    const MappingTestCase& tc = getTestCase();
+    const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
     // Create a sequence with Ns inserted at regular intervals
@@ -290,7 +290,7 @@ TEST_P(MapSeedParamTest, LowComplexitySequence) {
 
 // Test seeding with a subsequence from reference
 TEST_P(MapSeedParamTest, ExactSubsequenceMatch) {
-    const MappingTestCase& tc = getTestCase();
+    const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
     const int SUBSEQ_START = 500;
@@ -310,12 +310,12 @@ TEST_P(MapSeedParamTest, ExactSubsequenceMatch) {
 }
 
 // ============================================================================
-// Instantiate parameterized tests for all test cases
+// Instantiate parameterized tests for all test datas
 // ============================================================================
 
 INSTANTIATE_TEST_SUITE_P(
-    AllTestCases,
+    AllTestData,
     MapSeedParamTest,
-    ::testing::ValuesIn(ALL_TEST_CASES, ALL_TEST_CASES + NUM_TEST_CASES),
-    testCaseNameGenerator
+    ::testing::ValuesIn(ALL_TEST_DATA, ALL_TEST_DATA + NUM_TEST_DATA),
+    testDataNameGenerator
 );

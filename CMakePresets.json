@@ -82,7 +82,7 @@
       "cacheVariables": {
         "BUILD_TESTING": "ON",
         "ENABLE_COVERAGE": "ON",
-        "GPU": "NONE"
+        "GPU": "AMD"
       }
     },
     {
