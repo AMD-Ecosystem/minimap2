@@ -10,7 +10,7 @@ add_executable(test_core
 
 target_link_libraries(test_core
     PRIVATE
-    minimap2_lib
+    minimap2
     GTest::gtest_main
 )
 

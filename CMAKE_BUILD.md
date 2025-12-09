@@ -64,9 +64,69 @@ cmake -DGPU=AMD -DGPUARCH=gfx942 ..
 | `ENABLE_ASAN` | ON/OFF | OFF | Enable AddressSanitizer |
 | `ENABLE_TSAN` | ON/OFF | OFF | Enable ThreadSanitizer |
 
-Example:
+#### Debug Mode Details
+
+The `DEBUG_MODE` option controls the level of debug output and checks:
+
+| Mode | Defines | Description |
+|------|---------|-------------|
+| `NONE` | (none) | Production build, no debug output |
+| `info` | `DEBUG_PRINT` | Enables debug print statements |
+| `analyze` | `DEBUG_CHECK`, `DEBUG_PRINT` | Enables debug checks and print statements, plus GPU kernel analysis |
+| `verbose` | `DEBUG_CHECK`, `DEBUG_PRINT`, `DEBUG_VERBOSE` | Full debug output with verbose logging and GPU test flags |
+
+**Using Presets (Recommended):**
+```bash
+# Debug with print statements only
+cmake --preset debug-info
+cmake --build --preset debug-info
+
+# Debug with analysis (checks + prints + GPU kernel analysis)
+cmake --preset debug-analyze
+cmake --build --preset debug-analyze
+
+# Full verbose debug output
+cmake --preset debug-verbose
+cmake --build --preset debug-verbose
+```
+
+**Manual Configuration:**
+```bash
+cmake -DDEBUG_MODE=info ..      # Enable debug prints
+cmake -DDEBUG_MODE=analyze ..   # Enable debug checks + prints + GPU analysis
+cmake -DDEBUG_MODE=verbose ..   # Full verbose debug output
+```
+
+**Combining with Sanitizers:**
 ```bash
 cmake -DDEBUG_MODE=verbose -DENABLE_ASAN=ON ..
+```
+
+#### Mapping Stage Debug Output
+
+For detailed debug output of specific mapping stages (seed, chain, align), use these options:
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `MM_DEBUG_SEED_VERBOSE` | OFF | Verbose output for `mm_map_seed` (seeding stage) |
+| `MM_DEBUG_CHAIN_VERBOSE` | OFF | Verbose output for `mm_map_chain` (chaining stage) |
+| `MM_DEBUG_ALIGN_VERBOSE` | OFF | Verbose output for `mm_map_align` (alignment stage) |
+
+These options print detailed information about anchors, chains, and alignments during mapping, useful for debugging and understanding the mapping pipeline.
+
+**Example:**
+```bash
+# Enable verbose output for seeding stage
+cmake -DMM_DEBUG_SEED_VERBOSE=ON ..
+
+# Enable verbose output for chaining stage
+cmake -DMM_DEBUG_CHAIN_VERBOSE=ON ..
+
+# Enable verbose output for alignment stage
+cmake -DMM_DEBUG_ALIGN_VERBOSE=ON ..
+
+# Enable all mapping stage debug output
+cmake -DMM_DEBUG_SEED_VERBOSE=ON -DMM_DEBUG_CHAIN_VERBOSE=ON -DMM_DEBUG_ALIGN_VERBOSE=ON ..
 ```
 
 ### Other Options
@@ -96,6 +156,10 @@ CMakePresets.json provides pre-configured build configurations for common scenar
 **Sanitizer Presets:**
 - `asan` - Build with AddressSanitizer
 - `tsan` - Build with ThreadSanitizer
+
+**Testing Presets:**
+- `coverage` - Build with code coverage and unit tests enabled
+- `test-gpu` - GPU build (gfx942) with unit tests enabled
 
 **Architecture Presets:**
 - `sse2-only` - x86 with SSE2 only (no SSE4.1)
@@ -132,7 +196,7 @@ cmake --build --preset cpu-only
 
 # AMD GPU with auto-detection
 cmake --preset amd-default
-cmake --build --preset default
+cmake --build --preset amd-default
 
 # gfx942 architecture (MI300X, MI300A)
 cmake --preset gfx942
@@ -212,13 +276,50 @@ out/${presetName}/install/
 │   ├── minimap2-lite      # (if BUILD_EXTRA=ON)
 │   └── sdust              # (if BUILD_EXTRA=ON)
 ├── lib/
-│   └── libminimap2.a      # Static library
+│   ├── libminimap2.a      # Static library
+│   └── cmake/minimap2/    # CMake package config
+│       ├── minimap2Config.cmake
+│       ├── minimap2ConfigVersion.cmake
+│       └── minimap2Targets.cmake
 ├── include/
-│   └── minimap.h          # Public header
+│   └── minimap2/
+│       └── minimap.h      # Public header
 └── share/
     ├── doc/minimap2/      # Documentation
     └── man/man1/          # Man pages
 ```
+
+## Using minimap2 as a Library
+
+minimap2 can be used as a library in your own CMake projects.
+
+### With find_package (Recommended)
+
+After installing minimap2, you can use `find_package` to find and link against it:
+
+```cmake
+find_package(minimap2 REQUIRED)
+
+add_executable(my_app main.cpp)
+target_link_libraries(my_app PRIVATE minimap2::minimap2)
+```
+
+Make sure the install prefix is in your `CMAKE_PREFIX_PATH`:
+
+```bash
+cmake -DCMAKE_PREFIX_PATH=/path/to/minimap2/install ..
+```
+
+### Exported Targets
+
+The following targets are available:
+
+| Target | Description |
+|--------|-------------|
+| `minimap2::minimap2` | Static library |
+| `minimap2::minimap2_tool` | Main executable |
+| `minimap2::minimap2-lite` | Lite executable (if BUILD_EXTRA=ON) |
+| `minimap2::sdust` | sdust executable (if BUILD_EXTRA=ON) |
 
 ## Out-of-Source Builds (Recommended)
 
