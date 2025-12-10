@@ -63,9 +63,18 @@ endif()
 
 # Code Coverage
 if(ENABLE_COVERAGE)
-    add_compile_options(-g -O0 --coverage -fprofile-arcs -ftest-coverage)
-    add_link_options(--coverage)
-    message(STATUS "Code coverage enabled")
+    # Check if using LLVM/Clang coverage or GCC coverage
+    if(COVERAGE_TYPE STREQUAL "LLVM" OR CMAKE_C_COMPILER_ID MATCHES "Clang")
+        # Clang/LLVM coverage flags
+        add_compile_options(-g -O0 -fprofile-instr-generate -fcoverage-mapping)
+        add_link_options(-fprofile-instr-generate)
+        message(STATUS "Code coverage enabled (LLVM/Clang)")
+    else()
+        # GCC coverage flags
+        add_compile_options(-g -O0 --coverage -fprofile-arcs -ftest-coverage)
+        add_link_options(--coverage)
+        message(STATUS "Code coverage enabled (GCC/gcov)")
+    endif()
 endif()
 
 # Sanitizers
