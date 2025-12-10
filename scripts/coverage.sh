@@ -29,13 +29,14 @@ while [[ $# -gt 0 ]]; do
             echo "Options:"
             echo "  --clean       Remove previous build before generating coverage"
             echo "  --skip-build  Skip build and test, only regenerate reports"
-            echo "  --format FMT  Output format: all, html, xml, markdown (default: all)"
+            echo "  --format FMT  Output format: all, html, xml, json, markdown (default: all)"
             echo "  --verbose     Show verbose gcovr output"
             echo "  -h, --help    Show this help message"
             echo ""
             echo "Output (in out/coverage/build/coverage/):"
             echo "  html/index.html  - Interactive HTML report"
             echo "  coverage.xml     - Cobertura XML (for CI/CD)"
+            echo "  coverage.json    - JSON detailed report"
             echo "  coverage.md      - Markdown summary"
             echo ""
             echo "Note: GPU code (.cu files) compiled with HIP/ROCm does not generate"
@@ -74,9 +75,9 @@ done
 
 # Validate format option
 case "$FORMAT" in
-    all|html|xml|markdown) ;;
+    all|html|xml|json|markdown) ;;
     *)
-        echo "ERROR: Invalid format '$FORMAT'. Must be: all, html, xml, or markdown"
+        echo "ERROR: Invalid format '$FORMAT'. Must be: all, html, xml, json, or markdown"
         exit 1
         ;;
 esac
@@ -196,11 +197,12 @@ fi
 # Note: gcovr can generate multiple outputs in a single run for efficiency
 case "$FORMAT" in
     all)
-        echo "    Generating HTML, XML, and Markdown reports..."
+        echo "    Generating HTML, XML, JSON, and Markdown reports..."
         $GCOVR "${GCOVR_OPTS[@]}" \
             --html-details ${COVERAGE_DIR}/html/index.html \
             --html-title "minimap2 Code Coverage" \
             --cobertura-pretty --output ${COVERAGE_DIR}/coverage.xml \
+            --json-pretty --json ${COVERAGE_DIR}/coverage.json \
             --markdown ${COVERAGE_DIR}/coverage.md \
             --markdown-title "minimap2 Code Coverage" \
             --print-summary
@@ -216,6 +218,12 @@ case "$FORMAT" in
         echo "    Generating XML (Cobertura) report..."
         $GCOVR "${GCOVR_OPTS[@]}" \
             --cobertura-pretty --output ${COVERAGE_DIR}/coverage.xml \
+            --print-summary
+        ;;
+    json)
+        echo "    Generating JSON report..."
+        $GCOVR "${GCOVR_OPTS[@]}" \
+            --json-pretty --json ${COVERAGE_DIR}/coverage.json \
             --print-summary
         ;;
     markdown)
@@ -245,6 +253,9 @@ if [[ "$FORMAT" == "all" || "$FORMAT" == "html" ]]; then
 fi
 if [[ "$FORMAT" == "all" || "$FORMAT" == "xml" ]]; then
     echo "XML report:      ${COVERAGE_PATH}/coverage.xml"
+fi
+if [[ "$FORMAT" == "all" || "$FORMAT" == "json" ]]; then
+    echo "JSON report:     ${COVERAGE_PATH}/coverage.json"
 fi
 if [[ "$FORMAT" == "all" || "$FORMAT" == "markdown" ]]; then
     echo "Markdown report: ${COVERAGE_PATH}/coverage.md"
