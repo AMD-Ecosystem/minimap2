@@ -18,4 +18,4 @@ benchmark-data
 *.s 
 *.out.resolution.txt
 *.out
-test_suite/
+# test_suite/
