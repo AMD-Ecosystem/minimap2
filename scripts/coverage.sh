@@ -24,33 +24,44 @@ VERBOSE=false
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -h|--help)
-            echo "Usage: $0 [OPTIONS]"
-            echo ""
-            echo "Generate code coverage reports for minimap2"
-            echo ""
-            echo "Options:"
-            echo "  --clean       Remove previous build before generating coverage"
-            echo "  --skip-build  Skip build and test, only regenerate reports"
-            echo "  --format FMT  Output format: all, html, xml, json, markdown (default: all)"
-            echo "  --compiler CC Use gcc or clang for coverage (default: gcc)"
-            echo "  --verbose     Show verbose output"
-            echo "  -h, --help    Show this help message"
-            echo ""
-            echo "Output (in out/coverage[-clang]/build/coverage/):"
-            echo "  html/index.html  - Interactive HTML report"
-            echo "  coverage.xml     - Cobertura XML (for CI/CD)"
-            echo "  coverage.json    - JSON report (gcovr format for gcc, llvm-cov format for clang)"
-            echo "  coverage.md      - Markdown summary"
-            echo ""
-            echo "Note: GPU code (.cu files) compiled with HIP/ROCm does not generate"
-            echo "      gcov-compatible coverage data and is excluded from reports."
-            echo ""
-            echo "Examples:"
-            echo "  $0                    # Full build + all reports (GCC)"
-            echo "  $0 --compiler clang   # Full build + all reports (Clang/LLVM)"
-            echo "  $0 --clean            # Clean build + all reports"
-            echo "  $0 --skip-build       # Regenerate reports only"
-            echo "  $0 --format html      # Only generate HTML report"
+            cat << 'EOF'
+Usage: coverage.sh [OPTIONS]
+
+Generate code coverage reports for minimap2
+
+OPTIONS
+  --clean         Remove previous build before generating coverage
+  --skip-build    Skip build and test, only regenerate reports
+  --format FMT    Output format: all, html, xml, json, markdown (default: all)
+  --compiler CC   Compiler toolchain: gcc or clang (default: gcc)
+  --verbose       Show verbose output
+  -h, --help      Show this help message
+
+COMPILER TOOLCHAINS
+  gcc    gcov/gcovr toolchain (default)
+  clang  llvm-cov/llvm-profdata toolchain
+
+OUTPUT FILES (in out/coverage[-clang]/build/coverage/)
+  html/index.html   Interactive HTML report with source annotations
+  coverage.xml      Cobertura XML for CI/CD (Jenkins, GitLab, GitHub Actions)
+  coverage.json     JSON data (gcovr format for GCC, llvm-cov native for Clang)
+  coverage.md       Markdown summary table
+  coverage.lcov     LCOV tracefile (Clang only, intermediate for XML)
+
+REQUIREMENTS
+  GCC:   gcc, gcov, gcovr >= 8.0 (pipx install gcovr)
+  Clang: clang, llvm-cov, llvm-profdata, lcov_cobertura (pipx install lcov_cobertura)
+
+EXAMPLES
+  coverage.sh                              # GCC: full build + all reports
+  coverage.sh --compiler clang             # Clang: full build + all reports
+  coverage.sh --clean                      # Clean rebuild + reports
+  coverage.sh --skip-build                 # Regenerate reports only
+  coverage.sh --format html                # HTML report only
+  coverage.sh --format xml --compiler clang  # Cobertura XML with Clang
+
+NOTE: GPU code (.cu files) is excluded - HIP/ROCm doesn't support gcov/llvm-cov.
+EOF
             exit 0
             ;;
         --clean)
@@ -136,6 +147,20 @@ if [[ "$COMPILER" == "clang" ]]; then
     check_command clang "Install with: sudo apt-get install clang"
     check_command llvm-profdata "Install with: sudo apt-get install llvm"
     check_command llvm-cov "Install with: sudo apt-get install llvm"
+    
+    # Check for lcov_cobertura (for XML output)
+    if [[ -x "$HOME/.local/bin/lcov_cobertura" ]]; then
+        LCOV_COBERTURA="$HOME/.local/bin/lcov_cobertura"
+    elif command -v lcov_cobertura &> /dev/null; then
+        LCOV_COBERTURA="lcov_cobertura"
+    else
+        LCOV_COBERTURA=""
+        if [[ "$FORMAT" == "xml" ]]; then
+            echo "ERROR: lcov_cobertura is not installed (required for XML output with Clang)"
+            echo "Install with: pipx install lcov_cobertura"
+            exit 1
+        fi
+    fi
 fi
 
 # Check if gcovr is installed - prefer pipx version (8.4+) for markdown support
@@ -321,7 +346,7 @@ EOF
     # Generate reports based on format selection
     case "$FORMAT" in
         all)
-            echo "    Generating HTML, JSON, and Markdown reports..."
+            echo "    Generating HTML, XML, JSON, and Markdown reports..."
             
             # HTML via llvm-cov
             llvm-cov show "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
@@ -333,6 +358,15 @@ EOF
             llvm-cov export "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
                 -ignore-filename-regex='tests/|cJSON/|googletest|_deps' \
                 > "${COVERAGE_DIR}/coverage.json"
+            
+            # XML (Cobertura) via llvm-cov lcov export + lcov_cobertura
+            if [[ -n "$LCOV_COBERTURA" ]]; then
+                llvm-cov export "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
+                    -format=lcov \
+                    -ignore-filename-regex='tests/|cJSON/|googletest|_deps' \
+                    > "${COVERAGE_DIR}/coverage.lcov"
+                $LCOV_COBERTURA "${COVERAGE_DIR}/coverage.lcov" -o "${COVERAGE_DIR}/coverage.xml"
+            fi
             
             # Generate text report for parsing
             llvm-cov report "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
@@ -351,6 +385,16 @@ EOF
             llvm-cov show "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
                 -format=html -output-dir="${COVERAGE_DIR}/html" \
                 -ignore-filename-regex='tests/|cJSON/|googletest|_deps'
+            llvm-cov report "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
+                -ignore-filename-regex='tests/|cJSON/|googletest|_deps'
+            ;;
+        xml)
+            echo "    Generating XML (Cobertura) report..."
+            llvm-cov export "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
+                -format=lcov \
+                -ignore-filename-regex='tests/|cJSON/|googletest|_deps' \
+                > "${COVERAGE_DIR}/coverage.lcov"
+            $LCOV_COBERTURA "${COVERAGE_DIR}/coverage.lcov" -o "${COVERAGE_DIR}/coverage.xml"
             llvm-cov report "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
                 -ignore-filename-regex='tests/|cJSON/|googletest|_deps'
             ;;
@@ -455,8 +499,8 @@ if [[ "$FORMAT" == "all" || "$FORMAT" == "html" ]]; then
     echo "HTML report:     ${COVERAGE_PATH}/html/index.html"
 fi
 if [[ "$FORMAT" == "all" || "$FORMAT" == "xml" ]]; then
-    if [[ "$COMPILER" == "clang" ]]; then
-        echo "XML report:      (not available for Clang - use GCC for Cobertura XML)"
+    if [[ "$COMPILER" == "clang" && -z "$LCOV_COBERTURA" ]]; then
+        echo "XML report:      (not available - install lcov_cobertura: pipx install lcov_cobertura)"
     else
         echo "XML report:      ${COVERAGE_PATH}/coverage.xml"
     fi
