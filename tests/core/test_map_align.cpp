@@ -4,7 +4,7 @@
  * mm_map_align takes the output from mm_map_chain (chained anchors) and performs
  * sequence alignment to produce final alignment results (mm_reg1_t).
  * 
- * All tests are parameterized to run against ALL_TEST_CASES.
+ * All tests are parameterized to run against ALL_TEST_DATA.
  */
 #include "test_map_common.h"
 
@@ -31,16 +31,16 @@ protected:
 };
 
 // ============================================================================
-// Parameterized tests - run against all test cases
+// Parameterized tests - run against all test datas
 // ============================================================================
 
 // Test that mm_map_align produces valid alignments from constant chain data
 TEST_P(MapAlignParamTest, AlignRealSequence) {
-    const MappingTestCase& tc = getTestCase();
+    const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr) << "Index should be loaded";
     
     const ExpectedAlignment* expected = tc.getPrimaryAlignment();
-    ASSERT_NE(expected, nullptr) << "Test case should have expected alignment";
+    ASSERT_NE(expected, nullptr) << "Test data should have expected alignment";
     
     void* km = km_init();
     chain_read_t read;
@@ -91,7 +91,7 @@ TEST_P(MapAlignParamTest, AlignRealSequence) {
 
 // Test alignment with a subsequence
 TEST_P(MapAlignParamTest, AlignSubsequence) {
-    const MappingTestCase& tc = getTestCase();
+    const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
     int n_seq = 0;
@@ -144,7 +144,7 @@ TEST_P(MapAlignParamTest, AlignEmptyInput) {
 
 // Test that alignments are sorted by score
 TEST_P(MapAlignParamTest, AlignmentsSortedByScore) {
-    const MappingTestCase& tc = getTestCase();
+    const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
     void* km = km_init();
@@ -197,7 +197,7 @@ TEST_P(MapAlignParamTest, AlignWithoutCIGAR) {
 
 // Test mapping quality
 TEST_P(MapAlignParamTest, MappingQuality) {
-    const MappingTestCase& tc = getTestCase();
+    const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
     const ExpectedAlignment* expected = tc.getPrimaryAlignment();
@@ -227,7 +227,7 @@ TEST_P(MapAlignParamTest, MappingQuality) {
 
 // Test CIGAR string content and validity
 TEST_P(MapAlignParamTest, CIGARVerification) {
-    const MappingTestCase& tc = getTestCase();
+    const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
     void* km = km_init();
@@ -300,7 +300,7 @@ TEST_P(MapAlignParamTest, CIGARVerification) {
 
 // Test alignment identity
 TEST_P(MapAlignParamTest, AlignmentIdentity) {
-    const MappingTestCase& tc = getTestCase();
+    const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
     void* km = km_init();
@@ -335,7 +335,7 @@ TEST_P(MapAlignParamTest, AlignmentIdentity) {
 
 // Test reverse strand alignment
 TEST_P(MapAlignParamTest, ReverseStrandAlignment) {
-    const MappingTestCase& tc = getTestCase();
+    const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
     int n_seq = 0;
@@ -375,7 +375,7 @@ TEST_P(MapAlignParamTest, ReverseStrandAlignment) {
 
 // Test coordinate consistency
 TEST_P(MapAlignParamTest, CoordinateConsistency) {
-    const MappingTestCase& tc = getTestCase();
+    const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
     void* km = km_init();
@@ -409,7 +409,7 @@ TEST_P(MapAlignParamTest, CoordinateConsistency) {
 
 // Test determinism
 TEST_P(MapAlignParamTest, AlignmentDeterminism) {
-    const MappingTestCase& tc = getTestCase();
+    const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
     struct AlignResult {
@@ -463,12 +463,12 @@ TEST_P(MapAlignParamTest, AlignmentDeterminism) {
 }
 
 // ============================================================================
-// Instantiate parameterized tests for all test cases
+// Instantiate parameterized tests for all test datas
 // ============================================================================
 
 INSTANTIATE_TEST_SUITE_P(
-    AllTestCases,
+    AllTestData,
     MapAlignParamTest,
-    ::testing::ValuesIn(ALL_TEST_CASES, ALL_TEST_CASES + NUM_TEST_CASES),
-    testCaseNameGenerator
+    ::testing::ValuesIn(ALL_TEST_DATA, ALL_TEST_DATA + NUM_TEST_DATA),
+    testDataNameGenerator
 );

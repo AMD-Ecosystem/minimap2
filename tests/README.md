@@ -15,10 +15,10 @@ tests/
 │   ├── test_map_chain.cpp           # Tests for mm_map_chain (chaining)
 │   ├── test_map_align.cpp           # Tests for mm_map_align (alignment)
 │   ├── test_map_common.h            # Common test fixtures and helpers
-│   ├── test_cases.h                 # Test case aggregation
-│   ├── test_case_types.h            # Test case type definitions
-│   └── mt_human_orang/              # MT-human vs MT-orang test case
-│       ├── test_case.h              # Test case definition
+│   ├── test_data.h                  # Test data aggregation
+│   ├── test_data_types.h            # Test data type definitions
+│   └── mt_human_orang/              # MT-human vs MT-orang test data
+│       ├── test_data.h              # Test data definition
 │       ├── sequences.h              # Embedded sequences
 │       └── expected_anchors.h       # Expected anchor values
 └── gpu/               # GPU-specific tests
@@ -40,18 +40,38 @@ cmake --preset test-gpu
 cmake --build --preset test-gpu -j$(nproc)
 ctest --test-dir out/test-gpu/build --output-on-failure
 
-# Alternative: Use coverage preset (CPU-only with coverage instrumentation)
+# Alternative: Use coverage preset (with coverage instrumentation)
 cmake --preset coverage
 cmake --build --preset coverage -j$(nproc)
 ctest --test-dir out/coverage/build --output-on-failure
 ```
 
+### Running Specific Tests
+
+```bash
+# Run tests matching a pattern (using ctest)
+ctest --test-dir out/coverage/build -R "Kalloc" --output-on-failure
+
+# Run specific test directly with gtest filter
+./out/coverage/build/tests/core/test_core --gtest_filter="KallocTest.*"
+
+# Run a single test
+./out/coverage/build/tests/core/test_core --gtest_filter="KallocTest.SimpleAllocation"
+
+# Run parameterized tests for a specific test data
+./out/coverage/build/tests/core/test_core --gtest_filter="*MT_human_vs_orang*"
+
+# List all available tests
+./out/coverage/build/tests/core/test_core --gtest_list_tests
+```
+
 ### Available Test Presets
 
-| Preset      | Description                           | GPU Support |
-|-------------|---------------------------------------|-------------|
-| `test-gpu`  | GPU build (gfx942) with tests         | Yes         |
-| `coverage`  | CPU-only build with coverage & tests  | No          |
+| Preset           | Description                                  | GPU Support |
+|------------------|----------------------------------------------|-------------|
+| `test-gpu`       | GPU build (gfx942) with tests                | Yes         |
+| `coverage`       | GCC/gcov coverage with tests                 | Yes         |
+| `coverage-clang` | Clang/llvm-cov coverage with tests           | Yes         |
 
 ## Code Coverage
 
@@ -60,30 +80,46 @@ ctest --test-dir out/coverage/build --output-on-failure
 Use the automated coverage script:
 
 ```bash
-# Generate coverage report (incremental build)
+# GCC/gcov coverage (default)
 ./scripts/coverage.sh
+./scripts/coverage.sh --clean              # Clean rebuild
 
-# Generate coverage report (clean build)
-./scripts/coverage.sh --clean
+# Clang/llvm-cov coverage
+./scripts/coverage.sh --compiler clang
+./scripts/coverage.sh --compiler clang --clean
+
+# Generate specific format only
+./scripts/coverage.sh --format html
+./scripts/coverage.sh --format xml --compiler clang
 
 # View help
 ./scripts/coverage.sh --help
 ```
 
 The script will:
-1. Build minimap2 with coverage instrumentation
+1. Build minimap2 with coverage instrumentation (GCC or Clang)
 2. Run all unit tests
 3. Capture coverage data
-4. Generate HTML report with branch coverage
+4. Generate reports: HTML, XML (Cobertura), JSON, Markdown
 
 ### Coverage Output
 
-- **HTML Report**: `out/coverage/build/coverage_html/index.html`
-- **Coverage Data**: `out/coverage/build/coverage_filtered.info`
+**GCC/gcov** (in `out/coverage/build/coverage/`):
+- `html/index.html` - Interactive HTML report
+- `coverage.xml` - Cobertura XML for CI/CD
+- `coverage.json` - gcovr JSON format
+- `coverage.md` - Markdown summary
 
-### Manual Coverage Generation
+**Clang/llvm-cov** (in `out/coverage-clang/build/coverage/`):
+- `html/index.html` - Interactive HTML report
+- `coverage.xml` - Cobertura XML for CI/CD
+- `coverage.json` - Native llvm-cov JSON format
+- `coverage.md` - Markdown summary
+- `coverage.lcov` - LCOV tracefile (intermediate)
 
-If you prefer manual steps:
+### Manual Coverage Generation (GCC)
+
+If you prefer manual steps with GCC/gcov:
 
 ```bash
 # 1. Configure with coverage
@@ -136,10 +172,11 @@ Summary:
 
 ### Coverage Best Practices
 
-1. **Baseline Coverage**: The script captures both baseline (all compiled files) and test execution coverage to show 0% for untested files
-2. **Filtered Results**: External dependencies (googletest, system headers, cJSON) are excluded from the report
-3. **Branch Coverage**: Enabled to ensure conditional logic is thoroughly tested
-4. **Incremental Builds**: Coverage can be regenerated quickly without `--clean` flag
+1. **Filtered Results**: External dependencies (googletest, system headers, cJSON) are excluded
+2. **Branch Coverage**: Enabled for both GCC and Clang to test conditional logic
+3. **Incremental Builds**: Regenerate reports quickly with `--skip-build` flag
+4. **CI Integration**: Use `--format xml` for Cobertura XML compatible with most CI systems
+5. **Compiler Choice**: Clang/llvm-cov provides more detailed region coverage metrics
 
 ## Writing New Tests
 
@@ -233,21 +270,21 @@ EXPECT_STREQ("expected", actual);
 ### Test Architecture
 
 All mapping pipeline tests use parameterized testing:
-- **MapParamTestFixture**: Base fixture that runs tests against ALL_TEST_CASES
-- **MappingTestCase**: Complete test case with input sequences and expected outputs
-- Adding a new test case to ALL_TEST_CASES automatically runs all 27+ tests against it
+- **MapParamTestFixture**: Base fixture that runs tests against ALL_TEST_DATA
+- **MappingTestData**: Complete test data with input sequences and expected outputs
+- Adding a new test data to ALL_TEST_DATA automatically runs all 27+ tests against it
 
-### Adding New Test Cases
+### Adding New Test Data
 
-1. Create a new test case file: `test_case_<name>.h`
+1. Create a new test data file: `test_data_<name>.h`
 2. Define sequences in: `sequences_<name>.h`
 3. Define expected anchors in: `expected_anchors_<name>.h`
-4. Add to `test_cases.h`:
+4. Add to `test_data.h`:
    ```cpp
-   #include "test_case_<name>.h"
-   static const MappingTestCase* ALL_TEST_CASES[] = {
+   #include "test_data_<name>.h"
+   static const MappingTestData* ALL_TEST_DATA[] = {
        &MT_HUMAN_VS_ORANG,
-       &YOUR_NEW_TEST_CASE,  // Add here
+       &YOUR_NEW_TEST_DATA,  // Add here
    };
    ```
 
@@ -274,9 +311,9 @@ Tests can be integrated into CI pipelines:
 
 ```bash
 # Run tests and fail on any error
-cmake --preset test-cpu
-cmake --build --preset test-cpu -j$(nproc)
-ctest --test-dir out/test-cpu/build --output-on-failure
+cmake --preset coverage
+cmake --build --preset coverage -j$(nproc)
+ctest --test-dir out/coverage/build --output-on-failure
 if [ $? -ne 0 ]; then
     echo "Tests failed!"
     exit 1
@@ -289,24 +326,24 @@ fi
 
 ```bash
 # Run a specific test by name
-ctest --test-dir out/test-cpu/build -R KallocTest.SimpleAllocation -V
+ctest --test-dir out/coverage/build -R KallocTest.SimpleAllocation -V
 
 # Run tests matching a pattern
-ctest --test-dir out/test-cpu/build -R Kalloc -V
+ctest --test-dir out/coverage/build -R Kalloc -V
 ```
 
 ### Run with Valgrind
 
 ```bash
 # Check for memory leaks
-ctest --test-dir out/test-cpu/build -T memcheck
+ctest --test-dir out/coverage/build -T memcheck
 ```
 
 ### Run with GDB
 
 ```bash
 # Debug a failing test
-gdb out/test-cpu/build/tests/core/test_core_basics
+gdb out/coverage/build/tests/core/test_core
 (gdb) run --gtest_filter=KallocTest.SimpleAllocation
 ```
 

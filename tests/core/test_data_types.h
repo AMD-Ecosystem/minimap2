@@ -1,17 +1,17 @@
 /**
- * Test case type definitions for mapping pipeline tests.
+ * Test data type definitions for mapping pipeline tests.
  * 
- * This file contains only the structure definitions for test cases.
- * Actual test data is defined in separate test_case_*.h files.
+ * This file contains only the structure definitions for test data.
+ * Actual test data is defined in separate test_data_*.h files.
  */
-#ifndef TEST_CASE_TYPES_H
-#define TEST_CASE_TYPES_H
+#ifndef TEST_DATA_TYPES_H
+#define TEST_DATA_TYPES_H
 
 #include <cstdint>
 #include <cstddef>
 
 // ============================================================================
-// Test Case Structures
+// Test Data Structures
 // ============================================================================
 
 /**
@@ -50,14 +50,14 @@ struct ExpectedAlignment {
 };
 
 /**
- * Complete test case for the mapping pipeline.
+ * Complete test data for the mapping pipeline.
  * Contains both input data and expected outputs for each stage.
  */
-class MappingTestCase {
+class MappingTestData {
 public:
-    // Test case identification
-    const char* name;           // Human-readable test case name
-    const char* description;    // Description of what this test case covers
+    // Test data identification
+    const char* name;           // Human-readable test data name
+    const char* description;    // Description of what this test data covers
     
     // Input: Reference sequence
     const char* ref_name;       // Reference sequence name
@@ -144,19 +144,19 @@ public:
     }
     
     /**
-     * Check if this test case has expected anchors.
+     * Check if this test data has expected anchors.
      */
     bool hasAnchors() const { return n_expected_anchors > 0; }
     
     /**
-     * Check if this test case has expected chains.
+     * Check if this test data has expected chains.
      */
     bool hasChains() const { return n_expected_chains > 0; }
     
     /**
-     * Check if this test case has expected alignments.
+     * Check if this test data has expected alignments.
      */
     bool hasAlignments() const { return n_expected_alignments > 0; }
 };
 
-#endif // TEST_CASE_TYPES_H
+#endif // TEST_DATA_TYPES_H

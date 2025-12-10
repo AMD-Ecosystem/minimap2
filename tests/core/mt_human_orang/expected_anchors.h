@@ -19,7 +19,7 @@
 #ifndef MT_HUMAN_ORANG_EXPECTED_ANCHORS_H
 #define MT_HUMAN_ORANG_EXPECTED_ANCHORS_H
 
-#include "../test_case_types.h"
+#include "../test_data_types.h"
 
 const ExpectedAnchor expected_anchors_mt_human_orang[] = {
     {40, 16065},

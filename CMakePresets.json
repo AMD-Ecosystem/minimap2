@@ -76,13 +76,27 @@
     },
     {
       "name": "coverage",
-      "displayName": "Code Coverage",
-      "description": "Build with code coverage support",
+      "displayName": "Code Coverage (GCC)",
+      "description": "Build with GCC code coverage support (gcov)",
       "inherits": "default",
       "cacheVariables": {
         "BUILD_TESTING": "ON",
         "ENABLE_COVERAGE": "ON",
-        "GPU": "NONE"
+        "GPU": "AMD"
+      }
+    },
+    {
+      "name": "coverage-clang",
+      "displayName": "Code Coverage (Clang)",
+      "description": "Build with Clang code coverage support (llvm-cov)",
+      "inherits": "default",
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "clang",
+        "CMAKE_CXX_COMPILER": "clang++",
+        "BUILD_TESTING": "ON",
+        "ENABLE_COVERAGE": "ON",
+        "COVERAGE_TYPE": "LLVM",
+        "GPU": "AMD"
       }
     },
     {
@@ -197,6 +211,11 @@
     {
       "name": "coverage",
       "configurePreset": "coverage",
+      "jobs": 0
+    },
+    {
+      "name": "coverage-clang",
+      "configurePreset": "coverage-clang",
       "jobs": 0
     },
     {

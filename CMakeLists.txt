@@ -63,9 +63,18 @@ endif()
 
 # Code Coverage
 if(ENABLE_COVERAGE)
-    add_compile_options(-g -O0 --coverage -fprofile-arcs -ftest-coverage)
-    add_link_options(--coverage)
-    message(STATUS "Code coverage enabled")
+    # Check if using LLVM/Clang coverage or GCC coverage
+    if(COVERAGE_TYPE STREQUAL "LLVM" OR CMAKE_C_COMPILER_ID MATCHES "Clang")
+        # Clang/LLVM coverage flags
+        add_compile_options(-g -O0 -fprofile-instr-generate -fcoverage-mapping)
+        add_link_options(-fprofile-instr-generate)
+        message(STATUS "Code coverage enabled (LLVM/Clang)")
+    else()
+        # GCC coverage flags
+        add_compile_options(-g -O0 --coverage -fprofile-arcs -ftest-coverage)
+        add_link_options(--coverage)
+        message(STATUS "Code coverage enabled (GCC/gcov)")
+    endif()
 endif()
 
 # Sanitizers
@@ -268,36 +277,42 @@ endif()
 # Note: SSE2/SSE4.1 CPU dispatch is the default
 
 # Build libminimap2.a
-add_library(minimap2_lib STATIC 
+add_library(minimap2 STATIC 
     ${CORE_SOURCES}
     ${KSW2_OBJECTS}
     $<TARGET_OBJECTS:cjson>
     ${GPU_OBJECTS}
 )
 
-set_target_properties(minimap2_lib PROPERTIES 
-    OUTPUT_NAME minimap2
+set_target_properties(minimap2 PROPERTIES 
     PUBLIC_HEADER minimap.h
 )
-target_include_directories(minimap2_lib PUBLIC 
-    ${CMAKE_SOURCE_DIR}
-    ${CMAKE_SOURCE_DIR}/cJSON
-    ${CMAKE_SOURCE_DIR}/gpu
+target_include_directories(minimap2 
+    PUBLIC 
+        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}>
+        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/cJSON>
+        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/gpu>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/minimap2>
 )
-target_link_libraries(minimap2_lib PUBLIC ZLIB::ZLIB Threads::Threads m ${GPU_LIBS})
+target_link_libraries(minimap2 PUBLIC ZLIB::ZLIB Threads::Threads m ${GPU_LIBS})
 
 # Main executable
-add_executable(minimap2${SUFFIX} main.c)
-target_link_libraries(minimap2${SUFFIX} PRIVATE minimap2_lib)
+add_executable(minimap2_tool main.c)
+if(SUFFIX)
+    set_target_properties(minimap2_tool PROPERTIES OUTPUT_NAME minimap2${SUFFIX})
+else()
+    set_target_properties(minimap2_tool PROPERTIES OUTPUT_NAME minimap2)
+endif()
+target_link_libraries(minimap2_tool PRIVATE minimap2)
 if(GPU STREQUAL "AMD")
-    target_link_libraries(minimap2${SUFFIX} PRIVATE stdc++)
+    target_link_libraries(minimap2_tool PRIVATE stdc++)
 endif()
 
 # Extra programs
 if(BUILD_EXTRA)
     # minimap2-lite
     add_executable(minimap2-lite example.c)
-    target_link_libraries(minimap2-lite PRIVATE minimap2_lib)
+    target_link_libraries(minimap2-lite PRIVATE minimap2)
     if(GPU STREQUAL "AMD")
         target_link_libraries(minimap2-lite PRIVATE stdc++)
     endif()
@@ -311,23 +326,6 @@ endif()
 
 # Install targets
 include(GNUInstallDirs)
-
-# Runtime components (executables)
-install(TARGETS minimap2${SUFFIX}
-    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-)
-
-if(BUILD_EXTRA)
-    install(TARGETS minimap2-lite sdust
-        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-    )
-endif()
-
-# Development components (library and headers)
-install(TARGETS minimap2_lib
-    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    PUBLIC_HEADER DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
-)
 
 # Documentation (man page)
 install(FILES minimap2.1
@@ -344,6 +342,60 @@ install(FILES README.md LICENSE.txt NEWS.md
 install(FILES CMAKE_BUILD.md
     DESTINATION ${CMAKE_INSTALL_DOCDIR}
     COMPONENT Documentation
+)
+
+# ============================================================================
+# CMake Package Configuration (for find_package support)
+# ============================================================================
+include(CMakePackageConfigHelpers)
+
+# Export targets - library
+install(TARGETS minimap2
+    EXPORT minimap2Targets
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+    PUBLIC_HEADER DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/minimap2
+    INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/minimap2
+)
+
+# Export targets - main executable
+install(TARGETS minimap2_tool
+    EXPORT minimap2Targets
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+)
+
+# Export targets - extra programs (if built)
+if(BUILD_EXTRA)
+    install(TARGETS minimap2-lite sdust
+        EXPORT minimap2Targets
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+    )
+endif()
+
+# Generate and install package config files
+configure_package_config_file(
+    "${CMAKE_SOURCE_DIR}/cmake/minimap2Config.cmake.in"
+    "${CMAKE_BINARY_DIR}/minimap2Config.cmake"
+    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/minimap2
+)
+
+write_basic_package_version_file(
+    "${CMAKE_BINARY_DIR}/minimap2ConfigVersion.cmake"
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion
+)
+
+install(EXPORT minimap2Targets
+    FILE minimap2Targets.cmake
+    NAMESPACE minimap2::
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/minimap2
+)
+
+install(FILES
+    "${CMAKE_BINARY_DIR}/minimap2Config.cmake"
+    "${CMAKE_BINARY_DIR}/minimap2ConfigVersion.cmake"
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/minimap2
 )
 
 # Print configuration summary
