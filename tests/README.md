@@ -67,10 +67,11 @@ ctest --test-dir out/coverage/build -R "Kalloc" --output-on-failure
 
 ### Available Test Presets
 
-| Preset      | Description                           | GPU Support |
-|-------------|---------------------------------------|-------------|
-| `test-gpu`  | GPU build (gfx942) with tests         | Yes         |
-| `coverage`  | GPU build with coverage & tests       | Yes         |
+| Preset           | Description                                  | GPU Support |
+|------------------|----------------------------------------------|-------------|
+| `test-gpu`       | GPU build (gfx942) with tests                | Yes         |
+| `coverage`       | GCC/gcov coverage with tests                 | Yes         |
+| `coverage-clang` | Clang/llvm-cov coverage with tests           | Yes         |
 
 ## Code Coverage
 
@@ -79,30 +80,46 @@ ctest --test-dir out/coverage/build -R "Kalloc" --output-on-failure
 Use the automated coverage script:
 
 ```bash
-# Generate coverage report (incremental build)
+# GCC/gcov coverage (default)
 ./scripts/coverage.sh
+./scripts/coverage.sh --clean              # Clean rebuild
 
-# Generate coverage report (clean build)
-./scripts/coverage.sh --clean
+# Clang/llvm-cov coverage
+./scripts/coverage.sh --compiler clang
+./scripts/coverage.sh --compiler clang --clean
+
+# Generate specific format only
+./scripts/coverage.sh --format html
+./scripts/coverage.sh --format xml --compiler clang
 
 # View help
 ./scripts/coverage.sh --help
 ```
 
 The script will:
-1. Build minimap2 with coverage instrumentation
+1. Build minimap2 with coverage instrumentation (GCC or Clang)
 2. Run all unit tests
 3. Capture coverage data
-4. Generate HTML report with branch coverage
+4. Generate reports: HTML, XML (Cobertura), JSON, Markdown
 
 ### Coverage Output
 
-- **HTML Report**: `out/coverage/build/coverage_html/index.html`
-- **Coverage Data**: `out/coverage/build/coverage_filtered.info`
+**GCC/gcov** (in `out/coverage/build/coverage/`):
+- `html/index.html` - Interactive HTML report
+- `coverage.xml` - Cobertura XML for CI/CD
+- `coverage.json` - gcovr JSON format
+- `coverage.md` - Markdown summary
 
-### Manual Coverage Generation
+**Clang/llvm-cov** (in `out/coverage-clang/build/coverage/`):
+- `html/index.html` - Interactive HTML report
+- `coverage.xml` - Cobertura XML for CI/CD
+- `coverage.json` - Native llvm-cov JSON format
+- `coverage.md` - Markdown summary
+- `coverage.lcov` - LCOV tracefile (intermediate)
 
-If you prefer manual steps:
+### Manual Coverage Generation (GCC)
+
+If you prefer manual steps with GCC/gcov:
 
 ```bash
 # 1. Configure with coverage
@@ -155,10 +172,11 @@ Summary:
 
 ### Coverage Best Practices
 
-1. **Baseline Coverage**: The script captures both baseline (all compiled files) and test execution coverage to show 0% for untested files
-2. **Filtered Results**: External dependencies (googletest, system headers, cJSON) are excluded from the report
-3. **Branch Coverage**: Enabled to ensure conditional logic is thoroughly tested
-4. **Incremental Builds**: Coverage can be regenerated quickly without `--clean` flag
+1. **Filtered Results**: External dependencies (googletest, system headers, cJSON) are excluded
+2. **Branch Coverage**: Enabled for both GCC and Clang to test conditional logic
+3. **Incremental Builds**: Regenerate reports quickly with `--skip-build` flag
+4. **CI Integration**: Use `--format xml` for Cobertura XML compatible with most CI systems
+5. **Compiler Choice**: Clang/llvm-cov provides more detailed region coverage metrics
 
 ## Writing New Tests
 

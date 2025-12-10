@@ -158,7 +158,8 @@ CMakePresets.json provides pre-configured build configurations for common scenar
 - `tsan` - Build with ThreadSanitizer
 
 **Testing Presets:**
-- `coverage` - Build with code coverage and unit tests enabled
+- `coverage` - Build with code coverage (GCC/gcov) and unit tests
+- `coverage-clang` - Build with code coverage (Clang/llvm-cov) and unit tests
 - `test-gpu` - GPU build (gfx942) with unit tests enabled
 
 **Architecture Presets:**
