@@ -60,6 +60,15 @@ void debug_cal_sc_pair_density(size_t total_n, size_t num_cut, size_t* cut, int3
 #endif  // DEBUG_CHECK
 
 #ifdef DEBUG_VERBOSE
+typedef struct {
+    mm_seq_meta_t *refs;
+    int n_refs;
+    Misc misc;
+} input_meta_t;
+
+static inline void free_meta_struct(input_meta_t *meta, void *km) {
+    if (meta->refs) kfree(km, meta->refs);
+}
     // Print Input Files
     void debug_output_anchors(const char debug_folder[], chain_read_t *in);
 void debug_output_score(const char debug_folder[], chain_read_t *in);

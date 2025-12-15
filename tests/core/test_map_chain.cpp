@@ -15,8 +15,26 @@
 
 class MapChainParamTest : public MapParamTestFixture {
 protected:
-    const char* getRefPath() const override { return "/tmp/test_ref_chain.fa"; }
-    const char* getQueryPath() const override { return "/tmp/test_query_chain.fa"; }
+    mutable std::string ref_path_;
+    mutable std::string query_path_;
+    
+    const char* getRefPath() const override {
+        if (ref_path_.empty()) {
+            char buf[256];
+            snprintf(buf, sizeof(buf), "/tmp/test_ref_chain_%p.fa", (void*)&getTestData());
+            ref_path_ = buf;
+        }
+        return ref_path_.c_str();
+    }
+    
+    const char* getQueryPath() const override {
+        if (query_path_.empty()) {
+            char buf[256];
+            snprintf(buf, sizeof(buf), "/tmp/test_query_chain_%p.fa", (void*)&getTestData());
+            query_path_ = buf;
+        }
+        return query_path_.c_str();
+    }
     
     // Helper: Run seed -> chain pipeline
     void runChainPipeline(chain_read_t& read, void* km) {
