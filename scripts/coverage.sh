@@ -432,6 +432,7 @@ else
         --exclude ".*/googlemock.*"
         --exclude ".*/_deps/.*"
         --merge-mode-functions=merge-use-line-0
+        --gcov-ignore-parse-errors=negative_hits.warn
     )
 
     # Add verbose flag if requested
