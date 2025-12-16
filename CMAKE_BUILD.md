@@ -160,7 +160,7 @@ CMakePresets.json provides pre-configured build configurations for common scenar
 **Testing Presets:**
 - `coverage` - Build with code coverage (GCC/gcov) and unit tests
 - `coverage-clang` - Build with code coverage (Clang/llvm-cov) and unit tests
-- `test-gpu` - GPU build (gfx942) with unit tests enabled
+- `test-cpu` - CPU build with unit tests enabled
 
 **Architecture Presets:**
 - `sse2-only` - x86 with SSE2 only (no SSE4.1)
