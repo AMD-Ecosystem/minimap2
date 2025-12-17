@@ -6,10 +6,10 @@
 #include "mmpriv.h"
 #include "ketopt.h"
 
-#if defined(ENABLE_GPU_CODE)
+#if defined(ENABLE_HIP_CODE)
 
 #include "plutils.h"
-#endif  // (ENABLE_GPU_CODE)
+#endif  // (ENABLE_HIP_CODE)
 
 #define MM_VERSION "2.24-mm2-gb-biosys"
 
@@ -436,7 +436,7 @@ int main(int argc, char *argv[])
 			mm_idx_destroy(mi);
 			continue; // no query files
 		}
-#if defined(ENABLE_GPU_CODE)
+#if defined(ENABLE_HIP_CODE)
         // initialize gpu
         if (opt.flag & MM_F_GPU_CHAIN) {
             // TODO: make misc different for each read
@@ -445,7 +445,7 @@ int main(int argc, char *argv[])
                             &opt.gpu_chain_max_reads, &opt.gpu_chain_min_n,
                             opt.gpu_config_file, misc);
         }
-#endif  // (ENABLE_GPU_CODE)
+#endif  // (ENABLE_HIP_CODE)
 		ret = 0;
 		if (!(opt.flag & MM_F_FRAG_MODE)) {
 			for (i = o.ind + 1; i < argc; ++i) {
@@ -460,9 +460,9 @@ int main(int argc, char *argv[])
 			fprintf(stderr, "ERROR: failed to map the query file\n");
 			exit(EXIT_FAILURE);
 		}
-#if defined(ENABLE_GPU_CODE)
+#if defined(ENABLE_HIP_CODE)
         free_stream_gpu(n_threads);
-#endif  // (ENABLE_GPU_CODE)
+#endif  // (ENABLE_HIP_CODE)
     }
 	n_parts = idx_rdr->n_parts;
 	mm_idx_reader_close(idx_rdr);

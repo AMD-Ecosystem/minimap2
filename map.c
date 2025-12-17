@@ -10,7 +10,7 @@
 #include "map_priv.h"
 #include "khash.h"
 
-#ifdef ENABLE_GPU_CODE
+#ifdef ENABLE_HIP_CODE
 #include "gpu/plutils.h"
 #endif
 
@@ -1308,7 +1308,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 		double t1 = realtime();
 		/* perform chaining on acc_batch and move to launched_batch. move current pending batch to acc_batch. Store results in pending batch. */
 		if (tr->is_full) {
-#ifdef ENABLE_GPU_CODE
+#ifdef ENABLE_HIP_CODE
 			if (s->p->opt->flag & MM_F_GPU_CHAIN) {
 				// chaining on GPU
 				mm_batch_trbuf_t kernel_batch = tr->acc_batch;
@@ -1351,7 +1351,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 				tr->is_full = 0;
 				tr->is_pending = 1;
 				// end of cpu kernel
-#ifdef ENABLE_GPU_CODE
+#ifdef ENABLE_HIP_CODE
 			}
 		} else if (s->p->opt->flag & MM_F_GPU_CHAIN) { // clean up if all the pending kernels have been launched
 			assert(i_in == -1 && tr->has_launched);

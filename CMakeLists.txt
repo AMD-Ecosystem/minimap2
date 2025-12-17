@@ -117,8 +117,8 @@ if(GPU STREQUAL "AMD")
     set(GPU_ANALYZE_FLAGS "-Rpass-analysis=kernel-resource-usage")
     set(GPU_TEST_FLAGS "-G -ggdb")
     
-    # Define ENABLE_GPU_CODE for AMD GPU builds
-    add_compile_definitions(ENABLE_GPU_CODE)
+    # Define ENABLE_HIP_CODE for AMD GPU builds
+    add_compile_definitions(ENABLE_HIP_CODE)
     
     # Find HIP runtime library (required)
     find_library(HIP_RT_LIB amdhip64 HINTS ${ROCM_PATH}/lib /opt/rocm/lib REQUIRED)
@@ -189,7 +189,7 @@ if(GPU STREQUAL "AMD")
         add_custom_command(
             OUTPUT ${GPU_OBJ}
             COMMAND ${GPU_COMPILER} -c ${GPU_FLAGS} ${C_FLAGS_LIST} -fPIC 
-                    -DHAVE_KALLOC -DENABLE_GPU_CODE ${CONFIG_DEFS}
+                    -DHAVE_KALLOC -DENABLE_HIP_CODE ${CONFIG_DEFS}
                     -I${CMAKE_SOURCE_DIR} -I${CMAKE_SOURCE_DIR}/cJSON -I${CMAKE_SOURCE_DIR}/gpu 
                     ${GPU_SRC} -o ${GPU_OBJ}
             DEPENDS ${GPU_SRC}

@@ -1,6 +1,6 @@
 CFLAGS_NDEBUG = -DNDEBUG -O3 
 CDEBUG_FLAGS= -g -O2 #-Wall -Wextra -Wno-unused-parameter -Wno-unused-variable -Wno-sign-compare -Wno-unused-function -Wno-c++17-extensions -Wno-\#warnings #-O0 -DNDEBUG
-CPPFLAGS=	-DHAVE_KALLOC -DENABLE_GPU_CODE # -Wno-unused-but-set-variable -Wno-unused-variable
+CPPFLAGS=	-DHAVE_KALLOC -DENABLE_HIP_CODE # -Wno-unused-but-set-variable -Wno-unused-variable
 CPPFLAGS+= 	$(if $(MAX_MICRO_BATCH),-DMAX_MICRO_BATCH=\($(MAX_MICRO_BATCH)\))
 INCLUDES=	-I .
 OBJS=		kthread.o kalloc.o misc.o bseq.o sketch.o sdust.o options.o index.o \
