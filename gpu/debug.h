@@ -79,6 +79,7 @@ int debug_print_cut(const size_t *cut, size_t max_cut, size_t n, size_t offset, 
 void debug_print_score(const int64_t *p, const int32_t *score, int64_t n);
 void debug_print_score_rel_p(const uint16_t *p, const int32_t *score, int64_t n);
 void debug_print_chain(mm128_t* a, uint64_t *u, int32_t n_u, char* qname);
+void debug_print_backtrack_params(char* qname, int64_t n, int32_t *f, int64_t *p, int32_t min_cnt, int64_t min_score, float max_drop);
 void debug_print_regs(mm_reg1_t *regs, int n_u, char *qname);
 void debug_print_segs(seg_t *segs, chain_read_t *reads, int num_segs, int num_reads);
 void debug_check_anchors(seg_t* segs, int num_segs, int32_t* ax_aggregated, int32_t* ax);

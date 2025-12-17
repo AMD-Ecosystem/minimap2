@@ -179,6 +179,13 @@ set(GPU_OBJECTS "")
 # Compile GPU sources (only if GPU support is enabled)
 if(GPU STREQUAL "AMD")
     file(GLOB GPU_SOURCES "gpu/*.cu")
+    
+    # Add debug.c if debug mode is analyze or verbose
+    if(DEBUG_MODE STREQUAL "analyze" OR DEBUG_MODE STREQUAL "verbose")
+        list(APPEND GPU_SOURCES "${CMAKE_SOURCE_DIR}/gpu/debug.c")
+        message(STATUS "GPU debug support enabled (including debug.c)")
+    endif()
+    
     foreach(GPU_SRC ${GPU_SOURCES})
         get_filename_component(GPU_OBJ_NAME ${GPU_SRC} NAME_WE)
         set(GPU_OBJ ${CMAKE_CURRENT_BINARY_DIR}/${GPU_OBJ_NAME}.o)

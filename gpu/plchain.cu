@@ -125,6 +125,11 @@ void plchain_backtracking(hostMemPtr *host_mem, chain_read_t *reads, Misc misc, 
         KMALLOC(km, v, reads[i].n);
         KCALLOC(km, t, reads[i].n);
         int32_t n_u, n_v;
+        
+#ifdef DEBUG_VERBOSE
+        debug_print_backtrack_params(reads[i].seq.name, reads[i].n, f, p, misc.min_cnt, misc.min_score, max_drop);
+#endif
+        
         u = mg_chain_backtrack(km, reads[i].n, f, p, v, t, misc.min_cnt, misc.min_score, max_drop, &n_u, &n_v);
         reads[i].u = u;
         reads[i].n_u = n_u;
@@ -144,6 +149,9 @@ void plchain_backtracking(hostMemPtr *host_mem, chain_read_t *reads, Misc misc, 
         mm128_t* new_a = compact_a(km, n_u, u, n_v, v, reads[i].a);
         reads[i].a = new_a;
 
+#ifdef DEBUG_VERBOSE
+        debug_print_chain(reads[i].a, reads[i].u, reads[i].n_u, reads[i].seq.name);
+#endif
         f += reads[i].n;
         p_hostmem += reads[i].n;
     }

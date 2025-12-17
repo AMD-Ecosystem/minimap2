@@ -509,6 +509,11 @@ void plscore_async_short_mid_forward_dp(deviceMemPtr* dev_mem, cudaStream_t* str
     dim3 midDimGrid(score_kernel_config.mid_griddim, 1, 1);
     dim3 shortDimBlock(score_kernel_config.short_blockdim, 1, 1);
 
+#ifdef DEBUG_VERBOSE
+    fprintf(stderr, "[Debug] plscore_async_short_mid_forward_dp: total_n=%lu, cut_num=%lu, short_griddim=%d, short_blockdim=%d\n",
+            total_n, cut_num, score_kernel_config.short_griddim, score_kernel_config.short_blockdim);
+#endif
+
     // Run kernel;
     cudaMemsetAsync(dev_mem->d_mid_seg_count, 0, sizeof(unsigned int),
                     *stream);
