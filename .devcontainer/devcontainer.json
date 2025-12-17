@@ -1,5 +1,5 @@
 {
-    "name": "hipcim_devenv",
+    "name": "minimap2_devenv",
     "initializeCommand": "export HOST_UID=$(id -u) && export HOST_GID=$(id -g)",
     "build": {
         "context": "..",
