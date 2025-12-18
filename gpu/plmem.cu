@@ -9,6 +9,27 @@
 #include "plrange.cuh"
 #include "plscore.cuh"
 #include <time.h>
+#include <limits.h>
+
+// Helper function for integer ceiling division with overflow checking
+// Uses formula: ceil(a/b) = 1 + (a-1)/b to avoid overflow
+inline int ceil_div(int numerator, int denominator) {
+    // Check for division by zero
+    if (denominator == 0) {
+        fprintf(stderr, "[Error] ceil_div: division by zero (denominator=0)\n");
+        exit(1);
+    }
+    
+    // Handle negative values
+    if (numerator <= 0 || denominator < 0) {
+        fprintf(stderr, "[Error] ceil_div: expected positive values, got numerator=%d, denominator=%d\n",
+                numerator, denominator);
+        exit(1);
+    }
+    
+    return 1 + (numerator - 1) / denominator;
+}
+
 void plmem_malloc_host_mem(hostMemPtr *host_mem, size_t anchor_per_batch,
                            int range_grid_size, size_t buffer_size_long) {
 #ifdef DEBUG_PRINT
@@ -177,7 +198,7 @@ void plmem_reorg_input_arr(chain_read_t *reads, int n_read,
         // Skip reads with no anchors (can occur if no seeds found or filtering removed all anchors)
         if (n <= 0) continue;
         
-        int block_num = (n + config.anchor_per_block - 1) / config.anchor_per_block; // Ceiling division
+        int block_num = ceil_div(n, config.anchor_per_block);
 
         host_mem->start_idx[griddim] = idx;
         size_t end_idx = idx + config.anchor_per_block;
@@ -196,7 +217,7 @@ void plmem_reorg_input_arr(chain_read_t *reads, int n_read,
         
         // Process the last block (may be partial) using ceiling division
         int remaining_anchors = n - (block_num - 1) * config.anchor_per_block;
-        int last_block_cuts = (remaining_anchors + config.blockdim - 1) / config.blockdim;
+        int last_block_cuts = ceil_div(remaining_anchors, config.blockdim);
         cut_num += last_block_cuts;
 
 #ifdef DEBUG_VERBOSE
