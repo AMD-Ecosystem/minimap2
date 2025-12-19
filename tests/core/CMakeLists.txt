@@ -6,6 +6,7 @@ add_executable(test_core
     test_map_seed.cpp
     test_map_chain.cpp
     test_map_align.cpp
+    test_map.cpp
 )
 
 target_link_libraries(test_core

@@ -161,13 +161,12 @@
       }
     },
     {
-      "name": "test-gpu",
-      "displayName": "Test GPU (gfx942)",
-      "description": "GPU build with unit tests enabled (gfx942)",
+      "name": "test-cpu",
+      "displayName": "Test CPU",
+      "description": "CPU build with unit tests enabled",
       "inherits": "default",
       "cacheVariables": {
-        "GPU": "AMD",
-        "GPUARCH": "gfx942",
+        "GPU": "NONE",
         "BUILD_TESTING": "ON"
       }
     }
@@ -249,15 +248,15 @@
       "jobs": 0
     },
     {
-      "name": "test-gpu",
-      "configurePreset": "test-gpu",
+      "name": "test-cpu",
+      "configurePreset": "test-cpu",
       "jobs": 0
     }
   ],
   "testPresets": [
     {
-      "name": "test-gpu",
-      "configurePreset": "test-gpu",
+      "name": "test-cpu",
+      "configurePreset": "test-cpu",
       "output": {
         "outputOnFailure": true
       }

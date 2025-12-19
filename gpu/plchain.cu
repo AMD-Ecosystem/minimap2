@@ -6,6 +6,7 @@
 
 
 #include "mmpriv.h"
+#include "plutils.h"
 #include "plmem.cuh"
 #include "plrange.cuh"
 #include "plscore.cuh"
@@ -40,7 +41,6 @@ void pairsort(seg_t *sdata, unsigned *map, unsigned N){
       map[i] = elements[i].second;
     }
 }
-
 
 /**
  * translate relative predecessor index to abs index 
@@ -125,6 +125,11 @@ void plchain_backtracking(hostMemPtr *host_mem, chain_read_t *reads, Misc misc, 
         KMALLOC(km, v, reads[i].n);
         KCALLOC(km, t, reads[i].n);
         int32_t n_u, n_v;
+        
+#ifdef DEBUG_VERBOSE
+        debug_print_backtrack_params(reads[i].seq.name, reads[i].n, f, p, misc.min_cnt, misc.min_score, max_drop);
+#endif
+        
         u = mg_chain_backtrack(km, reads[i].n, f, p, v, t, misc.min_cnt, misc.min_score, max_drop, &n_u, &n_v);
         reads[i].u = u;
         reads[i].n_u = n_u;
@@ -144,6 +149,9 @@ void plchain_backtracking(hostMemPtr *host_mem, chain_read_t *reads, Misc misc, 
         mm128_t* new_a = compact_a(km, n_u, u, n_v, v, reads[i].a);
         reads[i].a = new_a;
 
+#ifdef DEBUG_VERBOSE
+        debug_print_chain(reads[i].a, reads[i].u, reads[i].n_u, reads[i].seq.name);
+#endif
         f += reads[i].n;
         p_hostmem += reads[i].n;
     }
@@ -483,6 +491,80 @@ void init_stream_gpu(size_t* total_n, int* max_reads, int *min_n, char gpu_confi
     fprintf(stderr, "\t\t MAX MICRO BATCH       \t%d\n", MAX_MICRO_BATCH);
 #endif // MAX_MICRO_BATCH
 #endif  // DEBUG_PRINT
+}
+
+/**
+ * post_chaining_helper: Helper for optional re-chaining with different parameters
+ * @mi: minimap2 index
+ * @opt: mapping options
+ * @read: query read structure
+ * @misc: chaining configuration
+ * @km: memory pool for allocation
+ * 
+ * Checks if re-chaining is needed (when chains don't cover all segments or
+ * when rescue mode is needed for long reads). If so, re-collects seeds and
+ * re-chains with adjusted parameters for better sensitivity.
+ * This function is called from plchain.cu after GPU chaining completes.
+ */
+void post_chaining_helper(const mm_idx_t* mi, const mm_mapopt_t* opt, chain_read_t* read, Misc misc, void* km)
+{
+	int n_segs = read->n_seg;
+	const char* qname = read->seq.name;
+	int* rep_len = &read->rep_len;
+	int* frag_gap = &read->frag_gap;
+	int* qlen_sum = &read->seq.qlen_sum;
+	int* n_regs0 = &read->n_u;
+	int* n_mini_pos = &read->n_mini_pos;
+	uint64_t** mini_pos = &read->mini_pos;
+	int64_t* n_a = &read->n;
+	uint64_t** u = &read->u;
+	mm128_t** a = &read->a;
+
+	int i;
+	mm128_v mv = {0, 0, 0};
+
+	if (opt->bw_long > opt->bw &&
+	    (opt->flag & (MM_F_SPLICE | MM_F_SR | MM_F_NO_LJOIN)) == 0 &&
+	    n_segs == 1 && *n_regs0 > 1) { // re-chain/long-join for long sequences
+		int32_t st = (int32_t)(*a)[0].y, en = (int32_t)(*a)[(int32_t)(*u)[0] - 1].y;
+		if (*qlen_sum - (en - st) > opt->rmq_rescue_size || en - st > *qlen_sum * opt->rmq_rescue_ratio) {
+			int32_t i;
+			for (i = 0, *n_a = 0; i < *n_regs0; ++i) *n_a += (int32_t)(*u)[i];
+			kfree(km, *u);
+			radix_sort_128x(*a, (*a) + *n_a);
+			*a = mg_lchain_rmq(opt->max_gap, opt->rmq_inner_dist, opt->bw_long, opt->max_chain_skip, opt->rmq_size_cap, opt->min_cnt, opt->min_chain_score,
+			    misc.chn_pen_gap, misc.chn_pen_skip, *n_a, *a, n_regs0, u, km);
+		}
+	} else if (opt->max_occ > opt->mid_occ && *rep_len > 0 &&
+	    !(opt->flag & MM_F_RMQ)) { // re-chain, mostly for short reads
+		int rechain = 0;
+		if (*n_regs0 > 0) { // test if the best chain has all the segments
+			int n_chained_segs = 1, max = 0, max_i = -1, max_off = -1, off = 0;
+			for (i = 0; i < *n_regs0; ++i) { // find the best chain
+				if (max < (int)((*u)[i] >> 32)) max = (*u)[i] >> 32, max_i = i, max_off = off;
+				off += (uint32_t)(*u)[i];
+			}
+			for (i = 1; i < (int32_t)(*u)[max_i]; ++i) // count the number of segments in the best chain
+				if (((*a)[max_off + i].y & MM_SEED_SEG_MASK) != ((*a)[max_off + i - 1].y & MM_SEED_SEG_MASK))
+					++n_chained_segs;
+			if (n_chained_segs < n_segs)
+				rechain = 1;
+		} else
+			rechain = 1;
+		if (rechain) { // redo chaining with a higher max_occ threshold
+			kfree(km, *a);
+			kfree(km, *u);
+			kfree(km, *mini_pos);
+			if (opt->flag & MM_F_HEAP_SORT)
+				*a = collect_seed_hits_heap(km, opt, opt->max_occ, mi, qname, &mv, *qlen_sum, n_a, rep_len, n_mini_pos, mini_pos);
+			else
+				*a = collect_seed_hits(km, opt, opt->max_occ, mi, qname, &mv, *qlen_sum, n_a, rep_len, n_mini_pos, mini_pos);
+			*a = mg_lchain_dp(misc.max_dist_x, misc.max_dist_y, opt->bw, opt->max_chain_skip, opt->max_chain_iter, opt->min_cnt, opt->min_chain_score,
+			    misc.chn_pen_gap, misc.chn_pen_skip, misc.is_cdna, n_segs, *n_a, *a, n_regs0, u, km);
+			kfree(km, mv.a);
+		}
+	}
+	*frag_gap = misc.max_dist_x;
 }
 
 /**

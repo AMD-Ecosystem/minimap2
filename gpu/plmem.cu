@@ -9,6 +9,27 @@
 #include "plrange.cuh"
 #include "plscore.cuh"
 #include <time.h>
+#include <limits.h>
+
+// Helper function for integer ceiling division with overflow checking
+// Uses formula: ceil(a/b) = 1 + (a-1)/b to avoid overflow
+inline int ceil_div(int numerator, int denominator) {
+    // Check for division by zero
+    if (denominator == 0) {
+        fprintf(stderr, "[Error] ceil_div: division by zero (denominator=0)\n");
+        exit(1);
+    }
+    
+    // Handle negative values
+    if (numerator <= 0 || denominator < 0) {
+        fprintf(stderr, "[Error] ceil_div: expected positive values, got numerator=%d, denominator=%d\n",
+                numerator, denominator);
+        exit(1);
+    }
+    
+    return 1 + (numerator - 1) / denominator;
+}
+
 void plmem_malloc_host_mem(hostMemPtr *host_mem, size_t anchor_per_batch,
                            int range_grid_size, size_t buffer_size_long) {
 #ifdef DEBUG_PRINT
@@ -156,32 +177,53 @@ void plmem_reorg_input_arr(chain_read_t *reads, int n_read,
     size_t total_n = 0, cut_num = 0;
     size_t griddim = 0;
 
+#ifdef DEBUG_VERBOSE
+    fprintf(stderr, "[Debug] plmem_reorg_input_arr: n_read=%d, config.anchor_per_block=%d, config.blockdim=%d\n",
+            n_read, config.anchor_per_block, config.blockdim);
+#endif
+
     host_mem->size = n_read;
     for (int i = 0; i < n_read; i++) {
         total_n += reads[i].n;
     }
     host_mem->total_n = total_n;
 
+#ifdef DEBUG_VERBOSE
+    fprintf(stderr, "[Debug] plmem_reorg_input_arr: total_n=%lu\n", total_n);
+#endif
+
     size_t idx = 0;
     for (int i = 0; i < n_read; i++) {
         int n = reads[i].n;
-        int block_num = (n - 1) / config.anchor_per_block + 1;
+        // Skip reads with no anchors (can occur if no seeds found or filtering removed all anchors)
+        if (n <= 0) continue;
+        
+        int block_num = ceil_div(n, config.anchor_per_block);
 
         host_mem->start_idx[griddim] = idx;
         size_t end_idx = idx + config.anchor_per_block;
         host_mem->read_end_idx[griddim] = idx + n;
         host_mem->cut_start_idx[griddim] = cut_num;
+        
+        // Process full blocks (all except the last)
         for (int j = 1; j < block_num; j++) {
-            cut_num += (config.anchor_per_block / config.blockdim);
+            // Each full block has exactly (anchor_per_block / blockdim) segments
+            cut_num += config.anchor_per_block / config.blockdim;
             host_mem->start_idx[griddim + j] = end_idx;
-            end_idx =
-                host_mem->start_idx[griddim + j] + config.anchor_per_block;
+            end_idx = host_mem->start_idx[griddim + j] + config.anchor_per_block;
             host_mem->read_end_idx[griddim + j] = idx + n;
             host_mem->cut_start_idx[griddim + j] = cut_num;
         }
-        cut_num += (n - (block_num - 1) * config.anchor_per_block - 1) /
-                       config.blockdim;
-        end_idx = idx + n;
+        
+        // Process the last block (may be partial) using ceiling division
+        int remaining_anchors = n - (block_num - 1) * config.anchor_per_block;
+        int last_block_cuts = ceil_div(remaining_anchors, config.blockdim);
+        cut_num += last_block_cuts;
+
+#ifdef DEBUG_VERBOSE
+        fprintf(stderr, "[Debug] plmem_reorg_input_arr: read %d: n=%d, block_num=%d, remaining=%d, cuts_added=%d, griddim=%lu, cut_num=%lu\n",
+                i, n, block_num, remaining_anchors, last_block_cuts, griddim, cut_num);
+#endif
 
         griddim += block_num;
         
@@ -195,6 +237,10 @@ void plmem_reorg_input_arr(chain_read_t *reads, int n_read,
     }
     host_mem->cut_num = cut_num;
     host_mem->griddim = griddim;
+
+#ifdef DEBUG_VERBOSE
+    fprintf(stderr, "[Debug] plmem_reorg_input_arr: FINAL cut_num=%lu, griddim=%lu\n", cut_num, griddim);
+#endif
 }
 
 void plmem_async_h2d_short_memcpy(stream_ptr_t* stream_ptrs, size_t uid) {
@@ -335,6 +381,26 @@ void plmem_async_d2h_short_memcpy(stream_ptr_t *stream_ptrs, size_t uid) {
     cudaMemcpyAsync(host_mem->long_segs_num, dev_mem->d_long_seg_count,
                     sizeof(unsigned int), cudaMemcpyDeviceToHost, *stream);
     cudaCheck();
+    
+#ifdef DEBUG_VERBOSE
+    // Sync and check scores after copy
+    cudaStreamSynchronize(*stream);
+    if (host_mem->total_n > 0) {
+        fprintf(stderr, "[Debug] GPU Scores after D2H copy (uid=%lu, total_n=%lu):\n", uid, host_mem->total_n);
+        fprintf(stderr, "  First 10 scores: ");
+        for (size_t i = 0; i < host_mem->total_n && i < 10; i++) {
+            fprintf(stderr, "%d ", host_mem->f[i]);
+        }
+        fprintf(stderr, "\n");
+        if (host_mem->total_n > 10) {
+            fprintf(stderr, "  Last 10 scores: ");
+            for (size_t i = (host_mem->total_n > 10 ? host_mem->total_n - 10 : 0); i < host_mem->total_n; i++) {
+                fprintf(stderr, "%d ", host_mem->f[i]);
+            }
+            fprintf(stderr, "\n");
+        }
+    }
+#endif
 }
 
 void plmem_async_d2h_long_memcpy(stream_ptr_t *stream_ptrs) {
@@ -420,6 +486,23 @@ void plmem_config_kernels(cJSON *json) {
         get_json_int(range_config_json, "cut_check_anchors");
     range_kernel_config.anchor_per_block =
         get_json_int(range_config_json, "anchor_per_block");
+
+    // Validate configuration constraints
+    if (range_kernel_config.blockdim <= 0) {
+        fprintf(stderr, "[Error: gpu config] range_kernel:blockdim must be positive, got %d\n",
+                range_kernel_config.blockdim);
+        exit(1);
+    }
+    if (range_kernel_config.anchor_per_block <= 0) {
+        fprintf(stderr, "[Error: gpu config] range_kernel:anchor_per_block must be positive, got %d\n",
+                range_kernel_config.anchor_per_block);
+        exit(1);
+    }
+    if (range_kernel_config.anchor_per_block % range_kernel_config.blockdim != 0) {
+        fprintf(stderr, "[Warning: gpu config] anchor_per_block (%d) is not evenly divisible by blockdim (%d)\n"
+                "                        This may cause uneven workload distribution across GPU threads.\n",
+                range_kernel_config.anchor_per_block, range_kernel_config.blockdim);
+    }
 
     cJSON *score_config_json = cJSON_GetObjectItem(json, "score_kernel");
     cudaDeviceProp device_prop;

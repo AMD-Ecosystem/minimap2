@@ -231,6 +231,41 @@ void debug_print_chain(mm128_t *a, uint64_t *u, int32_t n_u, char* qname) {
     }
 }
 
+void debug_print_backtrack_params(char* qname, int64_t n, int32_t *f, int64_t *p, int32_t min_cnt, int64_t min_score, float max_drop) {
+    fprintf(stderr, "\n=== GPU Backtracking Parameters ===\n");
+    fprintf(stderr, "Query: %s\n", qname);
+    fprintf(stderr, "Number of anchors (n): %ld\n", n);
+    fprintf(stderr, "min_cnt: %d, min_score: %ld, max_drop: %.2f\n", min_cnt, min_score, max_drop);
+    
+    // Print score statistics
+    if (n > 0 && f != NULL) {
+        int32_t max_score = f[0];
+        int32_t min_score_val = f[0];
+        int64_t total_score = 0;
+        for (int64_t i = 0; i < n; i++) {
+            if (f[i] > max_score) max_score = f[i];
+            if (f[i] < min_score_val) min_score_val = f[i];
+            total_score += f[i];
+        }
+        fprintf(stderr, "Score range: [%d, %d], avg: %.2f\n", min_score_val, max_score, (double)total_score / n);
+        
+        // Print first 10 and last 10 scores
+        fprintf(stderr, "First 10 scores: ");
+        for (int64_t i = 0; i < n && i < 10; i++) {
+            fprintf(stderr, "%d ", f[i]);
+        }
+        fprintf(stderr, "\n");
+        if (n > 10) {
+            fprintf(stderr, "Last 10 scores: ");
+            for (int64_t i = (n > 10 ? n - 10 : 0); i < n; i++) {
+                fprintf(stderr, "%d ", f[i]);
+            }
+            fprintf(stderr, "\n");
+        }
+    }
+    fprintf(stderr, "===================================\n\n");
+}
+
 void debug_print_regs(mm_reg1_t* regs, int n_u, char* qname){
     static FILE *fout_regs = NULL;
     if (fout_regs == NULL){

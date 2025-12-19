@@ -35,10 +35,10 @@ tests/
 ### Quick Start
 
 ```bash
-# Build and run tests (GPU - gfx942)
-cmake --preset test-gpu
-cmake --build --preset test-gpu -j$(nproc)
-ctest --test-dir out/test-gpu/build --output-on-failure
+# Build and run tests (CPU)
+cmake --preset test-cpu
+cmake --build --preset test-cpu -j$(nproc)
+ctest --test-dir out/test-cpu/build --output-on-failure
 
 # Alternative: Use coverage preset (with coverage instrumentation)
 cmake --preset coverage
@@ -69,7 +69,7 @@ ctest --test-dir out/coverage/build -R "Kalloc" --output-on-failure
 
 | Preset           | Description                                  | GPU Support |
 |------------------|----------------------------------------------|-------------|
-| `test-gpu`       | GPU build (gfx942) with tests                | Yes         |
+| `test-cpu`       | CPU build with tests                | Yes         |
 | `coverage`       | GCC/gcov coverage with tests                 | Yes         |
 | `coverage-clang` | Clang/llvm-cov coverage with tests           | Yes         |
 
