@@ -129,7 +129,7 @@ TEST_P(MapChainParamTest, ChainSubsequence) {
     subseq[qlen] = '\0';
     
     void* km = km_init();
-    chain_read_t read = createRead("query_2000bp", subseq, km);
+    chain_read_t read = createRead("query_2000bp", subseq, km, qlen);
     
     runChainPipeline(read, km);
     
@@ -237,6 +237,218 @@ TEST_P(MapChainParamTest, ChainDeterminism) {
     for (size_t i = 0; i < chains1.size(); i++) {
         EXPECT_EQ(chains1[i], chains2[i]) << "Chain " << i << " should be deterministic";
     }
+}
+
+// Test mm_map_chain with RMQ mode
+TEST_P(MapChainParamTest, ChainWithRMQMode) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    void* km = km_init();
+    
+    // Baseline: chain without RMQ
+    chain_read_t read_base;
+    memset(&read_base, 0, sizeof(read_base));
+    read_base.n_seg = 1;
+    read_base.qlens = (int*)kmalloc(km, sizeof(int));
+    read_base.qseqs = (const char**)kmalloc(km, sizeof(char*));
+    read_base.qlens[0] = tc.query_len;
+    read_base.qseqs[0] = tc.query_seq;
+    read_base.seq.qlen_sum = tc.query_len;
+    
+    mm_map_seed(mi, &opt, &read_base, tbuf, km);
+    int64_t n_anchors = read_base.n;
+    
+    if (n_anchors > 0) {
+        mm_map_chain(mi, &opt, &read_base, tbuf, km);
+        int n_chains_base = read_base.n_u;
+        int32_t best_score_base = (n_chains_base > 0) ? getChainScore(read_base.u[0]) : 0;
+        
+        // RMQ mode: chain with RMQ
+        chain_read_t read_rmq;
+        memset(&read_rmq, 0, sizeof(read_rmq));
+        read_rmq.n_seg = 1;
+        read_rmq.qlens = (int*)kmalloc(km, sizeof(int));
+        read_rmq.qseqs = (const char**)kmalloc(km, sizeof(char*));
+        read_rmq.qlens[0] = tc.query_len;
+        read_rmq.qseqs[0] = tc.query_seq;
+        read_rmq.seq.qlen_sum = tc.query_len;
+        read_rmq.n = n_anchors;
+        read_rmq.a = (mm128_t*)kmalloc(km, n_anchors * sizeof(mm128_t));
+        memcpy(read_rmq.a, read_base.a, n_anchors * sizeof(mm128_t));
+        
+        mm_mapopt_t opt_rmq = opt;
+        opt_rmq.flag |= MM_F_RMQ;
+        
+        mm_map_chain(mi, &opt_rmq, &read_rmq, tbuf, km);
+        
+        EXPECT_GT(read_rmq.n_u, 0) << "RMQ chaining should produce chains";
+        EXPECT_NE(read_rmq.u, nullptr);
+        EXPECT_GT(read_rmq.frag_gap, 0);
+        
+        int32_t best_score_rmq = getChainScore(read_rmq.u[0]);
+        
+        // RMQ and non-RMQ may produce different chain counts or scores
+        // Both should be positive if anchors exist
+        EXPECT_GT(best_score_base, 0) << "Baseline chaining should produce positive scores";
+        EXPECT_GT(best_score_rmq, 0) << "RMQ chaining should produce positive scores";
+        
+        // Scores should be within reasonable range (RMQ uses different algorithm)
+        double score_ratio = (double)best_score_rmq / best_score_base;
+        EXPECT_GT(score_ratio, 0.5) 
+            << "RMQ score should be reasonably close to baseline. "
+            << "Ratio: " << score_ratio << " (RMQ: " << best_score_rmq << ", baseline: " << best_score_base << ")";
+        EXPECT_LT(score_ratio, 2.0) 
+            << "RMQ score should be reasonably close to baseline. "
+            << "Ratio: " << score_ratio << " (RMQ: " << best_score_rmq << ", baseline: " << best_score_base << ")";
+        
+        kfree(km, read_base.u);
+        kfree(km, read_rmq.u);
+        kfree(km, read_rmq.a);
+    }
+    
+    kfree(km, read_base.a);
+    km_destroy(km);
+}
+
+// Test mm_map_chain with short read (SR) mode
+TEST_P(MapChainParamTest, ChainWithShortReadMode) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    void* km = km_init();
+    
+    // Baseline: normal chaining
+    chain_read_t read_base;
+    memset(&read_base, 0, sizeof(read_base));
+    read_base.n_seg = 1;
+    read_base.qlens = (int*)kmalloc(km, sizeof(int));
+    read_base.qseqs = (const char**)kmalloc(km, sizeof(char*));
+    read_base.qlens[0] = tc.query_len;
+    read_base.qseqs[0] = tc.query_seq;
+    read_base.seq.qlen_sum = tc.query_len;
+    
+    mm_map_seed(mi, &opt, &read_base, tbuf, km);
+    int64_t n_anchors = read_base.n;
+    
+    if (n_anchors > 0) {
+        mm_map_chain(mi, &opt, &read_base, tbuf, km);
+        int n_chains_base = read_base.n_u;
+        
+        // SR mode chaining
+        chain_read_t read_sr;
+        memset(&read_sr, 0, sizeof(read_sr));
+        read_sr.n_seg = 1;
+        read_sr.qlens = (int*)kmalloc(km, sizeof(int));
+        read_sr.qseqs = (const char**)kmalloc(km, sizeof(char*));
+        read_sr.qlens[0] = tc.query_len;
+        read_sr.qseqs[0] = tc.query_seq;
+        read_sr.seq.qlen_sum = tc.query_len;
+        read_sr.n = n_anchors;
+        read_sr.a = (mm128_t*)kmalloc(km, n_anchors * sizeof(mm128_t));
+        memcpy(read_sr.a, read_base.a, n_anchors * sizeof(mm128_t));
+        
+        mm_mapopt_t opt_sr = opt;
+        opt_sr.flag |= MM_F_SR;
+        
+        mm_map_chain(mi, &opt_sr, &read_sr, tbuf, km);
+        
+        EXPECT_GT(read_sr.n_u, 0) << "SR chaining should produce chains";
+        
+        // SR mode typically produces fewer but higher-quality chains for short reads
+        // Both modes should produce valid chains
+        EXPECT_GT(n_chains_base, 0) << "Baseline should produce chains";
+        EXPECT_GT(read_sr.n_u, 0) << "SR mode should produce chains";
+        
+        // Verify chain scores are positive
+        if (read_sr.n_u > 0 && n_chains_base > 0) {
+            int32_t sr_score = getChainScore(read_sr.u[0]);
+            int32_t base_score = getChainScore(read_base.u[0]);
+            EXPECT_GT(sr_score, 0) 
+                << "SR mode should produce positive chain scores. "
+                << "SR: " << sr_score << ", baseline: " << base_score;
+            // SR mode may produce different scores, but should be in reasonable range
+            if (base_score > 0) {
+                double ratio = (double)sr_score / base_score;
+                EXPECT_GT(ratio, 0.3) << "SR score should be reasonable vs baseline";
+                EXPECT_LT(ratio, 3.0) << "SR score should be reasonable vs baseline";
+            }
+        }
+        
+        kfree(km, read_base.u);
+        kfree(km, read_sr.u);
+        kfree(km, read_sr.a);
+    }
+    
+    kfree(km, read_base.a);
+    km_destroy(km);
+}
+
+// Test mm_map_chain with splice mode
+TEST_P(MapChainParamTest, ChainWithSpliceMode) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    void* km = km_init();
+    chain_read_t read;
+    memset(&read, 0, sizeof(read));
+    read.n_seg = 1;
+    read.qlens = (int*)kmalloc(km, sizeof(int));
+    read.qseqs = (const char**)kmalloc(km, sizeof(char*));
+    read.qlens[0] = tc.query_len;
+    read.qseqs[0] = tc.query_seq;
+    read.seq.qlen_sum = tc.query_len;
+    
+    // Enable splice mode
+    mm_mapopt_t opt_splice = opt;
+    opt_splice.flag |= MM_F_SPLICE;
+    
+    mm_map_seed(mi, &opt_splice, &read, tbuf, km);
+    
+    if (read.n > 0) {
+        mm_map_chain(mi, &opt_splice, &read, tbuf, km);
+        
+        EXPECT_GT(read.n_u, 0) << "Splice chaining should produce chains";
+        
+        kfree(km, read.u);
+    }
+    
+    kfree(km, read.a);
+    km_destroy(km);
+}
+
+// Test chain_post with various configuration flags
+TEST_P(MapChainParamTest, ChainPostWithMaxGapRef) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    void* km = km_init();
+    chain_read_t read;
+    memset(&read, 0, sizeof(read));
+    read.n_seg = 1;
+    read.qlens = (int*)kmalloc(km, sizeof(int));
+    read.qseqs = (const char**)kmalloc(km, sizeof(char*));
+    read.qlens[0] = tc.query_len;
+    read.qseqs[0] = tc.query_seq;
+    read.seq.qlen_sum = tc.query_len;
+    
+    // Test with max_gap_ref set
+    mm_mapopt_t opt_gap = opt;
+    opt_gap.max_gap_ref = 5000;
+    
+    mm_map_seed(mi, &opt_gap, &read, tbuf, km);
+    
+    if (read.n > 0) {
+        mm_map_chain(mi, &opt_gap, &read, tbuf, km);
+        
+        // frag_gap should be set to max_gap_ref
+        EXPECT_EQ(read.frag_gap, opt_gap.max_gap_ref);
+        
+        kfree(km, read.u);
+    }
+    
+    kfree(km, read.a);
+    km_destroy(km);
 }
 
 // ============================================================================

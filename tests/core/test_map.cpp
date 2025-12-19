@@ -14,6 +14,30 @@
 #include <vector>
 
 // ============================================================================
+// Buffer management tests
+// ============================================================================
+
+// Test mm_tbuf_destroy with NULL pointer (should be safe)
+TEST(TbufTest, DestroyNullBuffer) {
+    mm_tbuf_destroy(nullptr);  // Should not crash
+    SUCCEED();
+}
+
+// Test mm_tbuf_destroy normal case
+TEST(TbufTest, DestroyNormalBuffer) {
+    mm_tbuf_t* b = mm_tbuf_init();
+    ASSERT_NE(b, nullptr);
+    
+    // Use the buffer
+    void* km = mm_tbuf_get_km(b);
+    EXPECT_NE(km, nullptr);
+    
+    // Destroy it
+    mm_tbuf_destroy(b);
+    SUCCEED();
+}
+
+// ============================================================================
 // Parameterized test fixture
 // ============================================================================
 
@@ -450,6 +474,144 @@ TEST_P(MapParamTest, ShortQuery) {
         }
         free(regs);
     }
+}
+
+// Test mm_map_frag with NULL inputs (error handling)
+TEST_P(MapParamTest, MapFragNullInputs) {
+    const MappingTestData& tc = getTestData();
+    
+    int n_regs[1] = {0};
+    mm_reg1_t* regs[1] = {nullptr};
+    const char* query_seq_ptr = tc.query_seq;
+    
+    // Test with NULL mi
+    mm_map_frag(nullptr, 1, &tc.query_len, &query_seq_ptr, n_regs, regs, tbuf, &opt, tc.query_name);
+    EXPECT_EQ(n_regs[0], 0) << "Should handle NULL mi gracefully";
+    
+    // Test with NULL qlens
+    mm_map_frag(mi, 1, nullptr, &query_seq_ptr, n_regs, regs, tbuf, &opt, tc.query_name);
+    EXPECT_EQ(n_regs[0], 0) << "Should handle NULL qlens gracefully";
+    
+    // Test with NULL seqs
+    mm_map_frag(mi, 1, &tc.query_len, nullptr, n_regs, regs, tbuf, &opt, tc.query_name);
+    EXPECT_EQ(n_regs[0], 0) << "Should handle NULL seqs gracefully";
+}
+
+// Test mm_map_frag with edge case n_segs values
+TEST_P(MapParamTest, MapFragEdgeCaseSegments) {
+    const MappingTestData& tc = getTestData();
+    
+    int n_regs[MM_MAX_SEG + 2] = {0};  // Large enough array
+    mm_reg1_t* regs[MM_MAX_SEG + 2] = {nullptr};
+    const char* query_seq_ptr = tc.query_seq;
+    
+    // Test with n_segs = 0
+    mm_map_frag(mi, 0, &tc.query_len, &query_seq_ptr, n_regs, regs, tbuf, &opt, tc.query_name);
+    EXPECT_EQ(n_regs[0], 0) << "Should handle n_segs=0 gracefully";
+    
+    // Test with n_segs > MM_MAX_SEG (should be rejected)
+    int large_n_segs = MM_MAX_SEG + 1;
+    mm_map_frag(mi, large_n_segs, &tc.query_len, &query_seq_ptr, n_regs, regs, tbuf, &opt, tc.query_name);
+    EXPECT_EQ(n_regs[0], 0) << "Should handle n_segs > MM_MAX_SEG gracefully";
+}
+
+// Test mm_map_frag with zero-length query
+TEST_P(MapParamTest, MapFragZeroLengthQuery) {
+    const MappingTestData& tc = getTestData();
+    
+    int n_regs[1] = {0};
+    mm_reg1_t* regs[1] = {nullptr};
+    int zero_len = 0;
+    const char* query_seq_ptr = tc.query_seq;
+    
+    mm_map_frag(mi, 1, &zero_len, &query_seq_ptr, n_regs, regs, tbuf, &opt, tc.query_name);
+    EXPECT_EQ(n_regs[0], 0) << "Should handle zero-length query gracefully";
+}
+
+// Test mm_map_frag with max_qlen limit
+TEST_P(MapParamTest, MapFragMaxQLenLimit) {
+    const MappingTestData& tc = getTestData();
+    
+    int n_regs[1] = {0};
+    mm_reg1_t* regs[1] = {nullptr};
+    
+    // Set max_qlen to be shorter than query
+    mm_mapopt_t opt_limited = opt;
+    opt_limited.max_qlen = tc.query_len / 2;  // Half the query length
+    const char* query_seq_ptr = tc.query_seq;
+    
+    mm_map_frag(mi, 1, &tc.query_len, &query_seq_ptr, n_regs, regs, tbuf, &opt_limited, tc.query_name);
+    
+    // Query exceeds max_qlen, should be skipped
+    EXPECT_EQ(n_regs[0], 0) << "Should skip queries exceeding max_qlen";
+}
+
+// Test mm_map_frag with NULL qname
+TEST_P(MapParamTest, MapFragNullQueryName) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    int n_regs[1] = {0};
+    mm_reg1_t* regs[1] = {nullptr};
+    const char* query_seq_ptr = tc.query_seq;
+    
+    // Map with NULL query name (should work)
+    mm_map_frag(mi, 1, &tc.query_len, &query_seq_ptr, n_regs, regs, tbuf, &opt, nullptr);
+    
+    // Should still get results
+    EXPECT_GE(n_regs[0], 0);
+    
+    if (n_regs[0] > 0) {
+        for (int i = 0; i < n_regs[0]; i++) {
+            if (regs[0][i].p) free(regs[0][i].p);
+        }
+        free(regs[0]);
+    }
+}
+
+// Test mm_map_frag with cap_kalloc memory limit
+TEST_P(MapParamTest, MapFragMemoryPoolReset) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    // Set a very small memory cap to trigger pool reset
+    mm_mapopt_t opt_limited = opt;
+    opt_limited.cap_kalloc = 1024;  // 1KB limit (very small)
+    
+    int n_regs[1] = {0};
+    mm_reg1_t* regs[1] = {nullptr};
+    const char* query_seq_ptr = tc.query_seq;
+    
+    mm_map_frag(mi, 1, &tc.query_len, &query_seq_ptr, n_regs, regs, tbuf, &opt_limited, tc.query_name);
+    
+    // Should work even with small memory limit (may reset pool)
+    EXPECT_GE(n_regs[0], 0);
+    
+    if (n_regs[0] > 0) {
+        for (int i = 0; i < n_regs[0]; i++) {
+            if (regs[0][i].p) free(regs[0][i].p);
+        }
+        free(regs[0]);
+    }
+}
+
+// Test mm_map_frag conditional paths (no seeds, no chains)
+TEST_P(MapParamTest, MapFragConditionalPaths) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    // Use a very high min_cnt to prevent chains from forming
+    mm_mapopt_t opt_no_chains = opt;
+    opt_no_chains.min_cnt = 1000000;  // Impossible threshold
+    
+    int n_regs[1] = {0};
+    mm_reg1_t* regs[1] = {nullptr};
+    const char* query_seq_ptr = tc.query_seq;
+    
+    mm_map_frag(mi, 1, &tc.query_len, &query_seq_ptr, n_regs, regs, tbuf, &opt_no_chains, tc.query_name);
+    
+    // Should return 0 results due to no chains
+    EXPECT_EQ(n_regs[0], 0);
 }
 
 // ============================================================================

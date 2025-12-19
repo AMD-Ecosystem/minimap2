@@ -160,20 +160,22 @@ class MapTestFixture : public ::testing::Test
 	}
 
 	// Helper to create chain_read_t from sequence
-	chain_read_t createRead(const char* name, const char* seq, void* km)
+	chain_read_t createRead(const char* name, const char* seq, void* km, int qlen = -1)
 	{
 		chain_read_t read;
 		memset(&read, 0, sizeof(chain_read_t));
 
 		read.n_seg = 1;
 		read.qlens = (int*)kmalloc(km, sizeof(int));
-		read.qlens[0] = strlen(seq);
+		read.qlens[0] = (qlen >= 0) ? qlen : strlen(seq);
 
 		read.qseqs = (const char**)kmalloc(km, sizeof(char*));
 		read.qseqs[0] = seq;
 
-		strncpy(read.seq.name, name, 199);
-		read.seq.name[199] = '\0';
+		if (name) {
+			strncpy(read.seq.name, name, 199);
+			read.seq.name[199] = '\0';
+		}
 		read.seq.qlen_sum = read.qlens[0];
 
 		return read;

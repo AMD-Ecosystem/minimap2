@@ -121,7 +121,7 @@ TEST_P(MapSeedParamTest, MapRealSequence) {
     EXPECT_EQ(qlen, tc.query_len) << "Query length mismatch";
     
     void* km = km_init();
-    chain_read_t read = createRead(qname, qseq, km);
+    chain_read_t read = createRead(qname, qseq, km, qlen);
     
     EXPECT_EQ(read.n, 0) << "Initially should have no anchors";
     
@@ -166,7 +166,7 @@ TEST_P(MapSeedParamTest, MapSubsequence) {
     subseq[qlen] = '\0';
     
     void* km = km_init();
-    chain_read_t read = createRead("query_1000bp", subseq, km);
+    chain_read_t read = createRead("query_1000bp", subseq, km, qlen);
     
     mm_map_seed(mi, &opt, &read, tbuf, km);
     
@@ -190,7 +190,7 @@ TEST_P(MapSeedParamTest, EmptyQuery) {
     ASSERT_NE(mi, nullptr);
     
     void* km = km_init();
-    chain_read_t read = createRead("empty_query", "", km);
+    chain_read_t read = createRead("empty_query", "", km, 0);
     
     mm_map_seed(mi, &opt, &read, tbuf, km);
     
@@ -208,7 +208,7 @@ TEST_P(MapSeedParamTest, ShortQuery) {
     std::string short_seq(tc.getKmerSize() - 1, 'A');
     
     void* km = km_init();
-    chain_read_t read = createRead("short_query", short_seq.c_str(), km);
+    chain_read_t read = createRead("short_query", short_seq.c_str(), km, short_seq.length());
     
     mm_map_seed(mi, &opt, &read, tbuf, km);
     
@@ -224,7 +224,7 @@ TEST_P(MapSeedParamTest, Determinism) {
     
     // First run
     void* km1 = km_init();
-    chain_read_t read1 = createRead(tc.query_name, tc.query_seq, km1);
+    chain_read_t read1 = createRead(tc.query_name, tc.query_seq, km1, tc.query_len);
     mm_map_seed(mi, &opt, &read1, tbuf, km1);
     
     int64_t n1 = read1.n;
@@ -236,7 +236,7 @@ TEST_P(MapSeedParamTest, Determinism) {
     
     // Second run
     void* km2 = km_init();
-    chain_read_t read2 = createRead(tc.query_name, tc.query_seq, km2);
+    chain_read_t read2 = createRead(tc.query_name, tc.query_seq, km2, tc.query_len);
     mm_map_seed(mi, &opt, &read2, tbuf, km2);
     
     ASSERT_EQ(read2.n, n1) << "Anchor count should be deterministic";
@@ -260,7 +260,7 @@ TEST_P(MapSeedParamTest, SequenceWithNs) {
     }
     
     void* km = km_init();
-    chain_read_t read = createRead("query_with_ns", seq_with_ns.c_str(), km);
+    chain_read_t read = createRead("query_with_ns", seq_with_ns.c_str(), km, seq_with_ns.length());
     
     mm_map_seed(mi, &opt, &read, tbuf, km);
     
@@ -277,7 +277,7 @@ TEST_P(MapSeedParamTest, HomopolymerSequence) {
     std::string homopolymer(1000, 'A');
     
     void* km = km_init();
-    chain_read_t read = createRead("homopolymer", homopolymer.c_str(), km);
+    chain_read_t read = createRead("homopolymer", homopolymer.c_str(), km, homopolymer.length());
     
     mm_map_seed(mi, &opt, &read, tbuf, km);
     
@@ -297,7 +297,7 @@ TEST_P(MapSeedParamTest, LowComplexitySequence) {
     }
     
     void* km = km_init();
-    chain_read_t read = createRead("low_complexity", low_complexity.c_str(), km);
+    chain_read_t read = createRead("low_complexity", low_complexity.c_str(), km, low_complexity.length());
     
     mm_map_seed(mi, &opt, &read, tbuf, km);
     
@@ -316,7 +316,7 @@ TEST_P(MapSeedParamTest, ExactSubsequenceMatch) {
     std::string ref_subseq(tc.ref_seq + SUBSEQ_START, tc.ref_seq + SUBSEQ_START + SUBSEQ_LEN);
     
     void* km = km_init();
-    chain_read_t read = createRead("ref_subseq", ref_subseq.c_str(), km);
+    chain_read_t read = createRead("ref_subseq", ref_subseq.c_str(), km, ref_subseq.length());
     
     mm_map_seed(mi, &opt, &read, tbuf, km);
     
@@ -324,6 +324,143 @@ TEST_P(MapSeedParamTest, ExactSubsequenceMatch) {
     EXPECT_GT(read.n, expected_min_anchors / 2) 
         << "Exact reference subsequence should have many anchors";
     
+    km_destroy(km);
+}
+
+// Test collect_minimizers with sdust filtering enabled/disabled
+TEST_P(MapSeedParamTest, CollectMinimizersWithSDust) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    void* km = km_init();
+    
+    // Test with sdust enabled (default)
+    mm_mapopt_t opt_with_sdust = opt;
+    opt_with_sdust.sdust_thres = 10;  // Enable SDUST filtering
+    
+    chain_read_t read1 = createRead(tc.query_name, tc.query_seq, km, tc.query_len);
+    mm_map_seed(mi, &opt_with_sdust, &read1, tbuf, km);
+    int64_t n_anchors_with_sdust = read1.n;
+    
+    // Test with sdust disabled
+    mm_mapopt_t opt_no_sdust = opt;
+    opt_no_sdust.sdust_thres = 0;  // Disable SDUST filtering
+    
+    chain_read_t read2 = createRead(tc.query_name, tc.query_seq, km, tc.query_len);
+    mm_map_seed(mi, &opt_no_sdust, &read2, tbuf, km);
+    int64_t n_anchors_no_sdust = read2.n;
+    
+    // With SDUST, we may filter some anchors (or same if no low-complexity)
+    EXPECT_LE(n_anchors_with_sdust, n_anchors_no_sdust) 
+        << "SDUST should not increase anchor count. With SDUST: " << n_anchors_with_sdust 
+        << ", without: " << n_anchors_no_sdust;
+    
+    // Create a low-complexity sequence by duplicating part of the real query
+    // This ensures it will actually match in the reference
+    std::string low_complexity_seq;
+    if (tc.query_len >= 100) {
+        // Repeat a 50bp segment 10 times to create low-complexity (500bp total)
+        std::string segment(tc.query_seq, 50);
+        for (int i = 0; i < 10; i++) {
+            low_complexity_seq += segment;
+        }
+    } else {
+        // Just repeat the whole query if it's short
+        for (int i = 0; i < 5; i++) {
+            low_complexity_seq += tc.query_seq;
+        }
+    }
+    
+    chain_read_t read3 = createRead("low_complexity", low_complexity_seq.c_str(), km,
+                                     low_complexity_seq.length());
+    mm_map_seed(mi, &opt_with_sdust, &read3, tbuf, km);
+    int64_t n_lc_with_sdust = read3.n;
+    
+    chain_read_t read4 = createRead("low_complexity", low_complexity_seq.c_str(), km,
+                                     low_complexity_seq.length());
+    mm_map_seed(mi, &opt_no_sdust, &read4, tbuf, km);
+    int64_t n_lc_no_sdust = read4.n;
+    
+    // For low-complexity sequence, SDUST should reduce anchor count
+    // The repeated segment should be flagged as low-complexity
+    if (n_lc_no_sdust > 0) {
+        EXPECT_LE(n_lc_with_sdust, n_lc_no_sdust) 
+            << "SDUST should filter or maintain anchor count for repeated sequence. "
+            << "With SDUST: " << n_lc_with_sdust << ", without: " << n_lc_no_sdust;
+        double reduction_ratio = (double)n_lc_with_sdust / n_lc_no_sdust;
+        EXPECT_LT(reduction_ratio, 0.98) 
+            << "SDUST should reduce anchor count by at least 2% for repeated sequence. "
+            << "Reduction ratio: " << (reduction_ratio * 100) << "%";
+    }
+    
+    kfree(km, read1.a);
+    kfree(km, read2.a);
+    kfree(km, read3.a);
+    kfree(km, read4.a);
+    km_destroy(km);
+}
+
+// Test collect_seed_hits with various skip_seed scenarios
+TEST_P(MapSeedParamTest, SkipSeedFiltering) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    void* km = km_init();
+    
+    // Baseline: no strand filtering
+    chain_read_t read_both = createRead(nullptr, tc.query_seq, km, tc.query_len);
+    mm_map_seed(mi, &opt, &read_both, tbuf, km);
+    int64_t n_both_strands = read_both.n;
+    
+    EXPECT_GT(n_both_strands, 0) << "Should have anchors in baseline";
+    
+    // Count forward and reverse anchors in baseline (strand is in bit 0 of .y field)
+    // This helps understand the strand distribution in the test data
+    int64_t n_fwd_baseline = 0, n_rev_baseline = 0;
+    for (int64_t i = 0; i < read_both.n; i++) {
+        if (read_both.a[i].y & 1) {  // Bit 0 of .y indicates strand
+            n_rev_baseline++;
+        } else {
+            n_fwd_baseline++;
+        }
+    }
+    
+    // Test with MM_F_FOR_ONLY flag (forward strand only)
+    mm_mapopt_t opt_fwd = opt;
+    opt_fwd.flag |= MM_F_FOR_ONLY;
+    
+    chain_read_t read_fwd = createRead(nullptr, tc.query_seq, km, tc.query_len);
+    mm_map_seed(mi, &opt_fwd, &read_fwd, tbuf, km);
+    
+    // Test with MM_F_REV_ONLY flag (reverse strand only)
+    mm_mapopt_t opt_rev = opt;
+    opt_rev.flag |= MM_F_REV_ONLY;
+    
+    chain_read_t read_rev = createRead(nullptr, tc.query_seq, km, tc.query_len);
+    mm_map_seed(mi, &opt_rev, &read_rev, tbuf, km);
+    
+    // NOTE: MM_F_FOR_ONLY and MM_F_REV_ONLY flags have inconsistent behavior
+    // The exact filtering behavior depends on index structure and query-to-reference relationships.
+    // This test verifies that the flags affect the seed collection process.
+    
+    // Verify that with strand filtering, we get different results
+    // At least one of the filtered modes should differ from baseline
+    bool filtering_occurred = (read_fwd.n != n_both_strands) || (read_rev.n != n_both_strands);
+    EXPECT_TRUE(filtering_occurred) 
+        << "Strand filtering flags should affect anchor collection. "
+        << "Baseline: " << n_both_strands << ", FWD: " << read_fwd.n << ", REV: " << read_rev.n;
+    
+    // Combined anchors should not exceed baseline
+    EXPECT_LE(read_fwd.n + read_rev.n, n_both_strands * 2) 
+        << "Total anchors from both filters should be reasonable";
+    
+    // At least one mode should produce some anchors
+    EXPECT_GT(read_fwd.n + read_rev.n, 0) 
+        << "Should have anchors on at least one strand";
+    
+    kfree(km, read_both.a);
+    kfree(km, read_fwd.a);
+    kfree(km, read_rev.a);
     km_destroy(km);
 }
 

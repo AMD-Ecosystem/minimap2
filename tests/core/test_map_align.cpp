@@ -123,7 +123,7 @@ TEST_P(MapAlignParamTest, AlignSubsequence) {
     subseq[qlen] = '\0';
     
     void* km = km_init();
-    chain_read_t read = createRead("query_2000bp", subseq, km);
+    chain_read_t read = createRead("query_2000bp", subseq, km, qlen);
     
     mm_reg1_t* regs[1] = {nullptr};
     int n_regs[1] = {0};
@@ -148,7 +148,7 @@ TEST_P(MapAlignParamTest, AlignEmptyInput) {
     ASSERT_NE(mi, nullptr);
     
     void* km = km_init();
-    chain_read_t read = createRead("no_match_query", "NNNNNNNN", km);
+    chain_read_t read = createRead("no_match_query", "NNNNNNNN", km, 8);
     
     mm_reg1_t* regs[1] = {nullptr};
     int n_regs[1] = {0};
@@ -196,7 +196,7 @@ TEST_P(MapAlignParamTest, AlignWithoutCIGAR) {
     ASSERT_GT(n_seq, 0);
     
     void* km = km_init();
-    chain_read_t read = createRead(seqs[0].name, seqs[0].seq, km);
+    chain_read_t read = createRead(seqs[0].name, seqs[0].seq, km, seqs[0].l_seq);
     
     mm_reg1_t* regs[1] = {nullptr};
     int n_regs[1] = {0};
@@ -364,7 +364,7 @@ TEST_P(MapAlignParamTest, ReverseStrandAlignment) {
     std::string rc_seq = reverseComplement(seqs[0].seq);
     
     void* km = km_init();
-    chain_read_t read = createRead("query_revcomp", rc_seq.c_str(), km);
+    chain_read_t read = createRead("query_revcomp", rc_seq.c_str(), km, rc_seq.length());
     
     mm_reg1_t* regs[1] = {nullptr};
     int n_regs[1] = {0};
@@ -478,6 +478,170 @@ TEST_P(MapAlignParamTest, AlignmentDeterminism) {
         EXPECT_EQ(results1[i].rev, results2[i].rev) << "rev at " << i;
         EXPECT_EQ(results1[i].dp_score, results2[i].dp_score) << "dp_score at " << i;
     }
+}
+
+// Test mm_map_align with MM_F_QSTRAND mode
+TEST_P(MapAlignParamTest, AlignWithQStrandMode) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    void* km = km_init();
+    
+    // Baseline: normal alignment
+    chain_read_t read_base;
+    createReadWithConstantChain(read_base, km, tc);
+    
+    mm_reg1_t* regs_base[1] = {nullptr};
+    int n_regs_base[1] = {0};
+    mm_map_align(mi, &opt, &read_base, regs_base, n_regs_base, tbuf, km);
+    
+    // Query-strand mode
+    chain_read_t read_qs;
+    createReadWithConstantChain(read_qs, km, tc);
+    
+    mm_mapopt_t opt_qs = opt;
+    opt_qs.flag |= MM_F_QSTRAND;
+    
+    mm_reg1_t* regs_qs[1] = {nullptr};
+    int n_regs_qs[1] = {0};
+    mm_map_align(mi, &opt_qs, &read_qs, regs_qs, n_regs_qs, tbuf, km);
+    
+    // Both should produce alignments
+    EXPECT_GT(n_regs_base[0], 0) << "Baseline should produce alignments";
+    EXPECT_GT(n_regs_qs[0], 0) << "QSTRAND mode should produce alignments";
+    
+    if (n_regs_base[0] > 0 && n_regs_qs[0] > 0) {
+        // Verify alignment quality metrics
+        int base_score = regs_base[0][0].score;
+        int qs_score = regs_qs[0][0].score;
+        EXPECT_GT(base_score, 0) << "Baseline should have positive score";
+        EXPECT_GT(qs_score, 0) 
+            << "QSTRAND should have positive score. Baseline: " << base_score << ", QSTRAND: " << qs_score;
+        
+        EXPECT_GE(regs_base[0][0].mapq, 0) << "Baseline MAPQ should be non-negative";
+        EXPECT_GE(regs_qs[0][0].mapq, 0) << "QSTRAND MAPQ should be non-negative";
+        
+        // Alignment coordinates should be within bounds
+        EXPECT_GE(regs_base[0][0].qs, 0);
+        EXPECT_LE(regs_base[0][0].qe, tc.query_len);
+        EXPECT_GE(regs_qs[0][0].qs, 0);
+        EXPECT_LE(regs_qs[0][0].qe, tc.query_len);
+        
+        // Query span should be positive
+        EXPECT_GT(regs_base[0][0].qe - regs_base[0][0].qs, 0);
+        EXPECT_GT(regs_qs[0][0].qe - regs_qs[0][0].qs, 0);
+    }
+    
+    if (n_regs_base[0] > 0) {
+        for (int i = 0; i < n_regs_base[0]; i++) {
+            if (regs_base[0][i].p) free(regs_base[0][i].p);
+        }
+        free(regs_base[0]);
+    }
+    
+    if (n_regs_qs[0] > 0) {
+        for (int i = 0; i < n_regs_qs[0]; i++) {
+            if (regs_qs[0][i].p) free(regs_qs[0][i].p);
+        }
+        free(regs_qs[0]);
+    }
+    
+    km_destroy(km);
+}
+
+// Test mm_map_align with MM_F_ALL_CHAINS flag
+TEST_P(MapAlignParamTest, AlignWithAllChainsFlag) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    void* km = km_init();
+    
+    // Baseline: normal alignment (filtered)
+    chain_read_t read_base;
+    createReadWithConstantChain(read_base, km, tc);
+    
+    mm_reg1_t* regs_base[1] = {nullptr};
+    int n_regs_base[1] = {0};
+    mm_map_align(mi, &opt, &read_base, regs_base, n_regs_base, tbuf, km);
+    
+    // ALL_CHAINS mode (no filtering)
+    chain_read_t read_all;
+    createReadWithConstantChain(read_all, km, tc);
+    
+    mm_mapopt_t opt_all = opt;
+    opt_all.flag |= MM_F_ALL_CHAINS;
+    
+    mm_reg1_t* regs_all[1] = {nullptr};
+    int n_regs_all[1] = {0};
+    mm_map_align(mi, &opt_all, &read_all, regs_all, n_regs_all, tbuf, km);
+    
+    // ALL_CHAINS should produce same or more alignments (no filtering)
+    EXPECT_GE(n_regs_all[0], n_regs_base[0]) 
+        << "MM_F_ALL_CHAINS should not filter any chains";
+    
+    if (n_regs_all[0] > 0) {
+        EXPECT_NE(regs_all[0], nullptr);
+        
+        // Verify all alignments have valid scores
+        for (int i = 0; i < n_regs_all[0]; i++) {
+            int score = regs_all[0][i].score;
+            int qspan = regs_all[0][i].qe - regs_all[0][i].qs;
+            int mapq = regs_all[0][i].mapq;
+            
+            EXPECT_GT(score, 0) 
+                << "Alignment " << i << " should have positive score. Score: " << score;
+            EXPECT_GT(qspan, 0) 
+                << "Alignment " << i << " should have positive query span. Span: " << qspan;
+            EXPECT_GE(mapq, 0) 
+                << "Alignment " << i << " should have non-negative MAPQ. MAPQ: " << mapq;
+            EXPECT_LE(mapq, 60) 
+                << "Alignment " << i << " MAPQ should be <= 60. MAPQ: " << mapq;
+        }
+        
+        for (int i = 0; i < n_regs_all[0]; i++) {
+            if (regs_all[0][i].p) free(regs_all[0][i].p);
+        }
+        free(regs_all[0]);
+    }
+    
+    if (n_regs_base[0] > 0) {
+        for (int i = 0; i < n_regs_base[0]; i++) {
+            if (regs_base[0][i].p) free(regs_base[0][i].p);
+        }
+        free(regs_base[0]);
+    }
+    
+    km_destroy(km);
+}
+
+// Test mm_map_align with SR mode (short read)
+TEST_P(MapAlignParamTest, AlignWithShortReadMode) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    void* km = km_init();
+    chain_read_t read;
+    createReadWithConstantChain(read, km, tc);
+    
+    // Enable SR mode
+    mm_mapopt_t opt_sr = opt;
+    opt_sr.flag |= MM_F_SR;
+    
+    mm_reg1_t* regs[1] = {nullptr};
+    int n_regs[1] = {0};
+    mm_map_align(mi, &opt_sr, &read, regs, n_regs, tbuf, km);
+    
+    if (n_regs[0] > 0) {
+        EXPECT_NE(regs[0], nullptr);
+        EXPECT_GE(regs[0][0].mapq, 0);
+        
+        for (int i = 0; i < n_regs[0]; i++) {
+            if (regs[0][i].p) free(regs[0][i].p);
+        }
+        free(regs[0]);
+    }
+    
+    km_destroy(km);
 }
 
 // ============================================================================
