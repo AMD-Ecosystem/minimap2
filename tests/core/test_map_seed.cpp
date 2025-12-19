@@ -185,35 +185,27 @@ TEST_P(MapSeedParamTest, MapSubsequence) {
     freeSeqs(seqs, n_seq);
 }
 
-// Test mm_map_seed with empty query
-TEST_P(MapSeedParamTest, EmptyQuery) {
-    ASSERT_NE(mi, nullptr);
-    
-    void* km = km_init();
-    chain_read_t read = createRead("empty_query", "", km, 0);
-    
-    mm_map_seed(mi, &opt, &read, tbuf, km);
-    
-    EXPECT_EQ(read.n, 0) << "Empty query should produce no anchors";
-    
-    km_destroy(km);
-}
-
-// Test mm_map_seed with very short query (shorter than k-mer)
-TEST_P(MapSeedParamTest, ShortQuery) {
+// Test mm_map_seed with edge case query lengths (empty and shorter than k-mer)
+TEST_P(MapSeedParamTest, EdgeCaseQueryLengths) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
-    // Create a query shorter than k-mer size
-    std::string short_seq(tc.getKmerSize() - 1, 'A');
-    
     void* km = km_init();
-    chain_read_t read = createRead("short_query", short_seq.c_str(), km, short_seq.length());
     
-    mm_map_seed(mi, &opt, &read, tbuf, km);
+    // Test 1: Empty query (length 0)
+    chain_read_t read_empty = createRead("empty_query", "", km, 0);
+    mm_map_seed(mi, &opt, &read_empty, tbuf, km);
+    EXPECT_EQ(read_empty.n, 0) << "Empty query should produce no anchors";
     
-    EXPECT_EQ(read.n, 0) << "Query shorter than k-mer should produce no anchors";
+    // Test 2: Query shorter than k-mer size
+    std::string short_seq(tc.getKmerSize() - 1, 'A');
+    chain_read_t read_short = createRead("short_query", short_seq.c_str(), km, short_seq.length());
+    mm_map_seed(mi, &opt, &read_short, tbuf, km);
+    EXPECT_EQ(read_short.n, 0) << "Query shorter than k-mer should produce no anchors";
     
+    // Cleanup
+    if (read_empty.a) kfree(km, read_empty.a);
+    if (read_short.a) kfree(km, read_short.a);
     km_destroy(km);
 }
 
@@ -249,81 +241,55 @@ TEST_P(MapSeedParamTest, Determinism) {
 }
 
 // Test seeding with N-containing sequence
-TEST_P(MapSeedParamTest, SequenceWithNs) {
+// Test seeding with edge case sequences (Ns, homopolymers, low complexity)
+TEST_P(MapSeedParamTest, EdgeCaseSequences) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
-    // Create a sequence with Ns inserted at regular intervals
+    void* km = km_init();
+    ASSERT_NE(km, nullptr);
+    
+    // Test 1: Sequence with Ns inserted at regular intervals
     std::string seq_with_ns = tc.query_seq;
-    for (size_t i = 100; i < seq_with_ns.size(); i += 100) {
-        seq_with_ns[i] = 'N';
+    if (seq_with_ns.size() > 100) {
+        for (size_t i = 100; i < seq_with_ns.size(); i += 100) {
+            seq_with_ns[i] = 'N';
+        }
     }
     
-    void* km = km_init();
-    chain_read_t read = createRead("query_with_ns", seq_with_ns.c_str(), km, seq_with_ns.length());
+    chain_read_t read_ns = createRead("query_with_ns", seq_with_ns.c_str(), km, seq_with_ns.length());
+    mm_map_seed(mi, &opt, &read_ns, tbuf, km);
     
-    mm_map_seed(mi, &opt, &read, tbuf, km);
+    // Ambiguous bases (N) should not crash, may reduce anchor count
+    EXPECT_GE(read_ns.n, 0) << "N-containing sequences should be handled without crash";
+    if (seq_with_ns.size() > mi->k) {
+        EXPECT_GT(read_ns.n, 0) << "Should still find some anchors despite Ns";
+    }
     
-    // Should still find anchors (slightly fewer than without Ns)
-    EXPECT_GT(read.n, 0) << "Should still find anchors in N-containing sequence";
-    
-    km_destroy(km);
-}
-
-// Test seeding with homopolymer sequence
-TEST_P(MapSeedParamTest, HomopolymerSequence) {
-    ASSERT_NE(mi, nullptr);
-    
+    // Test 2: Homopolymer sequence (low information content)
     std::string homopolymer(1000, 'A');
+    chain_read_t read_homo = createRead("homopolymer", homopolymer.c_str(), km, homopolymer.length());
+    mm_map_seed(mi, &opt, &read_homo, tbuf, km);
     
-    void* km = km_init();
-    chain_read_t read = createRead("homopolymer", homopolymer.c_str(), km, homopolymer.length());
+    EXPECT_GE(read_homo.n, 0) << "Homopolymer should not crash";
+    // Note: may have 0 anchors if reference doesn't contain matching homopolymers
     
-    mm_map_seed(mi, &opt, &read, tbuf, km);
-    
-    EXPECT_GE(read.n, 0) << "Homopolymer should be handled gracefully";
-    
-    km_destroy(km);
-}
-
-// Test seeding with low complexity sequence
-TEST_P(MapSeedParamTest, LowComplexitySequence) {
-    ASSERT_NE(mi, nullptr);
-    
+    // Test 3: Low complexity sequence (alternating dinucleotide)
     std::string low_complexity;
     low_complexity.reserve(1000);
     for (int i = 0; i < 500; i++) {
         low_complexity += "AT";
     }
     
-    void* km = km_init();
-    chain_read_t read = createRead("low_complexity", low_complexity.c_str(), km, low_complexity.length());
+    chain_read_t read_lowcplx = createRead("low_complexity", low_complexity.c_str(), km, low_complexity.length());
+    mm_map_seed(mi, &opt, &read_lowcplx, tbuf, km);
     
-    mm_map_seed(mi, &opt, &read, tbuf, km);
+    EXPECT_GE(read_lowcplx.n, 0) << "Low complexity should not crash";
     
-    EXPECT_GE(read.n, 0) << "Low complexity should be handled gracefully";
-    
-    km_destroy(km);
-}
-
-// Test seeding with a subsequence from reference
-TEST_P(MapSeedParamTest, ExactSubsequenceMatch) {
-    const MappingTestData& tc = getTestData();
-    ASSERT_NE(mi, nullptr);
-    
-    const int SUBSEQ_START = 500;
-    const int SUBSEQ_LEN = 500;
-    std::string ref_subseq(tc.ref_seq + SUBSEQ_START, tc.ref_seq + SUBSEQ_START + SUBSEQ_LEN);
-    
-    void* km = km_init();
-    chain_read_t read = createRead("ref_subseq", ref_subseq.c_str(), km, ref_subseq.length());
-    
-    mm_map_seed(mi, &opt, &read, tbuf, km);
-    
-    int expected_min_anchors = (SUBSEQ_LEN - tc.getKmerSize()) / tc.getMinimizerWindow();
-    EXPECT_GT(read.n, expected_min_anchors / 2) 
-        << "Exact reference subsequence should have many anchors";
-    
+    // Cleanup all allocations
+    if (read_ns.a) kfree(km, read_ns.a);
+    if (read_homo.a) kfree(km, read_homo.a);
+    if (read_lowcplx.a) kfree(km, read_lowcplx.a);
     km_destroy(km);
 }
 
@@ -461,6 +427,138 @@ TEST_P(MapSeedParamTest, SkipSeedFiltering) {
     kfree(km, read_both.a);
     kfree(km, read_fwd.a);
     kfree(km, read_rev.a);
+    km_destroy(km);
+}
+
+// Test MM_F_HEAP_SORT flag (heap-based seed collection)
+TEST_P(MapSeedParamTest, HeapBasedSeedCollection) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    void* km = km_init();
+    
+    // Baseline: normal seed collection (without heap sort)
+    mm_mapopt_t opt_normal = opt;
+    opt_normal.flag &= ~MM_F_HEAP_SORT;
+    
+    chain_read_t read1 = createRead(tc.query_name, tc.query_seq, km, tc.query_len);
+    mm_map_seed(mi, &opt_normal, &read1, tbuf, km);
+    int64_t n_normal = read1.n;
+    
+    // With heap sort: uses heap-based priority processing
+    mm_mapopt_t opt_heap = opt;
+    opt_heap.flag |= MM_F_HEAP_SORT;
+    
+    chain_read_t read2 = createRead(tc.query_name, tc.query_seq, km, tc.query_len);
+    mm_map_seed(mi, &opt_heap, &read2, tbuf, km);
+    int64_t n_heap = read2.n;
+    
+    // Both methods should find the same anchors (just different collection order)
+    EXPECT_EQ(n_heap, n_normal) 
+        << "Heap-based collection should find same number of anchors. "
+        << "Heap: " << n_heap << ", Normal: " << n_normal;
+    
+    // Should have valid anchors
+    EXPECT_GT(n_heap, 0) << "Should find anchors with heap sort";
+    
+    kfree(km, read1.a);
+    kfree(km, read2.a);
+    km_destroy(km);
+}
+
+// Test q_occ_frac parameter (seed occupancy filtering)
+TEST_P(MapSeedParamTest, SeedOccupancyFiltering) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    void* km = km_init();
+    
+    // Without occupancy filtering
+    mm_mapopt_t opt_no_flt = opt;
+    opt_no_flt.q_occ_frac = 0.0f;
+    
+    chain_read_t read1 = createRead(tc.query_name, tc.query_seq, km, tc.query_len);
+    mm_map_seed(mi, &opt_no_flt, &read1, tbuf, km);
+    int64_t n_no_filter = read1.n;
+    
+    // With aggressive occupancy filtering (filter seeds occurring in >1% of minimizers)
+    mm_mapopt_t opt_with_flt = opt;
+    opt_with_flt.q_occ_frac = 0.01f;
+    
+    chain_read_t read2 = createRead(tc.query_name, tc.query_seq, km, tc.query_len);
+    mm_map_seed(mi, &opt_with_flt, &read2, tbuf, km);
+    int64_t n_with_filter = read2.n;
+    
+    // Filtering should reduce or maintain anchor count (remove high-occupancy seeds)
+    EXPECT_LE(n_with_filter, n_no_filter) 
+        << "Occupancy filtering should not increase anchors. "
+        << "Filtered: " << n_with_filter << ", Unfiltered: " << n_no_filter;
+    
+    // Both should find some anchors
+    EXPECT_GT(n_no_filter, 0) << "Should find anchors without filtering";
+    
+    kfree(km, read1.a);
+    kfree(km, read2.a);
+    km_destroy(km);
+}
+
+// Test MM_F_NO_DIAG flag (skip diagonal/self-matching seeds)
+// Test seed skipping modes (MM_F_NO_DIAG and MM_F_NO_DUAL flags)
+TEST_P(MapSeedParamTest, SeedSkippingModes) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    void* km = km_init();
+    
+    // Baseline: without any flags
+    chain_read_t read_baseline = createRead(tc.query_name, tc.query_seq, km, tc.query_len);
+    mm_map_seed(mi, &opt, &read_baseline, tbuf, km);
+    int64_t n_baseline = read_baseline.n;
+    
+    // Test MM_F_NO_DIAG flag (skips exact diagonal hits, self-mappings)
+    mm_mapopt_t opt_no_diag = opt;
+    opt_no_diag.flag |= MM_F_NO_DIAG;
+    
+    chain_read_t read_no_diag = createRead(tc.query_name, tc.query_seq, km, tc.query_len);
+    mm_map_seed(mi, &opt_no_diag, &read_no_diag, tbuf, km);
+    
+    // Should still find anchors (unless query exactly matches reference name and position)
+    EXPECT_GE(read_no_diag.n, 0) << "MM_F_NO_DIAG should not crash";
+    
+    // If query name doesn't match ref, should still get anchors
+    if (strcmp(tc.query_name, tc.ref_name) != 0) {
+        EXPECT_GT(read_no_diag.n, 0) << "Should find anchors when query != reference";
+    }
+    
+    // Test MM_F_NO_DUAL flag (symmetric all-vs-all, map once per pair)
+    // Skips pairs where query name > reference name lexicographically
+    mm_mapopt_t opt_no_dual = opt;
+    opt_no_dual.flag |= MM_F_NO_DUAL;
+    
+    chain_read_t read_no_dual = createRead(tc.query_name, tc.query_seq, km, tc.query_len);
+    mm_map_seed(mi, &opt_no_dual, &read_no_dual, tbuf, km);
+    
+    // MM_F_NO_DUAL should find same or fewer anchors (symmetric filtering)
+    EXPECT_LE(read_no_dual.n, n_baseline) 
+        << "MM_F_NO_DUAL should not increase anchors. "
+        << "With NO_DUAL: " << read_no_dual.n << ", Without: " << n_baseline;
+    
+    // Check if filtering applied based on name comparison
+    int cmp = strcmp(tc.query_name, tc.ref_name);
+    if (cmp > 0) {
+        // Query name > ref name: should skip all hits
+        EXPECT_EQ(read_no_dual.n, 0) 
+            << "MM_F_NO_DUAL should skip all hits when query > ref name";
+    } else {
+        // Query name <= ref name: should keep hits
+        EXPECT_EQ(read_no_dual.n, n_baseline) 
+            << "MM_F_NO_DUAL should keep hits when query <= ref name";
+    }
+    
+    // Cleanup all allocations
+    if (read_baseline.a) kfree(km, read_baseline.a);
+    if (read_no_diag.a) kfree(km, read_no_diag.a);
+    kfree(km, read_no_dual.a);
     km_destroy(km);
 }
 

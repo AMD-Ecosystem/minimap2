@@ -143,40 +143,32 @@ TEST_P(MapAlignParamTest, AlignSubsequence) {
     freeSeqs(seqs, n_seq);
 }
 
-// Test alignment with no chains
-TEST_P(MapAlignParamTest, AlignEmptyInput) {
-    ASSERT_NE(mi, nullptr);
-    
-    void* km = km_init();
-    chain_read_t read = createRead("no_match_query", "NNNNNNNN", km, 8);
-    
-    mm_reg1_t* regs[1] = {nullptr};
-    int n_regs[1] = {0};
-    runAlignPipeline(read, regs, n_regs, km);
-    
-    EXPECT_EQ(n_regs[0], 0) << "No alignments expected for N-only sequence";
-    
-    freeAlignments(regs[0], n_regs[0]);
-    km_destroy(km);
-}
-
-// Test that alignments are sorted by score
-TEST_P(MapAlignParamTest, AlignmentsSortedByScore) {
+// Test alignment result validation (empty input, sorting)
+TEST_P(MapAlignParamTest, AlignmentResultValidation) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
     void* km = km_init();
-    chain_read_t read;
-    createReadWithConstantChain(read, km, tc);
     
+    // Test 1: Empty/no-match input
+    chain_read_t read_empty = createRead("no_match_query", "NNNNNNNN", km, 8);
+    mm_reg1_t* regs_empty[1] = {nullptr};
+    int n_regs_empty[1] = {0};
+    runAlignPipeline(read_empty, regs_empty, n_regs_empty, km);
+    EXPECT_EQ(n_regs_empty[0], 0) << "No alignments expected for N-only sequence";
+    freeAlignments(regs_empty[0], n_regs_empty[0]);
+    
+    // Test 2: Normal alignments should be sorted by score
+    chain_read_t read_normal;
+    createReadWithConstantChain(read_normal, km, tc);
     mm_reg1_t* regs[1] = {nullptr};
     int n_regs[1] = {0};
-    mm_map_align(mi, &opt, &read, regs, n_regs, tbuf, km);
+    mm_map_align(mi, &opt, &read_normal, regs, n_regs, tbuf, km);
     
     if (n_regs[0] > 1) {
         for (int i = 1; i < n_regs[0]; i++) {
             EXPECT_GE(regs[0][i-1].score, regs[0][i].score) 
-                << "Alignments should be sorted by score descending";
+                << "Alignments should be sorted by score descending at index " << i;
         }
     }
     

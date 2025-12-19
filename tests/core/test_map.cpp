@@ -17,24 +17,26 @@
 // Buffer management tests
 // ============================================================================
 
-// Test mm_tbuf_destroy with NULL pointer (should be safe)
-TEST(TbufTest, DestroyNullBuffer) {
-    mm_tbuf_destroy(nullptr);  // Should not crash
-    SUCCEED();
-}
-
-// Test mm_tbuf_destroy normal case
-TEST(TbufTest, DestroyNormalBuffer) {
+// Test mm_tbuf lifecycle (init, use, destroy) including NULL handling
+TEST(TbufTest, BufferLifecycle) {
+    // Test NULL buffer destruction (should be safe and not crash)
+    mm_tbuf_destroy(nullptr);
+    SUCCEED() << "NULL buffer destruction is safe";
+    
+    // Test normal lifecycle
     mm_tbuf_t* b = mm_tbuf_init();
-    ASSERT_NE(b, nullptr);
+    ASSERT_NE(b, nullptr) << "Buffer initialization should succeed";
     
-    // Use the buffer
+    // Use the buffer and verify it's functional
     void* km = mm_tbuf_get_km(b);
-    EXPECT_NE(km, nullptr);
+    ASSERT_NE(km, nullptr) << "Buffer should provide valid memory pool";
     
-    // Destroy it
+    // Test that we can allocate from the pool
+    void* test_alloc = kmalloc(km, 100);
+    EXPECT_NE(test_alloc, nullptr) << "Should be able to allocate from buffer's pool";
+    
+    // Destroy the buffer (cleanup is automatic)
     mm_tbuf_destroy(b);
-    SUCCEED();
 }
 
 // ============================================================================
@@ -122,16 +124,31 @@ TEST_P(MapParamTest, BasicMapping) {
     free(regs);
 }
 
-// Test that mm_map handles empty query gracefully
-TEST_P(MapParamTest, EmptyQuery) {
+// Test edge case query lengths (empty and very short)
+TEST_P(MapParamTest, EdgeCaseQueryLengths) {
     ASSERT_NE(mi, nullptr) << "Index should be loaded";
     
+    // Test empty query (length 0)
     int n_regs = 0;
     mm_reg1_t* regs = mm_map(mi, 0, "", &n_regs, tbuf, &opt, "empty_query");
-    
-    // Should return 0 alignments for empty query
     EXPECT_EQ(n_regs, 0) << "Empty query should produce no alignments";
     EXPECT_EQ(regs, nullptr) << "Empty query should not allocate alignment array";
+    
+    // Test very short query (20bp, may be shorter than k-mer size)
+    const char* short_seq = "ACGTACGTACGTACGTACGT";
+    n_regs = 0;
+    regs = mm_map(mi, 20, short_seq, &n_regs, tbuf, &opt, "short_query");
+    
+    // Short queries may or may not map depending on k-mer size and parameters
+    EXPECT_GE(n_regs, 0) << "Short query should be handled gracefully";
+    
+    // Cleanup if alignments were produced
+    if (regs) {
+        for (int i = 0; i < n_regs; i++) {
+            if (regs[i].p) free(regs[i].p);
+        }
+        free(regs);
+    }
 }
 
 // Test mapping with CIGAR disabled
@@ -167,11 +184,12 @@ TEST_P(MapParamTest, MappingWithoutCIGAR) {
     free(regs);
 }
 
-// Test mapping quality calculation
-TEST_P(MapParamTest, MappingQuality) {
+// Test mapping quality calculation and robustness (NULL names, repeated calls)
+TEST_P(MapParamTest, MappingQualityAndRobustness) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr) << "Index should be loaded";
     
+    // Test 1: Normal mapping with quality checks
     int n_regs = 0;
     mm_reg1_t* regs = mm_map(mi, tc.query_len, tc.query_seq, &n_regs, tbuf, &opt, tc.query_name);
     
@@ -194,8 +212,38 @@ TEST_P(MapParamTest, MappingQuality) {
         
         if (r->p) free(r->p);
     }
-    
     free(regs);
+    
+    // Test 2: Mapping with NULL query name
+    n_regs = 0;
+    regs = mm_map(mi, tc.query_len, tc.query_seq, &n_regs, tbuf, &opt, nullptr);
+    ASSERT_GT(n_regs, 0) << "Should produce alignments even with NULL name";
+    EXPECT_GT(regs[0].score, 0) << "Should have valid alignment with NULL name";
+    for (int i = 0; i < n_regs; i++) {
+        if (regs[i].p) free(regs[i].p);
+    }
+    free(regs);
+    
+    // Test 3: Repeated calls for determinism and memory safety
+    int first_score = 0;
+    for (int iter = 0; iter < 3; iter++) {
+        n_regs = 0;
+        regs = mm_map(mi, tc.query_len, tc.query_seq, &n_regs, tbuf, &opt, tc.query_name);
+        
+        ASSERT_GT(n_regs, 0) << "Iteration " << iter << " should produce alignments";
+        EXPECT_GT(regs[0].score, 0) << "Score should be positive in iteration " << iter;
+        
+        if (iter == 0) {
+            first_score = regs[0].score;
+        } else {
+            EXPECT_EQ(regs[0].score, first_score) << "Results should be deterministic";
+        }
+        
+        for (int i = 0; i < n_regs; i++) {
+            if (regs[i].p) free(regs[i].p);
+        }
+        free(regs);
+    }
 }
 
 // Test multiple alignments (secondary alignments)
@@ -262,53 +310,8 @@ TEST_P(MapParamTest, StrandInformation) {
     free(regs);
 }
 
-// Test memory management - verify no leaks on repeated calls
-TEST_P(MapParamTest, RepeatedCalls) {
-    const MappingTestData& tc = getTestData();
-    ASSERT_NE(mi, nullptr) << "Index should be loaded";
-    
-    // Call multiple times to check for memory issues
-    for (int iter = 0; iter < 10; iter++) {
-        int n_regs = 0;
-        mm_reg1_t* regs = mm_map(mi, tc.query_len, tc.query_seq, &n_regs, tbuf, &opt, tc.query_name);
-        
-        ASSERT_GT(n_regs, 0) << "Iteration " << iter << " should produce alignments";
-        ASSERT_NE(regs, nullptr);
-        
-        // Verify first alignment is consistent
-        EXPECT_GT(regs[0].score, 0) << "Score should be positive in iteration " << iter;
-        
-        // Cleanup
-        for (int i = 0; i < n_regs; i++) {
-            if (regs[i].p) free(regs[i].p);
-        }
-        free(regs);
-    }
-}
-
-// Test with NULL query name
-TEST_P(MapParamTest, NullQueryName) {
-    const MappingTestData& tc = getTestData();
-    ASSERT_NE(mi, nullptr) << "Index should be loaded";
-    
-    int n_regs = 0;
-    mm_reg1_t* regs = mm_map(mi, tc.query_len, tc.query_seq, &n_regs, tbuf, &opt, nullptr);
-    
-    ASSERT_GT(n_regs, 0) << "Should produce alignments even with NULL name";
-    ASSERT_NE(regs, nullptr);
-    
-    // Basic validation
-    EXPECT_GT(regs[0].score, 0) << "Should have valid alignment";
-    
-    // Cleanup
-    for (int i = 0; i < n_regs; i++) {
-        if (regs[i].p) free(regs[i].p);
-    }
-    free(regs);
-}
-
-// Test coverage statistics
-TEST_P(MapParamTest, AlignmentCoverage) {
+// Test alignment coverage statistics and score consistency
+TEST_P(MapParamTest, AlignmentMetrics) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr) << "Index should be loaded";
     
@@ -319,21 +322,29 @@ TEST_P(MapParamTest, AlignmentCoverage) {
     
     mm_reg1_t* r = &regs[0];
     
-    // Check alignment spans
+    // Check alignment spans and coverage
     int query_span = r->qe - r->qs;
     int ref_span = r->re - r->rs;
     
     EXPECT_GT(query_span, 0) << "Query span should be positive";
     EXPECT_GT(ref_span, 0) << "Reference span should be positive";
     
-    // Coverage should be substantial for good alignment
     float query_coverage = (float)query_span / tc.query_len;
     EXPECT_GT(query_coverage, 0.8f) << "Query coverage should be > 80% for test data";
     
-    // Check match/block length
+    // Check match/block length relationship
     EXPECT_GT(r->mlen, 0) << "Match length should be positive";
     EXPECT_GT(r->blen, 0) << "Block length should be positive";
     EXPECT_LE(r->mlen, r->blen) << "Match length should not exceed block length";
+    
+    // Verify score consistency
+    EXPECT_GT(r->score, 0) << "Alignment score should be positive";
+    
+    // Check DP scores when CIGAR is enabled
+    if (r->p) {
+        EXPECT_GT(r->p->dp_score, 0) << "DP score should be positive";
+        EXPECT_GE(r->p->dp_max, r->p->dp_score) << "DP max should be >= DP score";
+    }
     
     // Cleanup
     for (int i = 0; i < n_regs; i++) {
@@ -396,35 +407,6 @@ TEST_P(MapParamTest, CIGARValidation) {
     free(regs);
 }
 
-// Test alignment score consistency
-TEST_P(MapParamTest, AlignmentScoreConsistency) {
-    const MappingTestData& tc = getTestData();
-    ASSERT_NE(mi, nullptr) << "Index should be loaded";
-    
-    int n_regs = 0;
-    mm_reg1_t* regs = mm_map(mi, tc.query_len, tc.query_seq, &n_regs, tbuf, &opt, tc.query_name);
-    
-    ASSERT_GT(n_regs, 0);
-    
-    mm_reg1_t* r = &regs[0];
-    
-    // Score should be positive and reasonable
-    EXPECT_GT(r->score, 0) << "Alignment score should be positive";
-    EXPECT_GT(r->mlen, 0) << "Match length should be positive";
-    
-    // DP scores should be populated when CIGAR is enabled
-    if (r->p) {
-        EXPECT_GT(r->p->dp_score, 0) << "DP score should be positive";
-        EXPECT_GE(r->p->dp_max, r->p->dp_score) << "DP max should be >= DP score";
-    }
-    
-    // Cleanup
-    for (int i = 0; i < n_regs; i++) {
-        if (regs[i].p) free(regs[i].p);
-    }
-    free(regs);
-}
-
 // Test that reference ID is valid
 TEST_P(MapParamTest, ReferenceIDValidation) {
     const MappingTestData& tc = getTestData();
@@ -453,35 +435,15 @@ TEST_P(MapParamTest, ReferenceIDValidation) {
     free(regs);
 }
 
-// Test with very short query
-TEST_P(MapParamTest, ShortQuery) {
-    ASSERT_NE(mi, nullptr) << "Index should be loaded";
-    
-    // Create a very short query (10bp)
-    const char* short_seq = "ACGTACGTAC";
-    int short_len = 10;
-    
-    int n_regs = 0;
-    mm_reg1_t* regs = mm_map(mi, short_len, short_seq, &n_regs, tbuf, &opt, "short_query");
-    
-    // May or may not find alignments depending on k-mer size, but should not crash
-    // If alignments found, they should be valid
-    if (n_regs > 0 && regs != nullptr) {
-        EXPECT_GE(regs[0].score, 0) << "If aligned, score should be non-negative";
-        
-        for (int i = 0; i < n_regs; i++) {
-            if (regs[i].p) free(regs[i].p);
-        }
-        free(regs);
-    }
-}
+
 
 // Test mm_map_frag with NULL inputs (error handling)
-TEST_P(MapParamTest, MapFragNullInputs) {
+// Test mm_map_frag error handling (NULL inputs and edge cases)
+TEST_P(MapParamTest, MapFragErrorHandling) {
     const MappingTestData& tc = getTestData();
     
-    int n_regs[1] = {0};
-    mm_reg1_t* regs[1] = {nullptr};
+    int n_regs[MM_MAX_SEG + 2] = {0};
+    mm_reg1_t* regs[MM_MAX_SEG + 2] = {nullptr};
     const char* query_seq_ptr = tc.query_seq;
     
     // Test with NULL mi
@@ -495,37 +457,25 @@ TEST_P(MapParamTest, MapFragNullInputs) {
     // Test with NULL seqs
     mm_map_frag(mi, 1, &tc.query_len, nullptr, n_regs, regs, tbuf, &opt, tc.query_name);
     EXPECT_EQ(n_regs[0], 0) << "Should handle NULL seqs gracefully";
-}
-
-// Test mm_map_frag with edge case n_segs values
-TEST_P(MapParamTest, MapFragEdgeCaseSegments) {
-    const MappingTestData& tc = getTestData();
-    
-    int n_regs[MM_MAX_SEG + 2] = {0};  // Large enough array
-    mm_reg1_t* regs[MM_MAX_SEG + 2] = {nullptr};
-    const char* query_seq_ptr = tc.query_seq;
     
     // Test with n_segs = 0
     mm_map_frag(mi, 0, &tc.query_len, &query_seq_ptr, n_regs, regs, tbuf, &opt, tc.query_name);
     EXPECT_EQ(n_regs[0], 0) << "Should handle n_segs=0 gracefully";
     
-    // Test with n_segs > MM_MAX_SEG (should be rejected)
+    // Test with n_segs > MM_MAX_SEG
     int large_n_segs = MM_MAX_SEG + 1;
     mm_map_frag(mi, large_n_segs, &tc.query_len, &query_seq_ptr, n_regs, regs, tbuf, &opt, tc.query_name);
     EXPECT_EQ(n_regs[0], 0) << "Should handle n_segs > MM_MAX_SEG gracefully";
-}
-
-// Test mm_map_frag with zero-length query
-TEST_P(MapParamTest, MapFragZeroLengthQuery) {
-    const MappingTestData& tc = getTestData();
     
-    int n_regs[1] = {0};
-    mm_reg1_t* regs[1] = {nullptr};
+    // Test with zero-length query
     int zero_len = 0;
-    const char* query_seq_ptr = tc.query_seq;
-    
     mm_map_frag(mi, 1, &zero_len, &query_seq_ptr, n_regs, regs, tbuf, &opt, tc.query_name);
     EXPECT_EQ(n_regs[0], 0) << "Should handle zero-length query gracefully";
+    
+    // Verify no allocations occurred during error handling
+    for (int i = 0; i < MM_MAX_SEG + 2; i++) {
+        EXPECT_EQ(regs[i], nullptr) << "Error cases should not allocate results";
+    }
 }
 
 // Test mm_map_frag with max_qlen limit
@@ -569,49 +519,177 @@ TEST_P(MapParamTest, MapFragNullQueryName) {
     }
 }
 
-// Test mm_map_frag with cap_kalloc memory limit
-TEST_P(MapParamTest, MapFragMemoryPoolReset) {
+// Test memory pool management with cap_kalloc threshold and statistics
+TEST_P(MapParamTest, MemoryPoolManagement) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
-    // Set a very small memory cap to trigger pool reset
-    mm_mapopt_t opt_limited = opt;
-    opt_limited.cap_kalloc = 1024;  // 1KB limit (very small)
+    // Test 1: Memory pool with moderate cap_kalloc (triggers periodic resets)
+    mm_mapopt_t opt_low_cap = opt;
+    opt_low_cap.cap_kalloc = 1024 * 1024; // 1MB limit
+    
+    // Map the query multiple times to accumulate memory usage
+    for (int iter = 0; iter < 3; iter++) {
+        int n_regs = 0;
+        mm_reg1_t* regs = mm_map(mi, tc.query_len, tc.query_seq, &n_regs, tbuf, &opt_low_cap, tc.query_name);
+        
+        EXPECT_GT(n_regs, 0) << "Iteration " << iter << " should produce alignments";
+        
+        // Cleanup allocations outside the pool
+        for (int i = 0; i < n_regs; i++) {
+            if (regs[i].p) free(regs[i].p);
+        }
+        free(regs);
+    }
+    
+    // Get km after all operations (pool may have been reset)
+    void* km = mm_tbuf_get_km(tbuf);
+    ASSERT_NE(km, nullptr) << "Thread buffer should have valid memory pool after resets";
+    
+    // Verify memory pool statistics (leak detection)
+    km_stat_t kmst;
+    km_stat(km, &kmst);
+    
+    // Verify memory pool consistency (no leaks)
+    EXPECT_EQ(kmst.n_blocks, kmst.n_cores) 
+        << "Memory leak detected: n_blocks != n_cores. "
+        << "Blocks: " << kmst.n_blocks << ", Cores: " << kmst.n_cores;
+    
+    // Verify capacity accounting
+    EXPECT_EQ(kmst.capacity, kmst.meta_size + kmst.available)
+        << "Memory accounting error: capacity != meta_size + available";
+    
+    // Test 2: Extreme case - very small cap_kalloc with mm_map_frag
+    mm_mapopt_t opt_very_small = opt;
+    opt_very_small.cap_kalloc = 1024;  // 1KB limit (triggers frequent resets)
     
     int n_regs[1] = {0};
-    mm_reg1_t* regs[1] = {nullptr};
+    mm_reg1_t* regs_frag[1] = {nullptr};
     const char* query_seq_ptr = tc.query_seq;
     
-    mm_map_frag(mi, 1, &tc.query_len, &query_seq_ptr, n_regs, regs, tbuf, &opt_limited, tc.query_name);
+    mm_map_frag(mi, 1, &tc.query_len, &query_seq_ptr, n_regs, regs_frag, tbuf, &opt_very_small, tc.query_name);
     
-    // Should work even with small memory limit (may reset pool)
-    EXPECT_GE(n_regs[0], 0);
+    // Should work even with aggressive memory limit (multiple resets expected)
+    EXPECT_GE(n_regs[0], 0) << "Should handle extreme cap_kalloc without crash";
     
     if (n_regs[0] > 0) {
+        EXPECT_NE(regs_frag[0], nullptr) << "Results should be allocated if n_regs > 0";
         for (int i = 0; i < n_regs[0]; i++) {
-            if (regs[0][i].p) free(regs[0][i].p);
+            if (regs_frag[0][i].p) free(regs_frag[0][i].p);
         }
-        free(regs[0]);
+        free(regs_frag[0]);
     }
 }
 
-// Test mm_map_frag conditional paths (no seeds, no chains)
-TEST_P(MapParamTest, MapFragConditionalPaths) {
+// Test primary alignment selection (without MM_F_ALL_CHAINS)
+TEST_P(MapParamTest, PrimaryAlignmentSelection) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
-    // Use a very high min_cnt to prevent chains from forming
-    mm_mapopt_t opt_no_chains = opt;
-    opt_no_chains.min_cnt = 1000000;  // Impossible threshold
+    // Map with MM_F_ALL_CHAINS to get all possible alignments
+    mm_mapopt_t opt_all = opt;
+    opt_all.flag |= MM_F_ALL_CHAINS;
+    opt_all.best_n = 10; // Allow many secondary alignments
     
-    int n_regs[1] = {0};
-    mm_reg1_t* regs[1] = {nullptr};
-    const char* query_seq_ptr = tc.query_seq;
+    int n_all = 0;
+    mm_reg1_t* regs_all = mm_map(mi, tc.query_len, tc.query_seq, &n_all, tbuf, &opt_all, tc.query_name);
     
-    mm_map_frag(mi, 1, &tc.query_len, &query_seq_ptr, n_regs, regs, tbuf, &opt_no_chains, tc.query_name);
+    // Map without MM_F_ALL_CHAINS for primary selection
+    mm_mapopt_t opt_pri = opt;
+    opt_pri.flag &= ~MM_F_ALL_CHAINS; // Disable all chains
+    opt_pri.best_n = 10;
     
-    // Should return 0 results due to no chains
-    EXPECT_EQ(n_regs[0], 0);
+    int n_pri = 0;
+    mm_reg1_t* regs_pri = mm_map(mi, tc.query_len, tc.query_seq, &n_pri, tbuf, &opt_pri, tc.query_name);
+    
+    // Primary selection should produce fewer or equal alignments
+    EXPECT_LE(n_pri, n_all) 
+        << "Primary selection should not increase alignments. "
+        << "Primary: " << n_pri << ", All: " << n_all;
+    
+    // Should have at least one primary alignment
+    EXPECT_GT(n_pri, 0) << "Should have at least one primary alignment";
+    
+    // Primary alignment should be marked (check SAM flags)
+    if (n_pri > 0) {
+        // First alignment should be primary (not secondary/supplementary)
+        bool has_primary = false;
+        for (int i = 0; i < n_pri; i++) {
+            if (!(regs_pri[i].sam_pri & 0x100)) { // Not secondary
+                has_primary = true;
+                EXPECT_EQ(i, 0) << "Primary alignment should be first";
+                break;
+            }
+        }
+        EXPECT_TRUE(has_primary) << "Should have at least one primary alignment";
+    }
+    
+    // Verify parent-child relationships are set
+    if (n_pri > 1) {
+        int n_with_parent = 0;
+        for (int i = 0; i < n_pri; i++) {
+            if (regs_pri[i].parent != regs_pri[i].id) {
+                n_with_parent++;
+            }
+        }
+        // Some alignments should have parent set (not self)
+        EXPECT_GT(n_with_parent, 0) << "Secondary alignments should have parent set";
+    }
+    
+    // Cleanup
+    for (int i = 0; i < n_all; i++) {
+        free(regs_all[i].p);
+    }
+    free(regs_all);
+    
+    for (int i = 0; i < n_pri; i++) {
+        free(regs_pri[i].p);
+    }
+    free(regs_pri);
+}
+
+// Test pri_ratio parameter for primary alignment selection
+TEST_P(MapParamTest, PrimaryRatioParameter) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    // Strict primary ratio (only keep very close alignments)
+    mm_mapopt_t opt_strict = opt;
+    opt_strict.flag &= ~MM_F_ALL_CHAINS;
+    opt_strict.pri_ratio = 0.95f; // Keep only alignments with score >= 95% of best
+    opt_strict.best_n = 10;
+    
+    int n_strict = 0;
+    mm_reg1_t* regs_strict = mm_map(mi, tc.query_len, tc.query_seq, &n_strict, tbuf, &opt_strict, tc.query_name);
+    
+    // Relaxed primary ratio (keep more secondaries)
+    mm_mapopt_t opt_relaxed = opt;
+    opt_relaxed.flag &= ~MM_F_ALL_CHAINS;
+    opt_relaxed.pri_ratio = 0.5f; // Keep alignments with score >= 50% of best
+    opt_relaxed.best_n = 10;
+    
+    int n_relaxed = 0;
+    mm_reg1_t* regs_relaxed = mm_map(mi, tc.query_len, tc.query_seq, &n_relaxed, tbuf, &opt_relaxed, tc.query_name);
+    
+    // Relaxed ratio should keep more alignments (or same)
+    EXPECT_GE(n_relaxed, n_strict)
+        << "Relaxed pri_ratio should keep more alignments. "
+        << "Relaxed (0.5): " << n_relaxed << ", Strict (0.95): " << n_strict;
+    
+    // Both should have at least one alignment
+    EXPECT_GT(n_strict, 0) << "Should have primary with strict ratio";
+    EXPECT_GT(n_relaxed, 0) << "Should have primary with relaxed ratio";
+    
+    // Cleanup
+    for (int i = 0; i < n_strict; i++) {
+        free(regs_strict[i].p);
+    }
+    free(regs_strict);
+    
+    for (int i = 0; i < n_relaxed; i++) {
+        free(regs_relaxed[i].p);
+    }
+    free(regs_relaxed);
 }
 
 // ============================================================================

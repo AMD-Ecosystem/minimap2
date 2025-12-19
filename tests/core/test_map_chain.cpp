@@ -166,8 +166,8 @@ TEST_P(MapChainParamTest, ChainEmptyInput) {
     km_destroy(km);
 }
 
-// Test that chains are sorted by score (descending)
-TEST_P(MapChainParamTest, ChainsSortedByScore) {
+// Test chain properties: sorting, score, and length requirements
+TEST_P(MapChainParamTest, ChainPropertiesAndValidation) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
@@ -177,6 +177,7 @@ TEST_P(MapChainParamTest, ChainsSortedByScore) {
     populateAnchorsFromConstants(read, km, tc);
     mm_map_chain(mi, &opt, &read, tbuf, km);
     
+    // Verify chains are sorted by score (descending)
     if (read.n_u > 1) {
         for (int i = 1; i < read.n_u; i++) {
             int32_t prev_score = getChainScore(read.u[i-1]);
@@ -186,20 +187,7 @@ TEST_P(MapChainParamTest, ChainsSortedByScore) {
         }
     }
     
-    km_destroy(km);
-}
-
-// Test chain score and length relationship
-TEST_P(MapChainParamTest, ChainScoreAndLength) {
-    const MappingTestData& tc = getTestData();
-    ASSERT_NE(mi, nullptr);
-    
-    void* km = km_init();
-    chain_read_t read = createMinimalRead(tc.query_name, tc.query_len, km);
-    
-    populateAnchorsFromConstants(read, km, tc);
-    mm_map_chain(mi, &opt, &read, tbuf, km);
-    
+    // Verify each chain meets minimum requirements
     for (int i = 0; i < read.n_u; i++) {
         int32_t chain_len = getChainLen(read.u[i]);
         int32_t chain_score = getChainScore(read.u[i]);
