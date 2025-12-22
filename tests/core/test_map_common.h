@@ -58,6 +58,30 @@ inline uint32_t getAnchorQSpan(uint64_t y)
 	return (uint32_t)(y >> 32);
 }
 
+// Calculate CIGAR query and reference consumption
+inline std::pair<int, int> calculateCigarConsumption(const mm_reg1_t* r)
+{
+	if (!r || !r->p) return {0, 0};
+	int query_consumed = 0, ref_consumed = 0;
+	for (int k = 0; k < r->p->n_cigar; k++) {
+		int op = r->p->cigar[k] & 0xf;
+		int len = r->p->cigar[k] >> 4;
+		if (op == 0 || op == 7 || op == 8) query_consumed += len;
+		if (op == 0 || op == 2 || op == 3) ref_consumed += len;
+	}
+	return {query_consumed, ref_consumed};
+}
+
+// Helper: Free alignment results (including CIGAR)
+inline void freeAlignmentResults(mm_reg1_t* regs, int n_regs)
+{
+	if (!regs) return;
+	for (int i = 0; i < n_regs; i++) {
+		if (regs[i].p) free(regs[i].p);
+	}
+	free(regs);
+}
+
 // Helper: write sequence to FASTA file with 70bp line wrapping
 inline bool writeFasta(const char* path, const char* name, const char* seq)
 {

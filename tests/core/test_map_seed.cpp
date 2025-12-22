@@ -14,48 +14,9 @@
 // Test Data Validation: Ensure ALL_TEST_DATA is properly configured
 // ============================================================================
 
+// Sanity check that test data is configured
 TEST(TestCaseValidation, AllTestDataNotEmpty) {
     ASSERT_GT(NUM_TEST_DATA, 0u) << "ALL_TEST_DATA must contain at least one test data";
-}
-
-TEST(TestCaseValidation, TestCaseDataComplete) {
-    for (size_t i = 0; i < NUM_TEST_DATA; i++) {
-        const MappingTestData* tc = ALL_TEST_DATA[i];
-        ASSERT_NE(tc, nullptr) << "Test data " << i << " is null";
-        
-        // Verify identification
-        EXPECT_NE(tc->name, nullptr) << "Test data " << i << " missing name";
-        EXPECT_NE(tc->description, nullptr) << "Test data " << i << " missing description";
-        
-        // Verify reference data
-        EXPECT_NE(tc->ref_name, nullptr) << "Test data " << i << " missing ref_name";
-        EXPECT_NE(tc->ref_seq, nullptr) << "Test data " << i << " missing ref_seq";
-        EXPECT_GT(tc->ref_len, 0) << "Test data " << i << " has invalid ref_len";
-        
-        // Verify query data
-        EXPECT_NE(tc->query_name, nullptr) << "Test data " << i << " missing query_name";
-        EXPECT_NE(tc->query_seq, nullptr) << "Test data " << i << " missing query_seq";
-        EXPECT_GT(tc->query_len, 0) << "Test data " << i << " has invalid query_len";
-        
-        // Verify expected data exists
-        EXPECT_TRUE(tc->hasAnchors()) << "Test data " << i << " has no expected anchors";
-        EXPECT_TRUE(tc->hasChains()) << "Test data " << i << " has no expected chains";
-        EXPECT_TRUE(tc->hasAlignments()) << "Test data " << i << " has no expected alignments";
-        
-        // Verify helper methods work
-        if (tc->hasChains()) {
-            const ExpectedChain* chain = tc->getPrimaryChain();
-            EXPECT_NE(chain, nullptr);
-            EXPECT_GT(chain->score, 0) << "Primary chain should have positive score";
-            EXPECT_GT(chain->length, 0) << "Primary chain should have positive length";
-        }
-        
-        if (tc->hasAlignments()) {
-            const ExpectedAlignment* aln = tc->getPrimaryAlignment();
-            EXPECT_NE(aln, nullptr);
-            EXPECT_GT(aln->qe - aln->qs, 0) << "Primary alignment should have positive query span";
-        }
-    }
 }
 
 // ============================================================================

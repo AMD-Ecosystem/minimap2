@@ -439,6 +439,146 @@ TEST_P(MapChainParamTest, ChainPostWithMaxGapRef) {
     km_destroy(km);
 }
 
+// HIGH PRIORITY: Test max_frag_len constraint in chaining
+TEST_P(MapChainParamTest, ChainWithMaxFragLen) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    void* km = km_init();
+    chain_read_t read;
+    memset(&read, 0, sizeof(read));
+    read.n_seg = 1;
+    read.qlens = (int*)kmalloc(km, sizeof(int));
+    read.qseqs = (const char**)kmalloc(km, sizeof(char*));
+    read.qlens[0] = tc.query_len;
+    read.qseqs[0] = tc.query_seq;
+    read.seq.qlen_sum = tc.query_len;
+    
+    // Set max_frag_len to constrain fragment length
+    mm_mapopt_t opt_frag = opt;
+    opt_frag.max_frag_len = 10000;  // 10kb max fragment
+    
+    mm_map_seed(mi, &opt_frag, &read, tbuf, km);
+    
+    if (read.n > 0) {
+        mm_map_chain(mi, &opt_frag, &read, tbuf, km);
+        
+        // Should still produce valid chains
+        EXPECT_GE(read.n_u, 0);
+        
+        if (read.n_u > 0) {
+            EXPECT_NE(read.u, nullptr);
+            EXPECT_GT(read.frag_gap, 0);
+        }
+        
+        if (read.u) kfree(km, read.u);
+    }
+    
+    if (read.a) kfree(km, read.a);
+    km_destroy(km);
+}
+
+// HIGH PRIORITY: Test long read RMQ rescue path
+TEST_P(MapChainParamTest, LongReadRMQRescue) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    void* km = km_init();
+    
+    // Create a very long query by repeating the query sequence
+    int repeat_factor = 20;  // Make it 20x longer
+    int long_qlen = tc.query_len * repeat_factor;
+    char* long_seq = (char*)malloc(long_qlen + 1);
+    for (int i = 0; i < repeat_factor; i++) {
+        memcpy(long_seq + i * tc.query_len, tc.query_seq, tc.query_len);
+    }
+    long_seq[long_qlen] = '\0';
+    
+    chain_read_t read = createRead("long_query", long_seq, km, long_qlen);
+    
+    // Enable RMQ mode with long read settings
+    mm_mapopt_t opt_long = opt;
+    opt_long.flag |= MM_F_RMQ;
+    opt_long.bw_long = 20000;  // Wide bandwidth for long reads
+    opt_long.rmq_rescue_size = 100000;  // Trigger RMQ rescue
+    
+    mm_map_seed(mi, &opt_long, &read, tbuf, km);
+    
+    if (read.n > 0) {
+        mm_map_chain(mi, &opt_long, &read, tbuf, km);
+        
+        // Should handle long reads without crash
+        EXPECT_GE(read.n_u, 0) << "Long read chaining should complete";
+        
+        if (read.u) kfree(km, read.u);
+    }
+    
+    if (read.a) kfree(km, read.a);
+    free(long_seq);
+    km_destroy(km);
+}
+
+// HIGH PRIORITY: Test mid_occ rechaining for multi-segment queries
+TEST_P(MapChainParamTest, MultiSegmentRechaining) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    void* km = km_init();
+    chain_read_t read;
+    memset(&read, 0, sizeof(read));
+    read.n_seg = 1;
+    read.qlens = (int*)kmalloc(km, sizeof(int));
+    read.qseqs = (const char**)kmalloc(km, sizeof(char*));
+    read.qlens[0] = tc.query_len;
+    read.qseqs[0] = tc.query_seq;
+    read.seq.qlen_sum = tc.query_len;
+    
+    // Set mid_occ to trigger rechaining logic
+    mm_mapopt_t opt_rechain = opt;
+    opt_rechain.max_occ = 1000;
+    opt_rechain.mid_occ = 50;  // Lower threshold for rechaining
+    
+    mm_map_seed(mi, &opt_rechain, &read, tbuf, km);
+    
+    if (read.n > 0) {
+        mm_map_chain(mi, &opt_rechain, &read, tbuf, km);
+        
+        // Should produce chains even with rechaining
+        EXPECT_GE(read.n_u, 0);
+        
+        if (read.u) kfree(km, read.u);
+    }
+    
+    if (read.a) kfree(km, read.a);
+    km_destroy(km);
+}
+
+// Test error handling with invalid parameters
+TEST_P(MapChainParamTest, ErrorHandlingInvalidParams) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    void* km = km_init();
+    
+    // Test with NULL read pointer (should be safe)
+    chain_read_t read;
+    memset(&read, 0, sizeof(read));
+    
+    // Test with zero segments
+    read.n_seg = 0;
+    mm_map_chain(mi, &opt, &read, tbuf, km);
+    EXPECT_EQ(read.n_u, 0) << "Should handle zero segments gracefully";
+    
+    // Test with no anchors
+    read.n_seg = 1;
+    read.n = 0;
+    read.a = nullptr;
+    mm_map_chain(mi, &opt, &read, tbuf, km);
+    EXPECT_EQ(read.n_u, 0) << "Should handle no anchors gracefully";
+    
+    km_destroy(km);
+}
+
 // ============================================================================
 // Instantiate parameterized tests for all test datas
 // ============================================================================

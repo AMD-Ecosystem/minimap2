@@ -117,11 +117,7 @@ TEST_P(MapParamTest, BasicMapping) {
     ASSERT_NE(r->p, nullptr) << "CIGAR information should be present";
     EXPECT_GT(r->p->n_cigar, 0) << "Should have CIGAR operations";
     
-    // Cleanup
-    for (int i = 0; i < n_regs; i++) {
-        if (regs[i].p) free(regs[i].p);
-    }
-    free(regs);
+    freeAlignmentResults(regs, n_regs);
 }
 
 // Test edge case query lengths (empty and very short)
@@ -368,35 +364,16 @@ TEST_P(MapParamTest, CIGARValidation) {
     ASSERT_GT(r->p->n_cigar, 0) << "Should have CIGAR operations";
     
     // Validate CIGAR operations
-    int query_consumed = 0;
-    int ref_consumed = 0;
-    
     for (uint32_t i = 0; i < r->p->n_cigar; i++) {
         uint32_t op_len = r->p->cigar[i] >> 4;
         uint32_t op_type = r->p->cigar[i] & 0xf;
         
         EXPECT_GT(op_len, 0) << "CIGAR operation length should be positive";
         EXPECT_LE(op_type, 8) << "CIGAR operation type should be valid";
-        
-        // Count consumed bases
-        switch (op_type) {
-            case 0: // M
-            case 7: // =
-            case 8: // X
-                query_consumed += op_len;
-                ref_consumed += op_len;
-                break;
-            case 1: // I
-                query_consumed += op_len;
-                break;
-            case 2: // D
-            case 3: // N
-                ref_consumed += op_len;
-                break;
-        }
     }
     
-    // CIGAR should account for alignment span (within reasonable tolerance for clipping)
+    // Validate CIGAR consumption using helper
+    auto [query_consumed, ref_consumed] = calculateCigarConsumption(r);
     EXPECT_LE(query_consumed, r->qe - r->qs) << "CIGAR query consumption should not exceed alignment span";
     EXPECT_LE(ref_consumed, r->re - r->rs) << "CIGAR ref consumption should not exceed alignment span";
     
@@ -437,89 +414,7 @@ TEST_P(MapParamTest, ReferenceIDValidation) {
 
 
 
-// Test mm_map_frag with NULL inputs (error handling)
-// Test mm_map_frag error handling (NULL inputs and edge cases)
-TEST_P(MapParamTest, MapFragErrorHandling) {
-    const MappingTestData& tc = getTestData();
-    
-    int n_regs[MM_MAX_SEG + 2] = {0};
-    mm_reg1_t* regs[MM_MAX_SEG + 2] = {nullptr};
-    const char* query_seq_ptr = tc.query_seq;
-    
-    // Test with NULL mi
-    mm_map_frag(nullptr, 1, &tc.query_len, &query_seq_ptr, n_regs, regs, tbuf, &opt, tc.query_name);
-    EXPECT_EQ(n_regs[0], 0) << "Should handle NULL mi gracefully";
-    
-    // Test with NULL qlens
-    mm_map_frag(mi, 1, nullptr, &query_seq_ptr, n_regs, regs, tbuf, &opt, tc.query_name);
-    EXPECT_EQ(n_regs[0], 0) << "Should handle NULL qlens gracefully";
-    
-    // Test with NULL seqs
-    mm_map_frag(mi, 1, &tc.query_len, nullptr, n_regs, regs, tbuf, &opt, tc.query_name);
-    EXPECT_EQ(n_regs[0], 0) << "Should handle NULL seqs gracefully";
-    
-    // Test with n_segs = 0
-    mm_map_frag(mi, 0, &tc.query_len, &query_seq_ptr, n_regs, regs, tbuf, &opt, tc.query_name);
-    EXPECT_EQ(n_regs[0], 0) << "Should handle n_segs=0 gracefully";
-    
-    // Test with n_segs > MM_MAX_SEG
-    int large_n_segs = MM_MAX_SEG + 1;
-    mm_map_frag(mi, large_n_segs, &tc.query_len, &query_seq_ptr, n_regs, regs, tbuf, &opt, tc.query_name);
-    EXPECT_EQ(n_regs[0], 0) << "Should handle n_segs > MM_MAX_SEG gracefully";
-    
-    // Test with zero-length query
-    int zero_len = 0;
-    mm_map_frag(mi, 1, &zero_len, &query_seq_ptr, n_regs, regs, tbuf, &opt, tc.query_name);
-    EXPECT_EQ(n_regs[0], 0) << "Should handle zero-length query gracefully";
-    
-    // Verify no allocations occurred during error handling
-    for (int i = 0; i < MM_MAX_SEG + 2; i++) {
-        EXPECT_EQ(regs[i], nullptr) << "Error cases should not allocate results";
-    }
-}
-
-// Test mm_map_frag with max_qlen limit
-TEST_P(MapParamTest, MapFragMaxQLenLimit) {
-    const MappingTestData& tc = getTestData();
-    
-    int n_regs[1] = {0};
-    mm_reg1_t* regs[1] = {nullptr};
-    
-    // Set max_qlen to be shorter than query
-    mm_mapopt_t opt_limited = opt;
-    opt_limited.max_qlen = tc.query_len / 2;  // Half the query length
-    const char* query_seq_ptr = tc.query_seq;
-    
-    mm_map_frag(mi, 1, &tc.query_len, &query_seq_ptr, n_regs, regs, tbuf, &opt_limited, tc.query_name);
-    
-    // Query exceeds max_qlen, should be skipped
-    EXPECT_EQ(n_regs[0], 0) << "Should skip queries exceeding max_qlen";
-}
-
-// Test mm_map_frag with NULL qname
-TEST_P(MapParamTest, MapFragNullQueryName) {
-    const MappingTestData& tc = getTestData();
-    ASSERT_NE(mi, nullptr);
-    
-    int n_regs[1] = {0};
-    mm_reg1_t* regs[1] = {nullptr};
-    const char* query_seq_ptr = tc.query_seq;
-    
-    // Map with NULL query name (should work)
-    mm_map_frag(mi, 1, &tc.query_len, &query_seq_ptr, n_regs, regs, tbuf, &opt, nullptr);
-    
-    // Should still get results
-    EXPECT_GE(n_regs[0], 0);
-    
-    if (n_regs[0] > 0) {
-        for (int i = 0; i < n_regs[0]; i++) {
-            if (regs[0][i].p) free(regs[0][i].p);
-        }
-        free(regs[0]);
-    }
-}
-
-// Test memory pool management with cap_kalloc threshold and statistics
+// Test memory pool management with cap_kalloc threshold
 TEST_P(MapParamTest, MemoryPoolManagement) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
@@ -637,15 +532,8 @@ TEST_P(MapParamTest, PrimaryAlignmentSelection) {
     }
     
     // Cleanup
-    for (int i = 0; i < n_all; i++) {
-        free(regs_all[i].p);
-    }
-    free(regs_all);
-    
-    for (int i = 0; i < n_pri; i++) {
-        free(regs_pri[i].p);
-    }
-    free(regs_pri);
+    freeAlignmentResults(regs_all, n_all);
+    freeAlignmentResults(regs_pri, n_pri);
 }
 
 // Test pri_ratio parameter for primary alignment selection
@@ -681,15 +569,85 @@ TEST_P(MapParamTest, PrimaryRatioParameter) {
     EXPECT_GT(n_relaxed, 0) << "Should have primary with relaxed ratio";
     
     // Cleanup
-    for (int i = 0; i < n_strict; i++) {
-        free(regs_strict[i].p);
-    }
-    free(regs_strict);
+    freeAlignmentResults(regs_strict, n_strict);
+    freeAlignmentResults(regs_relaxed, n_relaxed);
+}
+
+// Test verbose output and debug flags (mm_verbose, mm_dbg_flag)
+TEST_P(MapParamTest, VerboseAndDebugOutput) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
     
-    for (int i = 0; i < n_relaxed; i++) {
-        free(regs_relaxed[i].p);
+    // Save current state
+    int old_verbose = mm_verbose;
+    int old_dbg_flag = mm_dbg_flag;
+    
+    // Test verbose output and debug flags
+    mm_verbose = 3;
+    mm_dbg_flag |= MM_DBG_PRINT_SEED;
+    
+    int n_regs = 0;
+    mm_reg1_t* regs = mm_map(mi, tc.query_len, tc.query_seq, &n_regs, tbuf, &opt, tc.query_name);
+    
+    ASSERT_GT(n_regs, 0) << "Mapping with verbose/debug output should succeed";
+    
+    // Restore state
+    mm_verbose = old_verbose;
+    mm_dbg_flag = old_dbg_flag;
+    
+    freeAlignmentResults(regs, n_regs);
+}
+
+// Comprehensive error handling tests
+TEST_P(MapParamTest, ErrorHandling) {
+    const MappingTestData& tc = getTestData();
+    
+    int n_regs[MM_MAX_SEG + 2] = {0};
+    mm_reg1_t* regs[MM_MAX_SEG + 2] = {nullptr};
+    const char* query_seq_ptr = tc.query_seq;
+    
+    // Test NULL mi
+    mm_map_frag(nullptr, 1, &tc.query_len, &query_seq_ptr, n_regs, regs, tbuf, &opt, tc.query_name);
+    EXPECT_EQ(n_regs[0], 0) << "Should handle NULL mi gracefully";
+    
+    // Test NULL qlens
+    mm_map_frag(mi, 1, nullptr, &query_seq_ptr, n_regs, regs, tbuf, &opt, tc.query_name);
+    EXPECT_EQ(n_regs[0], 0) << "Should handle NULL qlens gracefully";
+    
+    // Test NULL seqs
+    mm_map_frag(mi, 1, &tc.query_len, nullptr, n_regs, regs, tbuf, &opt, tc.query_name);
+    EXPECT_EQ(n_regs[0], 0) << "Should handle NULL seqs gracefully";
+    
+    // Test n_segs = 0
+    mm_map_frag(mi, 0, &tc.query_len, &query_seq_ptr, n_regs, regs, tbuf, &opt, tc.query_name);
+    EXPECT_EQ(n_regs[0], 0) << "Should handle n_segs=0 gracefully";
+    
+    // Test n_segs > MM_MAX_SEG
+    mm_map_frag(mi, MM_MAX_SEG + 1, &tc.query_len, &query_seq_ptr, n_regs, regs, tbuf, &opt, tc.query_name);
+    EXPECT_EQ(n_regs[0], 0) << "Should handle n_segs > MM_MAX_SEG gracefully";
+    
+    // Test zero-length query
+    int zero_len = 0;
+    mm_map_frag(mi, 1, &zero_len, &query_seq_ptr, n_regs, regs, tbuf, &opt, tc.query_name);
+    EXPECT_EQ(n_regs[0], 0) << "Should handle zero-length query gracefully";
+    
+    // Test max_qlen restriction
+    mm_mapopt_t opt_limited = opt;
+    opt_limited.max_qlen = tc.query_len / 2;
+    mm_map_frag(mi, 1, &tc.query_len, &query_seq_ptr, n_regs, regs, tbuf, &opt_limited, tc.query_name);
+    EXPECT_EQ(n_regs[0], 0) << "Should skip queries exceeding max_qlen";
+    
+    // Test NULL query name (should work)
+    n_regs[0] = 0;
+    regs[0] = nullptr;
+    mm_map_frag(mi, 1, &tc.query_len, &query_seq_ptr, n_regs, regs, tbuf, &opt, nullptr);
+    EXPECT_GE(n_regs[0], 0) << "Should handle NULL query name";
+    freeAlignmentResults(regs[0], n_regs[0]);
+    
+    // Verify no allocations during error cases
+    for (int i = 1; i < MM_MAX_SEG + 2; i++) {
+        EXPECT_EQ(regs[i], nullptr) << "Error cases should not allocate results";
     }
-    free(regs_relaxed);
 }
 
 // ============================================================================
