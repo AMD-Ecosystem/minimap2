@@ -55,7 +55,7 @@ TEST_P(MapChainParamTest, ChainFromConstantAnchors) {
     const ExpectedChain* expected_chain = tc.getPrimaryChain();
     ASSERT_NE(expected_chain, nullptr) << "Test data should have expected chain";
     
-    void* km = km_init();
+    ScopedMemPool km;
     chain_read_t read = createMinimalRead(tc.query_name, tc.query_len, km);
     
     // Populate anchors from constants (skip seeding!)
@@ -108,8 +108,6 @@ TEST_P(MapChainParamTest, ChainFromConstantAnchors) {
     
     // Verify strand (forward strand: high bit of x should be 0)
     EXPECT_EQ(read.a[0].x >> 63, 0u) << "First anchor should be on forward strand";
-    
-    km_destroy(km);
 }
 
 // Test chaining with a subsequence
@@ -128,7 +126,7 @@ TEST_P(MapChainParamTest, ChainSubsequence) {
     memcpy(subseq, seqs[0].seq, qlen);
     subseq[qlen] = '\0';
     
-    void* km = km_init();
+    ScopedMemPool km;
     chain_read_t read = createRead("query_2000bp", subseq, km, qlen);
     
     runChainPipeline(read, km);
@@ -147,7 +145,6 @@ TEST_P(MapChainParamTest, ChainSubsequence) {
     }
     
     free(subseq);
-    km_destroy(km);
     freeSeqs(seqs, n_seq);
 }
 
@@ -156,14 +153,12 @@ TEST_P(MapChainParamTest, ChainEmptyInput) {
     ASSERT_NE(mi, nullptr);
     
     const char* short_seq = "NNNNNNNN";
-    void* km = km_init();
+    ScopedMemPool km;
     chain_read_t read = createRead("no_match_query", short_seq, km);
     
     runChainPipeline(read, km);
     
     EXPECT_GE(read.n_u, 0) << "Chain count should be non-negative";
-    
-    km_destroy(km);
 }
 
 // Test chain properties: sorting, score, and length requirements
@@ -171,7 +166,7 @@ TEST_P(MapChainParamTest, ChainPropertiesAndValidation) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
-    void* km = km_init();
+    ScopedMemPool km;
     chain_read_t read = createMinimalRead(tc.query_name, tc.query_len, km);
     
     populateAnchorsFromConstants(read, km, tc);
@@ -197,8 +192,6 @@ TEST_P(MapChainParamTest, ChainPropertiesAndValidation) {
         EXPECT_GE(chain_len, opt.min_cnt) 
             << "Chain " << i << " length should meet minimum count";
     }
-    
-    km_destroy(km);
 }
 
 // Test that mm_map_chain produces deterministic results
@@ -207,14 +200,13 @@ TEST_P(MapChainParamTest, ChainDeterminism) {
     ASSERT_NE(mi, nullptr);
     
     auto runChaining = [&]() {
-        void* km = km_init();
+        ScopedMemPool km;
         chain_read_t read = createMinimalRead(tc.query_name, tc.query_len, km);
         
         populateAnchorsFromConstants(read, km, tc);
         mm_map_chain(mi, &opt, &read, tbuf, km);
         
         std::vector<uint64_t> chains(read.u, read.u + read.n_u);
-        km_destroy(km);
         return chains;
     };
     
@@ -232,7 +224,7 @@ TEST_P(MapChainParamTest, ChainWithRMQMode) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
-    void* km = km_init();
+    ScopedMemPool km;
     
     // Baseline: chain without RMQ
     chain_read_t read_base;
@@ -289,14 +281,7 @@ TEST_P(MapChainParamTest, ChainWithRMQMode) {
         EXPECT_LT(score_ratio, 2.0) 
             << "RMQ score should be reasonably close to baseline. "
             << "Ratio: " << score_ratio << " (RMQ: " << best_score_rmq << ", baseline: " << best_score_base << ")";
-        
-        kfree(km, read_base.u);
-        kfree(km, read_rmq.u);
-        kfree(km, read_rmq.a);
     }
-    
-    kfree(km, read_base.a);
-    km_destroy(km);
 }
 
 // Test mm_map_chain with short read (SR) mode
@@ -304,7 +289,7 @@ TEST_P(MapChainParamTest, ChainWithShortReadMode) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
-    void* km = km_init();
+    ScopedMemPool km;
     
     // Baseline: normal chaining
     chain_read_t read_base;
@@ -362,14 +347,7 @@ TEST_P(MapChainParamTest, ChainWithShortReadMode) {
                 EXPECT_LT(ratio, 3.0) << "SR score should be reasonable vs baseline";
             }
         }
-        
-        kfree(km, read_base.u);
-        kfree(km, read_sr.u);
-        kfree(km, read_sr.a);
     }
-    
-    kfree(km, read_base.a);
-    km_destroy(km);
 }
 
 // Test mm_map_chain with splice mode
@@ -377,7 +355,7 @@ TEST_P(MapChainParamTest, ChainWithSpliceMode) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
-    void* km = km_init();
+    ScopedMemPool km;
     chain_read_t read;
     memset(&read, 0, sizeof(read));
     read.n_seg = 1;
@@ -397,12 +375,7 @@ TEST_P(MapChainParamTest, ChainWithSpliceMode) {
         mm_map_chain(mi, &opt_splice, &read, tbuf, km);
         
         EXPECT_GT(read.n_u, 0) << "Splice chaining should produce chains";
-        
-        kfree(km, read.u);
     }
-    
-    kfree(km, read.a);
-    km_destroy(km);
 }
 
 // Test chain_post with various configuration flags
@@ -410,7 +383,7 @@ TEST_P(MapChainParamTest, ChainPostWithMaxGapRef) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
-    void* km = km_init();
+    ScopedMemPool km;
     chain_read_t read;
     memset(&read, 0, sizeof(read));
     read.n_seg = 1;
@@ -432,11 +405,7 @@ TEST_P(MapChainParamTest, ChainPostWithMaxGapRef) {
         // frag_gap should be set to max_gap_ref
         EXPECT_EQ(read.frag_gap, opt_gap.max_gap_ref);
         
-        kfree(km, read.u);
     }
-    
-    kfree(km, read.a);
-    km_destroy(km);
 }
 
 // HIGH PRIORITY: Test max_frag_len constraint in chaining
@@ -444,7 +413,7 @@ TEST_P(MapChainParamTest, ChainWithMaxFragLen) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
-    void* km = km_init();
+    ScopedMemPool km;
     chain_read_t read;
     memset(&read, 0, sizeof(read));
     read.n_seg = 1;
@@ -470,12 +439,7 @@ TEST_P(MapChainParamTest, ChainWithMaxFragLen) {
             EXPECT_NE(read.u, nullptr);
             EXPECT_GT(read.frag_gap, 0);
         }
-        
-        if (read.u) kfree(km, read.u);
     }
-    
-    if (read.a) kfree(km, read.a);
-    km_destroy(km);
 }
 
 // HIGH PRIORITY: Test long read RMQ rescue path
@@ -483,7 +447,7 @@ TEST_P(MapChainParamTest, LongReadRMQRescue) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
-    void* km = km_init();
+    ScopedMemPool km;
     
     // Create a very long query by repeating the query sequence
     int repeat_factor = 20;  // Make it 20x longer
@@ -509,13 +473,9 @@ TEST_P(MapChainParamTest, LongReadRMQRescue) {
         
         // Should handle long reads without crash
         EXPECT_GE(read.n_u, 0) << "Long read chaining should complete";
-        
-        if (read.u) kfree(km, read.u);
     }
     
-    if (read.a) kfree(km, read.a);
     free(long_seq);
-    km_destroy(km);
 }
 
 // HIGH PRIORITY: Test mid_occ rechaining for multi-segment queries
@@ -523,7 +483,7 @@ TEST_P(MapChainParamTest, MultiSegmentRechaining) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
-    void* km = km_init();
+    ScopedMemPool km;
     chain_read_t read;
     memset(&read, 0, sizeof(read));
     read.n_seg = 1;
@@ -545,12 +505,7 @@ TEST_P(MapChainParamTest, MultiSegmentRechaining) {
         
         // Should produce chains even with rechaining
         EXPECT_GE(read.n_u, 0);
-        
-        if (read.u) kfree(km, read.u);
     }
-    
-    if (read.a) kfree(km, read.a);
-    km_destroy(km);
 }
 
 // Test error handling with invalid parameters
@@ -558,7 +513,7 @@ TEST_P(MapChainParamTest, ErrorHandlingInvalidParams) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
-    void* km = km_init();
+    ScopedMemPool km;
     
     // Test with NULL read pointer (should be safe)
     chain_read_t read;
@@ -575,8 +530,6 @@ TEST_P(MapChainParamTest, ErrorHandlingInvalidParams) {
     read.a = nullptr;
     mm_map_chain(mi, &opt, &read, tbuf, km);
     EXPECT_EQ(read.n_u, 0) << "Should handle no anchors gracefully";
-    
-    km_destroy(km);
 }
 
 // ============================================================================

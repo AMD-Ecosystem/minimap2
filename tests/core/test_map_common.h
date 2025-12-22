@@ -6,6 +6,7 @@
  * - MapParamTestFixture: Parameterized fixture for testing against all test datas
  * - Helper functions for reading/writing FASTA files
  * - Utility functions for chain data extraction
+ * - RAII helpers for memory management
  * 
  * Test data data (inputs and expected values) is defined in test_data.h.
  */
@@ -22,7 +23,89 @@
 #include <cstring>
 #include <fstream>
 #include <string>
+#include <memory>
 #include "test_data.h"
+
+// ============================================================================
+// RAII Helpers for Memory Management
+// ============================================================================
+
+/**
+ * RAII wrapper for kalloc memory pool.
+ * Automatically destroys the pool when going out of scope.
+ */
+class ScopedMemPool {
+public:
+    ScopedMemPool() : km_(km_init()) {}
+    ~ScopedMemPool() { if (km_) km_destroy(km_); }
+    
+    // Non-copyable
+    ScopedMemPool(const ScopedMemPool&) = delete;
+    ScopedMemPool& operator=(const ScopedMemPool&) = delete;
+    
+    // Move semantics
+    ScopedMemPool(ScopedMemPool&& other) noexcept : km_(other.km_) { other.km_ = nullptr; }
+    ScopedMemPool& operator=(ScopedMemPool&& other) noexcept {
+        if (this != &other) {
+            if (km_) km_destroy(km_);
+            km_ = other.km_;
+            other.km_ = nullptr;
+        }
+        return *this;
+    }
+    
+    void* get() const { return km_; }
+    operator void*() const { return km_; }
+    
+    // Helper to allocate within this pool
+    template<typename T>
+    T* alloc(size_t count = 1) { return (T*)kmalloc(km_, count * sizeof(T)); }
+    
+    template<typename T>
+    void free(T* ptr) { kfree(km_, ptr); }
+    
+private:
+    void* km_;
+};
+
+/**
+ * RAII wrapper for alignment results.
+ * Automatically frees results when going out of scope.
+ */
+class ScopedAlignments {
+public:
+    ScopedAlignments() : regs_(nullptr), n_regs_(0) {}
+    ~ScopedAlignments() { free_results(); }
+    
+    // Non-copyable
+    ScopedAlignments(const ScopedAlignments&) = delete;
+    ScopedAlignments& operator=(const ScopedAlignments&) = delete;
+    
+    mm_reg1_t*& regs() { return regs_; }
+    int& count() { return n_regs_; }
+    
+    mm_reg1_t* operator->() { return regs_; }
+    mm_reg1_t& operator[](int i) { return regs_[i]; }
+    const mm_reg1_t& operator[](int i) const { return regs_[i]; }
+    
+    bool empty() const { return n_regs_ == 0 || regs_ == nullptr; }
+    int size() const { return n_regs_; }
+    
+private:
+    void free_results() {
+        if (regs_) {
+            for (int i = 0; i < n_regs_; i++) {
+                if (regs_[i].p) free(regs_[i].p);
+            }
+            free(regs_);
+            regs_ = nullptr;
+            n_regs_ = 0;
+        }
+    }
+    
+    mm_reg1_t* regs_;
+    int n_regs_;
+};
 
 // ============================================================================
 // Default test data reference (for non-parameterized tests)
@@ -70,6 +153,71 @@ inline std::pair<int, int> calculateCigarConsumption(const mm_reg1_t* r)
 		if (op == 0 || op == 2 || op == 3) ref_consumed += len;
 	}
 	return {query_consumed, ref_consumed};
+}
+
+// Validate CIGAR operations and return counts (matches, insertions, deletions)
+struct CigarStats {
+	uint32_t qlen = 0;    // Query length from CIGAR
+	uint32_t rlen = 0;    // Reference length from CIGAR
+	uint32_t n_match = 0; // Match operations
+	uint32_t n_ins = 0;   // Insertions
+	uint32_t n_del = 0;   // Deletions
+	bool valid = true;    // Whether all operations are valid
+};
+
+inline CigarStats validateCigar(const mm_reg1_t* r)
+{
+	CigarStats stats;
+	if (!r || !r->p || r->p->n_cigar == 0) {
+		stats.valid = false;
+		return stats;
+	}
+	
+	for (uint32_t i = 0; i < r->p->n_cigar; i++) {
+		uint32_t op = r->p->cigar[i] & 0xf;
+		uint32_t len = r->p->cigar[i] >> 4;
+		
+		if (len == 0 || op > 8) {
+			stats.valid = false;
+			continue;
+		}
+		
+		switch (op) {
+			case 0: case 7:  // M, =
+				stats.qlen += len;
+				stats.rlen += len;
+				stats.n_match += len;
+				break;
+			case 1:  // I
+				stats.qlen += len;
+				stats.n_ins += len;
+				break;
+			case 2:  // D
+				stats.rlen += len;
+				stats.n_del += len;
+				break;
+			case 3:  // N (intron)
+				stats.rlen += len;
+				break;
+			case 4:  // S (soft clip)
+				stats.qlen += len;
+				break;
+			case 8:  // X (mismatch)
+				stats.qlen += len;
+				stats.rlen += len;
+				break;
+		}
+	}
+	return stats;
+}
+
+// Validate mapping quality range
+inline void validateMappingQuality(const mm_reg1_t* regs, int n_regs, const char* context = "")
+{
+	for (int i = 0; i < n_regs; i++) {
+		EXPECT_GE(regs[i].mapq, 0) << "MAPQ should be >= 0 for alignment " << i << context;
+		EXPECT_LE(regs[i].mapq, 60) << "MAPQ should be <= 60 for alignment " << i << context;
+	}
 }
 
 // Helper: Free alignment results (including CIGAR)

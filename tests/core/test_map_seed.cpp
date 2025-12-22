@@ -81,7 +81,7 @@ TEST_P(MapSeedParamTest, MapRealSequence) {
     EXPECT_GT(qlen, 0) << "Query sequence should have non-zero length";
     EXPECT_EQ(qlen, tc.query_len) << "Query length mismatch";
     
-    void* km = km_init();
+    ScopedMemPool km;
     chain_read_t read = createRead(qname, qseq, km, qlen);
     
     EXPECT_EQ(read.n, 0) << "Initially should have no anchors";
@@ -106,7 +106,6 @@ TEST_P(MapSeedParamTest, MapRealSequence) {
         EXPECT_EQ(q_pos, expected->y) << "Anchor " << i << " y value mismatch";
     }
     
-    km_destroy(km);
     freeSeqs(seqs, n_seq);
 }
 
@@ -126,7 +125,7 @@ TEST_P(MapSeedParamTest, MapSubsequence) {
     memcpy(subseq, seqs[0].seq, qlen);
     subseq[qlen] = '\0';
     
-    void* km = km_init();
+    ScopedMemPool km;
     chain_read_t read = createRead("query_1000bp", subseq, km, qlen);
     
     mm_map_seed(mi, &opt, &read, tbuf, km);
@@ -142,7 +141,6 @@ TEST_P(MapSeedParamTest, MapSubsequence) {
     }
     
     free(subseq);
-    km_destroy(km);
     freeSeqs(seqs, n_seq);
 }
 
@@ -151,7 +149,7 @@ TEST_P(MapSeedParamTest, EdgeCaseQueryLengths) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
-    void* km = km_init();
+    ScopedMemPool km;
     
     // Test 1: Empty query (length 0)
     chain_read_t read_empty = createRead("empty_query", "", km, 0);
@@ -163,11 +161,6 @@ TEST_P(MapSeedParamTest, EdgeCaseQueryLengths) {
     chain_read_t read_short = createRead("short_query", short_seq.c_str(), km, short_seq.length());
     mm_map_seed(mi, &opt, &read_short, tbuf, km);
     EXPECT_EQ(read_short.n, 0) << "Query shorter than k-mer should produce no anchors";
-    
-    // Cleanup
-    if (read_empty.a) kfree(km, read_empty.a);
-    if (read_short.a) kfree(km, read_short.a);
-    km_destroy(km);
 }
 
 // Test that mm_map_seed produces deterministic results
@@ -176,7 +169,7 @@ TEST_P(MapSeedParamTest, Determinism) {
     ASSERT_NE(mi, nullptr);
     
     // First run
-    void* km1 = km_init();
+    ScopedMemPool km1;
     chain_read_t read1 = createRead(tc.query_name, tc.query_seq, km1, tc.query_len);
     mm_map_seed(mi, &opt, &read1, tbuf, km1);
     
@@ -185,10 +178,9 @@ TEST_P(MapSeedParamTest, Determinism) {
     for (int64_t i = 0; i < read1.n; i++) {
         anchors1.push_back({read1.a[i].x, read1.a[i].y});
     }
-    km_destroy(km1);
     
     // Second run
-    void* km2 = km_init();
+    ScopedMemPool km2;
     chain_read_t read2 = createRead(tc.query_name, tc.query_seq, km2, tc.query_len);
     mm_map_seed(mi, &opt, &read2, tbuf, km2);
     
@@ -198,7 +190,6 @@ TEST_P(MapSeedParamTest, Determinism) {
         EXPECT_EQ(read2.a[i].y, anchors1[i].second) << "Anchor " << i << " y should be deterministic";
     }
     
-    km_destroy(km2);
 }
 
 // Test seeding with N-containing sequence
@@ -207,8 +198,7 @@ TEST_P(MapSeedParamTest, EdgeCaseSequences) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
-    void* km = km_init();
-    ASSERT_NE(km, nullptr);
+    ScopedMemPool km;
     
     // Test 1: Sequence with Ns inserted at regular intervals
     std::string seq_with_ns = tc.query_seq;
@@ -246,12 +236,6 @@ TEST_P(MapSeedParamTest, EdgeCaseSequences) {
     mm_map_seed(mi, &opt, &read_lowcplx, tbuf, km);
     
     EXPECT_GE(read_lowcplx.n, 0) << "Low complexity should not crash";
-    
-    // Cleanup all allocations
-    if (read_ns.a) kfree(km, read_ns.a);
-    if (read_homo.a) kfree(km, read_homo.a);
-    if (read_lowcplx.a) kfree(km, read_lowcplx.a);
-    km_destroy(km);
 }
 
 // Test collect_minimizers with sdust filtering enabled/disabled
@@ -259,7 +243,7 @@ TEST_P(MapSeedParamTest, CollectMinimizersWithSDust) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
-    void* km = km_init();
+    ScopedMemPool km;
     
     // Test with sdust enabled (default)
     mm_mapopt_t opt_with_sdust = opt;
@@ -319,12 +303,6 @@ TEST_P(MapSeedParamTest, CollectMinimizersWithSDust) {
             << "SDUST should reduce anchor count by at least 2% for repeated sequence. "
             << "Reduction ratio: " << (reduction_ratio * 100) << "%";
     }
-    
-    kfree(km, read1.a);
-    kfree(km, read2.a);
-    kfree(km, read3.a);
-    kfree(km, read4.a);
-    km_destroy(km);
 }
 
 // Test collect_seed_hits with various skip_seed scenarios
@@ -332,7 +310,7 @@ TEST_P(MapSeedParamTest, SkipSeedFiltering) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
-    void* km = km_init();
+    ScopedMemPool km;
     
     // Baseline: no strand filtering
     chain_read_t read_both = createRead(nullptr, tc.query_seq, km, tc.query_len);
@@ -384,11 +362,6 @@ TEST_P(MapSeedParamTest, SkipSeedFiltering) {
     // At least one mode should produce some anchors
     EXPECT_GT(read_fwd.n + read_rev.n, 0) 
         << "Should have anchors on at least one strand";
-    
-    kfree(km, read_both.a);
-    kfree(km, read_fwd.a);
-    kfree(km, read_rev.a);
-    km_destroy(km);
 }
 
 // Test MM_F_HEAP_SORT flag (heap-based seed collection)
@@ -396,7 +369,7 @@ TEST_P(MapSeedParamTest, HeapBasedSeedCollection) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
-    void* km = km_init();
+    ScopedMemPool km;
     
     // Baseline: normal seed collection (without heap sort)
     mm_mapopt_t opt_normal = opt;
@@ -421,10 +394,6 @@ TEST_P(MapSeedParamTest, HeapBasedSeedCollection) {
     
     // Should have valid anchors
     EXPECT_GT(n_heap, 0) << "Should find anchors with heap sort";
-    
-    kfree(km, read1.a);
-    kfree(km, read2.a);
-    km_destroy(km);
 }
 
 // Test q_occ_frac parameter (seed occupancy filtering)
@@ -432,7 +401,7 @@ TEST_P(MapSeedParamTest, SeedOccupancyFiltering) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
-    void* km = km_init();
+    ScopedMemPool km;
     
     // Without occupancy filtering
     mm_mapopt_t opt_no_flt = opt;
@@ -457,10 +426,6 @@ TEST_P(MapSeedParamTest, SeedOccupancyFiltering) {
     
     // Both should find some anchors
     EXPECT_GT(n_no_filter, 0) << "Should find anchors without filtering";
-    
-    kfree(km, read1.a);
-    kfree(km, read2.a);
-    km_destroy(km);
 }
 
 // Test MM_F_NO_DIAG flag (skip diagonal/self-matching seeds)
@@ -469,7 +434,7 @@ TEST_P(MapSeedParamTest, SeedSkippingModes) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
-    void* km = km_init();
+    ScopedMemPool km;
     
     // Baseline: without any flags
     chain_read_t read_baseline = createRead(tc.query_name, tc.query_seq, km, tc.query_len);
@@ -515,12 +480,6 @@ TEST_P(MapSeedParamTest, SeedSkippingModes) {
         EXPECT_EQ(read_no_dual.n, n_baseline) 
             << "MM_F_NO_DUAL should keep hits when query <= ref name";
     }
-    
-    // Cleanup all allocations
-    if (read_baseline.a) kfree(km, read_baseline.a);
-    if (read_no_diag.a) kfree(km, read_no_diag.a);
-    kfree(km, read_no_dual.a);
-    km_destroy(km);
 }
 
 // ============================================================================
