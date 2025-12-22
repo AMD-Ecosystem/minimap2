@@ -45,26 +45,7 @@ TEST(TbufTest, BufferLifecycle) {
 
 class MapParamTest : public MapParamTestFixture {
 protected:
-    mutable std::string ref_path_;
-    mutable std::string query_path_;
-    
-    const char* getRefPath() const override {
-        if (ref_path_.empty()) {
-            char buf[256];
-            snprintf(buf, sizeof(buf), "/tmp/test_ref_map_%p.fa", (void*)&getTestData());
-            ref_path_ = buf;
-        }
-        return ref_path_.c_str();
-    }
-    
-    const char* getQueryPath() const override {
-        if (query_path_.empty()) {
-            char buf[256];
-            snprintf(buf, sizeof(buf), "/tmp/test_query_map_%p.fa", (void*)&getTestData());
-            query_path_ = buf;
-        }
-        return query_path_.c_str();
-    }
+    const char* getPathPrefix() const override { return "map"; }
     
     void SetUp() override {
         MapParamTestFixture::SetUp();

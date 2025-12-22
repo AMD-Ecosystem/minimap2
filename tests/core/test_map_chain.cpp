@@ -15,26 +15,7 @@
 
 class MapChainParamTest : public MapParamTestFixture {
 protected:
-    mutable std::string ref_path_;
-    mutable std::string query_path_;
-    
-    const char* getRefPath() const override {
-        if (ref_path_.empty()) {
-            char buf[256];
-            snprintf(buf, sizeof(buf), "/tmp/test_ref_chain_%p.fa", (void*)&getTestData());
-            ref_path_ = buf;
-        }
-        return ref_path_.c_str();
-    }
-    
-    const char* getQueryPath() const override {
-        if (query_path_.empty()) {
-            char buf[256];
-            snprintf(buf, sizeof(buf), "/tmp/test_query_chain_%p.fa", (void*)&getTestData());
-            query_path_ = buf;
-        }
-        return query_path_.c_str();
-    }
+    const char* getPathPrefix() const override { return "chain"; }
     
     // Helper: Run seed -> chain pipeline
     void runChainPipeline(chain_read_t& read, void* km) {
@@ -227,14 +208,7 @@ TEST_P(MapChainParamTest, ChainWithRMQMode) {
     ScopedMemPool km;
     
     // Baseline: chain without RMQ
-    chain_read_t read_base;
-    memset(&read_base, 0, sizeof(read_base));
-    read_base.n_seg = 1;
-    read_base.qlens = (int*)kmalloc(km, sizeof(int));
-    read_base.qseqs = (const char**)kmalloc(km, sizeof(char*));
-    read_base.qlens[0] = tc.query_len;
-    read_base.qseqs[0] = tc.query_seq;
-    read_base.seq.qlen_sum = tc.query_len;
+    chain_read_t read_base = createReadFromTestData(km, tc);
     
     mm_map_seed(mi, &opt, &read_base, tbuf, km);
     int64_t n_anchors = read_base.n;
@@ -245,14 +219,7 @@ TEST_P(MapChainParamTest, ChainWithRMQMode) {
         int32_t best_score_base = (n_chains_base > 0) ? getChainScore(read_base.u[0]) : 0;
         
         // RMQ mode: chain with RMQ
-        chain_read_t read_rmq;
-        memset(&read_rmq, 0, sizeof(read_rmq));
-        read_rmq.n_seg = 1;
-        read_rmq.qlens = (int*)kmalloc(km, sizeof(int));
-        read_rmq.qseqs = (const char**)kmalloc(km, sizeof(char*));
-        read_rmq.qlens[0] = tc.query_len;
-        read_rmq.qseqs[0] = tc.query_seq;
-        read_rmq.seq.qlen_sum = tc.query_len;
+        chain_read_t read_rmq = createReadFromTestData(km, tc);
         read_rmq.n = n_anchors;
         read_rmq.a = (mm128_t*)kmalloc(km, n_anchors * sizeof(mm128_t));
         memcpy(read_rmq.a, read_base.a, n_anchors * sizeof(mm128_t));
@@ -292,14 +259,7 @@ TEST_P(MapChainParamTest, ChainWithShortReadMode) {
     ScopedMemPool km;
     
     // Baseline: normal chaining
-    chain_read_t read_base;
-    memset(&read_base, 0, sizeof(read_base));
-    read_base.n_seg = 1;
-    read_base.qlens = (int*)kmalloc(km, sizeof(int));
-    read_base.qseqs = (const char**)kmalloc(km, sizeof(char*));
-    read_base.qlens[0] = tc.query_len;
-    read_base.qseqs[0] = tc.query_seq;
-    read_base.seq.qlen_sum = tc.query_len;
+    chain_read_t read_base = createReadFromTestData(km, tc);
     
     mm_map_seed(mi, &opt, &read_base, tbuf, km);
     int64_t n_anchors = read_base.n;
@@ -309,14 +269,7 @@ TEST_P(MapChainParamTest, ChainWithShortReadMode) {
         int n_chains_base = read_base.n_u;
         
         // SR mode chaining
-        chain_read_t read_sr;
-        memset(&read_sr, 0, sizeof(read_sr));
-        read_sr.n_seg = 1;
-        read_sr.qlens = (int*)kmalloc(km, sizeof(int));
-        read_sr.qseqs = (const char**)kmalloc(km, sizeof(char*));
-        read_sr.qlens[0] = tc.query_len;
-        read_sr.qseqs[0] = tc.query_seq;
-        read_sr.seq.qlen_sum = tc.query_len;
+        chain_read_t read_sr = createReadFromTestData(km, tc);
         read_sr.n = n_anchors;
         read_sr.a = (mm128_t*)kmalloc(km, n_anchors * sizeof(mm128_t));
         memcpy(read_sr.a, read_base.a, n_anchors * sizeof(mm128_t));
@@ -356,14 +309,7 @@ TEST_P(MapChainParamTest, ChainWithSpliceMode) {
     ASSERT_NE(mi, nullptr);
     
     ScopedMemPool km;
-    chain_read_t read;
-    memset(&read, 0, sizeof(read));
-    read.n_seg = 1;
-    read.qlens = (int*)kmalloc(km, sizeof(int));
-    read.qseqs = (const char**)kmalloc(km, sizeof(char*));
-    read.qlens[0] = tc.query_len;
-    read.qseqs[0] = tc.query_seq;
-    read.seq.qlen_sum = tc.query_len;
+    chain_read_t read = createReadFromTestData(km, tc);
     
     // Enable splice mode
     mm_mapopt_t opt_splice = opt;
@@ -384,14 +330,7 @@ TEST_P(MapChainParamTest, ChainPostWithMaxGapRef) {
     ASSERT_NE(mi, nullptr);
     
     ScopedMemPool km;
-    chain_read_t read;
-    memset(&read, 0, sizeof(read));
-    read.n_seg = 1;
-    read.qlens = (int*)kmalloc(km, sizeof(int));
-    read.qseqs = (const char**)kmalloc(km, sizeof(char*));
-    read.qlens[0] = tc.query_len;
-    read.qseqs[0] = tc.query_seq;
-    read.seq.qlen_sum = tc.query_len;
+    chain_read_t read = createReadFromTestData(km, tc);
     
     // Test with max_gap_ref set
     mm_mapopt_t opt_gap = opt;
@@ -404,7 +343,6 @@ TEST_P(MapChainParamTest, ChainPostWithMaxGapRef) {
         
         // frag_gap should be set to max_gap_ref
         EXPECT_EQ(read.frag_gap, opt_gap.max_gap_ref);
-        
     }
 }
 
@@ -414,14 +352,7 @@ TEST_P(MapChainParamTest, ChainWithMaxFragLen) {
     ASSERT_NE(mi, nullptr);
     
     ScopedMemPool km;
-    chain_read_t read;
-    memset(&read, 0, sizeof(read));
-    read.n_seg = 1;
-    read.qlens = (int*)kmalloc(km, sizeof(int));
-    read.qseqs = (const char**)kmalloc(km, sizeof(char*));
-    read.qlens[0] = tc.query_len;
-    read.qseqs[0] = tc.query_seq;
-    read.seq.qlen_sum = tc.query_len;
+    chain_read_t read = createReadFromTestData(km, tc);
     
     // Set max_frag_len to constrain fragment length
     mm_mapopt_t opt_frag = opt;
@@ -484,14 +415,7 @@ TEST_P(MapChainParamTest, MultiSegmentRechaining) {
     ASSERT_NE(mi, nullptr);
     
     ScopedMemPool km;
-    chain_read_t read;
-    memset(&read, 0, sizeof(read));
-    read.n_seg = 1;
-    read.qlens = (int*)kmalloc(km, sizeof(int));
-    read.qseqs = (const char**)kmalloc(km, sizeof(char*));
-    read.qlens[0] = tc.query_len;
-    read.qseqs[0] = tc.query_seq;
-    read.seq.qlen_sum = tc.query_len;
+    chain_read_t read = createReadFromTestData(km, tc);
     
     // Set mid_occ to trigger rechaining logic
     mm_mapopt_t opt_rechain = opt;

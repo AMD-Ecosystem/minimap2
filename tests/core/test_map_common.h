@@ -285,10 +285,29 @@ class MapTestFixture : public ::testing::Test
 	mm_mapopt_t opt;
 	mm_idxopt_t iopt;
 	mm_tbuf_t* tbuf = nullptr;
+	mutable std::string ref_path_;
+	mutable std::string query_path_;
 
-	// Subclasses can override these for different temp file paths
-	virtual const char* getRefPath() const { return "/tmp/test_ref.fa"; }
-	virtual const char* getQueryPath() const { return "/tmp/test_query.fa"; }
+	// Override to customize path prefix (e.g., "seed", "chain", "align")
+	virtual const char* getPathPrefix() const { return "test"; }
+
+	const char* getRefPath() const {
+		if (ref_path_.empty()) {
+			char buf[256];
+			snprintf(buf, sizeof(buf), "/tmp/test_ref_%s_%p.fa", getPathPrefix(), (void*)this);
+			ref_path_ = buf;
+		}
+		return ref_path_.c_str();
+	}
+
+	const char* getQueryPath() const {
+		if (query_path_.empty()) {
+			char buf[256];
+			snprintf(buf, sizeof(buf), "/tmp/test_query_%s_%p.fa", getPathPrefix(), (void*)this);
+			query_path_ = buf;
+		}
+		return query_path_.c_str();
+	}
 
 	// Get test data (override in parameterized tests)
 	virtual const MappingTestData& getTestData() const { return DEFAULT_TEST_DATA; }
@@ -376,6 +395,25 @@ class MapTestFixture : public ::testing::Test
 		read.qlens[0] = qlen;
 		read.seq.qlen_sum = qlen;
 		strncpy(read.seq.name, name, 199);
+		read.seq.name[199] = '\0';
+		return read;
+	}
+
+	/**
+	 * Create a chain_read_t from test data with full sequence info.
+	 * This is the common pattern for chaining and alignment tests.
+	 */
+	chain_read_t createReadFromTestData(void* km, const MappingTestData& tc)
+	{
+		chain_read_t read;
+		memset(&read, 0, sizeof(read));
+		read.n_seg = 1;
+		read.qlens = (int*)kmalloc(km, sizeof(int));
+		read.qseqs = (const char**)kmalloc(km, sizeof(char*));
+		read.qlens[0] = tc.query_len;
+		read.qseqs[0] = tc.query_seq;
+		read.seq.qlen_sum = tc.query_len;
+		strncpy(read.seq.name, tc.query_name, 199);
 		read.seq.name[199] = '\0';
 		return read;
 	}
