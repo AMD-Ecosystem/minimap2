@@ -636,6 +636,91 @@ TEST_P(MapAlignParamTest, AlignWithShortReadMode) {
     km_destroy(km);
 }
 
+// Test EQX CIGAR mode (MM_F_EQX flag) - triggers mm_update_cigar_eqx in align.c
+TEST_P(MapAlignParamTest, AlignWithEQXFlag) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    void* km = km_init();
+    chain_read_t read;
+    createReadWithConstantChain(read, km, tc);
+    
+    // Enable EQX mode: converts CIGAR M operations to =/X (match/mismatch)
+    mm_mapopt_t opt_eqx = opt;
+    opt_eqx.flag |= MM_F_EQX;
+    
+    mm_reg1_t* regs[1] = {nullptr};
+    int n_regs[1] = {0};
+    mm_map_align(mi, &opt_eqx, &read, regs, n_regs, tbuf, km);
+    
+    ASSERT_GT(n_regs[0], 0) << "Should produce alignments with EQX mode";
+    ASSERT_NE(regs[0], nullptr);
+    
+    mm_reg1_t* r = &regs[0][0];
+    ASSERT_NE(r->p, nullptr) << "CIGAR should be present";
+    ASSERT_GT(r->p->n_cigar, 0);
+    
+    // Verify CIGAR has =/X operations instead of M
+    bool has_eq_or_x = false;
+    bool has_m = false;
+    for (uint32_t i = 0; i < r->p->n_cigar; i++) {
+        int op = r->p->cigar[i] & 0xf;
+        if (op == 7 || op == 8) has_eq_or_x = true;  // = or X
+        if (op == 0) has_m = true;  // M operation
+    }
+    
+    EXPECT_TRUE(has_eq_or_x) << "EQX mode should produce = or X CIGAR operations";
+    EXPECT_FALSE(has_m) << "EQX mode should NOT have M operations (should be converted to =/X)";
+    
+    freeAlignmentResults(regs[0], n_regs[0]);
+    km_destroy(km);
+}
+
+// Test splice alignment modes - triggers splice-specific paths in mm_align1
+TEST_P(MapAlignParamTest, AlignWithSpliceMode) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    void* km = km_init();
+    chain_read_t read;
+    createReadWithConstantChain(read, km, tc);
+    
+    // Enable splice alignment (for RNA-seq)
+    mm_mapopt_t opt_splice = opt;
+    opt_splice.flag |= MM_F_SPLICE | MM_F_SPLICE_FOR | MM_F_SPLICE_REV;
+    
+    mm_reg1_t* regs[1] = {nullptr};
+    int n_regs[1] = {0};
+    mm_map_align(mi, &opt_splice, &read, regs, n_regs, tbuf, km);
+    
+    // Splice mode should complete without crash
+    EXPECT_GE(n_regs[0], 0) << "Splice mode alignment should complete";
+    
+    if (n_regs[0] > 0) {
+        ASSERT_NE(regs[0], nullptr);
+        mm_reg1_t* r = &regs[0][0];
+        
+        // Verify alignment is valid
+        EXPECT_GE(r->score, 0);
+        EXPECT_GE(r->qs, 0);
+        EXPECT_GT(r->qe, r->qs);
+        
+        // In splice mode, CIGAR may contain N operations (introns)
+        if (r->p && r->p->n_cigar > 0) {
+            bool has_splice_op = false;
+            for (uint32_t i = 0; i < r->p->n_cigar; i++) {
+                int op = r->p->cigar[i] & 0xf;
+                if (op == 3) has_splice_op = true;  // N operation (intron)
+            }
+            // Note: May or may not have N operations depending on alignment
+        }
+        
+        freeAlignmentResults(regs[0], n_regs[0]);
+    }
+    
+    km_destroy(km);
+}
+
 // ============================================================================
 // Instantiate parameterized tests for all test datas
 // ============================================================================

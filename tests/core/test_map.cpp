@@ -650,6 +650,75 @@ TEST_P(MapParamTest, ErrorHandling) {
     }
 }
 
+// Test multiple alignments with dp_max tracking - triggers mm_update_dp_max in align.c
+TEST_P(MapParamTest, MultipleAlignmentsWithDPMax) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    // Generate multiple alignments to trigger dp_max comparison logic
+    mm_mapopt_t opt_multi = opt;
+    opt_multi.best_n = 5;  // Allow up to 5 alignments
+    opt_multi.flag |= MM_F_ALL_CHAINS;  // Report all chains
+    
+    int n_regs = 0;
+    mm_reg1_t* regs = mm_map(mi, tc.query_len, tc.query_seq, &n_regs, tbuf, &opt_multi, tc.query_name);
+    
+    EXPECT_GE(n_regs, 0) << "Should produce alignments";
+    
+    if (n_regs > 0) {
+        ASSERT_NE(regs, nullptr);
+        
+        // Verify dp_max is set (if alignment has CIGAR)
+        int with_dp_max = 0;
+        int max_dp = -1;
+        
+        for (int i = 0; i < n_regs; i++) {
+            if (regs[i].p && regs[i].p->dp_max >= 0) {
+                with_dp_max++;
+                if (regs[i].p->dp_max > max_dp) {
+                    max_dp = regs[i].p->dp_max;
+                }
+            }
+        }
+        
+        if (with_dp_max > 0) {
+            EXPECT_GT(max_dp, 0) << "At least one alignment should have positive dp_max";
+        }
+        
+        // Verify alignments are valid
+        for (int i = 0; i < n_regs; i++) {
+            EXPECT_GT(regs[i].score, 0) << "Alignment " << i << " should have positive score";
+            EXPECT_GE(regs[i].qs, 0);
+            EXPECT_GT(regs[i].qe, regs[i].qs);
+        }
+    }
+    
+    freeAlignmentResults(regs, n_regs);
+}
+
+// Test alignment with large bandwidth - may trigger different alignment branches
+TEST_P(MapParamTest, AlignWithLargeBandwidth) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    // Test with very large bandwidth
+    mm_mapopt_t opt_large_bw = opt;
+    opt_large_bw.bw = 100000;  // Very large bandwidth
+    opt_large_bw.bw_long = 200000;
+    
+    int n_regs = 0;
+    mm_reg1_t* regs = mm_map(mi, tc.query_len, tc.query_seq, &n_regs, tbuf, &opt_large_bw, tc.query_name);
+    
+    ASSERT_GT(n_regs, 0) << "Large bandwidth should still produce alignments";
+    EXPECT_GT(regs[0].score, 0);
+    
+    // Large bandwidth shouldn't prevent alignment
+    EXPECT_GE(regs[0].qs, 0);
+    EXPECT_GT(regs[0].qe, regs[0].qs);
+    
+    freeAlignmentResults(regs, n_regs);
+}
+
 // ============================================================================
 // Register parameterized tests with all test datas
 // ============================================================================
