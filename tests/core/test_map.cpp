@@ -580,6 +580,254 @@ TEST_P(MapParamTest, AlignWithLargeBandwidth) {
 }
 
 // ============================================================================
+// Paired-end mapping tests (n_segs=2)
+// ============================================================================
+
+// Test mm_map_frag with paired-end reads (n_segs=2)
+TEST_P(MapParamTest, PairedEndMapping) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    // Use the same query as both R1 and R2 (simulating overlapping reads)
+    // This isn't biologically accurate but tests the code path
+    const char* seqs[2] = { tc.query_seq, tc.query_seq };
+    int qlens[2] = { tc.query_len, tc.query_len };
+    int n_regs[2] = { 0, 0 };
+    mm_reg1_t* regs[2] = { nullptr, nullptr };
+    
+    // Enable paired-end mode
+    mm_mapopt_t opt_pe = opt;
+    opt_pe.flag |= MM_F_CIGAR;
+    opt_pe.pe_ori = 0;  // FR orientation (typical Illumina)
+    opt_pe.pe_bonus = 33;  // Default paired-end bonus
+    
+    mm_map_frag(mi, 2, qlens, seqs, n_regs, regs, tbuf, &opt_pe, tc.query_name);
+    
+    // Verify both segments produced results
+    EXPECT_GE(n_regs[0], 0) << "R1 should have results (or 0 if no mapping)";
+    EXPECT_GE(n_regs[1], 0) << "R2 should have results (or 0 if no mapping)";
+    
+    // If we got alignments, verify they're valid
+    if (n_regs[0] > 0) {
+        EXPECT_GT(regs[0][0].score, 0) << "R1 primary should have positive score";
+        EXPECT_GE(regs[0][0].qs, 0);
+    }
+    if (n_regs[1] > 0) {
+        EXPECT_GT(regs[1][0].score, 0) << "R2 primary should have positive score";
+        EXPECT_GE(regs[1][0].qs, 0);
+    }
+    
+    // Cleanup
+    for (int i = 0; i < 2; i++) {
+        for (int j = 0; j < n_regs[i]; j++) {
+            free(regs[i][j].p);
+        }
+        free(regs[i]);
+    }
+}
+
+// Test paired-end with different orientations
+TEST_P(MapParamTest, PairedEndOrientations) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    const char* seqs[2] = { tc.query_seq, tc.query_seq };
+    int qlens[2] = { tc.query_len, tc.query_len };
+    
+    // Test different pe_ori values: 0=FR, 1=RF, 2=FF
+    int orientations[] = { 0, 1, 2 };
+    
+    for (int pe_ori : orientations) {
+        int n_regs[2] = { 0, 0 };
+        mm_reg1_t* regs[2] = { nullptr, nullptr };
+        
+        mm_mapopt_t opt_pe = opt;
+        opt_pe.flag |= MM_F_CIGAR;
+        opt_pe.pe_ori = pe_ori;
+        opt_pe.pe_bonus = 33;
+        
+        mm_map_frag(mi, 2, qlens, seqs, n_regs, regs, tbuf, &opt_pe, tc.query_name);
+        
+        // Just verify no crash - results may vary by orientation
+        EXPECT_GE(n_regs[0], 0) << "pe_ori=" << pe_ori << " R1 should not crash";
+        EXPECT_GE(n_regs[1], 0) << "pe_ori=" << pe_ori << " R2 should not crash";
+        
+        // Cleanup
+        for (int i = 0; i < 2; i++) {
+            for (int j = 0; j < n_regs[i]; j++) {
+                free(regs[i][j].p);
+            }
+            free(regs[i]);
+        }
+    }
+}
+
+// Test paired-end with pe_ori=-1 (disabled pairing)
+TEST_P(MapParamTest, PairedEndDisabled) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    const char* seqs[2] = { tc.query_seq, tc.query_seq };
+    int qlens[2] = { tc.query_len, tc.query_len };
+    int n_regs[2] = { 0, 0 };
+    mm_reg1_t* regs[2] = { nullptr, nullptr };
+    
+    mm_mapopt_t opt_pe = opt;
+    opt_pe.flag |= MM_F_CIGAR;
+    opt_pe.pe_ori = -1;  // Disabled - treat as independent segments
+    
+    mm_map_frag(mi, 2, qlens, seqs, n_regs, regs, tbuf, &opt_pe, tc.query_name);
+    
+    // Both segments should map independently
+    EXPECT_GE(n_regs[0], 0);
+    EXPECT_GE(n_regs[1], 0);
+    
+    // Cleanup
+    for (int i = 0; i < 2; i++) {
+        for (int j = 0; j < n_regs[i]; j++) {
+            free(regs[i][j].p);
+        }
+        free(regs[i]);
+    }
+}
+
+// ============================================================================
+// Splice-aware mapping tests (MM_F_SPLICE)
+// ============================================================================
+
+// Test mapping with splice mode enabled
+TEST_P(MapParamTest, SpliceModeMapping) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    mm_mapopt_t opt_splice = opt;
+    opt_splice.flag |= MM_F_SPLICE;  // Enable splice mode
+    opt_splice.flag |= MM_F_CIGAR;
+    
+    ScopedAlignments result;
+    result.regs() = mm_map(mi, tc.query_len, tc.query_seq, &result.count(), tbuf, &opt_splice, tc.query_name);
+    
+    // Splice mode may or may not produce alignments depending on data
+    // Just verify no crash and valid output structure
+    EXPECT_GE(result.size(), 0);
+    
+    for (int i = 0; i < result.size(); i++) {
+        EXPECT_GE(result[i].qs, 0);
+        EXPECT_GE(result[i].rs, 0);
+        // In splice mode, trans_strand may be set
+        if (result[i].p) {
+            EXPECT_LE(result[i].p->trans_strand, 2) << "trans_strand should be 0, 1, or 2";
+        }
+    }
+}
+
+// Test splice mode with strand-specific flags
+TEST_P(MapParamTest, SpliceModeStrandSpecific) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    // Test forward-strand splice only
+    {
+        mm_mapopt_t opt_for = opt;
+        opt_for.flag |= MM_F_SPLICE | MM_F_SPLICE_FOR | MM_F_CIGAR;
+        
+        ScopedAlignments result;
+        result.regs() = mm_map(mi, tc.query_len, tc.query_seq, &result.count(), tbuf, &opt_for, tc.query_name);
+        EXPECT_GE(result.size(), 0) << "Forward splice should not crash";
+    }
+    
+    // Test reverse-strand splice only
+    {
+        mm_mapopt_t opt_rev = opt;
+        opt_rev.flag |= MM_F_SPLICE | MM_F_SPLICE_REV | MM_F_CIGAR;
+        
+        ScopedAlignments result;
+        result.regs() = mm_map(mi, tc.query_len, tc.query_seq, &result.count(), tbuf, &opt_rev, tc.query_name);
+        EXPECT_GE(result.size(), 0) << "Reverse splice should not crash";
+    }
+    
+    // Test splice with flanking score
+    {
+        mm_mapopt_t opt_flank = opt;
+        opt_flank.flag |= MM_F_SPLICE | MM_F_SPLICE_FLANK | MM_F_CIGAR;
+        
+        ScopedAlignments result;
+        result.regs() = mm_map(mi, tc.query_len, tc.query_seq, &result.count(), tbuf, &opt_flank, tc.query_name);
+        EXPECT_GE(result.size(), 0) << "Splice with flanking should not crash";
+    }
+}
+
+// Test splice mode with intron length settings
+TEST_P(MapParamTest, SpliceModeIntronSettings) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    mm_mapopt_t opt_splice = opt;
+    opt_splice.flag |= MM_F_SPLICE | MM_F_CIGAR;
+    
+    // Test with different max intron lengths
+    int max_intron_lens[] = { 1000, 10000, 200000 };
+    
+    for (int max_intron : max_intron_lens) {
+        mm_mapopt_t opt_test = opt_splice;
+        mm_mapopt_max_intron_len(&opt_test, max_intron);
+        
+        ScopedAlignments result;
+        result.regs() = mm_map(mi, tc.query_len, tc.query_seq, &result.count(), tbuf, &opt_test, tc.query_name);
+        
+        EXPECT_GE(result.size(), 0) << "max_intron=" << max_intron << " should not crash";
+    }
+}
+
+// ============================================================================
+// Combined mode tests
+// ============================================================================
+
+// Test paired-end with splice mode (RNA-seq paired-end)
+TEST_P(MapParamTest, PairedEndSpliceMode) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    const char* seqs[2] = { tc.query_seq, tc.query_seq };
+    int qlens[2] = { tc.query_len, tc.query_len };
+    int n_regs[2] = { 0, 0 };
+    mm_reg1_t* regs[2] = { nullptr, nullptr };
+    
+    mm_mapopt_t opt_pe_splice = opt;
+    opt_pe_splice.flag |= MM_F_SPLICE | MM_F_CIGAR;
+    opt_pe_splice.pe_ori = 0;  // FR orientation
+    opt_pe_splice.pe_bonus = 33;
+    
+    mm_map_frag(mi, 2, qlens, seqs, n_regs, regs, tbuf, &opt_pe_splice, tc.query_name);
+    
+    // Verify no crash and valid structure
+    EXPECT_GE(n_regs[0], 0);
+    EXPECT_GE(n_regs[1], 0);
+    
+    // Cleanup
+    for (int i = 0; i < 2; i++) {
+        for (int j = 0; j < n_regs[i]; j++) {
+            free(regs[i][j].p);
+        }
+        free(regs[i]);
+    }
+}
+
+// Test fragment mode flag
+TEST_P(MapParamTest, FragmentMode) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    mm_mapopt_t opt_frag = opt;
+    opt_frag.flag |= MM_F_FRAG_MODE | MM_F_CIGAR;
+    
+    ScopedAlignments result;
+    result.regs() = mm_map(mi, tc.query_len, tc.query_seq, &result.count(), tbuf, &opt_frag, tc.query_name);
+    
+    EXPECT_GE(result.size(), 0) << "Fragment mode should not crash";
+}
+
+// ============================================================================
 // Register parameterized tests with all test datas
 // ============================================================================
 
