@@ -1309,7 +1309,8 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 		/* perform chaining on acc_batch and move to launched_batch. move current pending batch to acc_batch. Store results in pending batch. */
 		if (tr->is_full) {
 #ifdef MM_ENABLE_HIP
-			if (s->p->opt->flag & MM_F_GPU_CHAIN) {
+			// GPU chaining only supports DP algorithm; fall back to CPU when MM_F_RMQ is set
+			if ((s->p->opt->flag & MM_F_GPU_CHAIN) && !(s->p->opt->flag & MM_F_RMQ)) {
 				// chaining on GPU
 				mm_batch_trbuf_t kernel_batch = tr->acc_batch;
 				chain_stream_gpu(s->p->mi, s->p->opt, &kernel_batch.reads, &kernel_batch.count, tid, tr->launched_batch.km);
@@ -1353,7 +1354,8 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 				// end of cpu kernel
 #ifdef MM_ENABLE_HIP
 			}
-		} else if (s->p->opt->flag & MM_F_GPU_CHAIN) { // clean up if all the pending kernels have been launched
+		// GPU chaining only supports DP algorithm; fall back to CPU when MM_F_RMQ is set
+		} else if ((s->p->opt->flag & MM_F_GPU_CHAIN) && !(s->p->opt->flag & MM_F_RMQ)) { // clean up if all the pending kernels have been launched
 			assert(i_in == -1 && tr->has_launched);
 			mm_batch_trbuf_t kernel_batch;
 			finish_stream_gpu(s->p->mi, s->p->opt, &kernel_batch.reads, &kernel_batch.count, tid, tr->launched_batch.km);

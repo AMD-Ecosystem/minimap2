@@ -579,6 +579,8 @@ void chain_stream_gpu(const mm_idx_t *mi, const mm_mapopt_t *opt, chain_read_t *
                       int thread_id, void* km) {
     // assume only one seg. and qlen_sum desn't matter
     assert(opt->max_frag_len <= 0);
+    // GPU chaining uses DP algorithm; RMQ mode requires mg_lchain_rmq which is CPU-only
+    assert(!(opt->flag & MM_F_RMQ));
     Misc misc = build_misc(mi, opt, 0, 1);
     plchain_cal_score_async(in_arr_, n_read_, misc, stream_setup, thread_id, km);
     if (in_arr_) {
@@ -601,6 +603,8 @@ void finish_stream_gpu(const mm_idx_t *mi, const mm_mapopt_t *opt, chain_read_t*
                        int* n_read_, int t, void* km) {
     // assume only one seg. and qlen_sum desn't matter
     assert(opt->max_frag_len <= 0);
+    // GPU chaining uses DP algorithm; RMQ mode requires mg_lchain_rmq which is CPU-only
+    assert(!(opt->flag & MM_F_RMQ));
     Misc misc = build_misc(mi, opt, 0, 1);
     /* Sync all the pending batches + backtracking */
     if (!stream_setup.streams[t].busy) {
