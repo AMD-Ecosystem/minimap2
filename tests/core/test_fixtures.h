@@ -17,6 +17,7 @@
 #include "mmpriv.h"
 #include "bseq.h"
 #include "kalloc.h"
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -25,31 +26,47 @@
 #include "test_helpers.h"
 
 // ============================================================================
-// Default test data reference (for non-parameterized tests)
-// ============================================================================
-
-static const MappingTestData& DEFAULT_TEST_DATA = *ALL_TEST_DATA[0];
-
-// ============================================================================
 // Test name generator for parameterized tests
 // ============================================================================
 
 inline std::string testDataNameGenerator(
     const ::testing::TestParamInfo<const MappingTestData*>& info)
 {
+    // Handle null or empty name
+    if (!info.param || !info.param->name || info.param->name[0] == '\0') {
+        return "UnnamedTest_" + std::to_string(info.index);
+    }
+    
     std::string name = info.param->name;
-    std::replace(name.begin(), name.end(), ' ', '_');
-    std::replace(name.begin(), name.end(), '-', '_');
+    
+    // Replace all non-alphanumeric characters with underscores
+    // GoogleTest only accepts [A-Za-z0-9_] in test names
+    for (char& c : name) {
+        if (!std::isalnum(static_cast<unsigned char>(c))) {
+            c = '_';
+        }
+    }
+    
+    // Ensure name doesn't start with a digit (prepend underscore if so)
+    if (!name.empty() && std::isdigit(static_cast<unsigned char>(name[0]))) {
+        name = "_" + name;
+    }
+    
+    // Handle empty result after sanitization
+    if (name.empty()) {
+        return "Test_" + std::to_string(info.index);
+    }
+    
     return name;
 }
 
 // ============================================================================
-// Base test fixture (non-parameterized, uses DEFAULT_TEST_DATA)
+// Base test fixture for mapping tests
 // ============================================================================
 
 /**
  * Common test fixture for mapping tests.
- * Creates index from test data reference sequence and provides helpers.
+ * Creates index from test data reference file and provides helpers.
  */
 class MapTestFixture : public ::testing::Test
 {
@@ -58,32 +75,13 @@ protected:
     mm_mapopt_t opt;
     mm_idxopt_t iopt;
     mm_tbuf_t* tbuf = nullptr;
-    mutable std::string ref_path_;
-    mutable std::string query_path_;
+    
+    // Cached query sequence (loaded from file)
+    mm_bseq1_t* query_seqs = nullptr;
+    int n_query_seqs = 0;
 
-    // Override to customize path prefix (e.g., "seed", "chain", "align")
-    virtual const char* getPathPrefix() const { return "test"; }
-
-    const char* getRefPath() const {
-        if (ref_path_.empty()) {
-            char buf[256];
-            snprintf(buf, sizeof(buf), "/tmp/test_ref_%s_%p.fa", getPathPrefix(), (void*)this);
-            ref_path_ = buf;
-        }
-        return ref_path_.c_str();
-    }
-
-    const char* getQueryPath() const {
-        if (query_path_.empty()) {
-            char buf[256];
-            snprintf(buf, sizeof(buf), "/tmp/test_query_%s_%p.fa", getPathPrefix(), (void*)this);
-            query_path_ = buf;
-        }
-        return query_path_.c_str();
-    }
-
-    // Get test data (override in parameterized tests)
-    virtual const MappingTestData& getTestData() const { return DEFAULT_TEST_DATA; }
+    // Get test data - must be implemented by derived classes
+    virtual const MappingTestData& getTestData() const = 0;
 
     void SetUp() override
     {
@@ -93,13 +91,8 @@ protected:
         mm_idxopt_init(&iopt);
         mm_mapopt_init(&opt);
 
-        // Build index from test data reference sequence
-        ASSERT_TRUE(writeFasta(getRefPath(), tc.ref_name, tc.ref_seq))
-            << "Failed to create temp reference file";
-        ASSERT_TRUE(writeFasta(getQueryPath(), tc.query_name, tc.query_seq))
-            << "Failed to create temp query file";
-
-        mm_idx_reader_t* idx_rdr = mm_idx_reader_open(getRefPath(), &iopt, nullptr);
+        // Build index from reference FASTA file (supports large sequences)
+        mm_idx_reader_t* idx_rdr = mm_idx_reader_open(tc.ref_path, &iopt, nullptr);
         if (idx_rdr) {
             mi = mm_idx_reader_read(idx_rdr, 1);
             mm_idx_reader_close(idx_rdr);
@@ -111,17 +104,60 @@ protected:
             mm_idx_index_name(mi);
         }
 
+        // Load query sequences from file
+        mm_bseq_file_t* fp = mm_bseq_open(tc.query_path);
+        if (fp) {
+            query_seqs = mm_bseq_read(fp, 1024, 0, &n_query_seqs);
+            mm_bseq_close(fp);
+        }
+
         // Create thread buffer
         tbuf = mm_tbuf_init();
     }
 
     void TearDown() override
     {
+        // Free query sequences
+        if (query_seqs) {
+            for (int i = 0; i < n_query_seqs; i++) {
+                free(query_seqs[i].seq);
+                free(query_seqs[i].qual);
+                free(query_seqs[i].name);
+                free(query_seqs[i].comment);
+            }
+            free(query_seqs);
+        }
         if (mi) mm_idx_destroy(mi);
         if (tbuf) mm_tbuf_destroy(tbuf);
-        std::remove(getRefPath());
-        std::remove(getQueryPath());
     }
+
+    // ========================================================================
+    // Query Sequence Accessors
+    // ========================================================================
+
+    /**
+     * Get the primary (first) query sequence.
+     * Most tests only use the first query from the file.
+     */
+    const mm_bseq1_t& getPrimaryQuery() const
+    {
+        return query_seqs[0];
+    }
+
+    /**
+     * Get primary query sequence pointer (convenience accessor).
+     */
+    const char* getQuerySeq() const { return query_seqs[0].seq; }
+    
+    /**
+     * Get primary query sequence length (convenience accessor).
+     */
+    int getQueryLen() const { return query_seqs[0].l_seq; }
+    
+    /**
+     * Get primary query sequence name (convenience accessor).
+     */
+    const char* getQueryName() const { return query_seqs[0].name; }
 
     // ========================================================================
     // chain_read_t Creation Helpers
@@ -152,20 +188,20 @@ protected:
     }
 
     /**
-     * Create chain_read_t from test data with full sequence info.
+     * Create chain_read_t from loaded sequence (mm_bseq1_t).
      * Common pattern for chaining and alignment tests.
      */
-    chain_read_t createReadFromTestData(void* km, const MappingTestData& tc)
+    chain_read_t createReadFromSeq(void* km, const mm_bseq1_t& seq)
     {
         chain_read_t read;
         memset(&read, 0, sizeof(read));
         read.n_seg = 1;
         read.qlens = (int*)kmalloc(km, sizeof(int));
         read.qseqs = (const char**)kmalloc(km, sizeof(char*));
-        read.qlens[0] = tc.query_len;
-        read.qseqs[0] = tc.query_seq;
-        read.seq.qlen_sum = tc.query_len;
-        strncpy(read.seq.name, tc.query_name, 199);
+        read.qlens[0] = seq.l_seq;
+        read.qseqs[0] = seq.seq;
+        read.seq.qlen_sum = seq.l_seq;
+        strncpy(read.seq.name, seq.name, 199);
         read.seq.name[199] = '\0';
         return read;
     }
@@ -216,22 +252,23 @@ protected:
      * Create chain_read_t with constant chain data for testing mm_map_align.
      * Skips both seeding and chaining, using pre-computed chain anchors.
      */
-    void createReadWithConstantChain(chain_read_t& read, void* km, const MappingTestData& tc)
+    void createReadWithConstantChain(chain_read_t& read, void* km, const MappingTestData& tc,
+                                     const mm_bseq1_t& seq)
     {
         const ExpectedChain* chain = tc.getPrimaryChain();
 
         memset(&read, 0, sizeof(chain_read_t));
 
-        // Set up sequence info from test data
+        // Set up sequence info from loaded sequence
         read.n_seg = 1;
         read.qlens = (int*)kmalloc(km, sizeof(int));
-        read.qlens[0] = tc.query_len;
-        read.seq.qlen_sum = tc.query_len;
-        strncpy(read.seq.name, tc.query_name, 199);
+        read.qlens[0] = seq.l_seq;
+        read.seq.qlen_sum = seq.l_seq;
+        strncpy(read.seq.name, seq.name, 199);
 
         // Set up sequence pointers (needed for DP alignment)
         read.qseqs = (const char**)kmalloc(km, sizeof(char*));
-        read.qseqs[0] = tc.query_seq;
+        read.qseqs[0] = seq.seq;
 
         // Populate anchors from constants - use only the chain anchors (starting from index 4)
         // Anchors 0-3 are outside the main chain range
@@ -265,45 +302,27 @@ protected:
     }
 
     // ========================================================================
-    // File I/O Helpers
+    // Sequence Access Helpers
     // ========================================================================
 
     /**
-     * Read query sequences from temp file.
+     * Get the number of loaded query sequences.
      */
-    mm_bseq1_t* readQuerySeqs(int& n_seq, int chunk_size = 1024)
-    {
-        mm_bseq_file_t* fp = mm_bseq_open(getQueryPath());
-        if (!fp) return nullptr;
-        mm_bseq1_t* seqs = mm_bseq_read(fp, chunk_size, 0, &n_seq);
-        mm_bseq_close(fp);
-        return seqs;
-    }
-
-    // ========================================================================
-    // Cleanup Helpers
-    // ========================================================================
-
+    int getNumQuerySeqs() const { return n_query_seqs; }
+    
     /**
-     * Free alignment results (including CIGAR).
+     * Get query sequence by index.
      */
-    void freeAlignments(mm_reg1_t* regs, int n_regs)
-    {
-        if (!regs) return;
-        for (int i = 0; i < n_regs; i++) {
-            free(regs[i].p);
-        }
-        free(regs);
-    }
+    const mm_bseq1_t& getQuerySeq(int idx) const { return query_seqs[idx]; }
 };
 
 // ============================================================================
-// Parameterized test fixture - tests run against ALL_TEST_DATA
+// Parameterized test fixture - runs tests against all test data from JSON
 // ============================================================================
 
 /**
  * Parameterized test fixture for mapping tests.
- * Runs each test against all test datas in ALL_TEST_DATA.
+ * Runs each test against all test data loaded from JSON files.
  */
 class MapParamTestFixture : public MapTestFixture,
                             public ::testing::WithParamInterface<const MappingTestData*>

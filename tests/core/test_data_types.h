@@ -52,6 +52,9 @@ struct ExpectedAlignment {
 /**
  * Complete test data for the mapping pipeline.
  * Contains both input data and expected outputs for each stage.
+ * 
+ * For large sequences (GB-scale), only file paths are stored.
+ * For small test sequences, the sequence data may be cached in memory.
  */
 class MappingTestData {
 public:
@@ -61,13 +64,11 @@ public:
     
     // Input: Reference sequence
     const char* ref_name;       // Reference sequence name
-    const char* ref_seq;        // Reference sequence (nucleotides)
-    int ref_len;                // Reference sequence length
+    const char* ref_path;       // Path to reference FASTA file (always available)
     
-    // Input: Query sequence
+    // Input: Query sequence  
     const char* query_name;     // Query sequence name
-    const char* query_seq;      // Query sequence (nucleotides)
-    int query_len;              // Query sequence length
+    const char* query_path;     // Path to query FASTA file (always available)
     
     // Expected: Seeding output (mm_map_seed)
     const ExpectedAnchor* expected_anchors;  // Array of expected anchors

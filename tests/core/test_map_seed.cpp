@@ -4,29 +4,26 @@
  * mm_map_seed takes a query sequence and finds anchors (k-mer matches) against
  * the indexed reference. Anchors are the starting point for chaining and alignment.
  * 
- * All tests are parameterized to run against ALL_TEST_DATA.
+ * All tests are parameterized to run against getAllTestData().
  */
 #include "test_map_common.h"
 #include <vector>
 #include <utility>
 
 // ============================================================================
-// Test Data Validation: Ensure ALL_TEST_DATA is properly configured
+// Test Data Validation: Ensure test data is properly configured
 // ============================================================================
 
 // Sanity check that test data is configured
 TEST(TestCaseValidation, AllTestDataNotEmpty) {
-    ASSERT_GT(NUM_TEST_DATA, 0u) << "ALL_TEST_DATA must contain at least one test data";
+    ASSERT_GT(getAllTestData().size(), 0u) << "getAllTestData() must return at least one test data";
 }
 
 // ============================================================================
 // Parameterized seed test fixture
 // ============================================================================
 
-class MapSeedParamTest : public MapParamTestFixture {
-protected:
-    const char* getPathPrefix() const override { return "seed"; }
-};
+class MapSeedParamTest : public MapParamTestFixture {};
 
 // ============================================================================
 // Parameterized tests - run against all test datas
@@ -40,8 +37,11 @@ TEST_P(MapSeedParamTest, LoadTestData) {
     EXPECT_GT(mi->n_seq, 0) << "Index should have at least one sequence";
     if (mi->n_seq > 0) {
         EXPECT_GT(mi->seq[0].len, 0) << "Reference sequence should have non-zero length";
-        EXPECT_EQ(mi->seq[0].len, (uint32_t)tc.ref_len) << "Reference length mismatch";
         EXPECT_STRNE(mi->seq[0].name, nullptr);
+        // Verify ref name matches expected if provided
+        if (tc.ref_name) {
+            EXPECT_STREQ(mi->seq[0].name, tc.ref_name) << "Reference name mismatch";
+        }
     }
 }
 
@@ -49,27 +49,22 @@ TEST_P(MapSeedParamTest, LoadTestData) {
 TEST_P(MapSeedParamTest, MapRealSequence) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
+    ASSERT_GT(getNumQuerySeqs(), 0) << "Should have loaded query sequences";
     
-    int n_seq = 0;
-    mm_bseq1_t* seqs = readQuerySeqs(n_seq);
-    ASSERT_NE(seqs, nullptr);
-    ASSERT_GT(n_seq, 0);
+    // Use cached query sequence from fixture
+    const mm_bseq1_t& seq = getPrimaryQuery();
     
-    const char* qname = seqs[0].name;
-    const char* qseq = seqs[0].seq;
-    int qlen = seqs[0].l_seq;
-    
-    EXPECT_GT(qlen, 0) << "Query sequence should have non-zero length";
-    EXPECT_EQ(qlen, tc.query_len) << "Query length mismatch";
+    EXPECT_GT(seq.l_seq, 0) << "Query sequence should have non-zero length";
+    EXPECT_EQ(seq.l_seq, getQueryLen()) << "Query length mismatch";
     
     ScopedMemPool km;
-    chain_read_t read = createRead(qname, qseq, km, qlen);
+    chain_read_t read = createRead(seq.name, seq.seq, km, seq.l_seq);
     
     EXPECT_EQ(read.n, 0) << "Initially should have no anchors";
     
     mm_map_seed(mi, &opt, &read, tbuf, km);
     
-    EXPECT_EQ(read.seq.qlen_sum, tc.query_len) << "qlen_sum should be set";
+    EXPECT_EQ(read.seq.qlen_sum, getQueryLen()) << "qlen_sum should be set";
     EXPECT_GT(read.n_mini_pos, 0) << "Should have minimizer positions";
     
     // Verify exact number of anchors
@@ -86,24 +81,18 @@ TEST_P(MapSeedParamTest, MapRealSequence) {
         uint32_t q_pos = getAnchorQPos(read.a[i].y);
         EXPECT_EQ(q_pos, expected->y) << "Anchor " << i << " y value mismatch";
     }
-    
-    freeSeqs(seqs, n_seq);
 }
 
 // Test mm_map_seed with substring of query
 TEST_P(MapSeedParamTest, MapSubsequence) {
-    const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
+    ASSERT_GT(getNumQuerySeqs(), 0) << "Should have loaded query sequences";
     
-    int n_seq = 0;
-    mm_bseq1_t* seqs = readQuerySeqs(n_seq, 100);
-    ASSERT_NE(seqs, nullptr);
-    ASSERT_GT(n_seq, 0);
-    
-    // Use first 1000 bp as query
-    int qlen = std::min(1000, (int)seqs[0].l_seq);
+    // Use first 1000 bp of cached query sequence
+    const mm_bseq1_t& seq = getPrimaryQuery();
+    int qlen = std::min(1000, seq.l_seq);
     char* subseq = (char*)malloc(qlen + 1);
-    memcpy(subseq, seqs[0].seq, qlen);
+    memcpy(subseq, seq.seq, qlen);
     subseq[qlen] = '\0';
     
     ScopedMemPool km;
@@ -122,7 +111,6 @@ TEST_P(MapSeedParamTest, MapSubsequence) {
     }
     
     free(subseq);
-    freeSeqs(seqs, n_seq);
 }
 
 // Test mm_map_seed with edge case query lengths (empty and shorter than k-mer)
@@ -151,7 +139,7 @@ TEST_P(MapSeedParamTest, Determinism) {
     
     // First run
     ScopedMemPool km1;
-    chain_read_t read1 = createRead(tc.query_name, tc.query_seq, km1, tc.query_len);
+    chain_read_t read1 = createRead(getQueryName(), getQuerySeq(), km1, getQueryLen());
     mm_map_seed(mi, &opt, &read1, tbuf, km1);
     
     int64_t n1 = read1.n;
@@ -162,7 +150,7 @@ TEST_P(MapSeedParamTest, Determinism) {
     
     // Second run
     ScopedMemPool km2;
-    chain_read_t read2 = createRead(tc.query_name, tc.query_seq, km2, tc.query_len);
+    chain_read_t read2 = createRead(getQueryName(), getQuerySeq(), km2, getQueryLen());
     mm_map_seed(mi, &opt, &read2, tbuf, km2);
     
     ASSERT_EQ(read2.n, n1) << "Anchor count should be deterministic";
@@ -182,7 +170,7 @@ TEST_P(MapSeedParamTest, EdgeCaseSequences) {
     ScopedMemPool km;
     
     // Test 1: Sequence with Ns inserted at regular intervals
-    std::string seq_with_ns = tc.query_seq;
+    std::string seq_with_ns = getQuerySeq();
     if (seq_with_ns.size() > 100) {
         for (size_t i = 100; i < seq_with_ns.size(); i += 100) {
             seq_with_ns[i] = 'N';
@@ -230,7 +218,7 @@ TEST_P(MapSeedParamTest, CollectMinimizersWithSDust) {
     mm_mapopt_t opt_with_sdust = opt;
     opt_with_sdust.sdust_thres = 10;  // Enable SDUST filtering
     
-    chain_read_t read1 = createRead(tc.query_name, tc.query_seq, km, tc.query_len);
+    chain_read_t read1 = createRead(getQueryName(), getQuerySeq(), km, getQueryLen());
     mm_map_seed(mi, &opt_with_sdust, &read1, tbuf, km);
     int64_t n_anchors_with_sdust = read1.n;
     
@@ -238,7 +226,7 @@ TEST_P(MapSeedParamTest, CollectMinimizersWithSDust) {
     mm_mapopt_t opt_no_sdust = opt;
     opt_no_sdust.sdust_thres = 0;  // Disable SDUST filtering
     
-    chain_read_t read2 = createRead(tc.query_name, tc.query_seq, km, tc.query_len);
+    chain_read_t read2 = createRead(getQueryName(), getQuerySeq(), km, getQueryLen());
     mm_map_seed(mi, &opt_no_sdust, &read2, tbuf, km);
     int64_t n_anchors_no_sdust = read2.n;
     
@@ -250,16 +238,16 @@ TEST_P(MapSeedParamTest, CollectMinimizersWithSDust) {
     // Create a low-complexity sequence by duplicating part of the real query
     // This ensures it will actually match in the reference
     std::string low_complexity_seq;
-    if (tc.query_len >= 100) {
+    if (getQueryLen() >= 100) {
         // Repeat a 50bp segment 10 times to create low-complexity (500bp total)
-        std::string segment(tc.query_seq, 50);
+        std::string segment(getQuerySeq(), 50);
         for (int i = 0; i < 10; i++) {
             low_complexity_seq += segment;
         }
     } else {
         // Just repeat the whole query if it's short
         for (int i = 0; i < 5; i++) {
-            low_complexity_seq += tc.query_seq;
+            low_complexity_seq += getQuerySeq();
         }
     }
     
@@ -294,7 +282,7 @@ TEST_P(MapSeedParamTest, SkipSeedFiltering) {
     ScopedMemPool km;
     
     // Baseline: no strand filtering
-    chain_read_t read_both = createRead(nullptr, tc.query_seq, km, tc.query_len);
+    chain_read_t read_both = createRead(nullptr, getQuerySeq(), km, getQueryLen());
     mm_map_seed(mi, &opt, &read_both, tbuf, km);
     int64_t n_both_strands = read_both.n;
     
@@ -315,14 +303,14 @@ TEST_P(MapSeedParamTest, SkipSeedFiltering) {
     mm_mapopt_t opt_fwd = opt;
     opt_fwd.flag |= MM_F_FOR_ONLY;
     
-    chain_read_t read_fwd = createRead(nullptr, tc.query_seq, km, tc.query_len);
+    chain_read_t read_fwd = createRead(nullptr, getQuerySeq(), km, getQueryLen());
     mm_map_seed(mi, &opt_fwd, &read_fwd, tbuf, km);
     
     // Test with MM_F_REV_ONLY flag (reverse strand only)
     mm_mapopt_t opt_rev = opt;
     opt_rev.flag |= MM_F_REV_ONLY;
     
-    chain_read_t read_rev = createRead(nullptr, tc.query_seq, km, tc.query_len);
+    chain_read_t read_rev = createRead(nullptr, getQuerySeq(), km, getQueryLen());
     mm_map_seed(mi, &opt_rev, &read_rev, tbuf, km);
     
     // NOTE: MM_F_FOR_ONLY and MM_F_REV_ONLY flags have inconsistent behavior
@@ -356,7 +344,7 @@ TEST_P(MapSeedParamTest, HeapBasedSeedCollection) {
     mm_mapopt_t opt_normal = opt;
     opt_normal.flag &= ~MM_F_HEAP_SORT;
     
-    chain_read_t read1 = createRead(tc.query_name, tc.query_seq, km, tc.query_len);
+    chain_read_t read1 = createRead(getQueryName(), getQuerySeq(), km, getQueryLen());
     mm_map_seed(mi, &opt_normal, &read1, tbuf, km);
     int64_t n_normal = read1.n;
     
@@ -364,7 +352,7 @@ TEST_P(MapSeedParamTest, HeapBasedSeedCollection) {
     mm_mapopt_t opt_heap = opt;
     opt_heap.flag |= MM_F_HEAP_SORT;
     
-    chain_read_t read2 = createRead(tc.query_name, tc.query_seq, km, tc.query_len);
+    chain_read_t read2 = createRead(getQueryName(), getQuerySeq(), km, getQueryLen());
     mm_map_seed(mi, &opt_heap, &read2, tbuf, km);
     int64_t n_heap = read2.n;
     
@@ -388,7 +376,7 @@ TEST_P(MapSeedParamTest, SeedOccupancyFiltering) {
     mm_mapopt_t opt_no_flt = opt;
     opt_no_flt.q_occ_frac = 0.0f;
     
-    chain_read_t read1 = createRead(tc.query_name, tc.query_seq, km, tc.query_len);
+    chain_read_t read1 = createRead(getQueryName(), getQuerySeq(), km, getQueryLen());
     mm_map_seed(mi, &opt_no_flt, &read1, tbuf, km);
     int64_t n_no_filter = read1.n;
     
@@ -396,7 +384,7 @@ TEST_P(MapSeedParamTest, SeedOccupancyFiltering) {
     mm_mapopt_t opt_with_flt = opt;
     opt_with_flt.q_occ_frac = 0.01f;
     
-    chain_read_t read2 = createRead(tc.query_name, tc.query_seq, km, tc.query_len);
+    chain_read_t read2 = createRead(getQueryName(), getQuerySeq(), km, getQueryLen());
     mm_map_seed(mi, &opt_with_flt, &read2, tbuf, km);
     int64_t n_with_filter = read2.n;
     
@@ -418,7 +406,7 @@ TEST_P(MapSeedParamTest, SeedSkippingModes) {
     ScopedMemPool km;
     
     // Baseline: without any flags
-    chain_read_t read_baseline = createRead(tc.query_name, tc.query_seq, km, tc.query_len);
+    chain_read_t read_baseline = createRead(getQueryName(), getQuerySeq(), km, getQueryLen());
     mm_map_seed(mi, &opt, &read_baseline, tbuf, km);
     int64_t n_baseline = read_baseline.n;
     
@@ -426,14 +414,14 @@ TEST_P(MapSeedParamTest, SeedSkippingModes) {
     mm_mapopt_t opt_no_diag = opt;
     opt_no_diag.flag |= MM_F_NO_DIAG;
     
-    chain_read_t read_no_diag = createRead(tc.query_name, tc.query_seq, km, tc.query_len);
+    chain_read_t read_no_diag = createRead(getQueryName(), getQuerySeq(), km, getQueryLen());
     mm_map_seed(mi, &opt_no_diag, &read_no_diag, tbuf, km);
     
     // Should still find anchors (unless query exactly matches reference name and position)
     EXPECT_GE(read_no_diag.n, 0) << "MM_F_NO_DIAG should not crash";
     
     // If query name doesn't match ref, should still get anchors
-    if (strcmp(tc.query_name, tc.ref_name) != 0) {
+    if (strcmp(getQueryName(), tc.ref_name) != 0) {
         EXPECT_GT(read_no_diag.n, 0) << "Should find anchors when query != reference";
     }
     
@@ -442,7 +430,7 @@ TEST_P(MapSeedParamTest, SeedSkippingModes) {
     mm_mapopt_t opt_no_dual = opt;
     opt_no_dual.flag |= MM_F_NO_DUAL;
     
-    chain_read_t read_no_dual = createRead(tc.query_name, tc.query_seq, km, tc.query_len);
+    chain_read_t read_no_dual = createRead(getQueryName(), getQuerySeq(), km, getQueryLen());
     mm_map_seed(mi, &opt_no_dual, &read_no_dual, tbuf, km);
     
     // MM_F_NO_DUAL should find same or fewer anchors (symmetric filtering)
@@ -451,7 +439,7 @@ TEST_P(MapSeedParamTest, SeedSkippingModes) {
         << "With NO_DUAL: " << read_no_dual.n << ", Without: " << n_baseline;
     
     // Check if filtering applied based on name comparison
-    int cmp = strcmp(tc.query_name, tc.ref_name);
+    int cmp = strcmp(getQueryName(), tc.ref_name);
     if (cmp > 0) {
         // Query name > ref name: should skip all hits
         EXPECT_EQ(read_no_dual.n, 0) 
@@ -470,6 +458,6 @@ TEST_P(MapSeedParamTest, SeedSkippingModes) {
 INSTANTIATE_TEST_SUITE_P(
     AllTestData,
     MapSeedParamTest,
-    ::testing::ValuesIn(ALL_TEST_DATA, ALL_TEST_DATA + NUM_TEST_DATA),
+    ::testing::ValuesIn(getAllTestData()),
     testDataNameGenerator
 );

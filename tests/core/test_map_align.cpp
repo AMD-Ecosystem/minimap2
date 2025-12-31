@@ -4,7 +4,7 @@
  * mm_map_align takes the output from mm_map_chain (chained anchors) and performs
  * sequence alignment to produce final alignment results (mm_reg1_t).
  * 
- * All tests are parameterized to run against ALL_TEST_DATA.
+ * All tests are parameterized to run against getAllTestData().
  */
 #include "test_map_common.h"
 
@@ -14,8 +14,6 @@
 
 class MapAlignParamTest : public MapParamTestFixture {
 protected:
-    const char* getPathPrefix() const override { return "align"; }
-    
     void SetUp() override {
         MapParamTestFixture::SetUp();
         opt.flag |= MM_F_CIGAR;
@@ -43,7 +41,7 @@ TEST_P(MapAlignParamTest, AlignRealSequence) {
     
     ScopedMemPool km;
     chain_read_t read;
-    createReadWithConstantChain(read, km, tc);
+    createReadWithConstantChain(read, km, tc, getPrimaryQuery());
     
     mm_reg1_t* regs[1] = {nullptr};
     int n_regs[1] = {0};
@@ -75,7 +73,7 @@ TEST_P(MapAlignParamTest, AlignRealSequence) {
     
     // Check alignment coverage
     int align_len = r->qe - r->qs;
-    EXPECT_GT(align_len, tc.query_len * 0.9) << "Alignment should cover most of query";
+    EXPECT_GT(align_len, getQueryLen() * 0.9) << "Alignment should cover most of query";
     
     // CIGAR should be present
     EXPECT_NE(r->p, nullptr) << "CIGAR information should be present";
@@ -84,22 +82,19 @@ TEST_P(MapAlignParamTest, AlignRealSequence) {
         EXPECT_GE((int)r->p->n_cigar, expected->min_cigar_ops) << "Should have enough CIGAR ops";
     }
     
-    freeAlignments(regs[0], n_regs[0]);
+    freeAlignmentResults(regs[0], n_regs[0]);
 }
 
 // Test alignment with a subsequence
 TEST_P(MapAlignParamTest, AlignSubsequence) {
-    const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
+    ASSERT_GT(getNumQuerySeqs(), 0) << "Should have loaded query sequences";
     
-    int n_seq = 0;
-    mm_bseq1_t* seqs = readQuerySeqs(n_seq, 100);
-    ASSERT_NE(seqs, nullptr);
-    ASSERT_GT(n_seq, 0);
-    
-    int qlen = std::min(2000, (int)seqs[0].l_seq);
+    // Use first 2000 bp of cached query sequence
+    const mm_bseq1_t& seq = getPrimaryQuery();
+    int qlen = std::min(2000, seq.l_seq);
     char* subseq = (char*)malloc(qlen + 1);
-    memcpy(subseq, seqs[0].seq, qlen);
+    memcpy(subseq, seq.seq, qlen);
     subseq[qlen] = '\0';
     
     ScopedMemPool km;
@@ -117,9 +112,8 @@ TEST_P(MapAlignParamTest, AlignSubsequence) {
     EXPECT_EQ(r->qs, 0) << "Query start should be at beginning";
     EXPECT_GT(r->score, 800) << "Score should be reasonable for 2000bp match";
     
-    freeAlignments(regs[0], n_regs[0]);
+    freeAlignmentResults(regs[0], n_regs[0]);
     free(subseq);
-    freeSeqs(seqs, n_seq);
 }
 
 // Test alignment result validation (empty input, sorting)
@@ -135,11 +129,11 @@ TEST_P(MapAlignParamTest, AlignmentResultValidation) {
     int n_regs_empty[1] = {0};
     runAlignPipeline(read_empty, regs_empty, n_regs_empty, km);
     EXPECT_EQ(n_regs_empty[0], 0) << "No alignments expected for N-only sequence";
-    freeAlignments(regs_empty[0], n_regs_empty[0]);
+    freeAlignmentResults(regs_empty[0], n_regs_empty[0]);
     
     // Test 2: Normal alignments should be sorted by score
     chain_read_t read_normal;
-    createReadWithConstantChain(read_normal, km, tc);
+    createReadWithConstantChain(read_normal, km, tc, getPrimaryQuery());
     mm_reg1_t* regs[1] = {nullptr};
     int n_regs[1] = {0};
     mm_map_align(mi, &opt, &read_normal, regs, n_regs, tbuf, km);
@@ -151,22 +145,21 @@ TEST_P(MapAlignParamTest, AlignmentResultValidation) {
         }
     }
     
-    freeAlignments(regs[0], n_regs[0]);
+    freeAlignmentResults(regs[0], n_regs[0]);
 }
 
 // Test alignment without CIGAR generation
 TEST_P(MapAlignParamTest, AlignWithoutCIGAR) {
     ASSERT_NE(mi, nullptr);
+    ASSERT_GT(getNumQuerySeqs(), 0) << "Should have loaded query sequences";
     
     opt.flag &= ~MM_F_CIGAR;
     
-    int n_seq = 0;
-    mm_bseq1_t* seqs = readQuerySeqs(n_seq);
-    ASSERT_NE(seqs, nullptr);
-    ASSERT_GT(n_seq, 0);
+    // Use cached query sequence
+    const mm_bseq1_t& seq = getPrimaryQuery();
     
     ScopedMemPool km;
-    chain_read_t read = createRead(seqs[0].name, seqs[0].seq, km, seqs[0].l_seq);
+    chain_read_t read = createRead(seq.name, seq.seq, km, seq.l_seq);
     
     mm_reg1_t* regs[1] = {nullptr};
     int n_regs[1] = {0};
@@ -178,8 +171,7 @@ TEST_P(MapAlignParamTest, AlignWithoutCIGAR) {
     EXPECT_GT(r->score, 0) << "Should have positive score";
     EXPECT_EQ(r->p, nullptr) << "CIGAR should not be generated without MM_F_CIGAR flag";
     
-    freeAlignments(regs[0], n_regs[0]);
-    freeSeqs(seqs, n_seq);
+    freeAlignmentResults(regs[0], n_regs[0]);
 }
 
 // Test mapping quality
@@ -191,7 +183,7 @@ TEST_P(MapAlignParamTest, MappingQuality) {
     
     ScopedMemPool km;
     chain_read_t read;
-    createReadWithConstantChain(read, km, tc);
+    createReadWithConstantChain(read, km, tc, getPrimaryQuery());
     
     mm_reg1_t* regs[1] = {nullptr};
     int n_regs[1] = {0};
@@ -205,7 +197,7 @@ TEST_P(MapAlignParamTest, MappingQuality) {
         EXPECT_EQ(regs[0][0].mapq, expected->mapq) << "Primary MAPQ should match";
     }
     
-    freeAlignments(regs[0], n_regs[0]);
+    freeAlignmentResults(regs[0], n_regs[0]);
 }
 
 // Test CIGAR string content and validity
@@ -215,7 +207,7 @@ TEST_P(MapAlignParamTest, CIGARVerification) {
     
     ScopedMemPool km;
     chain_read_t read;
-    createReadWithConstantChain(read, km, tc);
+    createReadWithConstantChain(read, km, tc, getPrimaryQuery());
     
     mm_reg1_t* regs[1] = {nullptr};
     int n_regs[1] = {0};
@@ -241,7 +233,7 @@ TEST_P(MapAlignParamTest, CIGARVerification) {
     int32_t expected_aln_span = expected_aln ? (expected_aln->qe - expected_aln->qs) : 0;
     EXPECT_GT(stats.n_match, (uint32_t)(expected_aln_span * 0.85)) << "Should have many matches";
     
-    freeAlignments(regs[0], n_regs[0]);
+    freeAlignmentResults(regs[0], n_regs[0]);
 }
 
 // Test alignment identity
@@ -251,7 +243,7 @@ TEST_P(MapAlignParamTest, AlignmentIdentity) {
     
     ScopedMemPool km;
     chain_read_t read;
-    createReadWithConstantChain(read, km, tc);
+    createReadWithConstantChain(read, km, tc, getPrimaryQuery());
     
     mm_reg1_t* regs[1] = {nullptr};
     int n_regs[1] = {0};
@@ -275,20 +267,18 @@ TEST_P(MapAlignParamTest, AlignmentIdentity) {
     EXPECT_GE(p->dp_max, p->dp_score) << "DP max should be >= dp_score";
     EXPECT_LT(p->n_ambi, (uint32_t)(r->mlen / 10)) << "Few ambiguous bases expected";
     
-    freeAlignments(regs[0], n_regs[0]);
+    freeAlignmentResults(regs[0], n_regs[0]);
 }
 
 // Test reverse strand alignment
 TEST_P(MapAlignParamTest, ReverseStrandAlignment) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
+    ASSERT_GT(getNumQuerySeqs(), 0) << "Should have loaded query sequences";
     
-    int n_seq = 0;
-    mm_bseq1_t* seqs = readQuerySeqs(n_seq);
-    ASSERT_NE(seqs, nullptr);
-    ASSERT_GT(n_seq, 0);
-    
-    std::string rc_seq = reverseComplement(seqs[0].seq);
+    // Create reverse complement of cached query sequence
+    const mm_bseq1_t& seq = getPrimaryQuery();
+    std::string rc_seq = reverseComplement(seq.seq);
     
     ScopedMemPool km;
     chain_read_t read = createRead("query_revcomp", rc_seq.c_str(), km, rc_seq.length());
@@ -311,10 +301,9 @@ TEST_P(MapAlignParamTest, ReverseStrandAlignment) {
     }
     
     int align_len = r->qe - r->qs;
-    EXPECT_GT(align_len, tc.query_len * 0.9) << "Alignment should cover most of query";
+    EXPECT_GT(align_len, getQueryLen() * 0.9) << "Alignment should cover most of query";
     
-    freeAlignments(regs[0], n_regs[0]);
-    freeSeqs(seqs, n_seq);
+    freeAlignmentResults(regs[0], n_regs[0]);
 }
 
 // Test coordinate consistency
@@ -324,7 +313,7 @@ TEST_P(MapAlignParamTest, CoordinateConsistency) {
     
     ScopedMemPool km;
     chain_read_t read;
-    createReadWithConstantChain(read, km, tc);
+    createReadWithConstantChain(read, km, tc, getPrimaryQuery());
     
     mm_reg1_t* regs[1] = {nullptr};
     int n_regs[1] = {0};
@@ -339,7 +328,7 @@ TEST_P(MapAlignParamTest, CoordinateConsistency) {
         EXPECT_GE(r->rs, 0) << "Reference start >= 0";
         EXPECT_LT(r->qs, r->qe) << "Query start < end";
         EXPECT_LT(r->rs, r->re) << "Reference start < end";
-        EXPECT_LE(r->qe, tc.query_len) << "Query end <= qlen";
+        EXPECT_LE(r->qe, getQueryLen()) << "Query end <= qlen";
         EXPECT_LE(r->re, (int32_t)mi->seq[r->rid].len) << "Ref end <= rlen";
         
         EXPECT_GT(r->mlen, 0) << "mlen > 0";
@@ -347,7 +336,7 @@ TEST_P(MapAlignParamTest, CoordinateConsistency) {
         EXPECT_LE(r->mlen, r->blen) << "mlen <= blen";
     }
     
-    freeAlignments(regs[0], n_regs[0]);
+    freeAlignmentResults(regs[0], n_regs[0]);
 }
 
 // Test determinism
@@ -364,7 +353,7 @@ TEST_P(MapAlignParamTest, AlignmentDeterminism) {
     auto runAlignment = [&]() -> std::vector<AlignResult> {
         ScopedMemPool km;
         chain_read_t read;
-        createReadWithConstantChain(read, km, tc);
+        createReadWithConstantChain(read, km, tc, getPrimaryQuery());
         
         mm_reg1_t* regs[1] = {nullptr};
         int n_regs[1] = {0};
@@ -384,7 +373,7 @@ TEST_P(MapAlignParamTest, AlignmentDeterminism) {
             results.push_back(r);
         }
         
-        freeAlignments(regs[0], n_regs[0]);
+        freeAlignmentResults(regs[0], n_regs[0]);
         return results;
     };
     
@@ -413,7 +402,7 @@ TEST_P(MapAlignParamTest, AlignWithQStrandMode) {
     
     // Baseline: normal alignment
     chain_read_t read_base;
-    createReadWithConstantChain(read_base, km, tc);
+    createReadWithConstantChain(read_base, km, tc, getPrimaryQuery());
     
     mm_reg1_t* regs_base[1] = {nullptr};
     int n_regs_base[1] = {0};
@@ -421,7 +410,7 @@ TEST_P(MapAlignParamTest, AlignWithQStrandMode) {
     
     // Query-strand mode
     chain_read_t read_qs;
-    createReadWithConstantChain(read_qs, km, tc);
+    createReadWithConstantChain(read_qs, km, tc, getPrimaryQuery());
     
     mm_mapopt_t opt_qs = opt;
     opt_qs.flag |= MM_F_QSTRAND;
@@ -447,9 +436,9 @@ TEST_P(MapAlignParamTest, AlignWithQStrandMode) {
         
         // Alignment coordinates should be within bounds
         EXPECT_GE(regs_base[0][0].qs, 0);
-        EXPECT_LE(regs_base[0][0].qe, tc.query_len);
+        EXPECT_LE(regs_base[0][0].qe, getQueryLen());
         EXPECT_GE(regs_qs[0][0].qs, 0);
-        EXPECT_LE(regs_qs[0][0].qe, tc.query_len);
+        EXPECT_LE(regs_qs[0][0].qe, getQueryLen());
         
         // Query span should be positive
         EXPECT_GT(regs_base[0][0].qe - regs_base[0][0].qs, 0);
@@ -469,7 +458,7 @@ TEST_P(MapAlignParamTest, AlignWithAllChainsFlag) {
     
     // Baseline: normal alignment (filtered)
     chain_read_t read_base;
-    createReadWithConstantChain(read_base, km, tc);
+    createReadWithConstantChain(read_base, km, tc, getPrimaryQuery());
     
     mm_reg1_t* regs_base[1] = {nullptr};
     int n_regs_base[1] = {0};
@@ -477,7 +466,7 @@ TEST_P(MapAlignParamTest, AlignWithAllChainsFlag) {
     
     // ALL_CHAINS mode (no filtering)
     chain_read_t read_all;
-    createReadWithConstantChain(read_all, km, tc);
+    createReadWithConstantChain(read_all, km, tc, getPrimaryQuery());
     
     mm_mapopt_t opt_all = opt;
     opt_all.flag |= MM_F_ALL_CHAINS;
@@ -521,7 +510,7 @@ TEST_P(MapAlignParamTest, AlignWithShortReadMode) {
     
     ScopedMemPool km;
     chain_read_t read;
-    createReadWithConstantChain(read, km, tc);
+    createReadWithConstantChain(read, km, tc, getPrimaryQuery());
     
     // Enable SR mode
     mm_mapopt_t opt_sr = opt;
@@ -546,7 +535,7 @@ TEST_P(MapAlignParamTest, AlignWithEQXFlag) {
     
     ScopedMemPool km;
     chain_read_t read;
-    createReadWithConstantChain(read, km, tc);
+    createReadWithConstantChain(read, km, tc, getPrimaryQuery());
     
     // Enable EQX mode: converts CIGAR M operations to =/X (match/mismatch)
     mm_mapopt_t opt_eqx = opt;
@@ -585,7 +574,7 @@ TEST_P(MapAlignParamTest, AlignWithSpliceMode) {
     
     ScopedMemPool km;
     chain_read_t read;
-    createReadWithConstantChain(read, km, tc);
+    createReadWithConstantChain(read, km, tc, getPrimaryQuery());
     
     // Enable splice alignment (for RNA-seq)
     mm_mapopt_t opt_splice = opt;
@@ -628,6 +617,6 @@ TEST_P(MapAlignParamTest, AlignWithSpliceMode) {
 INSTANTIATE_TEST_SUITE_P(
     AllTestData,
     MapAlignParamTest,
-    ::testing::ValuesIn(ALL_TEST_DATA, ALL_TEST_DATA + NUM_TEST_DATA),
+    ::testing::ValuesIn(getAllTestData()),
     testDataNameGenerator
 );

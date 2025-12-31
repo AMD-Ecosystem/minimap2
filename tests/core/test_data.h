@@ -1,37 +1,32 @@
 /**
  * Test data aggregation for mapping pipeline tests.
  * 
- * This file includes all individual test data and aggregates them into
- * the ALL_TEST_DATA array for parameterized testing.
+ * This file provides access to test data loaded from JSON files at runtime.
+ * Test data is stored in the test_data/ directory as JSON files.
  * 
  * To add a new test data:
- *   1. Create a new test_data_*.h file with sequences and expected values
- *   2. Include it below
- *   3. Add the test data pointer to ALL_TEST_DATA array
+ *   1. Create a new JSON file in test_data/ directory following the schema
+ *   2. The test data will be automatically loaded at runtime
  */
 #ifndef TEST_DATA_H
 #define TEST_DATA_H
 
 #include "test_data_types.h"
+#include "test_data_loader.h"
+#include <vector>
 
 // ============================================================================
-// Include all test data definitions
+// Runtime test data access
 // ============================================================================
 
-#include "mt_human_orang/test_data.h"
-// Add more test data includes here:
-// #include "another_case/test_data.h"
-
-// ============================================================================
-// Array of all test data (for parameterized testing)
-// ============================================================================
-
-static const MappingTestData* ALL_TEST_DATA[] = {
-    &MT_HUMAN_VS_ORANG,
-    // Add more test data here:
-    // &ANOTHER_TEST_DATA,
-};
-
-static const size_t NUM_TEST_DATA = sizeof(ALL_TEST_DATA) / sizeof(ALL_TEST_DATA[0]);
+/**
+ * Get all test data loaded from JSON files.
+ * Returns pointers to MappingTestData structures.
+ */
+inline std::vector<const MappingTestData*> getAllTestData() {
+    TestDataRegistry& registry = TestDataRegistry::getInstance();
+    registry.loadAll();
+    return registry.getMappingTestDataPointers();
+}
 
 #endif // TEST_DATA_H

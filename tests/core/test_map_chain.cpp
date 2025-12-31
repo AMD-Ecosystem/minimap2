@@ -4,7 +4,7 @@
  * mm_map_chain takes anchors (from mm_map_seed) and groups them into chains.
  * A chain represents a candidate alignment region with colinear anchors.
  * 
- * All tests are parameterized to run against ALL_TEST_DATA.
+ * All tests are parameterized to run against getAllTestData().
  */
 #include "test_map_common.h"
 #include <vector>
@@ -15,8 +15,6 @@
 
 class MapChainParamTest : public MapParamTestFixture {
 protected:
-    const char* getPathPrefix() const override { return "chain"; }
-    
     // Helper: Run seed -> chain pipeline
     void runChainPipeline(chain_read_t& read, void* km) {
         mm_map_seed(mi, &opt, &read, tbuf, km);
@@ -37,7 +35,7 @@ TEST_P(MapChainParamTest, ChainFromConstantAnchors) {
     ASSERT_NE(expected_chain, nullptr) << "Test data should have expected chain";
     
     ScopedMemPool km;
-    chain_read_t read = createMinimalRead(tc.query_name, tc.query_len, km);
+    chain_read_t read = createMinimalRead(getQueryName(), getQueryLen(), km);
     
     // Populate anchors from constants (skip seeding!)
     populateAnchorsFromConstants(read, km, tc);
@@ -93,18 +91,14 @@ TEST_P(MapChainParamTest, ChainFromConstantAnchors) {
 
 // Test chaining with a subsequence
 TEST_P(MapChainParamTest, ChainSubsequence) {
-    const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
+    ASSERT_GT(getNumQuerySeqs(), 0) << "Should have loaded query sequences";
     
-    int n_seq = 0;
-    mm_bseq1_t* seqs = readQuerySeqs(n_seq, 100);
-    ASSERT_NE(seqs, nullptr);
-    ASSERT_GT(n_seq, 0);
-    
-    // Use first 2000 bp as query
-    int qlen = std::min(2000, (int)seqs[0].l_seq);
+    // Use first 2000 bp of cached query sequence
+    const mm_bseq1_t& seq = getPrimaryQuery();
+    int qlen = std::min(2000, seq.l_seq);
     char* subseq = (char*)malloc(qlen + 1);
-    memcpy(subseq, seqs[0].seq, qlen);
+    memcpy(subseq, seq.seq, qlen);
     subseq[qlen] = '\0';
     
     ScopedMemPool km;
@@ -126,7 +120,6 @@ TEST_P(MapChainParamTest, ChainSubsequence) {
     }
     
     free(subseq);
-    freeSeqs(seqs, n_seq);
 }
 
 // Test chaining with empty input (no anchors)
@@ -148,7 +141,7 @@ TEST_P(MapChainParamTest, ChainPropertiesAndValidation) {
     ASSERT_NE(mi, nullptr);
     
     ScopedMemPool km;
-    chain_read_t read = createMinimalRead(tc.query_name, tc.query_len, km);
+    chain_read_t read = createMinimalRead(getQueryName(), getQueryLen(), km);
     
     populateAnchorsFromConstants(read, km, tc);
     mm_map_chain(mi, &opt, &read, tbuf, km);
@@ -182,7 +175,7 @@ TEST_P(MapChainParamTest, ChainDeterminism) {
     
     auto runChaining = [&]() {
         ScopedMemPool km;
-        chain_read_t read = createMinimalRead(tc.query_name, tc.query_len, km);
+        chain_read_t read = createMinimalRead(getQueryName(), getQueryLen(), km);
         
         populateAnchorsFromConstants(read, km, tc);
         mm_map_chain(mi, &opt, &read, tbuf, km);
@@ -208,7 +201,7 @@ TEST_P(MapChainParamTest, ChainWithRMQMode) {
     ScopedMemPool km;
     
     // Baseline: chain without RMQ
-    chain_read_t read_base = createReadFromTestData(km, tc);
+    chain_read_t read_base = createReadFromSeq(km, getPrimaryQuery());
     
     mm_map_seed(mi, &opt, &read_base, tbuf, km);
     int64_t n_anchors = read_base.n;
@@ -219,7 +212,7 @@ TEST_P(MapChainParamTest, ChainWithRMQMode) {
         int32_t best_score_base = (n_chains_base > 0) ? getChainScore(read_base.u[0]) : 0;
         
         // RMQ mode: chain with RMQ
-        chain_read_t read_rmq = createReadFromTestData(km, tc);
+        chain_read_t read_rmq = createReadFromSeq(km, getPrimaryQuery());
         read_rmq.n = n_anchors;
         read_rmq.a = (mm128_t*)kmalloc(km, n_anchors * sizeof(mm128_t));
         memcpy(read_rmq.a, read_base.a, n_anchors * sizeof(mm128_t));
@@ -259,7 +252,7 @@ TEST_P(MapChainParamTest, ChainWithShortReadMode) {
     ScopedMemPool km;
     
     // Baseline: normal chaining
-    chain_read_t read_base = createReadFromTestData(km, tc);
+    chain_read_t read_base = createReadFromSeq(km, getPrimaryQuery());
     
     mm_map_seed(mi, &opt, &read_base, tbuf, km);
     int64_t n_anchors = read_base.n;
@@ -269,7 +262,7 @@ TEST_P(MapChainParamTest, ChainWithShortReadMode) {
         int n_chains_base = read_base.n_u;
         
         // SR mode chaining
-        chain_read_t read_sr = createReadFromTestData(km, tc);
+        chain_read_t read_sr = createReadFromSeq(km, getPrimaryQuery());
         read_sr.n = n_anchors;
         read_sr.a = (mm128_t*)kmalloc(km, n_anchors * sizeof(mm128_t));
         memcpy(read_sr.a, read_base.a, n_anchors * sizeof(mm128_t));
@@ -309,7 +302,7 @@ TEST_P(MapChainParamTest, ChainWithSpliceMode) {
     ASSERT_NE(mi, nullptr);
     
     ScopedMemPool km;
-    chain_read_t read = createReadFromTestData(km, tc);
+    chain_read_t read = createReadFromSeq(km, getPrimaryQuery());
     
     // Enable splice mode
     mm_mapopt_t opt_splice = opt;
@@ -330,7 +323,7 @@ TEST_P(MapChainParamTest, ChainPostWithMaxGapRef) {
     ASSERT_NE(mi, nullptr);
     
     ScopedMemPool km;
-    chain_read_t read = createReadFromTestData(km, tc);
+    chain_read_t read = createReadFromSeq(km, getPrimaryQuery());
     
     // Test with max_gap_ref set
     mm_mapopt_t opt_gap = opt;
@@ -352,7 +345,7 @@ TEST_P(MapChainParamTest, ChainWithMaxFragLen) {
     ASSERT_NE(mi, nullptr);
     
     ScopedMemPool km;
-    chain_read_t read = createReadFromTestData(km, tc);
+    chain_read_t read = createReadFromSeq(km, getPrimaryQuery());
     
     // Set max_frag_len to constrain fragment length
     mm_mapopt_t opt_frag = opt;
@@ -382,10 +375,10 @@ TEST_P(MapChainParamTest, LongReadRMQRescue) {
     
     // Create a very long query by repeating the query sequence
     int repeat_factor = 20;  // Make it 20x longer
-    int long_qlen = tc.query_len * repeat_factor;
+    int long_qlen = getQueryLen() * repeat_factor;
     char* long_seq = (char*)malloc(long_qlen + 1);
     for (int i = 0; i < repeat_factor; i++) {
-        memcpy(long_seq + i * tc.query_len, tc.query_seq, tc.query_len);
+        memcpy(long_seq + i * getQueryLen(), getQuerySeq(), getQueryLen());
     }
     long_seq[long_qlen] = '\0';
     
@@ -415,7 +408,7 @@ TEST_P(MapChainParamTest, MultiSegmentRechaining) {
     ASSERT_NE(mi, nullptr);
     
     ScopedMemPool km;
-    chain_read_t read = createReadFromTestData(km, tc);
+    chain_read_t read = createReadFromSeq(km, getPrimaryQuery());
     
     // Set mid_occ to trigger rechaining logic
     mm_mapopt_t opt_rechain = opt;
@@ -463,6 +456,6 @@ TEST_P(MapChainParamTest, ErrorHandlingInvalidParams) {
 INSTANTIATE_TEST_SUITE_P(
     AllTestData,
     MapChainParamTest,
-    ::testing::ValuesIn(ALL_TEST_DATA, ALL_TEST_DATA + NUM_TEST_DATA),
+    ::testing::ValuesIn(getAllTestData()),
     testDataNameGenerator
 );
