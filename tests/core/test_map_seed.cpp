@@ -103,13 +103,17 @@ TEST_P(MapSeedParamTest, MapRealSequence) {
         EXPECT_LT(q_pos, (uint32_t)getQueryLen()) 
             << "Anchor " << i << " query position should be within query length";
         
-        // Extract reference position (lower 32 bits of x, but check strand bit first)
+        // Extract reference position and ID from anchor x value
         uint64_t x_val = read.a[i].x;
-        bool rev_strand = (x_val >> 63) & 1;  // Check if reverse strand
-        uint32_t ref_pos = (uint32_t)x_val;   // Lower 32 bits contain position
+        uint32_t ref_id = (uint32_t)(x_val >> 32);  // Upper 32 bits contain ref ID (with strand in bit 31)
+        uint32_t ref_pos = (uint32_t)x_val;         // Lower 32 bits contain position
         
-        // Reference position should be reasonable
-        EXPECT_LT(ref_pos, 0xFFFFFFFFu) << "Anchor " << i << " reference position should be valid";
+        // Mask out strand bit from ref_id (bit 31 of upper 32 bits = bit 63 of x)
+        ref_id = ref_id & 0x7FFFFFFF;
+        
+        // Reference position should be within the reference sequence bounds
+        ASSERT_LT(ref_id, mi->n_seq) << "Anchor " << i << " reference ID out of bounds";
+        EXPECT_LT(ref_pos, mi->seq[ref_id].len) << "Anchor " << i << " reference position exceeds sequence length";
     }
 }
 
