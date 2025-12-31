@@ -234,7 +234,25 @@ std::string getDirectoryPath(const std::string& filepath) {
  * Otherwise, prepend the base directory.
  * 
  * Supports special variable ${TEST_SUITE_DIR} which is replaced with the
- * test_suite directory path (defined at compile time).
+ * test_suite directory path using the following resolution order:
+ * 1. Compile-time constant TEST_SUITE_DIR (if defined)
+ * 2. Environment variable TEST_SUITE_DIR_ENV (if set)
+ * 3. Fallback: base_dir + "/../../test_suite"
+ * 
+ * Expected directory structure (for fallback resolution):
+ *   workspace/
+ *     test_suite/          <- base for relative paths
+ *       expected/
+ *         *.json           <- JSON files (base_dir points here)
+ *     out/test-cpu/build/  <- where test binaries run (typical case)
+ *       tests/core/
+ * 
+ * When loading JSON from out/test-cpu/build/tests/core/expected/test.json:
+ *   base_dir = "out/test-cpu/build/tests/core/expected"
+ *   ../../test_suite resolves to: workspace/test_suite
+ * 
+ * To override the fallback path, set environment variable:
+ *   export TEST_SUITE_DIR_ENV=/absolute/path/to/test_suite
  */
 std::string resolvePath(const std::string& base_dir, const std::string& path) {
     if (path.empty()) return path;
@@ -246,10 +264,23 @@ std::string resolvePath(const std::string& base_dir, const std::string& path) {
     size_t pos = resolved.find(placeholder);
     if (pos != std::string::npos) {
 #ifdef TEST_SUITE_DIR
+        // Compile-time constant takes precedence
         resolved.replace(pos, placeholder.length(), TEST_SUITE_DIR);
 #else
-        // Fallback: try relative to base_dir going up to find test_suite
-        resolved.replace(pos, placeholder.length(), base_dir + "/../../test_suite");
+        // Try environment variable (allows runtime configuration)
+        const char* env_test_suite_dir = std::getenv("TEST_SUITE_DIR_ENV");
+        if (env_test_suite_dir) {
+            resolved.replace(pos, placeholder.length(), env_test_suite_dir);
+        } else {
+            // Fallback: assume relative path from JSON location to workspace test_suite
+            // This works for the typical build directory structure:
+            //   workspace/test_suite/small/expected/test.json (source)
+            //   workspace/out/test-cpu/build/ (build location)
+            // When test runs from build dir and loads from installed JSON:
+            //   base_dir = ".../out/test-cpu/build/tests/core/expected"
+            //   ../../test_suite = "...test_suite" (after resolving ../../../)
+            resolved.replace(pos, placeholder.length(), base_dir + "/../../test_suite");
+        }
 #endif
     }
     

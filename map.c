@@ -1209,6 +1209,12 @@ static void mm_trbuf_is_full(mm_trbuf_t* tr, step_t* s)
  * - Alignment (CPU)
  * - Coordinate conversion for paired-end reads
  * i_in=-1 signals final flush of pending work
+ * 
+ * GPU Chaining Limitations:
+ * - Only supports DP algorithm; falls back to CPU when MM_F_RMQ flag is set
+ * - Reads exceeding GPU microbatch capacity are processed by CPU kernel with
+ *   a warning message "[WARNING] Run CPU kernel for read N"
+ * - For workloads with many large reads, GPU acceleration may be limited
  */
 static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 {
@@ -1310,6 +1316,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 		if (tr->is_full) {
 #ifdef MM_ENABLE_HIP
 			// GPU chaining only supports DP algorithm; fall back to CPU when MM_F_RMQ is set
+			// (RMQ = Range Maximum Query, used by alternative chaining algorithms)
 			if ((s->p->opt->flag & MM_F_GPU_CHAIN) && !(s->p->opt->flag & MM_F_RMQ)) {
 				// chaining on GPU
 				mm_batch_trbuf_t kernel_batch = tr->acc_batch;
@@ -1317,7 +1324,10 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 				// check if the returned batch exits, and/or is the launched_batch.
 				if (kernel_batch.reads) { // if chain_stream_gpu return non NULL reads
 					assert(tr->has_launched);
-					// FIXME: temporary solution for reads fail to fit in microbatch
+					// NOTE: Temporary limitation for reads that fail to fit in GPU microbatch.
+					// GPU memory or kernel constraints may prevent some reads from being processed
+					// on GPU, so they are processed with CPU kernel as fallback.
+					// TODO: Consider increasing GPU microbatch capacity or optimizing read distribution
 					// cpu kernel
 					for (kernel_batch.count; kernel_batch.count < tr->launched_batch.count; kernel_batch.count++) {
 						fprintf(stderr, "[WARNING] Run CPU kernel for read %d\n", kernel_batch.count);

@@ -517,6 +517,9 @@ TEST_P(MapParamTest, VerboseAndDebugOutput) {
 TEST_P(MapParamTest, ErrorHandling) {
     const MappingTestData& tc = getTestData();
     
+    // Arrays sized MM_MAX_SEG + 2 to safely test out-of-bounds n_segs values
+    // without causing buffer overflows during error checking.
+    // Extra 2 slots allow testing n_segs=MM_MAX_SEG+1 without segfault
     int n_regs[MM_MAX_SEG + 2] = {0};
     mm_reg1_t* regs[MM_MAX_SEG + 2] = {nullptr};
     const char* query_seq_ptr = getQuerySeq();
