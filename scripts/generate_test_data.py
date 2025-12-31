@@ -289,9 +289,6 @@ def generate_json(
     rel_ref_path = get_relative_path(ref_path, json_dir)
     rel_query_path = get_relative_path(query_path, json_dir)
     
-    # Read reference name from FASTA
-    ref_name = parser.ref_name or read_fasta_name(ref_path) or Path(ref_path).stem
-    
     # Sort queries by name using natural sorting to match FASTA file order
     # e.g., q1, q2, q3, ... q10, q11, q12 (not q1, q10, q11, q12, q2, ...)
     import re
@@ -306,7 +303,6 @@ def generate_json(
         "name": test_name,
         "description": description,
         "reference": {
-            "name": ref_name,
             "file": rel_ref_path
         },
         "query": {

@@ -2,7 +2,6 @@
   "name": "skip-large_t0_q0",
   "description": "Test data for skip-large: t0 vs q0",
   "reference": {
-    "name": "t1",
     "file": "../t0.fa"
   },
   "query": {

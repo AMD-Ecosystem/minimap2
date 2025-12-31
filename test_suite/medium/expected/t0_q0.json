@@ -2,7 +2,6 @@
   "name": "medium_t0_q0",
   "description": "Test data for medium: t0 vs q0",
   "reference": {
-    "name": "t1",
     "file": "../t0.fa"
   },
   "query": {

@@ -2,7 +2,6 @@
   "name": "small_t2_q2",
   "description": "Test data for small: t2 vs q2",
   "reference": {
-    "name": "t1",
     "file": "../t2.fa"
   },
   "query": {
