@@ -206,8 +206,9 @@ The generated JSON file contains:
 #### No anchors/chains/alignments found
 - **Using generate_all_test_data.sh**: This should not happen as debug flags are automatically enabled
 - **Using generate_test_data.py manually**: Make sure minimap2 was compiled with all three debug flags enabled
-- Check that the sequences are long enough to produce matches
-- Try with known working sequences first (e.g., MT-human vs MT-orang)
+- Minimum sequence length: ~500 bp for reliable anchor generation; start with reference test suite examples (MT-human: 16.5k bp)
+- Verify sequences have meaningful similarity (random sequences won't produce matches)
+- Try with known working sequences first (e.g., MT-human vs MT-orang from `test_suite/original/`)
 
 #### Binary auto-detection fails (generate_test_data.py)
 - Use `generate_all_test_data.sh` which handles building automatically
