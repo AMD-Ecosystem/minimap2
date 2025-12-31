@@ -1,12 +1,82 @@
 # Test Data Generation Scripts
 
+## generate_all_test_data.sh
+
+**Recommended**: High-level script that automatically builds minimap2 with debug flags and generates test data for all test suites.
+
+### Usage
+
+```bash
+# Use default coverage preset
+./scripts/generate_all_test_data.sh
+
+# Use specific CMake preset
+./scripts/generate_all_test_data.sh test-cpu
+
+# Or via environment variable
+CMAKE_PRESET=test-cpu ./scripts/generate_all_test_data.sh
+```
+
+### What It Does
+
+1. **Builds minimap2** with debug flags enabled:
+   - `-DMM_DEBUG_SEED_VERBOSE=ON`
+   - `-DMM_DEBUG_CHAIN_VERBOSE=ON`
+   - `-DMM_DEBUG_ALIGN_VERBOSE=ON`
+   
+2. **Auto-discovers test suites** in `test_suite/` directory:
+   - Finds all subdirectories containing `.fa` files
+   - Processes matching pairs (t0↔q0, t1↔q1, etc.)
+   
+3. **Generates JSON test data** for each pair using `generate_test_data.py`
+
+### Options
+
+- **Argument 1** or **CMAKE_PRESET env var**: CMake preset to use (default: `coverage`)
+- **TEST_SUITE_BASE env var**: Base directory for test suites (default: `test_suite`)
+
+### Examples
+
+```bash
+# Default - uses coverage preset, test_suite directory
+./scripts/generate_all_test_data.sh
+
+# Use test-cpu preset for faster non-coverage build
+./scripts/generate_all_test_data.sh test-cpu
+
+# Custom test suite location
+TEST_SUITE_BASE=/path/to/tests ./scripts/generate_all_test_data.sh
+
+# Combine both
+CMAKE_PRESET=debug TEST_SUITE_BASE=/custom/tests ./scripts/generate_all_test_data.sh
+```
+
+### Output
+
+Generated files are placed in `{suite}/expected/{ref}_{query}.json`:
+```
+test_suite/
+  medium/
+    t0.fa, q0.fa, ...
+    expected/
+      t0_q0.json
+      t1_q1.json
+      ...
+  small/
+    ...
+```
+
+---
+
 ## generate_test_data.py
 
-A utility to automatically generate JSON test data files from minimap2 debug output.
+Low-level utility to generate a single JSON test data file from minimap2 debug output.
+
+**Note**: Most users should use `generate_all_test_data.sh` instead.
 
 ### Prerequisites
 
-1. **minimap2 must be compiled with debug flags**:
+1. **minimap2 must be compiled with debug flags** (automatically handled by `generate_all_test_data.sh`):
    ```bash
    cmake --preset coverage \
        -DMM_DEBUG_SEED_VERBOSE=ON \
@@ -134,34 +204,61 @@ The generated JSON file contains:
 ### Troubleshooting
 
 #### No anchors/chains/alignments found
-- Make sure minimap2 was compiled with all three debug flags enabled
+- **Using generate_all_test_data.sh**: This should not happen as debug flags are automatically enabled
+- **Using generate_test_data.py manually**: Make sure minimap2 was compiled with all three debug flags enabled
 - Check that the sequences are long enough to produce matches
 - Try with known working sequences first (e.g., MT-human vs MT-orang)
 
-#### Binary auto-detection fails
-- Explicitly specify the minimap2 path with `--minimap2`
+#### Binary auto-detection fails (generate_test_data.py)
+- Use `generate_all_test_data.sh` which handles building automatically
+- Or explicitly specify the minimap2 path with `--minimap2`
 - Make sure the binary has execution permissions
+
+#### CMake preset not found (generate_all_test_data.sh)
+- Check available presets: `cmake --list-presets`
+- Use a valid preset like `coverage`, `test-cpu`, `test-gpu`, etc.
+- Ensure CMakePresets.json exists in the workspace root
+
+#### Test suite not discovered (generate_all_test_data.sh)
+- Ensure test suite directory contains `.fa` files
+- Check TEST_SUITE_BASE points to correct directory
+- Verify directory structure matches expected format
 
 #### Relative paths look wrong
 - Paths are computed relative to the output JSON file location
-- Use absolute paths if cross-drive paths are needed (Windows)
 
 ### Integration with Unit Tests
 
-The generated JSON files can be used directly with the unit test framework:
+The generated JSON files are automatically discovered and loaded by the unit test framework:
+
+1. **Auto-discovery**: Test framework scans `test_suite/*/expected/*.json` files (configurable via `TEST_SUITE_DIR_ENV` environment variable)
+2. **Parameterized tests**: Each JSON file becomes a test parameter
+3. **Validation**: Tests verify actual output matches expected values from JSON
+
+The TestDataRegistry pattern loads all test data at runtime:
 
 ```cpp
-// In tests/unit/map_tests.cc
+// Tests automatically use all discovered JSON files
 INSTANTIATE_TEST_SUITE_P(
-    MediumDataset,
+    AllTestData,
     MapTest,
-    Values(
-        TestDataRegistry::getInstance().loadTestData(
-            "test_suite/medium/expected/t0_q0.json"
-        )
-    ),
-    [](const TestParamInfo<MapTest::ParamType>& info) {
-        return info.param->name;
-    }
+    ::testing::ValuesIn(getAllTestData()),  // Loads all JSON files
+    testDataNameGenerator
 );
+```
+
+Each test receives a `MappingTestData` structure containing:
+- Reference and query file paths
+- Expected anchors, chains, and alignments
+- Index parameters (k-mer size, window size)
+
+Tests validate that minimap2 produces results matching the expected values within acceptable tolerances.
+
+**Note**: To use a custom test suite directory for both generation and testing:
+```bash
+# Generate with custom path
+TEST_SUITE_BASE=/custom/path ./scripts/generate_all_test_data.sh
+
+# Run tests with custom path
+TEST_SUITE_DIR_ENV=/custom/path ./out/test-cpu/build/tests/core/test_core
 ```

@@ -1,19 +1,42 @@
 #!/bin/bash
 # Generate test data for all test/query combinations in multiple test suites
+# Automatically builds minimap2 with debug flags using specified or default preset
 
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-MINIMAP2="${1:-./out/coverage/build/minimap2}"
+WORKSPACE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
+# Use preset from environment or argument, default to "coverage"
+CMAKE_PRESET="${1:-${CMAKE_PRESET:-coverage}}"
+BUILD_DIR="$WORKSPACE_DIR/out/$CMAKE_PRESET/build"
+MINIMAP2="$BUILD_DIR/minimap2"
+
+echo "=== Building minimap2 with debug flags ==="
+echo "Preset: $CMAKE_PRESET"
+echo "Build dir: $BUILD_DIR"
+echo ""
+
+cd "$WORKSPACE_DIR"
+
+# Configure with debug verbose flags enabled
+cmake --preset "$CMAKE_PRESET" \
+    -DMM_DEBUG_SEED_VERBOSE=ON \
+    -DMM_DEBUG_CHAIN_VERBOSE=ON \
+    -DMM_DEBUG_ALIGN_VERBOSE=ON
+
+# Build
+cmake --build "$BUILD_DIR" -j$(nproc)
+
+echo ""
+echo "Build complete: $MINIMAP2"
+echo ""
+
+# Verify minimap2 binary exists
 if [ ! -x "$MINIMAP2" ]; then
-    echo "Error: minimap2 binary not found or not executable: $MINIMAP2"
-    echo "Usage: $0 [path/to/minimap2]"
+    echo "Error: minimap2 binary not found after build: $MINIMAP2" >&2
     exit 1
 fi
-
-echo "Using minimap2: $MINIMAP2"
-echo ""
 
 generate_suite() {
     local suite_dir="$1"
@@ -29,7 +52,7 @@ generate_suite() {
     local queries=($suite_dir/q*.fa)
     
     if [ ${#refs[@]} -eq 0 ] || [ ${#queries[@]} -eq 0 ]; then
-        echo "No test/query pairs found in $suite_dir"
+        echo "Warning: No test/query pairs found in $suite_dir" >&2
         return
     fi
     
@@ -71,13 +94,34 @@ generate_suite() {
     echo ""
 }
 
-# Process each test suite
-for suite in test_suite/small test_suite/medium test_suite/skip-large; do
-    if [ -d "$suite" ]; then
-        generate_suite "$suite"
-    else
-        echo "Warning: Directory not found: $suite"
+# Discover test suite directories dynamically
+# Look for directories in test_suite/ that contain .fa files
+TEST_SUITE_BASE="${TEST_SUITE_BASE:-test_suite}"
+
+if [ ! -d "$TEST_SUITE_BASE" ]; then
+    echo "Error: Test suite base directory not found: $TEST_SUITE_BASE" >&2
+    exit 1
+fi
+
+echo "Discovering test suites in $TEST_SUITE_BASE..."
+SUITES=()
+for dir in "$TEST_SUITE_BASE"/*; do
+    if [ -d "$dir" ] && ls "$dir"/*.fa >/dev/null 2>&1; then
+        SUITES+=("$dir")
     fi
+done
+
+if [ ${#SUITES[@]} -eq 0 ]; then
+    echo "Error: No test suites found in $TEST_SUITE_BASE (directories with .fa files)" >&2
+    exit 1
+fi
+
+echo "Found ${#SUITES[@]} test suite(s): ${SUITES[*]}"
+echo ""
+
+# Process each discovered test suite
+for suite in "${SUITES[@]}"; do
+    generate_suite "$suite"
 done
 
 echo "=== Summary ==="
