@@ -4,8 +4,12 @@
  * This header provides:
  * - RAII helpers for memory management (ScopedMemPool, ScopedAlignments)
  * - Utility functions for chain/anchor data extraction
- * - CIGAR validation helpers
+ * - CIGAR validation helpers (validateCigar, CigarStats)
+ * - Alignment coordinate validation (validateAlignmentCoordinates)
+ * - Chain colinearity validation (validateChainColinearity)
+ * - Anchor bounds validation (validateAnchorBounds)
  * - File I/O helpers
+ * - String utilities (reverseComplement)
  * 
  * These are standalone utilities that don't depend on test fixtures.
  */
@@ -282,6 +286,68 @@ inline std::string reverseComplement(const char* seq)
         }
     }
     return result;
+}
+
+// ============================================================================
+// Alignment Validation Utilities
+// ============================================================================
+
+// Validate alignment coordinates are consistent and within bounds
+inline void validateAlignmentCoordinates(const mm_reg1_t* r, int qlen, const mm_idx_t* mi,
+                                         const char* context = "")
+{
+    EXPECT_GE(r->qs, 0) << context << " Query start should be >= 0";
+    EXPECT_GT(r->qe, r->qs) << context << " Query end should be > start";
+    EXPECT_LE(r->qe, qlen) << context << " Query end should be <= query length";
+    
+    EXPECT_GE(r->rs, 0) << context << " Reference start should be >= 0";
+    EXPECT_GT(r->re, r->rs) << context << " Reference end should be > start";
+    
+    EXPECT_GE(r->rid, 0) << context << " Reference ID should be >= 0";
+    if (mi && r->rid >= 0 && r->rid < mi->n_seq) {
+        EXPECT_LE(r->re, (int32_t)mi->seq[r->rid].len) 
+            << context << " Reference end should be <= reference length";
+    }
+}
+
+// Validate chain colinearity (anchors should be sorted by query position)
+inline bool validateChainColinearity(const mm128_t* anchors, int chain_len)
+{
+    for (int i = 1; i < chain_len; i++) {
+        uint32_t prev_qpos = getAnchorQPos(anchors[i-1].y);
+        uint32_t curr_qpos = getAnchorQPos(anchors[i].y);
+        if (prev_qpos > curr_qpos) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * Validate anchor array bounds.
+ * 
+ * Checks that:
+ * - q_pos is within query length (q_pos < qlen)
+ * - q_span is positive (> 0)
+ * 
+ * Note: We do NOT check q_pos + q_span <= qlen because minimizers near the
+ * end of a query can legitimately have their k-mer span extend past the query
+ * boundary. For example, a minimizer at position qlen-k+1 would have
+ * q_pos + q_span = qlen + 1, which is valid behavior.
+ */
+inline void validateAnchorBounds(const mm128_t* anchors, int64_t n_anchors, int qlen,
+                                  const char* context = "")
+{
+    for (int64_t i = 0; i < n_anchors; i++) {
+        uint32_t q_pos = getAnchorQPos(anchors[i].y);
+        uint32_t q_span = getAnchorQSpan(anchors[i].y);
+        
+        EXPECT_LT(q_pos, (uint32_t)qlen) 
+            << context << " Anchor " << i << " query position within bounds";
+        EXPECT_GT(q_span, 0u) 
+            << context << " Anchor " << i << " q_span should be positive";
+        // Note: q_pos + q_span can exceed qlen for minimizers near query end
+    }
 }
 
 #endif // TEST_HELPERS_H

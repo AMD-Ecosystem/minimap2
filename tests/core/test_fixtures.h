@@ -6,7 +6,7 @@
  * - MapParamTestFixture: Parameterized fixture for testing against all test datas
  * - Helper methods for creating chain_read_t structures
  *
- * Test data (inputs and expected values) is defined in JSON files in test_suite/*/expected/ referencing FASTA files.
+ * Test data (inputs and expected values) is defined in JSON files in test_suite/<category>/expected/ referencing FASTA files.
  * Utility functions are in test_helpers.h.
  */
 #ifndef TEST_FIXTURES_H
@@ -17,6 +17,7 @@
 #include "mmpriv.h"
 #include "bseq.h"
 #include "kalloc.h"
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
@@ -270,15 +271,30 @@ protected:
         read.qseqs = (const char**)kmalloc(km, sizeof(char*));
         read.qseqs[0] = seq.seq;
 
-        // Populate anchors from constants - use only the chain anchors (starting from index 4)
-        // Anchors 0-3 are outside the main chain range
+        // Populate anchors from expected chain
         const uint32_t q_span = tc.getKmerSize();
-        const int chain_start = 4; // First anchor at position 651
         const int chain_len = chain ? chain->length : 0;
 
-        read.n = chain_len;
+        // Find the starting anchor index by matching chain's first_qpos
+        // Some anchors at the beginning may be outside the main chain range
+        int chain_start = 0;
+        if (chain) {
+            for (int i = 0; i < tc.n_expected_anchors; i++) {
+                const ExpectedAnchor* anchor = tc.getAnchor(i);
+                if (anchor && anchor->y == chain->first_qpos) {
+                    chain_start = i;
+                    break;
+                }
+            }
+        }
+
+        // Determine how many anchors are actually available from chain_start
+        int n_available_anchors = tc.n_expected_anchors - chain_start;
+        int actual_chain_len = std::min(chain_len, n_available_anchors);
+
+        read.n = actual_chain_len;
         read.a = (mm128_t*)kmalloc(km, read.n * sizeof(mm128_t));
-        for (int i = 0; i < chain_len; i++) {
+        for (int i = 0; i < actual_chain_len; i++) {
             const ExpectedAnchor* anchor = tc.getAnchor(chain_start + i);
             if (anchor) {
                 read.a[i].x = anchor->x;
@@ -290,13 +306,13 @@ protected:
         read.n_u = 1;
         read.u = (uint64_t*)kmalloc(km, sizeof(uint64_t));
         int32_t chain_score = chain ? chain->score : 0;
-        read.u[0] = ((uint64_t)chain_score << 32) | chain_len;
+        read.u[0] = ((uint64_t)chain_score << 32) | actual_chain_len;
 
         // mini_pos is needed but can be empty for alignment
         read.mini_pos = (uint64_t*)kmalloc(km, sizeof(uint64_t));
         read.mini_pos[0] = 0;
 
-        read.n_mini_pos = chain_len;
+        read.n_mini_pos = actual_chain_len;
         read.rep_len = 0;
         read.frag_gap = 5000;
     }

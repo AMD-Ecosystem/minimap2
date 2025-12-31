@@ -86,11 +86,24 @@ int getOptionalInt(cJSON* obj, const char* key, int default_value = 0) {
  */
 uint64_t getRequiredUint64(cJSON* obj, const char* key, const std::string& context) {
     cJSON* item = cJSON_GetObjectItemCaseSensitive(obj, key);
-    if (!item || !cJSON_IsNumber(item)) {
-        throw TestDataLoadError("Missing or invalid uint64 field '" + std::string(key) + 
-                               "' in " + context);
+    if (!item) {
+        throw TestDataLoadError("Missing uint64 field '" + std::string(key) + "' in " + context);
     }
-    return static_cast<uint64_t>(item->valuedouble);
+    if (cJSON_IsString(item)) {
+        // Parse string as uint64_t
+        const char* str = item->valuestring;
+        char* endptr = nullptr;
+        uint64_t val = strtoull(str, &endptr, 10);
+        if (!str || !endptr || *endptr != '\0') {
+            throw TestDataLoadError("Invalid uint64 string value for '" + std::string(key) + "' in " + context);
+        }
+        return val;
+    } else if (cJSON_IsNumber(item)) {
+        // Fallback: parse as double (legacy)
+        return static_cast<uint64_t>(item->valuedouble);
+    } else {
+        throw TestDataLoadError("Invalid type for uint64 field '" + std::string(key) + "' in " + context);
+    }
 }
 
 /**
@@ -483,15 +496,34 @@ RuntimeTestData loadTestDataFromJsonInternal(const std::string& json_str, const 
         data.w = getOptionalInt(params, "w", 0);
     }
     
-    // Parse expected values
-    cJSON* anchors = cJSON_GetObjectItemCaseSensitive(root, "expected_anchors");
-    data.expected_anchors = parseAnchors(anchors, context);
-    
-    cJSON* chains = cJSON_GetObjectItemCaseSensitive(root, "expected_chains");
-    data.expected_chains = parseChains(chains, context);
-    
-    cJSON* alignments = cJSON_GetObjectItemCaseSensitive(root, "expected_alignments");
-    data.expected_alignments = parseAlignments(alignments, context);
+    // Parse expected values - support both old and new JSON formats
+    // New format: per-query structure with "queries" array
+    // Old format: flat structure with "expected_anchors", "expected_chains", "expected_alignments"
+    cJSON* queries_array = cJSON_GetObjectItemCaseSensitive(root, "queries");
+    if (queries_array && cJSON_IsArray(queries_array) && cJSON_GetArraySize(queries_array) > 0) {
+        // New format: extract first query's expectations
+        cJSON* first_query = cJSON_GetArrayItem(queries_array, 0);
+        if (first_query && cJSON_IsObject(first_query)) {
+            cJSON* query_anchors = cJSON_GetObjectItemCaseSensitive(first_query, "expected_anchors");
+            data.expected_anchors = parseAnchors(query_anchors, context + " queries[0]");
+            
+            cJSON* query_chains = cJSON_GetObjectItemCaseSensitive(first_query, "expected_chains");
+            data.expected_chains = parseChains(query_chains, context + " queries[0]");
+            
+            cJSON* query_alignments = cJSON_GetObjectItemCaseSensitive(first_query, "expected_alignments");
+            data.expected_alignments = parseAlignments(query_alignments, context + " queries[0]");
+        }
+    } else {
+        // Old format: flat structure
+        cJSON* anchors = cJSON_GetObjectItemCaseSensitive(root, "expected_anchors");
+        data.expected_anchors = parseAnchors(anchors, context);
+        
+        cJSON* chains = cJSON_GetObjectItemCaseSensitive(root, "expected_chains");
+        data.expected_chains = parseChains(chains, context);
+        
+        cJSON* alignments = cJSON_GetObjectItemCaseSensitive(root, "expected_alignments");
+        data.expected_alignments = parseAlignments(alignments, context);
+    }
     
     return data;
 }

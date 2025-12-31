@@ -298,23 +298,34 @@ EXPECT_STREQ("expected", actual);
 ### Test Architecture
 
 All mapping pipeline tests use parameterized testing:
-- **MapParamTestFixture**: Base fixture that runs tests against ALL_TEST_DATA
+- **MapParamTestFixture**: Base fixture that runs tests against all JSON test data
 - **MappingTestData**: Complete test data with input sequences and expected outputs
-- Adding a new test data to ALL_TEST_DATA automatically runs all 27+ tests against it
+- Adding a new JSON test file automatically runs all tests against it
 
-### Adding New Test Data
+### Validation Constraints
 
-1. Create a new test data file: `test_data_<name>.h`
-2. Define sequences in: `sequences_<name>.h`
-3. Define expected anchors in: `expected_anchors_<name>.h`
-4. Add to `test_data.h`:
-   ```cpp
-   #include "test_data_<name>.h"
-   static const MappingTestData* ALL_TEST_DATA[] = {
-       &MT_HUMAN_VS_ORANG,
-       &YOUR_NEW_TEST_DATA,  // Add here
-   };
-   ```
+The test suite validates the following constraints:
+
+| Stage | Validation | Description |
+|-------|------------|-------------|
+| Seed | Anchor bounds | q_pos < query_len, q_span > 0 |
+| Seed | Value matching | x, y values match expected |
+| Chain | Colinearity | Anchors sorted by query position within chains |
+| Chain | Structure | Chain score and length extraction |
+| Align | Coordinates | qs, qe, rs, re within valid bounds |
+| Align | Reference bounds | rid < n_seq, re <= ref_len |
+| Align | CIGAR validity | All operations valid, lengths > 0 |
+| Align | Span ratio | Query/ref span within 10x |
+| Map | Secondary alignments | Valid coordinates, scores, reference IDs |
+| Map | MAPQ range | 0 <= mapq <= 60 |
+
+### Adding New Test Data (JSON)
+
+1. Add reference/query FASTA files to `test_suite/original/`
+2. Create a JSON file in `test_suite/<size>/expected/` with:
+   - Reference to FASTA files
+   - Expected anchors, chains, and alignments
+3. Tests automatically discover and run against all JSON files
 
 ### Untested Modules (TODO)
 

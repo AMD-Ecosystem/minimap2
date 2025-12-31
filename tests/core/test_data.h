@@ -1,7 +1,7 @@
 /**
  * Test data aggregation for mapping pipeline tests.
  *
- * Test data is loaded from JSON files in test_suite/*/expected/ referencing FASTA files in test_suite/original/.
+ * Test data is loaded from JSON files in test_suite/<category>/expected/ referencing FASTA files in test_suite/original/.
  * No C++ header editing is needed to add new test data.
  */
 #ifndef TEST_DATA_H

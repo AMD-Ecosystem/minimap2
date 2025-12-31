@@ -6,7 +6,7 @@
  * This allows test data to be maintained separately from test code and
  * makes it easy to add new test cases without recompiling.
  *
- * By default, test data is loaded from test_suite/*/expected/*.json, but this can be overridden
+ * By default, test data is loaded from test_suite/<category>/expected/<name>.json, but this can be overridden
  * by setting the TEST_DATA_DIR environment variable.
  *
  * JSON format:
