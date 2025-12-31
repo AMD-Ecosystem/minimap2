@@ -1,6 +1,6 @@
 # minimap2 Unit Tests
 
-This directory contains unit tests for minimap2 using Google Test (gtest) framework.
+This directory contains unit tests for minimap2 using the Google Test (gtest) framework.
 
 ## Directory Structure
 
@@ -17,11 +17,39 @@ tests/
 │   ├── test_map_common.h            # Common test fixtures and helpers
 │   ├── test_data.h                  # Test data aggregation
 │   ├── test_data_types.h            # Test data type definitions
-│   └── mt_human_orang/              # MT-human vs MT-orang test data
-│       ├── test_data.h              # Test data definition
-│       ├── sequences.h              # Embedded sequences
-│       └── expected_anchors.h       # Expected anchor values
+│   ├── test_data_loader.cpp         # JSON test data loader implementation
+│   ├── test_data_loader.h           # JSON test data loader interface
+│   ├── test_json_loader.cpp         # Loader/registry tests
+│   └── test_data/                   # (legacy, not used)
 └── gpu/               # GPU-specific tests
+
+test_suite/
+├── original/                        # All reference/query FASTA files
+│   ├── MT-human.fa
+│   ├── MT-orang.fa
+│   └── expected/
+│       └── mt_human_orang.json      # Test data config (points to FASTA files)
+```
+
+## Test Data Workflow
+
+- All test data is now defined in JSON files under `test_suite/*/expected/`.
+- Each JSON file describes a test case and references FASTA files in `test_suite/original/`.
+- No C++ header editing is needed to add new test data.
+- Parameterized tests automatically discover and run against all JSONs.
+
+### Adding New Test Data
+
+1. Add new reference/query FASTA files to `test_suite/original/`.
+2. Add a new JSON file to `test_suite/original/expected/` describing the test case and pointing to the FASTA files.
+3. No code changes are needed; tests will automatically discover and run against all JSONs.
+
+### Custom Test Data Directory
+
+To override the default test data location, set the `TEST_DATA_DIR` environment variable:
+
+```bash
+export TEST_DATA_DIR=/path/to/your/test_suite
 ```
 
 ## Building and Running Tests

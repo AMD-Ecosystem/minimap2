@@ -1,12 +1,12 @@
 /**
  * Test fixtures for mm_map_* tests.
- * 
+ *
  * This header provides:
  * - MapTestFixture: Base fixture that creates index from test data reference sequence
  * - MapParamTestFixture: Parameterized fixture for testing against all test datas
  * - Helper methods for creating chain_read_t structures
- * 
- * Test data (inputs and expected values) is defined in test_data.h.
+ *
+ * Test data (inputs and expected values) is defined in JSON files in test_suite/*/expected/ referencing FASTA files.
  * Utility functions are in test_helpers.h.
  */
 #ifndef TEST_FIXTURES_H

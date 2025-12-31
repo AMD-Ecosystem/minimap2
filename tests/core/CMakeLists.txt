@@ -1,6 +1,7 @@
 # Core minimap2 functionality tests
 
 # Test for basic data structures and utilities
+# Test data is loaded from JSON and FASTA files in test_suite/*/expected/ and test_suite/original/
 add_executable(test_core
     test_kalloc.cpp
     test_map_seed.cpp

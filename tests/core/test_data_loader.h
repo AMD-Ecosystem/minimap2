@@ -1,10 +1,14 @@
 /**
- * JSON Test Data Loader
- * 
+ * JSON/FASTA Test Data Loader
+ *
  * Provides functionality to load test data from JSON files at runtime.
+ * Each JSON file describes a test case and references FASTA files for sequences.
  * This allows test data to be maintained separately from test code and
- * makes it easier to add new test cases without recompiling.
- * 
+ * makes it easy to add new test cases without recompiling.
+ *
+ * By default, test data is loaded from test_suite/*/expected/*.json, but this can be overridden
+ * by setting the TEST_DATA_DIR environment variable.
+ *
  * JSON format:
  * {
  *   "name": "test-name",

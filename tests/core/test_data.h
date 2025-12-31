@@ -1,12 +1,8 @@
 /**
  * Test data aggregation for mapping pipeline tests.
- * 
- * This file provides access to test data loaded from JSON files at runtime.
- * Test data is stored in the test_data/ directory as JSON files.
- * 
- * To add a new test data:
- *   1. Create a new JSON file in test_data/ directory following the schema
- *   2. The test data will be automatically loaded at runtime
+ *
+ * Test data is loaded from JSON files in test_suite/*/expected/ referencing FASTA files in test_suite/original/.
+ * No C++ header editing is needed to add new test data.
  */
 #ifndef TEST_DATA_H
 #define TEST_DATA_H
