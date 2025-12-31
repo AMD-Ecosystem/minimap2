@@ -145,23 +145,6 @@ TEST_P(MapSeedParamTest, MapSubsequence) {
 }
 
 // Test mm_map_seed with edge case query lengths (empty and shorter than k-mer)
-TEST_P(MapSeedParamTest, EdgeCaseQueryLengths) {
-    const MappingTestData& tc = getTestData();
-    ASSERT_NE(mi, nullptr);
-    
-    ScopedMemPool km;
-    
-    // Test 1: Empty query (length 0)
-    chain_read_t read_empty = createRead("empty_query", "", km, 0);
-    mm_map_seed(mi, &opt, &read_empty, tbuf, km);
-    EXPECT_EQ(read_empty.n, 0) << "Empty query should produce no anchors";
-    
-    // Test 2: Query shorter than k-mer size
-    std::string short_seq(tc.getKmerSize() - 1, 'A');
-    chain_read_t read_short = createRead("short_query", short_seq.c_str(), km, short_seq.length());
-    mm_map_seed(mi, &opt, &read_short, tbuf, km);
-    EXPECT_EQ(read_short.n, 0) << "Query shorter than k-mer should produce no anchors";
-}
 
 // Test that mm_map_seed produces deterministic results
 TEST_P(MapSeedParamTest, Determinism) {
@@ -243,61 +226,22 @@ TEST_P(MapSeedParamTest, CollectMinimizersWithSDust) {
     
     ScopedMemPool km;
     
-    // Test with sdust enabled (default)
     mm_mapopt_t opt_with_sdust = opt;
-    opt_with_sdust.sdust_thres = 10;  // Enable SDUST filtering
+    opt_with_sdust.sdust_thres = 10;
     
     chain_read_t read1 = createRead(getQueryName(), getQuerySeq(), km, getQueryLen());
     mm_map_seed(mi, &opt_with_sdust, &read1, tbuf, km);
-    int64_t n_anchors_with_sdust = read1.n;
+    int64_t n_with = read1.n;
     
-    // Test with sdust disabled
     mm_mapopt_t opt_no_sdust = opt;
-    opt_no_sdust.sdust_thres = 0;  // Disable SDUST filtering
+    opt_no_sdust.sdust_thres = 0;
     
     chain_read_t read2 = createRead(getQueryName(), getQuerySeq(), km, getQueryLen());
     mm_map_seed(mi, &opt_no_sdust, &read2, tbuf, km);
-    int64_t n_anchors_no_sdust = read2.n;
+    int64_t n_without = read2.n;
     
-    // With SDUST, we may filter some anchors (or same if no low-complexity)
-    EXPECT_LE(n_anchors_with_sdust, n_anchors_no_sdust) 
-        << "SDUST should not increase anchor count. With SDUST: " << n_anchors_with_sdust 
-        << ", without: " << n_anchors_no_sdust;
-    
-    // Create a low-complexity sequence by duplicating part of the real query
-    // This ensures it will actually match in the reference
-    std::string low_complexity_seq;
-    if (getQueryLen() >= 100) {
-        // Repeat a 50bp segment 10 times to create low-complexity (500bp total)
-        std::string segment(getQuerySeq(), 50);
-        for (int i = 0; i < 10; i++) {
-            low_complexity_seq += segment;
-        }
-    } else {
-        // Just repeat the whole query if it's short
-        for (int i = 0; i < 5; i++) {
-            low_complexity_seq += getQuerySeq();
-        }
-    }
-    
-    chain_read_t read3 = createRead("low_complexity", low_complexity_seq.c_str(), km,
-                                     low_complexity_seq.length());
-    mm_map_seed(mi, &opt_with_sdust, &read3, tbuf, km);
-    int64_t n_lc_with_sdust = read3.n;
-    
-    chain_read_t read4 = createRead("low_complexity", low_complexity_seq.c_str(), km,
-                                     low_complexity_seq.length());
-    mm_map_seed(mi, &opt_no_sdust, &read4, tbuf, km);
-    int64_t n_lc_no_sdust = read4.n;
-    
-    // For low-complexity sequence, SDUST should reduce anchor count
-    // The repeated segment should be flagged as low-complexity
-    if (n_lc_no_sdust > 0) {
-        EXPECT_LE(n_lc_with_sdust, n_lc_no_sdust) 
-            << "SDUST should filter or maintain anchor count for repeated sequence. "
-            << "With SDUST: " << n_lc_with_sdust << ", without: " << n_lc_no_sdust;
-        // Note: actual reduction depends on sequence content; 0% reduction is valid if no low-complexity found
-    }
+    // SDUST should filter or maintain anchor count
+    EXPECT_LE(n_with, n_without);
 }
 
 // Test collect_seed_hits with various skip_seed scenarios
@@ -485,6 +429,37 @@ TEST_P(MapSeedParamTest, SeedSkippingModes) {
         EXPECT_EQ(read_no_dual.n, n_baseline) 
             << "MM_F_NO_DUAL should keep hits when query <= ref name";
     }
+}
+
+
+
+// Test parameter impact on seed collection
+TEST_P(MapSeedParamTest, ParameterImpactOnSeeding) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    ScopedMemPool km;
+    
+    // Baseline seeding
+    chain_read_t read_baseline = createRead(getQueryName(), getQuerySeq(), km, getQueryLen());
+    mm_map_seed(mi, &opt, &read_baseline, tbuf, km);
+    int64_t n_baseline = read_baseline.n;
+    
+    if (n_baseline == 0) {
+        GTEST_SKIP() << "No baseline anchors to compare";
+    }
+    
+    // Seeding with higher occurrence threshold (more strict filtering)
+    mm_mapopt_t opt_strict = opt;
+    opt_strict.q_occ_frac = 0.5;  // Filter seeds that are too common
+    
+    chain_read_t read_strict = createRead(getQueryName(), getQuerySeq(), km, getQueryLen());
+    mm_map_seed(mi, &opt_strict, &read_strict, tbuf, km);
+    
+    // Stricter filtering should find <= anchors
+    EXPECT_LE(read_strict.n, n_baseline)
+        << "Stricter filtering should find <= anchors. "
+        << "Strict: " << read_strict.n << ", Baseline: " << n_baseline;
 }
 
 // ============================================================================

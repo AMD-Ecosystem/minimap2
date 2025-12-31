@@ -350,4 +350,134 @@ inline void validateAnchorBounds(const mm128_t* anchors, int64_t n_anchors, int 
     }
 }
 
+// ============================================================================
+// Alignment Result Comparison Utilities
+// ============================================================================
+
+/**
+ * Structure for comparing two alignment results.
+ * Used for determinism and regression testing.
+ */
+struct AlignmentDifference {
+    bool score_diff = false;
+    bool coord_diff = false;  // qs, qe, rs, re
+    bool strand_diff = false;
+    bool mapq_diff = false;
+    bool cigar_len_diff = false;
+    bool mlen_diff = false;
+    bool blen_diff = false;
+    int score_delta = 0;
+    int mapq_delta = 0;
+    std::string details;
+};
+
+/**
+ * Compare two alignment results in detail.
+ * Returns a difference structure describing all variations.
+ */
+inline AlignmentDifference compareAlignments(const mm_reg1_t* r1, const mm_reg1_t* r2)
+{
+    AlignmentDifference diff;
+    if (!r1 || !r2) return diff;
+    
+    if (r1->score != r2->score) {
+        diff.score_diff = true;
+        diff.score_delta = r1->score - r2->score;
+    }
+    
+    if (r1->qs != r2->qs || r1->qe != r2->qe || 
+        r1->rs != r2->rs || r1->re != r2->re) {
+        diff.coord_diff = true;
+    }
+    
+    if (r1->rev != r2->rev) {
+        diff.strand_diff = true;
+    }
+    
+    if (r1->mapq != r2->mapq) {
+        diff.mapq_diff = true;
+        diff.mapq_delta = r1->mapq - r2->mapq;
+    }
+    
+    if ((r1->p && r2->p) && (r1->p->n_cigar != r2->p->n_cigar)) {
+        diff.cigar_len_diff = true;
+    }
+    
+    if (r1->mlen != r2->mlen) {
+        diff.mlen_diff = true;
+    }
+    
+    if (r1->blen != r2->blen) {
+        diff.blen_diff = true;
+    }
+    
+    return diff;
+}
+
+/**
+ * Validate alignment score is reasonable given its CIGAR stats.
+ * Score should correlate with sequence identity and alignment length.
+ */
+inline void validateAlignmentScoring(const mm_reg1_t* r, const char* context = "")
+{
+    if (!r) return;
+    
+    // Score should generally increase with alignment length
+    int align_span = std::max(r->qe - r->qs, r->re - r->rs);
+    EXPECT_GT(r->score, 0) << context << " Score should be positive";
+    EXPECT_LT(r->score, align_span * 2) 
+        << context << " Score should be reasonable for span " << align_span;
+    
+    // For good alignments, score should be significant relative to length
+    if (r->mlen > 0) {
+        double score_per_match = (double)r->score / r->mlen;
+        EXPECT_GT(score_per_match, 0.5) 
+            << context << " Score per matched base should be reasonable";
+        EXPECT_LT(score_per_match, 10.0)
+            << context << " Score per matched base shouldn't be too high";
+    }
+}
+
+/**
+ * Verify that an alignment's anchors are properly covered by its coordinates.
+ * Used for pipeline consistency: chain → align mapping.
+ */
+inline bool validateChainCoverageInAlignment(const mm128_t* anchors, int n_anchors,
+                                              const mm_reg1_t* align)
+{
+    if (!anchors || n_anchors == 0 || !align) return true;
+    
+    // Anchors should fit within alignment bounds
+    for (int i = 0; i < n_anchors; i++) {
+        uint32_t q_pos = getAnchorQPos(anchors[i].y);
+        uint32_t ref_pos = (uint32_t)anchors[i].x;
+        
+        // Query position should be within or near alignment bounds
+        // (slightly outside is OK due to clipping)
+        if (q_pos < align->qs - 100 || q_pos > align->qe + 100) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * Validate MAPQ distribution across multiple alignments.
+ * Primary should typically have higher MAPQ than secondaries.
+ */
+inline void validateMAPQOrdering(const mm_reg1_t* regs, int n_regs,
+                                  const char* context = "")
+{
+    if (!regs || n_regs <= 1) return;
+    
+    for (int i = 1; i < n_regs; i++) {
+        // Primary (i=0) typically has MAPQ >= secondary alignments
+        // (unless primary has low confidence)
+        if (regs[0].mapq > 0) {
+            EXPECT_GE(regs[0].mapq, regs[i].mapq / 2)
+                << context << " Primary MAPQ should be competitive with secondary " << i;
+        }
+    }
+}
+
 #endif // TEST_HELPERS_H

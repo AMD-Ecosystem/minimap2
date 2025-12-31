@@ -195,18 +195,50 @@ TEST_P(MapChainParamTest, ChainPropertiesAndValidation) {
     }
 }
 
-// Test that mm_map_chain produces deterministic results
+// Test chain determinism with detailed validation
 TEST_P(MapChainParamTest, ChainDeterminism) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
+    if (tc.n_expected_chains == 0 || tc.n_expected_anchors == 0) {
+        GTEST_SKIP() << "No chains/anchors for determinism test";
+    }
+    
+    std::vector<std::tuple<int, int, int>> results;  // (n_chains, first_chain_len, first_chain_score)
+    
+    for (int iter = 0; iter < 3; iter++) {
+        ScopedMemPool km;
+        chain_read_t read = createReadFromSeq(km, getPrimaryQuery());
+        mm_map_seed(mi, &opt, &read, tbuf, km);
+        mm_map_chain(mi, &opt, &read, tbuf, km);
+        
+        if (read.n_u > 0) {
+            int first_len = getChainLen(read.u[0]);
+            int first_score = getChainScore(read.u[0]);
+            results.push_back({read.n_u, first_len, first_score});
+        }
+    }
+    
+    if (results.empty()) {
+        GTEST_SKIP() << "No chains produced";
+    }
+    
+    // Verify full consistency
+    for (size_t i = 1; i < results.size(); i++) {
+        EXPECT_EQ(std::get<0>(results[i]), std::get<0>(results[0]))
+            << "Chain count deterministic (iter " << i << ")";
+        EXPECT_EQ(std::get<1>(results[i]), std::get<1>(results[0]))
+            << "First chain length deterministic (iter " << i << ")";
+        EXPECT_EQ(std::get<2>(results[i]), std::get<2>(results[0]))
+            << "First chain score deterministic (iter " << i << ")";
+    }
+    
+    // Also test with constant anchors
     auto runChaining = [&]() {
         ScopedMemPool km;
         chain_read_t read = createMinimalRead(getQueryName(), getQueryLen(), km);
-        
         populateAnchorsFromConstants(read, km, tc);
         mm_map_chain(mi, &opt, &read, tbuf, km);
-        
         std::vector<uint64_t> chains(read.u, read.u + read.n_u);
         return chains;
     };
@@ -488,6 +520,93 @@ TEST_P(MapChainParamTest, ErrorHandlingInvalidParams) {
     read.a = nullptr;
     mm_map_chain(mi, &opt, &read, tbuf, km);
     EXPECT_EQ(read.n_u, 0) << "Should handle no anchors gracefully";
+}
+
+// Test chain parameter impact
+TEST_P(MapChainParamTest, ChainParameterSensitivity) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    // Skip if no expected chains/anchors
+    if (tc.n_expected_chains == 0 || tc.n_expected_anchors == 0) {
+        GTEST_SKIP() << "Test data has no chains/anchors for parameter sensitivity test";
+    }
+    
+    ScopedMemPool km;
+    
+    // Baseline chaining
+    chain_read_t read_base = createReadFromSeq(km, getPrimaryQuery());
+    mm_map_seed(mi, &opt, &read_base, tbuf, km);
+    mm_map_chain(mi, &opt, &read_base, tbuf, km);
+    int n_chains_base = read_base.n_u;
+    
+    if (n_chains_base == 0) {
+        GTEST_SKIP() << "Baseline produced no chains";
+    }
+    
+    // Chain with relaxed gap threshold (allows longer gaps between anchors)
+    mm_mapopt_t opt_relax = opt;
+    opt_relax.max_gap = 10000;  // Much larger gap tolerance
+    
+    chain_read_t read_relax = createReadFromSeq(km, getPrimaryQuery());
+    mm_map_seed(mi, &opt, &read_relax, tbuf, km);  // Same seeds
+    mm_map_chain(mi, &opt_relax, &read_relax, tbuf, km);
+    
+    // Relaxed gap should find >= chains (allows more flexibility)
+    EXPECT_GE(read_relax.n_u, n_chains_base - 1)
+        << "Relaxed gap should find >= chains. "
+        << "Relaxed: " << read_relax.n_u << ", Baseline: " << n_chains_base;
+    
+    // Chain with strict gap threshold
+    mm_mapopt_t opt_strict = opt;
+    opt_strict.max_gap = 100;  // Very tight gap tolerance
+    
+    chain_read_t read_strict = createReadFromSeq(km, getPrimaryQuery());
+    mm_map_seed(mi, &opt, &read_strict, tbuf, km);  // Same seeds
+    mm_map_chain(mi, &opt_strict, &read_strict, tbuf, km);
+    
+    // Strict gap should find <= chains
+    EXPECT_LE(read_strict.n_u, n_chains_base + 1)
+        << "Strict gap should find <= chains. "
+        << "Strict: " << read_strict.n_u << ", Baseline: " << n_chains_base;
+}
+
+// Test chain score validity
+TEST_P(MapChainParamTest, ChainScoreValidity) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    if (tc.n_expected_chains == 0 || tc.n_expected_anchors == 0) {
+        GTEST_SKIP() << "Test data has no chains/anchors for score validation";
+    }
+    
+    ScopedMemPool km;
+    chain_read_t read = createReadFromSeq(km, getPrimaryQuery());
+    mm_map_seed(mi, &opt, &read, tbuf, km);
+    
+    if (read.n == 0) {
+        GTEST_SKIP() << "No seeds to chain";
+    }
+    
+    mm_map_chain(mi, &opt, &read, tbuf, km);
+    
+    if (read.n_u == 0) {
+        GTEST_SKIP() << "No chains produced";
+    }
+    
+    // Verify chain scores are valid and ordered
+    for (int i = 0; i < read.n_u; i++) {
+        int32_t score = getChainScore(read.u[i]);
+        EXPECT_GT(score, 0) << "Chain " << i << " score should be positive";
+        
+        // Chains should generally be ordered by score (primary chain is first)
+        if (i > 0) {
+            int32_t prev_score = getChainScore(read.u[i-1]);
+            EXPECT_GE(prev_score, score)
+                << "Chain scores should be non-increasing (chain " << i-1 
+                << " vs " << i << ")";
+        }
+    }
 }
 
 // ============================================================================

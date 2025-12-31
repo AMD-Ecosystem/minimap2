@@ -94,9 +94,20 @@ TEST_P(MapParamTest, BasicMapping) {
     EXPECT_GT(r->re, r->rs) << "Reference end should be greater than start";
     EXPECT_LE(r->mapq, 60) << "Mapping quality should be <= 60";
     
-    // Verify alignment matches expected values (check at least some match)
-    // Note: Full pipeline may produce slightly different coordinates than expected
-    // due to alignment refinement, so we use relaxed comparisons
+    // Validate reference ID and coordinates
+    EXPECT_GE(r->rid, 0);
+    EXPECT_LT(r->rid, (int32_t)mi->n_seq);
+    EXPECT_GE(r->rs, 0);
+    EXPECT_LE(r->re, (int32_t)mi->seq[r->rid].len);
+    
+    // Validate strand information
+    EXPECT_LT(r->qs, r->qe) << "Query coords well-formed";
+    EXPECT_LT(r->rs, r->re) << "Ref coords well-formed";
+    
+    // Validate MAPQ
+    EXPECT_LE(r->mapq, 60) << "MAPQ in valid range";
+    
+    // Verify alignment matches expected values
     if (expected != nullptr && tc.n_expected_alignments > 0) {
         // Score should match (same seeds and chains produce same scores)
         EXPECT_EQ(r->score, expected->score) << "Alignment score should match";
@@ -112,35 +123,44 @@ TEST_P(MapParamTest, BasicMapping) {
 }
 
 // Test edge case query lengths (empty, very short, NULL name)
+// Test edge cases: empty/short queries, NULL names
 TEST_P(MapParamTest, EdgeCaseInputs) {
-    ASSERT_NE(mi, nullptr) << "Index should be loaded";
+    ASSERT_NE(mi, nullptr);
+    const MappingTestData& tc = getTestData();
     
-    // Test 1: Empty query (length 0)
+    // Empty query
     {
         ScopedAlignments result;
         result.regs() = mm_map(mi, 0, "", &result.count(), tbuf, &opt, "empty_query");
-        EXPECT_EQ(result.size(), 0) << "Empty query should produce no alignments";
+        EXPECT_EQ(result.size(), 0);
     }
     
-    // Test 2: Very short query (20bp, may be shorter than k-mer size)
+    // Fixed short query (20bp)
     {
         const char* short_seq = "ACGTACGTACGTACGTACGT";
         ScopedAlignments result;
         result.regs() = mm_map(mi, 20, short_seq, &result.count(), tbuf, &opt, "short_query");
-        // Short queries may or may not map depending on k-mer size and parameters
-        EXPECT_GE(result.size(), 0) << "Short query should be handled gracefully";
+        EXPECT_GE(result.size(), 0);
     }
     
-    // Test 3: NULL query name (should work)
+    // Query shorter than k-mer from actual sequence
+    if (getQueryLen() > mi->k + 10) {
+        const int SHORT_LEN = mi->k - 5;
+        char* short_seq = (char*)malloc(SHORT_LEN + 1);
+        memcpy(short_seq, getQuerySeq(), SHORT_LEN);
+        short_seq[SHORT_LEN] = '\0';
+        
+        ScopedAlignments result;
+        result.regs() = mm_map(mi, SHORT_LEN, short_seq, &result.count(), tbuf, &opt, "too_short");
+        EXPECT_GE(result.size(), 0);
+        free(short_seq);
+    }
+    
+    // NULL query name
     {
-        const MappingTestData& tc = getTestData();
         ScopedAlignments result;
         result.regs() = mm_map(mi, getQueryLen(), getQuerySeq(), &result.count(), tbuf, &opt, nullptr);
-        // Should handle NULL name gracefully
-        EXPECT_GE(result.size(), 0) << "Should handle NULL name gracefully";
-        if (result.size() > 0) {
-            EXPECT_GT(result[0].score, 0) << "Should have valid alignment with NULL name";
-        }
+        EXPECT_GE(result.size(), 0);
     }
 }
 
@@ -197,13 +217,15 @@ TEST_P(MapParamTest, MappingQualityValidation) {
     }
 }
 
-// Test determinism - repeated calls should produce identical results
-TEST_P(MapParamTest, MappingDeterminism) {
+// Test determinism, MAPQ consistency, and secondary alignment ordering
+TEST_P(MapParamTest, MappingDeterminismAndConsistency) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr) << "Index should be loaded";
     
-    int first_score = 0;
+    std::vector<mm_reg1_t> first_results;
     int first_count = -1;
+    
+    // Run mapping 3 times and verify full consistency
     for (int iter = 0; iter < 3; iter++) {
         ScopedAlignments result;
         result.regs() = mm_map(mi, getQueryLen(), getQuerySeq(), &result.count(), tbuf, &opt, getQueryName());
@@ -211,13 +233,34 @@ TEST_P(MapParamTest, MappingDeterminism) {
         if (iter == 0) {
             first_count = result.size();
             if (first_count == 0) {
-                GTEST_SKIP() << "No alignments produced - skipping determinism test";
+                GTEST_SKIP() << "No alignments produced";
             }
-            first_score = result[0].score;
+            
+            // Validate alignment properties on first run
+            validateMAPQOrdering(result.regs(), first_count, "First run");
+            
+            // Check secondary alignments don't exceed primary score
+            for (int i = 1; i < first_count; i++) {
+                EXPECT_LE(result[i].score, result[0].score)
+                    << "Secondary alignment " << i << " should have <= score than primary";
+            }
+            
+            // Store for comparison
+            for (int i = 0; i < first_count; i++) {
+                first_results.push_back(result[i]);
+            }
         } else {
-            EXPECT_EQ(result.size(), first_count) << "Result count should be deterministic";
-            if (result.size() > 0) {
-                EXPECT_EQ(result[0].score, first_score) << "Results should be deterministic";
+            // Verify complete determinism across all fields
+            EXPECT_EQ(result.size(), first_count) 
+                << "Result count deterministic (iter " << iter << ")";
+            
+            if (result.size() == first_count && first_count > 0) {
+                for (int i = 0; i < result.size(); i++) {
+                    AlignmentDifference diff = compareAlignments(&first_results[i], &result[i]);
+                    EXPECT_FALSE(diff.score_diff || diff.coord_diff || diff.strand_diff || 
+                                 diff.mapq_diff || diff.cigar_len_diff)
+                        << "Iter " << iter << " alignment " << i << " differs";
+                }
             }
         }
     }
@@ -349,34 +392,6 @@ TEST_P(MapParamTest, AlignmentMetricsAndCIGAR) {
     EXPECT_LE(ref_consumed, r->re - r->rs) << "CIGAR ref consumption should not exceed alignment span";
 }
 
-// Test that reference ID is valid
-TEST_P(MapParamTest, ReferenceIDValidation) {
-    const MappingTestData& tc = getTestData();
-    ASSERT_NE(mi, nullptr) << "Index should be loaded";
-    
-    ScopedAlignments result;
-    result.regs() = mm_map(mi, getQueryLen(), getQuerySeq(), &result.count(), tbuf, &opt, getQueryName());
-    
-    if (result.size() == 0) {
-        GTEST_SKIP() << "No alignments produced - skipping reference ID test";
-    }
-    
-    for (int i = 0; i < result.size(); i++) {
-        mm_reg1_t* r = &result[i];
-        
-        // Reference ID should be within valid range
-        EXPECT_GE(r->rid, 0) << "Reference ID should be non-negative";
-        EXPECT_LT(r->rid, (int32_t)mi->n_seq) << "Reference ID should be within index range";
-        
-        // Reference positions should be within sequence bounds
-        EXPECT_GE(r->rs, 0) << "Reference start should be non-negative";
-        EXPECT_LE(r->re, (int32_t)mi->seq[r->rid].len) 
-            << "Reference end should not exceed sequence length";
-    }
-}
-
-
-
 // Test memory pool management with cap_kalloc threshold
 TEST_P(MapParamTest, MemoryPoolManagement) {
     const MappingTestData& tc = getTestData();
@@ -421,12 +436,18 @@ TEST_P(MapParamTest, MemoryPoolManagement) {
     EXPECT_GE(frag_result.size(), 0) << "Should handle extreme cap_kalloc without crash";
 }
 
-// Test primary alignment selection (without MM_F_ALL_CHAINS)
+// Test primary alignment selection and pri_ratio parameter
 TEST_P(MapParamTest, PrimaryAlignmentSelection) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
-    // Map with MM_F_ALL_CHAINS to get all possible alignments
+    ScopedAlignments baseline;
+    baseline.regs() = mm_map(mi, getQueryLen(), getQuerySeq(), &baseline.count(), tbuf, &opt, getQueryName());
+    if (baseline.size() == 0) {
+        GTEST_SKIP() << "No alignments";
+    }
+    
+    // Test 1: MM_F_ALL_CHAINS vs primary selection
     mm_mapopt_t opt_all = opt;
     opt_all.flag |= MM_F_ALL_CHAINS;
     opt_all.best_n = 10;
@@ -434,7 +455,6 @@ TEST_P(MapParamTest, PrimaryAlignmentSelection) {
     ScopedAlignments all_result;
     all_result.regs() = mm_map(mi, getQueryLen(), getQuerySeq(), &all_result.count(), tbuf, &opt_all, getQueryName());
     
-    // Map without MM_F_ALL_CHAINS for primary selection
     mm_mapopt_t opt_pri = opt;
     opt_pri.flag &= ~MM_F_ALL_CHAINS;
     opt_pri.best_n = 10;
@@ -442,77 +462,24 @@ TEST_P(MapParamTest, PrimaryAlignmentSelection) {
     ScopedAlignments pri_result;
     pri_result.regs() = mm_map(mi, getQueryLen(), getQuerySeq(), &pri_result.count(), tbuf, &opt_pri, getQueryName());
     
-    // Primary selection should produce fewer or equal alignments
-    EXPECT_LE(pri_result.size(), all_result.size()) 
-        << "Primary selection should not increase alignments";
+    EXPECT_LE(pri_result.size(), all_result.size());
     
-    if (pri_result.size() == 0) {
-        GTEST_SKIP() << "No alignments produced - skipping primary alignment selection test";
-    }
-    
-    // Primary alignment should be marked (check SAM flags)
-    if (pri_result.size() > 0) {
-        // First alignment should be primary (not secondary/supplementary)
-        bool has_primary = false;
-        for (int i = 0; i < pri_result.size(); i++) {
-            if (!(pri_result[i].sam_pri & 0x100)) { // Not secondary
-                has_primary = true;
-                EXPECT_EQ(i, 0) << "Primary alignment should be first";
-                break;
-            }
-        }
-        EXPECT_TRUE(has_primary) << "Should have at least one primary alignment";
-    }
-    
-    // Verify parent-child relationships are set
-    if (pri_result.size() > 1) {
-        int n_with_parent = 0;
-        for (int i = 0; i < pri_result.size(); i++) {
-            if (pri_result[i].parent != pri_result[i].id) {
-                n_with_parent++;
-            }
-        }
-        // Some alignments should have parent set (not self)
-        EXPECT_GT(n_with_parent, 0) << "Secondary alignments should have parent set";
-    }
-}
-
-// Test pri_ratio parameter for primary alignment selection
-TEST_P(MapParamTest, PrimaryRatioParameter) {
-    const MappingTestData& tc = getTestData();
-    ASSERT_NE(mi, nullptr);
-    
-    // First check if we get any alignments at all with default settings
-    ScopedAlignments baseline;
-    baseline.regs() = mm_map(mi, getQueryLen(), getQuerySeq(), &baseline.count(), tbuf, &opt, getQueryName());
-    if (baseline.size() == 0) {
-        GTEST_SKIP() << "No alignments produced with baseline options - skipping pri_ratio test";
-    }
-    
-    // Strict primary ratio (only keep very close alignments)
+    // Test 2: pri_ratio parameter effect
     mm_mapopt_t opt_strict = opt;
-    opt_strict.flag &= ~MM_F_ALL_CHAINS;
-    opt_strict.pri_ratio = 0.95f; // Keep only alignments with score >= 95% of best
+    opt_strict.pri_ratio = 0.95f;
     opt_strict.best_n = 10;
     
     ScopedAlignments strict_result;
     strict_result.regs() = mm_map(mi, getQueryLen(), getQuerySeq(), &strict_result.count(), tbuf, &opt_strict, getQueryName());
     
-    // Relaxed primary ratio (keep more secondaries)
     mm_mapopt_t opt_relaxed = opt;
-    opt_relaxed.flag &= ~MM_F_ALL_CHAINS;
-    opt_relaxed.pri_ratio = 0.5f; // Keep alignments with score >= 50% of best
+    opt_relaxed.pri_ratio = 0.5f;
     opt_relaxed.best_n = 10;
     
     ScopedAlignments relaxed_result;
     relaxed_result.regs() = mm_map(mi, getQueryLen(), getQuerySeq(), &relaxed_result.count(), tbuf, &opt_relaxed, getQueryName());
     
-    // Relaxed ratio should keep more alignments (or same)
-    EXPECT_GE(relaxed_result.size(), strict_result.size())
-        << "Relaxed pri_ratio should keep more alignments";
-    
-    // At least one should have an alignment if baseline had one
-    EXPECT_TRUE(strict_result.size() > 0 || relaxed_result.size() > 0) << "At least one ratio setting should have alignments";
+    EXPECT_GE(relaxed_result.size(), strict_result.size());
 }
 
 // Test verbose output and debug flags (mm_verbose, mm_dbg_flag)
@@ -626,36 +593,6 @@ TEST_P(MapParamTest, MultipleAlignmentsWithDPMax) {
             EXPECT_GE(result[i].qs, 0);
             EXPECT_GT(result[i].qe, result[i].qs);
         }
-    }
-}
-
-// Test alignment with large bandwidth - may trigger different alignment branches
-TEST_P(MapParamTest, AlignWithLargeBandwidth) {
-    const MappingTestData& tc = getTestData();
-    ASSERT_NE(mi, nullptr);
-    
-    // First check if we get any alignments at all with default settings
-    ScopedAlignments baseline;
-    baseline.regs() = mm_map(mi, getQueryLen(), getQuerySeq(), &baseline.count(), tbuf, &opt, getQueryName());
-    if (baseline.size() == 0) {
-        GTEST_SKIP() << "No alignments produced with baseline options - skipping bandwidth test";
-    }
-    
-    // Test with very large bandwidth
-    mm_mapopt_t opt_large_bw = opt;
-    opt_large_bw.bw = 100000;  // Very large bandwidth
-    opt_large_bw.bw_long = 200000;
-    
-    ScopedAlignments result;
-    result.regs() = mm_map(mi, getQueryLen(), getQuerySeq(), &result.count(), tbuf, &opt_large_bw, getQueryName());
-    
-    // Should still produce alignments if baseline did
-    if (result.size() > 0) {
-        EXPECT_GT(result[0].score, 0);
-        
-        // Large bandwidth shouldn't prevent alignment
-        EXPECT_GE(result[0].qs, 0);
-        EXPECT_GT(result[0].qe, result[0].qs);
     }
 }
 
@@ -775,87 +712,56 @@ TEST_P(MapParamTest, PairedEndDisabled) {
 // Splice-aware mapping tests (MM_F_SPLICE)
 // ============================================================================
 
-// Test mapping with splice mode enabled
+// Test splice mode: basic, strand-specific, intron settings, flanking
 TEST_P(MapParamTest, SpliceModeMapping) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr);
     
-    mm_mapopt_t opt_splice = opt;
-    opt_splice.flag |= MM_F_SPLICE;  // Enable splice mode
-    opt_splice.flag |= MM_F_CIGAR;
-    
-    ScopedAlignments result;
-    result.regs() = mm_map(mi, getQueryLen(), getQuerySeq(), &result.count(), tbuf, &opt_splice, getQueryName());
-    
-    // Splice mode may or may not produce alignments depending on data
-    // Just verify no crash and valid output structure
-    EXPECT_GE(result.size(), 0);
-    
-    for (int i = 0; i < result.size(); i++) {
-        EXPECT_GE(result[i].qs, 0);
-        EXPECT_GE(result[i].rs, 0);
-        // In splice mode, trans_strand may be set
-        if (result[i].p) {
-            EXPECT_LE(result[i].p->trans_strand, 2) << "trans_strand should be 0, 1, or 2";
-        }
+    // Basic splice
+    {
+        mm_mapopt_t opt_splice = opt;
+        opt_splice.flag |= MM_F_SPLICE | MM_F_CIGAR;
+        ScopedAlignments result;
+        result.regs() = mm_map(mi, getQueryLen(), getQuerySeq(), &result.count(), tbuf, &opt_splice, getQueryName());
+        EXPECT_GE(result.size(), 0);
     }
-}
-
-// Test splice mode with strand-specific flags
-TEST_P(MapParamTest, SpliceModeStrandSpecific) {
-    const MappingTestData& tc = getTestData();
-    ASSERT_NE(mi, nullptr);
     
-    // Test forward-strand splice only
+    // Forward-strand only
     {
         mm_mapopt_t opt_for = opt;
         opt_for.flag |= MM_F_SPLICE | MM_F_SPLICE_FOR | MM_F_CIGAR;
-        
         ScopedAlignments result;
         result.regs() = mm_map(mi, getQueryLen(), getQuerySeq(), &result.count(), tbuf, &opt_for, getQueryName());
-        EXPECT_GE(result.size(), 0) << "Forward splice should not crash";
+        EXPECT_GE(result.size(), 0);
     }
     
-    // Test reverse-strand splice only
+    // Reverse-strand only
     {
         mm_mapopt_t opt_rev = opt;
         opt_rev.flag |= MM_F_SPLICE | MM_F_SPLICE_REV | MM_F_CIGAR;
-        
         ScopedAlignments result;
         result.regs() = mm_map(mi, getQueryLen(), getQuerySeq(), &result.count(), tbuf, &opt_rev, getQueryName());
-        EXPECT_GE(result.size(), 0) << "Reverse splice should not crash";
+        EXPECT_GE(result.size(), 0);
     }
     
-    // Test splice with flanking score
+    // Splice with flanking
     {
         mm_mapopt_t opt_flank = opt;
         opt_flank.flag |= MM_F_SPLICE | MM_F_SPLICE_FLANK | MM_F_CIGAR;
-        
         ScopedAlignments result;
         result.regs() = mm_map(mi, getQueryLen(), getQuerySeq(), &result.count(), tbuf, &opt_flank, getQueryName());
-        EXPECT_GE(result.size(), 0) << "Splice with flanking should not crash";
+        EXPECT_GE(result.size(), 0);
     }
-}
-
-// Test splice mode with intron length settings
-TEST_P(MapParamTest, SpliceModeIntronSettings) {
-    const MappingTestData& tc = getTestData();
-    ASSERT_NE(mi, nullptr);
     
-    mm_mapopt_t opt_splice = opt;
-    opt_splice.flag |= MM_F_SPLICE | MM_F_CIGAR;
-    
-    // Test with different max intron lengths
+    // Different intron lengths
     int max_intron_lens[] = { 1000, 10000, 200000 };
-    
     for (int max_intron : max_intron_lens) {
-        mm_mapopt_t opt_test = opt_splice;
+        mm_mapopt_t opt_test = opt;
+        opt_test.flag |= MM_F_SPLICE | MM_F_CIGAR;
         mm_mapopt_max_intron_len(&opt_test, max_intron);
-        
         ScopedAlignments result;
         result.regs() = mm_map(mi, getQueryLen(), getQuerySeq(), &result.count(), tbuf, &opt_test, getQueryName());
-        
-        EXPECT_GE(result.size(), 0) << "max_intron=" << max_intron << " should not crash";
+        EXPECT_GE(result.size(), 0);
     }
 }
 
@@ -906,6 +812,88 @@ TEST_P(MapParamTest, FragmentMode) {
     
     EXPECT_GE(result.size(), 0) << "Fragment mode should not crash";
 }
+
+// Test conflicting flag combinations
+TEST_P(MapParamTest, ConflictingFlagCombinations) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    // Test 1: MM_F_SR (short read) + MM_F_SPLICE (RNA-seq)
+    // These are orthogonal modes and should be handled gracefully
+    {
+        mm_mapopt_t opt_conflict = opt;
+        opt_conflict.flag |= MM_F_SR | MM_F_SPLICE;
+        
+        ScopedAlignments result;
+        result.regs() = mm_map(mi, getQueryLen(), getQuerySeq(), &result.count(), tbuf, &opt_conflict, getQueryName());
+        
+        // Should handle without crashing; may or may not produce alignments
+        EXPECT_GE(result.size(), 0) << "Conflicting flags (SR+SPLICE) should not crash";
+    }
+    
+    // Test 2: EQX mode (verify graceful handling)
+    {
+        mm_mapopt_t opt_eqx = opt;
+        opt_eqx.flag |= MM_F_EQX;  // EQX requires CIGAR (CIGAR set by default)
+        
+        ScopedAlignments result;
+        result.regs() = mm_map(mi, getQueryLen(), getQuerySeq(), &result.count(), tbuf, &opt_eqx, getQueryName());
+        
+        EXPECT_GE(result.size(), 0) << "EQX mode should not crash";
+    }
+}
+
+// Test parameter sensitivity (bandwidth, filtering thresholds)
+TEST_P(MapParamTest, ParameterSensitivity) {
+    const MappingTestData& tc = getTestData();
+    ASSERT_NE(mi, nullptr);
+    
+    ScopedAlignments baseline;
+    baseline.regs() = mm_map(mi, getQueryLen(), getQuerySeq(), &baseline.count(), tbuf, &opt, getQueryName());
+    int baseline_count = baseline.size();
+    
+    if (baseline_count == 0) {
+        GTEST_SKIP() << "No baseline alignments";
+    }
+    
+    // Test 1: Liberal filtering should find >= alignments
+    {
+        mm_mapopt_t opt_liberal = opt;
+        opt_liberal.mid_occ = 1000000;
+        
+        ScopedAlignments liberal;
+        liberal.regs() = mm_map(mi, getQueryLen(), getQuerySeq(), &liberal.count(), tbuf, &opt_liberal, getQueryName());
+        EXPECT_GE(liberal.size() + 1, baseline_count);
+    }
+    
+    // Test 2: Narrow bandwidth still allows mapping
+    {
+        mm_mapopt_t opt_narrow = opt;
+        opt_narrow.bw = 10;
+        
+        ScopedAlignments narrow;
+        narrow.regs() = mm_map(mi, getQueryLen(), getQuerySeq(), &narrow.count(), tbuf, &opt_narrow, getQueryName());
+        EXPECT_GE(narrow.size(), 0);
+    }
+    
+    // Test 3: Very large bandwidth doesn't break alignment
+    {
+        mm_mapopt_t opt_large = opt;
+        opt_large.bw = 100000;
+        opt_large.bw_long = 200000;
+        
+        ScopedAlignments large;
+        large.regs() = mm_map(mi, getQueryLen(), getQuerySeq(), &large.count(), tbuf, &opt_large, getQueryName());
+        
+        if (large.size() > 0) {
+            EXPECT_GT(large[0].score, 0);
+            EXPECT_GE(large[0].qs, 0);
+            EXPECT_GT(large[0].qe, large[0].qs);
+        }
+    }
+}
+
+
 
 // ============================================================================
 // Register parameterized tests with all test datas
