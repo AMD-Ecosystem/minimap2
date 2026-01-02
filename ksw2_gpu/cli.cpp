@@ -398,34 +398,10 @@ static void global_aln(const char *algo, void *km, const char *qseq_, const char
 		p_dhost = (int8_t*)malloc(cumulative_p_rounded    * sizeof(uint8_t));
 		CHECK(hipMemcpy(p_dhost, p_d, cumulative_p_rounded    * sizeof(uint8_t), hipMemcpyDeviceToHost));
 		
-		size_t total_size = cumulative_p_rounded;  
-		uint8_t *p_raw = (uint8_t*)p_dhost;  
-		std::cout<< "Printing the DP matrix (direction) from GPU:\n";
-		for (size_t i = 0; i < total_size; ++i) {  
-			uint8_t v = p_raw[i];
-			uint8_t dir =
-				(v & 0x08) ? 1 :
-				(v & 0x10) ? 2 :
-				(v & 0x20) ? 3 :
-				(v & 0x40) ? 4 : 0;
-
-			// printf("%02x(d=%u) ", (unsigned int)v, dir); 
-			printf("(d=%u) ",  dir); 
-			// printf("%02x [", v);
-			// printf("%c", (v & 0x08) ? 'D' : '.');  // diag
-			// printf("%c", (v & 0x10) ? 'I' : '.');  // ins
-			// printf("%c", (v & 0x20) ? 'L' : '.');  // long ins
-			// printf("%c", (v & 0x40) ? 'D' : '.');  // del
-			// printf("] ");
-			if ((i + 1) % 16 == 0) printf("\n");  
-		}  
-		printf("\nTotal bytes: %zu\n", total_size); 
-
-		// std::chrono::duration<double> time = (end - start);
 		diff += time_k.count(); // time.count();
 
 		for(auto e : ez_v) 
-			std::cout << "This is from GPU: " << e.score << std::endl;
+			std::cout << "This score is from GPU: " << e.score << std::endl;
 
 		CHECK(hipFree(qseq_d));
 		CHECK(hipFree(tseq_d));
@@ -1498,52 +1474,13 @@ static void global_aln(const char *algo, void *km, const char *qseq_, const char
 		p_host = (int8_t*)malloc((((size_t)(qlen + tlen - 1)) * n_col_ + 1) *16* sizeof(int8_t));
 		CHECK(hipMemcpy(p_host, p, (((size_t)(qlen + tlen - 1)) * n_col_ + 1) * 16 * sizeof(int8_t), hipMemcpyDeviceToHost));
 
-		//need to work on this
-		/*
-		int rev_cigar = !!(flag & KSW_EZ_REV_CIGAR);
-		if (!ez->zdropped && !(flag&KSW_EZ_EXTZ_ONLY)) {
-			ksw_backtrack(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_*16, tlen-1, qlen-1, &ez->m_cigar, &ez->n_cigar, &ez->cigar);
-		} else if (!ez->zdropped && (flag&KSW_EZ_EXTZ_ONLY) && ez->mqe + end_bonus > (int)ez->max) {
-			ez->reach_end = 1;
-			ksw_backtrack(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_*16, ez->mqe_t, qlen-1, &ez->m_cigar, &ez->n_cigar, &ez->cigar);
-		} else if (ez->max_t >= 0 && ez->max_q >= 0) {
-			ksw_backtrack(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_*16, ez->max_t, ez->max_q, &ez->m_cigar, &ez->n_cigar, &ez->cigar);
-		}
-		*/
-		// End of work on this
-		
-		size_t total_size = (size_t)(qlen + tlen - 1) * n_col_ * 16;  
-		uint8_t *p_raw = (uint8_t*)p_host;  
-		std::cout<<"total_size: "<< total_size <<"\n";
-		std::cout<< "Printing the DP matrix (direction) from GPU:\n";
-		for (size_t i = 0; i < total_size; ++i) {  
-			uint8_t v = p_raw[i];
-			uint8_t dir =
-				(v & 0x08) ? 1 :
-				(v & 0x10) ? 2 :
-				(v & 0x20) ? 3 :
-				(v & 0x40) ? 4 : 0;
-
-			// printf("%02x(d=%u) ", (unsigned int)v, dir); 
-			printf("%02x ", (unsigned int)v); 
-			// printf("(d=%u) ",  dir); 
-			// printf("%02x [", v);
-			// printf("%c", (v & 0x08) ? 'D' : '.');  // diag
-			// printf("%c", (v & 0x10) ? 'I' : '.');  // ins
-			// printf("%c", (v & 0x20) ? 'L' : '.');  // long ins
-			// printf("%c", (v & 0x40) ? 'D' : '.');  // del
-			// printf("] ");
-			if ((i + 1) % 16 == 0) printf("\n");  
-		}  
-		printf("\nTotal bytes: %zu\n", total_size); 
-		// free(p_host);
 		std::chrono::duration<double> time_k = (end_k - start_k);
 		// printf("%f\n", time_k.count());
 
 		std::chrono::duration<double> time = (end - start);
 		diff += time.count();
 
-		printf("This is from extd2_gpu: %d\n", ez->score);
+		printf("This score is from extd2_gpu: %d\n", ez->score);
 
 		CHECK(hipFree(qseq_d));
 		CHECK(hipFree(tseq_d));

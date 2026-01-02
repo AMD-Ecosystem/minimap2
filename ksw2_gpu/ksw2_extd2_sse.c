@@ -435,66 +435,12 @@ void ksw_extd2_sse(void *km, int qlen, const uint8_t *query, int tlen, const uin
 		//for (t = st0; t <= en0; ++t) printf("(%d,%d)\t(%d,%d,%d,%d)\t%d\n", r, t, ((int8_t*)u)[t], ((int8_t*)v)[t], ((int8_t*)x)[t], ((int8_t*)y)[t], H[t]); // for debugging
 	}
 
-	printf ("This is from CPU: %d\n", ez->score);
+	printf ("This score is from CPU: %d\n", ez->score);
 
 	kfree(km, mem);
 	if (!approx_max) kfree(km, H);
 	if (with_cigar) { // backtrack
-		// std::cout<<"total_size: "<< total_size <<"\n";
-		printf("total_size %d\n", (qlen + tlen - 1) * n_col_ * 16);
-		// printf("Raw direction matrix values from ksw2_extd2_sse (CPU):\n");  
-		// size_t total_size = (size_t)(qlen + tlen - 1) * n_col_ * 16;  
-		// uint8_t *p_raw = (uint8_t*)p;  
-
-		// for (size_t i = 0; i < total_size; ++i) {  
-		// 	uint8_t dir = p_raw[i] & 0x07;
-
-		// 	printf("%02x ", p_raw[i]); 
-		// 	// printf("(d=%u) ",  dir);  
-		// 	if ((i + 1) % 16 == 0) printf("\n");  
-		// }  
-		// printf("\nTotal bytes: %zu\n", total_size); 
-
-		//debugging
-		printf("Raw direction matrix values from ksw2_extd2_sse (CPU):\n");  
-		size_t total_size = (size_t)(qlen + tlen - 1) * n_col_ * 16;  
-		uint8_t *p_raw = (uint8_t*)p;  
-
-		for (size_t i = 0; i < total_size; ++i) {  
-			uint8_t val = p_raw[i];
-			uint8_t dir = val & 0x07;
-
-			// Compute row and lane index
-			int row = i / (n_col_ * 16);          // row index in DP matrix
-			int lane = i % (n_col_ * 16);         // column/lane index in row
-
-			// Check if lane is within valid range for this row
-			int valid = (lane >= off[row] && lane <= off_end[row]);
-
-			printf("%02x%s ", val, valid ? "" : "*"); // mark invalid lanes with '*'
-			// printf("%02x%s ", val, valid ? "" : "*");
-			if(!valid){
-				p_raw[i] = 0; // set invalid entries to 0
-
-			}
-			
-			// printf("%02x ", p_raw[i]);
-
-			if ((i + 1) % 16 == 0) printf("\n");  
-		}  
-		printf("\nTotal bytes: %zu\n", total_size); 
-		uint8_t *p = (uint8_t*)p_raw;  
-
-		printf("Corrected Raw direction matrix values after masking invalid entries (CPU):\n");
-		for(size_t i = 0; i < total_size; ++i) {  
-			printf("%02x ", p[i]); 
-			// printf("(d=%u) ",  dir);  
-			if ((i + 1) % 16 == 0) printf("\n");  
-		}  
-		
-		//end of debugging
-
-		
+				
 		int rev_cigar = !!(flag & KSW_EZ_REV_CIGAR);
 		if (!ez->zdropped && !(flag&KSW_EZ_EXTZ_ONLY)) {
 			ksw_backtrack(km, 1, rev_cigar, 0, (uint8_t*)p, off, off_end, n_col_*16, tlen-1, qlen-1, &ez->m_cigar, &ez->n_cigar, &ez->cigar);
@@ -504,7 +450,7 @@ void ksw_extd2_sse(void *km, int qlen, const uint8_t *query, int tlen, const uin
 		} else if (ez->max_t >= 0 && ez->max_q >= 0) {
 			ksw_backtrack(km, 1, rev_cigar, 0, (uint8_t*)p, off, off_end, n_col_*16, ez->max_t, ez->max_q, &ez->m_cigar, &ez->n_cigar, &ez->cigar);
 		}
-		printf("CIGAR string with corrected p: ");  
+		printf("CIGAR string: ");  
 		for (int i = 0; i < ez->n_cigar; ++i) {  
 			printf("%u%c", ez->cigar[i] >> 4, "MIDNSHP=XB"[ez->cigar[i] & 0xf]);  
 		}  
