@@ -5,17 +5,12 @@
 #include <chrono>
 #include <iostream>
 #include <vector>
-#include <numeric>
-#include <cassert> 
+#include <cassert>
+#include <numeric> 
 #include <algorithm>
 #include "ksw2.h"
 #include "kseq.h"
 KSEQ_INIT(gzFile, gzread)
-
-#ifndef PRINT_ALN_PROTO
-#define PRINT_ALN_PROTO
-static void print_aln(const char *tname, const char *qname, ksw_extz_t *ez);
-#endif
 
 #ifdef HAVE_GABA
 #include "gaba.h"
@@ -43,6 +38,23 @@ static void print_aln(const char *tname, const char *qname, ksw_extz_t *ez);
 		printf("GPU Error - %s:%d '%s'\n", __FILE__, __LINE__, hipGetErrorString(err)); 	\
 		exit(1);																			\
 	}																						\
+#define THRESHOLD 20000
+
+#define HIPCHECK(err) {                                                             \
+  if (err != hipSuccess) {                                                          \
+    printf("GPU Error - %s:%d '%s'\n", __FILE__, __LINE__, hipGetErrorString(err)); \
+    exit(1);                                                                        \
+  }                                                                                 \
+}
+
+#define CHECK_HOSTCALL(call) {                                                      \
+  const hipError_t err = call;                                                      \
+  HIPCHECK(err);                                                                    \
+}
+
+#define CHECK_KERNELCALL() {                                                        \
+  const hipError_t err = hipGetLastError();                                         \
+  HIPCHECK(err);                                                                    \
 }
 
 unsigned char seq_nt4_table[256] = {
@@ -66,7 +78,6 @@ unsigned char seq_nt4_table[256] = {
 
 double diff = 0.0;
 uint64_t cells = 0;
-static int g_print_cigar = 0; // global flag to enable CIGAR printing
 
 static void ksw_gen_simple_mat(int m, int8_t *mat, int8_t a, int8_t b)
 {
@@ -257,7 +268,7 @@ static void global_aln(const char *algo, void *km, const char *qseq_, const char
 		uint64_t k = 0;
 		for(int i = 0; i < num_align; i++){
 			for(int j = 0; j < qlen_v[i]; j++){
-				contiguous_qseq[k + j] = seq_nt4_table[(uint8_t)query_batch[i][j]];
+				contiguous_qseq[k + j] = query_batch[i][j];
 			}
 			k += qlen_rounded_v[i];
 		}
@@ -265,7 +276,7 @@ static void global_aln(const char *algo, void *km, const char *qseq_, const char
 		k = 0;
 		for(int i = 0; i < num_align; i++){
 			for(int j = 0; j < tlen_v[i]; j++){
-				contiguous_tseq[k + j] = seq_nt4_table[(uint8_t)target_batch[i][j]];
+				contiguous_tseq[k + j] = target_batch[i][j];
 			}
 			k += tlen_rounded_v[i];
 		}
@@ -383,46 +394,14 @@ static void global_aln(const char *algo, void *km, const char *qseq_, const char
 		std::chrono::duration<double> time_k = (end_k - start_k);
 
 		CHECK(hipMemcpy(ez_v.data(), ez_d, num_align * sizeof(ksw_extz_t), hipMemcpyDeviceToHost));
-
-		// std::chrono::duration<double> time = (end - start);
+		int8_t *p_dhost;
+		p_dhost = (int8_t*)malloc(cumulative_p_rounded    * sizeof(uint8_t));
+		CHECK(hipMemcpy(p_dhost, p_d, cumulative_p_rounded    * sizeof(uint8_t), hipMemcpyDeviceToHost));
+		
 		diff += time_k.count(); // time.count();
 
-		// Print GPU scores only when not requesting CIGAR output.
-		// if (!g_print_cigar) {
-		if(true){
-			for (auto &e : ez_v)
-				std::cout << "this score is from GPU: " << e.score << std::endl;
-		}
-
-		// Optional: CPU backtracking to reconstruct CIGARs for the same pairs
-		if (g_print_cigar) {
-			for (uint32_t i = 0; i < num_align; ++i) {
-				ksw_extz_t ez_cpu; memset(&ez_cpu, 0, sizeof(ez_cpu));
-				// Use the same flags as GPU but ensure backtracking
-				int flag_bt = (flag & ~KSW_EZ_SCORE_ONLY);
-				int8_t mat_bt[25];
-				for (int r=0;r<5;r++) for (int c=0;c<5;c++) mat_bt[r*5+c] = (r==c? mat[0] : mat[1]);
-				// Pointers into contiguous encoded buffers
-				const uint8_t* qptr_enc = &contiguous_qseq[ qlen_rounded_ps_v[i] ];
-				const uint8_t* tptr_enc = &contiguous_tseq[ tlen_rounded_ps_v[i] ];
-				// GPU packed path aligns reverse query; reconstruct same for CPU backtracking
-				std::vector<uint8_t> qrev(qlen_v[i]);
-				for (int qi = 0; qi < (int)qlen_v[i]; ++qi) qrev[qi] = qptr_enc[qlen_v[i]-1 - qi];
-				const uint8_t* qptr_bt = qrev.data();
-
-				ksw_extd2_sse(km, qlen_v[i], (uint8_t*)qptr_bt, tlen_v[i], (uint8_t*)tptr_enc,
-							   5, mat_bt, q, e, q2, e2, w, zdrop, 0, flag_bt, &ez_cpu);
-				// Override CPU-computed score with the GPU score
-				ez_cpu.score = ez_v[i].score;
-				// Consolidated per-pair line with explicit labels
-				printf("GPU_score:t%u\tq%u\tscore=%d\tCPU:cigar=", i, i, ez_v[i].score);
-				for (int ci = 0; ci < ez_cpu.n_cigar; ++ci) {
-					printf("%d%c", ez_cpu.cigar[ci] >> 4, "MID"[ez_cpu.cigar[ci] & 0xf]);
-				}
-				putchar('\n');
-				kfree(km, ez_cpu.cigar);
-			}
-		}
+		for(auto e : ez_v) 
+			std::cout << "This score is from GPU: " << e.score << std::endl;
 
 		CHECK(hipFree(qseq_d));
 		CHECK(hipFree(tseq_d));
@@ -553,7 +532,7 @@ static void global_aln(const char *algo, void *km, const char *qseq_, const char
 		uint64_t k = 0;
 		for(int i = 0; i < num_align; i++){
 			for(int j = 0; j < qlen_v[i]; j++){
-				contiguous_qseq[k + j] = seq_nt4_table[(uint8_t)query_batch[i][j]];
+				contiguous_qseq[k + j] = query_batch[i][j];
 			}
 			k += qlen_rounded_v[i];
 		}
@@ -561,7 +540,7 @@ static void global_aln(const char *algo, void *km, const char *qseq_, const char
 		k = 0;
 		for(int i = 0; i < num_align; i++){
 			for(int j = 0; j < tlen_v[i]; j++){
-				contiguous_tseq[k + j] = seq_nt4_table[(uint8_t)target_batch[i][j]];
+				contiguous_tseq[k + j] = target_batch[i][j];
 			}
 			k += tlen_rounded_v[i];
 		}
@@ -1016,7 +995,7 @@ static void global_aln(const char *algo, void *km, const char *qseq_, const char
 		diff += time_k.count(); // time.count();
 
 		for(auto e : ez_v) 
-			std::cout << "this score is from GPU " << e.score << std::endl;
+			std::cout << e.score << std::endl;
 
 		CHECK(hipFree(qseq_d));
 		CHECK(hipFree(tseq_d));
@@ -1282,7 +1261,7 @@ static void global_aln(const char *algo, void *km, const char *qseq_, const char
 		diff += time_k.count(); // time.count();
 
 		for(auto e : ez_v) 
-			std::cout << "This score is from GPU " << e.score << std::endl;
+			std::cout << e.score << std::endl;
 
 		CHECK(hipFree(qseq_d));
 		CHECK(hipFree(tseq_d));
@@ -1491,14 +1470,17 @@ static void global_aln(const char *algo, void *km, const char *qseq_, const char
 		CHECK(hipMemcpy(ez, ez_d, sizeof(ksw_extz_t), hipMemcpyDeviceToHost));
 
 		const auto end = std::chrono::high_resolution_clock::now();
-		
+		int8_t *p_host;
+		p_host = (int8_t*)malloc((((size_t)(qlen + tlen - 1)) * n_col_ + 1) *16* sizeof(int8_t));
+		CHECK(hipMemcpy(p_host, p, (((size_t)(qlen + tlen - 1)) * n_col_ + 1) * 16 * sizeof(int8_t), hipMemcpyDeviceToHost));
+
 		std::chrono::duration<double> time_k = (end_k - start_k);
 		// printf("%f\n", time_k.count());
 
 		std::chrono::duration<double> time = (end - start);
 		diff += time.count();
 
-		// printf("%d\n", ez->score);
+		printf("This score is from extd2_gpu: %d\n", ez->score);
 
 		CHECK(hipFree(qseq_d));
 		CHECK(hipFree(tseq_d));
@@ -1849,16 +1831,15 @@ static void global_aln(const char *algo, void *km, const char *qseq_, const char
 
 static void print_aln(const char *tname, const char *qname, ksw_extz_t *ez)
 {
-	if (!g_print_cigar) return;
-	if (tname && *tname && qname && *qname) printf("%s\t%s\t%d", tname, qname, ez->score);
-	else printf("%d", ez->score);
-	if (ez->n_cigar > 0) {
-		int i;
-		putchar('\t');
-		for (i = 0; i < ez->n_cigar; ++i)
-			printf("%d%c", ez->cigar[i]>>4, "MID"[ez->cigar[i]&0xf]);
-	}
-	putchar('\n');
+	// printf("%s\t%s\t%d", tname, qname, ez->score);
+	// printf("\t%d\t%d\t%d", ez->max, ez->max_t, ez->max_q);
+	// if (ez->n_cigar > 0) {
+	// 	int i;
+	// 	putchar('\t');
+	// 	for (i = 0; i < ez->n_cigar; ++i)
+	// 		printf("%d%c", ez->cigar[i]>>4, "MID"[ez->cigar[i]&0xf]);
+	// }
+	// putchar('\n');
 }
 
 #define REALLOC(ptr, len) ((ptr) = (__typeof__(ptr))realloc((ptr), (len) * sizeof(*(ptr))))
@@ -1875,7 +1856,6 @@ typedef struct {
 
 int main(int argc, char *argv[])
 {
-	// g_print_cigar is global; default 0
 	void *km = 0;
 	int8_t a = 2, b = 4, q = 4, e = 2, q2 = 13, e2 = 1;
 	int c, i, pair = 1, w = -1, flag = 0, rep = 1, zdrop = -1, no_kalloc = 0, junc_pen = 5;
@@ -1909,7 +1889,7 @@ int main(int argc, char *argv[])
 	// std::cout << "sharedMemPerMultiprocessor: " << prop.sharedMemPerMultiprocessor << std::endl;
 
 	// @todo: add junc_pen as a cli option
-	while ((c = getopt(argc, argv, "t:w:R:rsgz:A:B:O:E:Ka:jpC")) >= 0) {
+	while ((c = getopt(argc, argv, "t:w:R:rsgz:A:B:O:E:Ka:jp")) >= 0) {
 		if (c == 't') algo = optarg;
 		else if (c == 'w') w = atoi(optarg);
 		else if (c == 'R') rep = atoi(optarg);
@@ -1927,10 +1907,6 @@ int main(int argc, char *argv[])
 		} else if (c == 'E') {
 			e = e2 = strtol(optarg, &s, 10);
 			if (*s == ',') e2 = strtol(s+1, &s, 10);
-		} else if (c == 'C') {
-			g_print_cigar = 1;
-			// Ensure we compute CIGAR by disabling score-only if set
-			flag &= ~KSW_EZ_SCORE_ONLY;
 		}
 	}
 
@@ -1948,7 +1924,6 @@ int main(int argc, char *argv[])
 		fprintf(stderr, "  -O INT[,INT]  gap open penalty [%d,%d]\n", q, q2);
 		fprintf(stderr, "  -E INT[,INT]  gap extension penalty [%d,%d]\n", e, e2);
 		fprintf(stderr, "  -a            all vs all\n");
-		fprintf(stderr, "  -C            print CIGAR (CPU backtracking)\n");
 		return 1;
 	}
 	
