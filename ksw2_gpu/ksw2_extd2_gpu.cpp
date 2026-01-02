@@ -241,6 +241,8 @@ __global__ void ksw_extd2_gpu(// void *km,
 			__syncthreads();
 
 		} else if (!(flag&KSW_EZ_RIGHT)) { /* gap left-alignment */
+			// std::cout<<"Gap left-alignment first"<<std::endl;
+			// printf("Gap left-alignment first\n");
 			
 			// int8_t* const pr = p + ((size_t)r * n_col_ - st_)*16; // __m128i *pr = p + (size_t)r * n_col_ - st_;
 			const size_t size = (size_t)r * n_col_ * 16 - st;
@@ -300,15 +302,17 @@ __global__ void ksw_extd2_gpu(// void *km,
 					b2 = b2 - (z - q2);   						
 
 					x[tid] = (a > 0 ? a : 0)  - qe;
-					d = a > 0 ? 0x08 : 0;
+					d |= a > 0 ? 0x08 : 0;
 					y[tid] = (b > 0 ? b : 0) - qe;
-					d = b > 0 ? 0x10 : 0;
+					d |= b > 0 ? 0x10 : 0;
 					x2[tid] = (a2 > 0 ? a2 : 0) - qe2;
-					d = a2 > 0 ? 0x20 : 0;
+					d |= a2 > 0 ? 0x20 : 0;
 					y2[tid] = (b2 > 0 ? b2 : 0) - qe2;
-					d = b2 > 0 ? 0x40 : 0;
+					d |= b2 > 0 ? 0x40 : 0;
 
 					p[size + tid] = d; 
+
+
 				}
 				
 			}
@@ -316,7 +320,8 @@ __global__ void ksw_extd2_gpu(// void *km,
 			__syncthreads();
 
 		} else { /* gap right-alignment */
-			
+			// std::cout<<"Gap right-alignment first"<<std::endl;
+			printf("Gap right-alignment first\n");
 			const size_t size = (size_t)r * (n_col_*16) - st;
 			off[r] = st, off_end[r] = en;
 
@@ -375,13 +380,13 @@ __global__ void ksw_extd2_gpu(// void *km,
 					b2 = b2 - (z - q2);   						
 
 					x[tid] = (a > 0 ? a : 0)  - qe;
-					d = a > 0 ? 0x08 : 0;
+					d |= a > 0 ? 0x08 : 0;
 					y[tid] = (b > 0 ? b : 0) - qe;
-					d = b > 0 ? 0x10 : 0;
+					d |= b > 0 ? 0x10 : 0;
 					x2[tid] = (a2 > 0 ? a2 : 0) - qe2;
-					d = a2 > 0 ? 0x20 : 0;
+					d |= a2 > 0 ? 0x20 : 0;
 					y2[tid] = (b2 > 0 ? b2 : 0) - qe2;
-					d = b2 > 0 ? 0x40 : 0;
+					d |= b2 > 0 ? 0x40 : 0;
 
 					p[size + tid] = d; 
 				}
@@ -733,6 +738,8 @@ __global__ void ksw_extd2_gpu( // void *km,
 			__syncthreads();
 
 		} else if (!(flag&KSW_EZ_RIGHT)) { /* gap left-alignment */
+			// std::cout<<"Gap left-alignment"<<std::endl;
+			printf("Gap left-alignment\n");
 			
 			// int8_t* const pr = p + ((size_t)r * n_col_ - st_)*16; // __m128i *pr = p + (size_t)r * n_col_ - st_;
 			const size_t size = (size_t)r * n_col_ * 16 - st;
@@ -798,13 +805,13 @@ __global__ void ksw_extd2_gpu( // void *km,
 					b2 = b2 - (z - q2);   						
 
 					x[tid] = (a > 0 ? a : 0)  - qe;
-					d = a > 0 ? 0x08 : 0;
+					d |= a > 0 ? 0x08 : 0;
 					y[tid] = (b > 0 ? b : 0) - qe;
-					d = b > 0 ? 0x10 : 0;
+					d |= b > 0 ? 0x10 : 0;
 					x2[tid] = (a2 > 0 ? a2 : 0) - qe2;
-					d = a2 > 0 ? 0x20 : 0;
+					d |= a2 > 0 ? 0x20 : 0;
 					y2[tid] = (b2 > 0 ? b2 : 0) - qe2;
-					d = b2 > 0 ? 0x40 : 0;
+					d |= b2 > 0 ? 0x40 : 0;
 
 					p[size + tid] = d; 
 				}
@@ -814,6 +821,8 @@ __global__ void ksw_extd2_gpu( // void *km,
 			__syncthreads();
 
 		} else { /* gap right-alignment */
+			// std::cout<<"Gap right-alignment"<<std::endl;
+			printf("Gap right-alignment\n");
 			// int8_t* const pr = p + ((size_t)r * n_col_ - st_)*16; // __m128i *pr = p + (size_t)r * n_col_ - st_;
 			const size_t size = (size_t)r * (n_col_*16) - st;
 			off[r] = st, off_end[r] = en;
@@ -881,13 +890,13 @@ __global__ void ksw_extd2_gpu( // void *km,
 					b2 = b2 - (z - q2);   						
 
 					x[tid] = (a > 0 ? a : 0)  - qe;
-					d = a > 0 ? 0x08 : 0;
+					d |= a > 0 ? 0x08 : 0;
 					y[tid] = (b > 0 ? b : 0) - qe;
-					d = b > 0 ? 0x10 : 0;
+					d |= b > 0 ? 0x10 : 0;
 					x2[tid] = (a2 > 0 ? a2 : 0) - qe2;
-					d = a2 > 0 ? 0x20 : 0;
+					d |= a2 > 0 ? 0x20 : 0;
 					y2[tid] = (b2 > 0 ? b2 : 0) - qe2;
-					d = b2 > 0 ? 0x40 : 0;
+					d |= b2 > 0 ? 0x40 : 0;
 
 					p[size + tid] = d; 
 				}
