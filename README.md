@@ -1,6 +1,15 @@
 # mm2-gb
 mm2-gb is based on minimap2-v2.24 with GPU accelerated chaining kernel for high throughput accurate mapping of ultra-long reads. 
 ![mm2-workflow (1)](https://github.com/Minimap2onGPU/minimap2/assets/42312167/5ae47c34-a8e0-487a-9ebf-fc2bf7d30154)
+
+## Documentation
+
+| Document | Description |
+|----------|-------------|
+| [CMAKE_BUILD.md](CMAKE_BUILD.md) | CMake build instructions and presets |
+| [tests/README.md](tests/README.md) | Unit testing guide and coverage |
+| [scripts/README.md](scripts/README.md) | Utility scripts documentation |
+
 ## System Requirements
 OS: linux. tested on Ubuntu 20.04, Ubuntu 22.04
 
