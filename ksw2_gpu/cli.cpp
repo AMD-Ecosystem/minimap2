@@ -38,6 +38,23 @@ KSEQ_INIT(gzFile, gzread)
 		printf("GPU Error - %s:%d '%s'\n", __FILE__, __LINE__, hipGetErrorString(err)); 	\
 		exit(1);																			\
 	}																						\
+#define THRESHOLD 20000
+
+#define HIPCHECK(err) {                                                             \
+  if (err != hipSuccess) {                                                          \
+    printf("GPU Error - %s:%d '%s'\n", __FILE__, __LINE__, hipGetErrorString(err)); \
+    exit(1);                                                                        \
+  }                                                                                 \
+}
+
+#define CHECK_HOSTCALL(call) {                                                      \
+  const hipError_t err = call;                                                      \
+  HIPCHECK(err);                                                                    \
+}
+
+#define CHECK_KERNELCALL() {                                                        \
+  const hipError_t err = hipGetLastError();                                         \
+  HIPCHECK(err);                                                                    \
 }
 
 unsigned char seq_nt4_table[256] = {
