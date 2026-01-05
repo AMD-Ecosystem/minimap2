@@ -62,6 +62,13 @@ uint32_t ks_ksmall_uint32_t(size_t n, uint32_t arr[], size_t kk);
 void mm_sketch(void *km, const char *str, int len, int w, int k, uint32_t rid, int is_hpc, mm128_v *p);
 
 mm_seed_t *mm_collect_matches(void *km, int *_n_m, int qlen, int max_occ, int max_max_occ, int dist, const mm_idx_t *mi, const mm128_v *mv, int64_t *n_a, int *rep_len, int *n_mini_pos, uint64_t **mini_pos);
+/**
+ * Filter high-occurrence query minimizers in-place.
+ * @param km          memory pool
+ * @param mv          vector of minimizers to filter and compact
+ * @param q_occ_max   absolute cap on occurrences before filtering
+ * @param q_occ_frac  fractional cap relative to total minimizers
+ */
 void mm_seed_mz_flt(void *km, mm128_v *mv, int32_t q_occ_max, float q_occ_frac);
 
 double mm_event_identity(const mm_reg1_t *r);
