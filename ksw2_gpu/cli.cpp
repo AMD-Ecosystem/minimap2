@@ -1474,6 +1474,43 @@ static void global_aln(const char *algo, void *km, const char *qseq_, const char
 		p_host = (int8_t*)malloc((((size_t)(qlen + tlen - 1)) * n_col_ + 1) *16* sizeof(int8_t));
 		CHECK(hipMemcpy(p_host, p, (((size_t)(qlen + tlen - 1)) * n_col_ + 1) * 16 * sizeof(int8_t), hipMemcpyDeviceToHost));
 
+		int *off = nullptr, *off_end = nullptr;
+		if (!(flag & KSW_EZ_SCORE_ONLY)) {
+			off = (int*)malloc((qlen + tlen - 1) * sizeof(int));
+			off_end = (int*)malloc((qlen + tlen - 1) * sizeof(int));
+			CHECK(hipMemcpy(off, off_d, (qlen + tlen - 1) * sizeof(int), hipMemcpyDeviceToHost));
+			CHECK(hipMemcpy(off_end, off_r_d, (qlen + tlen - 1) * sizeof(int), hipMemcpyDeviceToHost));
+		}
+		
+		int end_bonus = 0;
+		int rev_cigar = !!(flag & KSW_EZ_REV_CIGAR);
+		if (!ez->zdropped && !(flag&KSW_EZ_EXTZ_ONLY)) {
+			ksw_backtrack(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_*16, tlen-1, qlen-1, &ez->m_cigar, &ez->n_cigar, &ez->cigar);
+			printf("CIGAR string: ");  
+			for (int i = 0; i < ez->n_cigar; ++i) {  
+				printf("%u%c", ez->cigar[i] >> 4, "MIDNSHP=XB"[ez->cigar[i] & 0xf]);  
+			}  
+			printf("\n"); 
+		} else if (!ez->zdropped && (flag&KSW_EZ_EXTZ_ONLY) && ez->mqe + end_bonus > (int)ez->max) {
+			ez->reach_end = 1;
+			ksw_backtrack(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_*16, ez->mqe_t, qlen-1, &ez->m_cigar, &ez->n_cigar, &ez->cigar);
+			printf("CIGAR string: ");  
+			for (int i = 0; i < ez->n_cigar; ++i) {  
+				printf("%u%c", ez->cigar[i] >> 4, "MIDNSHP=XB"[ez->cigar[i] & 0xf]);  
+			}  
+			printf("\n"); 
+		} else if (ez->max_t >= 0 && ez->max_q >= 0) {
+			ksw_backtrack(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_*16, ez->max_t, ez->max_q, &ez->m_cigar, &ez->n_cigar, &ez->cigar);
+			printf("CIGAR string: ");  
+			for (int i = 0; i < ez->n_cigar; ++i) {  
+				printf("%u%c", ez->cigar[i] >> 4, "MIDNSHP=XB"[ez->cigar[i] & 0xf]);  
+			}  
+			printf("\n"); 
+		}
+		
+		if (off) free(off);
+		if (off_end) free(off_end);
+
 		std::chrono::duration<double> time_k = (end_k - start_k);
 		// printf("%f\n", time_k.count());
 
@@ -1481,7 +1518,7 @@ static void global_aln(const char *algo, void *km, const char *qseq_, const char
 		diff += time.count();
 
 		printf("This score is from extd2_gpu: %d\n", ez->score);
-
+		free(p_host);
 		CHECK(hipFree(qseq_d));
 		CHECK(hipFree(tseq_d));
 		CHECK(hipFree(mat_d));

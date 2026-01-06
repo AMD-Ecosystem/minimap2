@@ -19,7 +19,7 @@ echo $(hostname)
 echo "-------------------------------"
 echo "First benchmark"
 
-./ksw2-test -t extd2_gpu_packed mm2_dump_seqs/t_target.fa mm2_dump_seqs/t_query.fa > out_gpu1_cigar
+./ksw2-test -t extd2_gpu mm2_dump_seqs/t_target.fa mm2_dump_seqs/t_query.fa > out_gpu1_cigar
 ./ksw2-test -t extd2_sse mm2_dump_seqs/t_target.fa mm2_dump_seqs/t_query.fa > out_sse1_cigar
 
 diff out_gpu1_cigar out_sse1_cigar
