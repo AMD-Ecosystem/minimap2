@@ -252,7 +252,7 @@ static inline void ksw_backtrack(void *km, int is_rot, int is_rev, int min_intro
 		uint32_t *d_cigar = nullptr;
 		hipMalloc(&d_cigar, n_cigar * sizeof(uint32_t));
 		hipMemcpy(d_cigar, cigar, n_cigar * sizeof(uint32_t), hipMemcpyHostToDevice);
-		backtrack_cigar_gpu<<<(n_cigar+255)/256, 256>>>(d_cigar, n_cigar);
+		backtrack_cigar_gpu<<<(n_cigar+255)/256, 256>>>(d_cigar, n_cigar); //GPU kernel to reverse CIGAR
 		hipMemcpy(cigar, d_cigar, n_cigar * sizeof(uint32_t), hipMemcpyDeviceToHost);
 		hipFree(d_cigar);
 
