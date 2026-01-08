@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <hip/hip_runtime.h>
+#include <iostream>
 
 #define KSW_NEG_INF -0x40000000
 
@@ -203,6 +204,18 @@ static inline uint32_t *ksw_push_cigar(void *km, int *n_cigar, int *m_cigar, uin
 	return cigar;
 }
 
+static __global__ void backtrack_cigar_gpu(uint32_t *cigar, int n_cigar)
+{
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx < n_cigar/2) {
+        uint32_t tmp = cigar[idx];
+		cigar[idx] = cigar[n_cigar - 1 - idx];
+		cigar[n_cigar - 1 - idx] = tmp;
+        
+    }
+}
+
+
 // In the backtrack matrix, value p[] has the following structure:
 //   bit 0-2: which type gets the max - 0 for H, 1 for E, 2 for F, 3 for \tilde{E} and 4 for \tilde{F}
 //   bit 3/0x08: 1 if a continuation on the E state (bit 5/0x20 for a continuation on \tilde{E})
@@ -235,9 +248,19 @@ static inline void ksw_backtrack(void *km, int is_rot, int is_rev, int min_intro
 	}
 	if (i >= 0) cigar = ksw_push_cigar(km, &n_cigar, &m_cigar, cigar, min_intron_len > 0 && i >= min_intron_len? KSW_CIGAR_N_SKIP : KSW_CIGAR_DEL, i + 1); // first deletion
 	if (j >= 0) cigar = ksw_push_cigar(km, &n_cigar, &m_cigar, cigar, KSW_CIGAR_INS, j + 1); // first insertion
-	if (!is_rev)
-		for (i = 0; i < n_cigar>>1; ++i) // reverse CIGAR
-			tmp = cigar[i], cigar[i] = cigar[n_cigar-1-i], cigar[n_cigar-1-i] = tmp;
+	if (!is_rev){
+		uint32_t *d_cigar = nullptr;
+		hipMalloc(&d_cigar, n_cigar * sizeof(uint32_t));
+		hipMemcpy(d_cigar, cigar, n_cigar * sizeof(uint32_t), hipMemcpyHostToDevice);
+		backtrack_cigar_gpu<<<(n_cigar+255)/256, 256>>>(d_cigar, n_cigar); //GPU kernel to reverse CIGAR
+		hipMemcpy(cigar, d_cigar, n_cigar * sizeof(uint32_t), hipMemcpyDeviceToHost);
+		hipFree(d_cigar);
+
+		// for (i = 0; i < n_cigar>>1; ++i){ // reverse CIGAR
+		// 	tmp = cigar[i], cigar[i] = cigar[n_cigar-1-i], cigar[n_cigar-1-i] = tmp;
+		// 	std::cout<<"iteration: "<<i<<" cigar data: "<<cigar[i]<< " length: "<<n_cigar<<std::endl;
+		// }
+	}
 	*m_cigar_ = m_cigar, *n_cigar_ = n_cigar, *cigar_ = cigar;
 }
 
