@@ -240,9 +240,9 @@ __global__ void ksw_extz2_gpu( //void *km,
 					b = b - z;  					
 
 					x[tid] = a > 0 ? a : 0;
-					d = a > 0 ? 0x08 : 0;
+					d |= a > 0 ? 0x08 : 0;
 					y[tid] = b > 0 ? b : 0;
-					d = b > 0 ? 0x10 : 0;
+					d |= b > 0 ? 0x10 : 0;
 
 					pr[tid] = d; 
 				}
@@ -298,9 +298,9 @@ __global__ void ksw_extz2_gpu( //void *km,
 					b = b - (z - q);   													
 					
 					x[tid] = (a > 0 ? a : 0);
-					d = a > 0 ? 0x08 : 0;
+					d |= a > 0 ? 0x08 : 0;
 					y[tid] = (b > 0 ? b : 0);
-					d = b > 0 ? 0x10 : 0;
+					d |= b > 0 ? 0x10 : 0;
 
 					pr[tid] = d; 
 				}
