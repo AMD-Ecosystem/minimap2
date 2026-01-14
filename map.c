@@ -1250,84 +1250,84 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 			km = tr->pending_batch.km;
 		}
 
-	// Prepare read structures based on whether segments should be processed independently
-	// or together as a pair (for paired-end reads)
-	if (s->p->opt->flag & MM_F_INDEPEND_SEG) {
-		// Independent mode (--no-pairing): each segment gets its own chain_read_t structure
-		// Used when paired-end constraints should not be applied during mapping
-		for (j = 0; j < s->n_seg[i]; ++j) {
-			// Allocate arrays for single segment
-			read_ptr->qlens = (int*)kmalloc(km, sizeof(int));
-			read_ptr->qseqs = (const char**)kmalloc(km, sizeof(const char*));
-			
-			// Apply reverse complement if needed based on paired-end orientation settings
-			// pe_ori bit 1: RC read 1 if set, bit 0: RC read 2 if set
-			if (s->n_seg[i] == 2 && ((j == 0 && (pe_ori >> 1 & 1)) || (j == 1 && (pe_ori & 1))))
-				mm_revcomp_bseq(&s->seq[off + j]);
-			
-			// Store single segment data
-			read_ptr->qlens[0] = s->seq[off + j].l_seq;
-			read_ptr->qseqs[0] = s->seq[off + j].seq;
-			read_ptr->n_seg = 1;  // Mark as single segment
+		// Prepare read structures based on whether segments should be processed independently
+		// or together as a pair (for paired-end reads)
+		if (s->p->opt->flag & MM_F_INDEPEND_SEG) {
+			// Independent mode (--no-pairing): each segment gets its own chain_read_t structure
+			// Used when paired-end constraints should not be applied during mapping
+			for (j = 0; j < s->n_seg[i]; ++j) {
+				// Allocate arrays for single segment
+				read_ptr->qlens = (int*)kmalloc(km, sizeof(int));
+				read_ptr->qseqs = (const char**)kmalloc(km, sizeof(const char*));
 
-			// Set read metadata
-			read_ptr->seq.i = i;           // Original read index
-			read_ptr->seq.seg_id = j;      // Segment ID (0 or 1 for paired-end)
-			strcpy(read_ptr->seq.name, s->seq[off + j].name);
+				// Apply reverse complement if needed based on paired-end orientation settings
+				// pe_ori bit 1: RC read 1 if set, bit 0: RC read 2 if set
+				if (s->n_seg[i] == 2 && ((j == 0 && (pe_ori >> 1 & 1)) || (j == 1 && (pe_ori & 1))))
+					mm_revcomp_bseq(&s->seq[off + j]);
+
+				// Store single segment data
+				read_ptr->qlens[0] = s->seq[off + j].l_seq;
+				read_ptr->qseqs[0] = s->seq[off + j].seq;
+				read_ptr->n_seg = 1; // Mark as single segment
+
+				// Set read metadata
+				read_ptr->seq.i = i; // Original read index
+				read_ptr->seq.seg_id = j; // Segment ID (0 or 1 for paired-end)
+				strcpy(read_ptr->seq.name, s->seq[off + j].name);
+				read_ptr->seq.n_alt = s->p->mi->n_alt;
+				read_ptr->seq.is_alt = 0;
+
+				read_ptr++; // Move to next independent read structure
+			}
+
+		} else {
+			// Paired mode (default): both segments stored in single chain_read_t structure
+			// Enables mate-aware mapping for better accuracy in paired-end data
+
+			// Allocate arrays to hold all segments (typically 2 for paired-end)
+			read_ptr->qlens = (int*)kmalloc(km, s->n_seg[i] * sizeof(int));
+			read_ptr->qseqs = (const char**)kmalloc(km, s->n_seg[i] * sizeof(const char*));
+			read_ptr->n_seg = s->n_seg[i]; // Store number of segments (usually 2)
+
+			// Process each segment and store in the same structure
+			for (j = 0; j < s->n_seg[i]; ++j) {
+				// Apply reverse complement based on orientation settings
+				if (s->n_seg[i] == 2 && ((j == 0 && (pe_ori >> 1 & 1)) || (j == 1 && (pe_ori & 1))))
+					mm_revcomp_bseq(&s->seq[off + j]);
+
+				// Store segment data at index j
+				read_ptr->qlens[j] = s->seq[off + j].l_seq;
+				read_ptr->qseqs[j] = s->seq[off + j].seq;
+			}
+
+			// Set read metadata (uses first segment's name for the pair)
+			read_ptr->seq.i = i;
+			read_ptr->seq.seg_id = 0; // Primary segment ID
+			strcpy(read_ptr->seq.name, s->seq[off].name);
 			read_ptr->seq.n_alt = s->p->mi->n_alt;
 			read_ptr->seq.is_alt = 0;
 
-			read_ptr++;  // Move to next independent read structure
+			read_ptr++; // Move past this paired read structure
 		}
 
+
+		// Seed finding stage: generate minimizer seeds for each read
+		for (j = 0; j < n_indep_reads; j++) {
+			read_ptr--;
+			mm_map_seed(s->p->mi, s->p->opt, read_ptr, b, km);
+			if (tr->is_pending)
+				tr->pending_batch.total_n += read_ptr->n;
+			else
+				tr->acc_batch.total_n += read_ptr->n;
+			assert(read_ptr->n_mini_pos >= 0);
+		}
+
+
+		// move reads from acc_batch to pending_batch if neccessary
+		mm_trbuf_is_full(tr, s);
 	} else {
-		// Paired mode (default): both segments stored in single chain_read_t structure
-		// Enables mate-aware mapping for better accuracy in paired-end data
-		
-		// Allocate arrays to hold all segments (typically 2 for paired-end)
-		read_ptr->qlens = (int*)kmalloc(km, s->n_seg[i] * sizeof(int));
-		read_ptr->qseqs = (const char**)kmalloc(km, s->n_seg[i] * sizeof(const char*));
-		read_ptr->n_seg = s->n_seg[i];  // Store number of segments (usually 2)
-		
-		// Process each segment and store in the same structure
-		for (j = 0; j < s->n_seg[i]; ++j) {
-			// Apply reverse complement based on orientation settings
-			if (s->n_seg[i] == 2 && ((j == 0 && (pe_ori >> 1 & 1)) || (j == 1 && (pe_ori & 1))))
-				mm_revcomp_bseq(&s->seq[off + j]);
-			
-			// Store segment data at index j
-			read_ptr->qlens[j] = s->seq[off + j].l_seq;
-			read_ptr->qseqs[j] = s->seq[off + j].seq;
-		}
-
-		// Set read metadata (uses first segment's name for the pair)
-		read_ptr->seq.i = i;
-		read_ptr->seq.seg_id = 0;  // Primary segment ID
-		strcpy(read_ptr->seq.name, s->seq[off].name);
-		read_ptr->seq.n_alt = s->p->mi->n_alt;
-		read_ptr->seq.is_alt = 0;
-
-		read_ptr++;  // Move past this paired read structure
+		tr->is_full = 1; // set acc_batch to ready to launch if this is the last read
 	}
-
-
-	// Seed finding stage: generate minimizer seeds for each read
-	for (j = 0; j < n_indep_reads; j++) {
-		read_ptr--;
-		mm_map_seed(s->p->mi, s->p->opt, read_ptr, b, km);
-		if (tr->is_pending)
-			tr->pending_batch.total_n += read_ptr->n;
-		else
-			tr->acc_batch.total_n += read_ptr->n;
-		assert(read_ptr->n_mini_pos >= 0);
-	}
-
-
-	// move reads from acc_batch to pending_batch if neccessary
-	mm_trbuf_is_full(tr, s);
-} else {
-	tr->is_full = 1; // set acc_batch to ready to launch if this is the last read
-}
 
 	// Did we accumulate enough reads or get to the last batch of reads?
 	while (tr->is_full || (i_in == -1 && tr->has_launched)) {
@@ -1385,7 +1385,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 				// end of cpu kernel
 #ifdef MM_ENABLE_HIP
 			}
-		// GPU chaining only supports DP algorithm; fall back to CPU when MM_F_RMQ is set
+			// GPU chaining only supports DP algorithm; fall back to CPU when MM_F_RMQ is set
 		} else if ((s->p->opt->flag & MM_F_GPU_CHAIN) && !(s->p->opt->flag & MM_F_RMQ)) { // clean up if all the pending kernels have been launched
 			assert(i_in == -1 && tr->has_launched);
 			mm_batch_trbuf_t kernel_batch;

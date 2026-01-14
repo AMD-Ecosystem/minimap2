@@ -4,6 +4,7 @@ project(minimap2 VERSION 2.0 LANGUAGES C CXX)
 # Options
 option(BUILD_EXTRA "Build extra programs (sdust, minimap2-lite)" OFF)
 option(BUILD_TESTING "Build unit tests" OFF)
+option(BUILD_CLI_TOOLS "Build CLI tools for staged mapping (mm2_seed, mm2_chain, mm2_align)" ON)
 option(ENABLE_COVERAGE "Enable code coverage" OFF)
 option(ENABLE_ASAN "Enable AddressSanitizer" OFF)
 option(ENABLE_TSAN "Enable ThreadSanitizer" OFF)
@@ -417,6 +418,7 @@ message(STATUS "AddressSanitizer: ${ENABLE_ASAN}")
 message(STATUS "ThreadSanitizer: ${ENABLE_TSAN}")
 message(STATUS "Build Extra: ${BUILD_EXTRA}")
 message(STATUS "Build Testing: ${BUILD_TESTING}")
+message(STATUS "Build CLI Tools: ${BUILD_CLI_TOOLS}")
 
 # Testing support
 if(BUILD_TESTING)
@@ -435,4 +437,9 @@ if(BUILD_TESTING)
     
     # Add test subdirectory
     add_subdirectory(tests)
+endif()
+
+# CLI tools for staged mapping (independent of testing)
+if(BUILD_CLI_TOOLS)
+    add_subdirectory(cli)
 endif()
