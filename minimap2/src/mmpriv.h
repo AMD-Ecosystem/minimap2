@@ -9,6 +9,7 @@
 /* Include stage-specific private headers */
 #include "seed_priv.h"
 #include "chain_priv.h"
+#include "hit_priv.h"
 #include "align_priv.h"
 
 #define MM_PARENT_UNSET   (-1)
