@@ -39,7 +39,7 @@ sdust_buf_t *sdust_buf_init(void *km);
 void sdust_buf_destroy(sdust_buf_t *buf);
 
 /**
- * Core SDUST algorithm to identify low-complexity (high-entropy) regions in a DNA sequence
+ * Core SDUST algorithm to identify low-complexity regions in a DNA sequence
  * Based on Morgulis et al. (2006) symmetric DUST algorithm
  * @param seq    DNA sequence as byte array (uses seq_nt4_table for conversion)
  * @param l_seq  Length of sequence; if negative, strlen() is used
