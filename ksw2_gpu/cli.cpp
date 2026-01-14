@@ -1593,8 +1593,8 @@ static void global_aln(const char *algo, void *km, const char *qseq_, const char
 		int8_t* donor; 
 		int8_t* acceptor; 
 
-		int tlen_ = (tlen + 15) / 16;									// round to multiple of 16
-		int n_col_ = qlen < tlen? qlen : tlen;
+		int tlen_ = (tlen + 15) / 16;								// round to multiple of 16
+		int n_col_ = ((qlen < tlen? qlen : tlen) + 15) / 16 + 1; // must match kernel's n_col_
 		int qlen_ = (qlen + 15) / 16;
 
 		const auto start = std::chrono::high_resolution_clock::now();
@@ -1622,9 +1622,18 @@ static void global_aln(const char *algo, void *km, const char *qseq_, const char
 		CHECK(hipMemcpy(tseq_d, tseq, tlen*sizeof(uint8_t), hipMemcpyHostToDevice));
 		CHECK(hipMemcpy(mat_d, mat, 25*sizeof(uint8_t), hipMemcpyHostToDevice));
 
+		// long_thres controls when a splice state (state==3) is treated as an
+		// intron (CIGAR N) instead of a deletion.
+		int long_thres = (q2 - q) / e - 1;
+		if (q2 > q + e + long_thres * e)
+			++long_thres;
+
+		// Ensure both kernel and backtrack see the same splice/rev flags
+		int flag_kernel = flag | KSW_EZ_SPLICE_FOR | KSW_EZ_REV_CIGAR;
+
 		ksw_exts2_gpu<<<1, 64>>>(
 			u, v, x, y, x2, s, p, H, off_d, off_r_d, acceptor, donor,
-			qlen, qseq_d, tlen, tseq_d, m, mat_d, q, e, q2, noncan, zdrop, junc_bonus, junc_pen, flag|KSW_EZ_SPLICE_FOR|KSW_EZ_REV_CIGAR, 0, ez_d);
+			qlen, qseq_d, tlen, tseq_d, m, mat_d, q, e, q2, noncan, zdrop, junc_bonus, junc_pen, flag_kernel, 0, ez_d);
 		// ksw_extd2_gpu(km, qlen, (uint8_t*)qseq, tlen, (uint8_t*)tseq, m, mat, q, e, q2, e2, w, zdrop, 0, flag, ez);	
 		CHECK(hipGetLastError());											
 		CHECK(hipDeviceSynchronize());
@@ -1632,8 +1641,57 @@ static void global_aln(const char *algo, void *km, const char *qseq_, const char
 		CHECK(hipMemcpy(ez, ez_d, sizeof(ksw_extz_t), hipMemcpyDeviceToHost));
 
 		const auto end = std::chrono::high_resolution_clock::now();
+		int8_t *p_host;
+		p_host = (int8_t*)malloc((((size_t)(qlen + tlen - 1)) * n_col_ + 1) *16* sizeof(int8_t));
+		CHECK(hipMemcpy(p_host, p, (((size_t)(qlen + tlen - 1)) * n_col_ + 1) * 16 * sizeof(int8_t), hipMemcpyDeviceToHost));
+
+		int *off = nullptr, *off_end = nullptr;
+		if (!(flag & KSW_EZ_SCORE_ONLY)) {
+			off = (int*)malloc((qlen + tlen - 1) * sizeof(int));
+			off_end = (int*)malloc((qlen + tlen - 1) * sizeof(int));
+			CHECK(hipMemcpy(off, off_d, (qlen + tlen - 1) * sizeof(int), hipMemcpyDeviceToHost));
+			CHECK(hipMemcpy(off_end, off_r_d, (qlen + tlen - 1) * sizeof(int), hipMemcpyDeviceToHost));
+		}
+		
+		int end_bonus = 0;
+		int rev_cigar = !!(flag_kernel & KSW_EZ_REV_CIGAR);
+		if (!ez->zdropped && !(flag&KSW_EZ_EXTZ_ONLY)) {
+			ksw_backtrack(km, 1, rev_cigar, long_thres, (uint8_t*)p_host, off, off_end, n_col_*16, tlen-1, qlen-1, &ez->m_cigar, &ez->n_cigar, &ez->cigar);
+			printf("CIGAR string: ");  
+			for (int i = 0; i < ez->n_cigar; ++i) {  
+				printf("%u%c", ez->cigar[i] >> 4, "MIDNSHP=XB"[ez->cigar[i] & 0xf]);  
+			}  
+			printf("\n"); 
+		} else if (!ez->zdropped && (flag&KSW_EZ_EXTZ_ONLY) && ez->mqe + end_bonus > (int)ez->max) {
+			ez->reach_end = 1;
+			ksw_backtrack(km, 1, rev_cigar, long_thres, (uint8_t*)p_host, off, off_end, n_col_*16, ez->mqe_t, qlen-1, &ez->m_cigar, &ez->n_cigar, &ez->cigar);
+			printf("CIGAR string: ");  
+			for (int i = 0; i < ez->n_cigar; ++i) {  
+				printf("%u%c", ez->cigar[i] >> 4, "MIDNSHP=XB"[ez->cigar[i] & 0xf]);  
+			}  
+			printf("\n"); 
+		} else if (ez->max_t >= 0 && ez->max_q >= 0) {
+			ksw_backtrack(km, 1, rev_cigar, long_thres, (uint8_t*)p_host, off, off_end, n_col_*16, ez->max_t, ez->max_q, &ez->m_cigar, &ez->n_cigar, &ez->cigar);
+			printf("CIGAR string: ");  
+			for (int i = 0; i < ez->n_cigar; ++i) {  
+				printf("%u%c", ez->cigar[i] >> 4, "MIDNSHP=XB"[ez->cigar[i] & 0xf]);  
+			}  
+			printf("\n"); 
+		}
+		
+		if (off) free(off);
+		if (off_end) free(off_end);
+
+		// std::chrono::duration<double> time_k = (end_k - start_k);
+		// printf("%f\n", time_k.count());
+
 		std::chrono::duration<double> time = (end - start);
 		diff += time.count();
+
+		printf("This score is from exts2_gpu: %d\n", ez->score);
+		free(p_host);
+		// std::chrono::duration<double> time = (end - start);
+		// diff += time.count();
 
 		// printf("%d\n", ez->score);
 
