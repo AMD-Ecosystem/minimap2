@@ -1,0 +1,94 @@
+/**
+ * @file chain_priv.h
+ * @brief Private types and functions for the chaining stage
+ *
+ * This header contains internal structures and functions used by the
+ * chaining stage of the mapping pipeline (anchor chaining using
+ * dynamic programming or RMQ-based algorithms).
+ */
+
+#ifndef CHAIN_PRIV_H
+#define CHAIN_PRIV_H
+
+#include "minimap.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * @brief Chain anchors using dynamic programming
+ * @param max_dist_x  Maximum distance in reference
+ * @param max_dist_y  Maximum distance in query
+ * @param bw          Bandwidth
+ * @param max_skip    Maximum number of anchors to skip
+ * @param max_iter    Maximum iterations
+ * @param min_cnt     Minimum anchor count per chain
+ * @param min_sc      Minimum chain score
+ * @param gap_scale   Gap penalty scaling factor
+ * @param is_cdna     cDNA mode flag
+ * @param n_segs      Number of segments
+ * @param n           Number of anchors
+ * @param a           Anchor array (sorted by reference position)
+ * @param n_u_        Output: number of chains
+ * @param _u          Output: chain scores and counts
+ * @param km          Memory pool
+ * @return            Reordered anchor array
+ */
+mm128_t *mm_chain_dp(int max_dist_x, int max_dist_y, int bw, int max_skip, int max_iter,
+                     int min_cnt, int min_sc, float gap_scale, int is_cdna, int n_segs,
+                     int64_t n, mm128_t *a, int *n_u_, uint64_t **_u, void *km);
+
+/**
+ * @brief Chain anchors using linear gap penalty DP
+ * @param max_dist_x    Maximum distance in reference
+ * @param max_dist_y    Maximum distance in query
+ * @param bw            Bandwidth
+ * @param max_skip      Maximum number of anchors to skip
+ * @param max_iter      Maximum iterations
+ * @param min_cnt       Minimum anchor count per chain
+ * @param min_sc        Minimum chain score
+ * @param chn_pen_gap   Chain gap penalty
+ * @param chn_pen_skip  Chain skip penalty
+ * @param is_cdna       cDNA mode flag
+ * @param n_segs        Number of segments
+ * @param n             Number of anchors
+ * @param a             Anchor array
+ * @param n_u_          Output: number of chains
+ * @param _u            Output: chain scores and counts
+ * @param km            Memory pool
+ * @return              Reordered anchor array
+ */
+mm128_t *mg_lchain_dp(int max_dist_x, int max_dist_y, int bw, int max_skip, int max_iter,
+                      int min_cnt, int min_sc, float chn_pen_gap, float chn_pen_skip,
+                      int is_cdna, int n_segs, int64_t n, mm128_t *a, int *n_u_,
+                      uint64_t **_u, void *km);
+
+/**
+ * @brief Chain anchors using RMQ (Range Maximum Query)
+ * @param max_dist        Maximum distance
+ * @param max_dist_inner  Maximum inner distance
+ * @param bw              Bandwidth
+ * @param max_chn_skip    Maximum chain skip
+ * @param cap_rmq_size    RMQ size cap
+ * @param min_cnt         Minimum anchor count per chain
+ * @param min_sc          Minimum chain score
+ * @param chn_pen_gap     Chain gap penalty
+ * @param chn_pen_skip    Chain skip penalty
+ * @param n               Number of anchors
+ * @param a               Anchor array
+ * @param n_u_            Output: number of chains
+ * @param _u              Output: chain scores and counts
+ * @param km              Memory pool
+ * @return                Reordered anchor array
+ */
+mm128_t *mg_lchain_rmq(int max_dist, int max_dist_inner, int bw, int max_chn_skip,
+                       int cap_rmq_size, int min_cnt, int min_sc, float chn_pen_gap,
+                       float chn_pen_skip, int64_t n, mm128_t *a, int *n_u_,
+                       uint64_t **_u, void *km);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* CHAIN_PRIV_H */

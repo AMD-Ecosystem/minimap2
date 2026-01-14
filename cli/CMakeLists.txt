@@ -12,7 +12,11 @@ target_link_libraries(mm2_seed
 )
 
 target_include_directories(mm2_seed PRIVATE
-    ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/minimap2/include/minimap2
+    ${CMAKE_SOURCE_DIR}/minimap2/src
+    ${CMAKE_SOURCE_DIR}/minimap2/seed/include
+    ${CMAKE_SOURCE_DIR}/minimap2/chain/include
+    ${CMAKE_SOURCE_DIR}/minimap2/align/include
     ${CMAKE_SOURCE_DIR}/cJSON
 )
 
@@ -27,7 +31,11 @@ target_link_libraries(mm2_chain
 )
 
 target_include_directories(mm2_chain PRIVATE
-    ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/minimap2/include/minimap2
+    ${CMAKE_SOURCE_DIR}/minimap2/src
+    ${CMAKE_SOURCE_DIR}/minimap2/seed/include
+    ${CMAKE_SOURCE_DIR}/minimap2/chain/include
+    ${CMAKE_SOURCE_DIR}/minimap2/align/include
     ${CMAKE_SOURCE_DIR}/cJSON
 )
 
@@ -42,7 +50,11 @@ target_link_libraries(mm2_align
 )
 
 target_include_directories(mm2_align PRIVATE
-    ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/minimap2/include/minimap2
+    ${CMAKE_SOURCE_DIR}/minimap2/src
+    ${CMAKE_SOURCE_DIR}/minimap2/seed/include
+    ${CMAKE_SOURCE_DIR}/minimap2/chain/include
+    ${CMAKE_SOURCE_DIR}/minimap2/align/include
     ${CMAKE_SOURCE_DIR}/cJSON
 )
 

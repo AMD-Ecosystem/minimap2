@@ -43,7 +43,8 @@
                 "ms-python.python",
                 "eamodio.gitlens",
                 "ms-vscode.cpptools-extension-pack",
-                "mhutchie.git-graph"
+                "mhutchie.git-graph",
+                "bierner.markdown-mermaid"
             ]
         }
     }
