@@ -418,4 +418,3 @@ if (!ctx.init(ref_path, query_path, k, w)) return 1;
 
 - [minimap2 man page](../minimap2.1)
 - [Algorithm overview](../docs/ARCHITECTURE_GUIDE.md)
-- [Seeding details](../docs/mm_map_seed.md)
