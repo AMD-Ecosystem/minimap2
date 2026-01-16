@@ -43,6 +43,16 @@ static inline int mm_qname_same(const char *s1, const char *s2)
 	return (l1 == l2 && strncmp(s1, s2, l1) == 0);
 }
 
+/**
+ * Compute the reverse complement of a biological sequence in-place
+ * @s: pointer to sequence structure to reverse complement
+ *
+ * Performs two operations:
+ * 1. Reverses the nucleotide sequence order
+ * 2. Complements each base (A↔T, C↔G) using seq_comp_table
+ * Also reverses quality scores if present to maintain alignment with sequence.
+ * This is used to convert between forward and reverse DNA strands.
+ */
 static inline void mm_revcomp_bseq(mm_bseq1_t *s)
 {
 	int i, t, l = s->l_seq;

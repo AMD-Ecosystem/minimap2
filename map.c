@@ -38,8 +38,8 @@ static inline void free_read(chain_read_t* in, void* km)
 }
 
 /**
- * mm_tbuf_init: Initialize a thread buffer with memory pool
- * @return: pointer to newly initialized mm_tbuf_t structure
+ * Initialize a thread buffer with memory pool.
+ * @return pointer to newly initialized mm_tbuf_t structure
  *
  * This function allocates and initializes a per-thread buffer used for memory management
  * during sequence mapping. Each thread gets its own memory pool (km) to minimize contention.
@@ -55,8 +55,8 @@ mm_tbuf_t* mm_tbuf_init(void)
 }
 
 /**
- * mm_tbuf_destroy: Deallocate thread buffer and clean up memory pool
- * @b: pointer to mm_tbuf_t to destroy
+ * Deallocate thread buffer and clean up memory pool.
+ * @param b pointer to mm_tbuf_t to destroy
  *
  * Releases all resources associated with a thread buffer including the memory pool.
  * Safe to call with NULL pointer.
@@ -70,9 +70,9 @@ void mm_tbuf_destroy(mm_tbuf_t* b)
 }
 
 /**
- * mm_tbuf_get_km: Get memory pool pointer from thread buffer
- * @b: pointer to mm_tbuf_t
- * @return: void* pointer to the memory pool (km) contained in the buffer
+ * Get memory pool pointer from thread buffer.
+ * @param b pointer to mm_tbuf_t
+ * @return void* pointer to the memory pool (km) contained in the buffer
  *
  * Simple accessor function to retrieve the memory pool from a thread buffer.
  * This allows other functions to allocate memory from the thread-local pool.
@@ -83,9 +83,9 @@ void* mm_tbuf_get_km(mm_tbuf_t* b)
 }
 
 /**
- * mm_trbuf_batch_init: Initialize a batch of reads for pipelined processing
- * @batch_: pointer to mm_batch_trbuf_t to initialize
- * @batch_max_reads: maximum number of reads this batch can hold
+ * Initialize a batch of reads for pipelined processing.
+ * @param batch_ pointer to mm_batch_trbuf_t to initialize
+ * @param batch_max_reads maximum number of reads this batch can hold
  *
  * Prepares a read batch by allocating space for chain_read_t structures and
  * creating a dedicated memory pool. Batches accumulate reads for processing
@@ -102,11 +102,11 @@ static void mm_trbuf_batch_init(mm_batch_trbuf_t* batch_, int batch_max_reads)
 }
 
 /**
- * mm_trbuf_batch_reset: Reset a batch after processing - free reads and manage memory
- * @batch_: pointer to mm_batch_trbuf_t to reset
- * @batch_max_reads: (unused) maximum number of reads in batch
- * @opt: mapping options (used for memory limit settings)
- * 
+ * Reset a batch after processing - free reads and manage memory.
+ * @param batch_ pointer to mm_batch_trbuf_t to reset
+ * @param batch_max_reads (unused) maximum number of reads in batch
+ * @param opt mapping options (used for memory limit settings)
+ *
  * Clears all reads from a batch and validates memory pool consistency.
  * May destroy and reinitialize the memory pool if it has grown too large.
  * This is crucial for maintaining reasonable memory usage across many reads.
@@ -143,7 +143,7 @@ static void mm_trbuf_batch_reset(mm_batch_trbuf_t* batch_, int batch_max_reads, 
 
 /**
  * mm_trbuf_batch_destroy: Complete cleanup of a batch - destroy reads and memory pool
- * @batch_: pointer to mm_batch_trbuf_t to destroy
+ * @param batch_ pointer to mm_batch_trbuf_t to destroy
  * 
  * Performs full cleanup of a read batch including all contained reads, associated data,
  * and the dedicated memory pool. Validates memory consistency before destroying.
@@ -175,9 +175,9 @@ static void mm_trbuf_batch_destroy(mm_batch_trbuf_t* batch_)
 
 /**
  * mm_trbuf_init: Initialize thread read batch buffer with 3-batch pipelining
- * @batch_max_reads: max reads per batch
- * @opt: mapping options
- * @return: pointer to initialized mm_trbuf_t structure
+ * @param batch_max_reads max reads per batch
+ * @param opt mapping options
+ * @return pointer to initialized mm_trbuf_t structure
  *
  * Creates a pipelined buffering system with 3 batches:
  * - acc_batch: accumulates reads (CPU processes seeds)
@@ -203,7 +203,7 @@ static mm_trbuf_t* mm_trbuf_init(const int batch_max_reads, const mm_mapopt_t* o
 
 /**
  * mm_trbuf_destroy: Destroy all 3 batches in thread read buffer
- * @tr: pointer to mm_trbuf_t to destroy
+ * @param tr pointer to mm_trbuf_t to destroy
  * 
  * Cleans up the entire pipelined batch system by destroying each of the three
  * batches (accumulation, pending, and launched) and freeing the container.
@@ -292,12 +292,12 @@ static void free_step(step_t* s)
 
 /**
  * mm_dust_minier: Filter out minimizers that overlap with low-complexity regions (DUST)
- * @km: memory pool for allocation
- * @n: number of minimizers
- * @a: array of mm128_t minimizers
- * @l_seq: sequence length
- * @seq: sequence string
- * @sdust_thres: SDUST threshold (<=0 disables filtering)
+ * @param km memory pool for allocation
+ * @param n number of minimizers
+ * @param a array of mm128_t minimizers
+ * @param l_seq sequence length
+ * @param seq sequence string
+ * @param sdust_thres SDUST threshold (<=0 disables filtering)
  * @return: number of minimizers kept after filtering
  *
  * Uses SDUST algorithm to identify low-complexity regions and removes minimizers
@@ -335,14 +335,14 @@ static int mm_dust_minier(void* km, int n, mm128_t* a, int l_seq, const char* se
 }
 
 /**
- * collect_minimizers: Collect all k-mer minimizers from query sequence(s)
- * @km: memory pool for allocation
- * @opt: mapping options
- * @mi: minimap2 index
- * @n_segs: number of segments (query sequences)
- * @qlens: array of query lengths
- * @seqs: array of query sequences
- * @mv: output vector of mm128_t minimizers
+ * Collect all k-mer minimizers from query sequence(s).
+ * @param km memory pool for allocation
+ * @param opt mapping options
+ * @param mi minimap2 index
+ * @param n_segs number of segments (query sequences)
+ * @param qlens array of query lengths
+ * @param seqs array of query sequences
+ * @param mv output vector of mm128_t minimizers
  *
  * Sketches each query segment to find canonical k-mer minimizers. Adjusts positions
  * for multi-segment queries and applies SDUST filtering to remove low-complexity minimizers.
@@ -369,13 +369,13 @@ KSORT_INIT(heap, mm128_t, heap_lt)
 
 /**
  * skip_seed: Decide whether to skip a seed match based on flags
- * @flag: mapping flags (NO_DIAG, NO_DUAL, FOR_ONLY, REV_ONLY)
- * @r: reference anchor position
- * @q: query seed information
- * @qname: query name
- * @qlen: query length
- * @mi: minimap2 index
- * @is_self: output flag indicating self-chain
+ * @param flag mapping flags (NO_DIAG, NO_DUAL, FOR_ONLY, REV_ONLY)
+ * @param r reference anchor position
+ * @param q query seed information
+ * @param qname query name
+ * @param qlen query length
+ * @param mi minimap2 index
+ * @param is_self output flag indicating self-chain
  * @return: 1 if seed should be skipped, 0 if should be kept
  *
  * Implements various filtering rules:
@@ -413,19 +413,19 @@ static inline int skip_seed(int flag, uint64_t r, const mm_seed_t* q, const char
 }
 
 /**
- * collect_seed_hits_heap: Collect seed hits using heap-based sorting
- * @km: memory pool for allocation
- * @opt: mapping options
- * @max_occ: maximum seed occurrence threshold
- * @mi: minimap2 index
- * @qname: query name
- * @mv: minimizers vector
- * @qlen: query length
- * @n_a: output number of anchors collected
- * @rep_len: output repetitive length
- * @n_mini_pos: output number of minimizer positions
- * @mini_pos: output minimizer positions
- * @return: mm128_t array of seed anchors
+ * Collect seed hits using heap-based sorting.
+ * @param km memory pool for allocation
+ * @param opt mapping options
+ * @param max_occ maximum seed occurrence threshold
+ * @param mi minimap2 index
+ * @param qname query name
+ * @param mv minimizers vector
+ * @param qlen query length
+ * @param n_a output number of anchors collected
+ * @param rep_len output repetitive length
+ * @param n_mini_pos output number of minimizer positions
+ * @param mini_pos output minimizer positions
+ * @return mm128_t array of seed anchors
  *
  * Collects seed hits using a min-heap for memory-constrained processing.
  * Processes seeds in priority order instead of loading all at once.
@@ -501,18 +501,18 @@ mm128_t* collect_seed_hits_heap(void* km, const mm_mapopt_t* opt, int max_occ, c
 
 /**
  * collect_seed_hits: Collect all seed hits and sort them using radix sort
- * @km: memory pool for allocation
- * @opt: mapping options
- * @max_occ: maximum seed occurrence threshold
- * @mi: minimap2 index
- * @qname: query name
- * @mv: minimizers vector
- * @qlen: query length
- * @n_a: output number of anchors collected
- * @rep_len: output repetitive length
- * @n_mini_pos: output number of minimizer positions
- * @mini_pos: output minimizer positions
- * @return: mm128_t array of sorted seed anchors
+ * @param km memory pool for allocation
+ * @param opt mapping options
+ * @param max_occ maximum seed occurrence threshold
+ * @param mi minimap2 index
+ * @param qname query name
+ * @param mv minimizers vector
+ * @param qlen query length
+ * @param n_a output number of anchors collected
+ * @param rep_len output repetitive length
+ * @param n_mini_pos output number of minimizer positions
+ * @param mini_pos output minimizer positions
+ * @return mm128_t array of sorted seed anchors
  *
  * Standard seed collection that loads all matches at once and sorts them
  * with radix_sort_128x. Preferred when memory is not a constraint.
@@ -560,16 +560,16 @@ mm128_t* collect_seed_hits(void* km, const mm_mapopt_t* opt, int max_occ, const 
 
 /**
  * chain_post: Post-process chains - set parent relationships and select suboptimal chains
- * @opt: mapping options
- * @max_chain_gap_ref: maximum gap on reference sequence
- * @mi: minimap2 index
- * @km: memory pool for allocation
- * @qlen: query length
- * @n_segs: number of query segments
- * @qlens: array of segment lengths
- * @n_regs: number of chains/regions
- * @regs: array of mapping regions
- * @a: array of anchors
+ * @param opt mapping options
+ * @param max_chain_gap_ref maximum gap on reference sequence
+ * @param mi minimap2 index
+ * @param km memory pool for allocation
+ * @param qlen query length
+ * @param n_segs number of query segments
+ * @param qlens array of segment lengths
+ * @param n_regs number of chains/regions
+ * @param regs array of mapping regions
+ * @param a array of anchors
  *
  * Performs post-chaining filtering: identifies primary/secondary chains using
  * mm_set_parent() and optionally selects subset of chains with mm_select_sub().
@@ -588,15 +588,15 @@ static void chain_post(const mm_mapopt_t* opt, int max_chain_gap_ref, const mm_i
 
 /**
  * align_regs: Perform sequence alignment on regions to generate CIGAR strings
- * @opt: mapping options
- * @mi: minimap2 index
- * @km: memory pool for allocation
- * @qlen: query length
- * @seq: query sequence
- * @n_regs: pointer to number of regions
- * @regs: array of mapping regions
- * @a: array of anchors
- * @return: aligned regions with CIGAR strings (if MM_F_CIGAR flag set)
+ * @param opt mapping options
+ * @param mi minimap2 index
+ * @param km memory pool for allocation
+ * @param qlen query length
+ * @param seq query sequence
+ * @param n_regs pointer to number of regions
+ * @param regs array of mapping regions
+ * @param a array of anchors
+ * @return aligned regions with CIGAR strings (if MM_F_CIGAR flag set)
  *
  * Performs fine-grained dynamic programming alignment on chain regions if
  * CIGAR strings are requested. Also applies post-chain filtering and selects
@@ -617,11 +617,11 @@ static mm_reg1_t* align_regs(const mm_mapopt_t* opt, const mm_idx_t* mi, void* k
 
 /**
  * mm_map_seed: STAGE 1 - Find k-mer matches between query and index
- * @mi: minimap2 index
- * @opt: mapping options
- * @read_: query read structure (containing sequences)
- * @b: thread buffer for memory management
- * @km: memory pool for allocation
+ * @param mi minimap2 index
+ * @param opt mapping options
+ * @param read_ query read structure (containing sequences)
+ * @param b thread buffer for memory management
+ * @param km memory pool for allocation
  * 
  * First stage of the mapping pipeline:
  * 1. Collect k-mer minimizers from query using mm_sketch()
@@ -709,11 +709,11 @@ void mm_map_seed(const mm_idx_t* mi, const mm_mapopt_t* opt,
 
 /**
  * mm_map_chain: STAGE 2 - Link seed hits into chains
- * @mi: minimap2 index
- * @opt: mapping options
- * @read_: query read structure (containing seed anchors from Stage 1)
- * @b: thread buffer for memory management
- * @km: memory pool for allocation
+ * @param mi minimap2 index
+ * @param opt mapping options
+ * @param read_ query read structure (containing seed anchors from Stage 1)
+ * @param b thread buffer for memory management
+ * @param km memory pool for allocation
  * 
  * Second stage of the mapping pipeline:
  * 1. Calculates chaining gap parameters based on query/reference spans
@@ -848,13 +848,13 @@ void mm_map_chain(const mm_idx_t* mi, const mm_mapopt_t* opt,
 
 /**
  * mm_map_align: STAGE 3 - Align chains and generate final mappings
- * @mi: minimap2 index
- * @opt: mapping options
- * @read_: query read structure (containing chains from Stage 2)
- * @regs: output array of mapping regions (one per segment)
- * @n_regs: output number of mappings per segment
- * @b: thread buffer for memory management
- * @km: memory pool for allocation
+ * @param mi minimap2 index
+ * @param opt mapping options
+ * @param read_ query read structure (containing chains from Stage 2)
+ * @param regs output array of mapping regions (one per segment)
+ * @param n_regs output number of mappings per segment
+ * @param b thread buffer for memory management
+ * @param km memory pool for allocation
  * 
  * Third and final stage of the mapping pipeline:
  * 1. Converts chains into mapping regions with reference coordinates
@@ -980,15 +980,15 @@ void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
 
 /**
  * mm_map_frag: Orchestrate all three mapping stages - seed, chain, align
- * @mi: minimap2 index
- * @n_segs: number of query segments
- * @qlens: array of segment lengths
- * @seqs: array of segment sequences
- * @n_regs: output number of mappings per segment
- * @regs: output mapping regions
- * @b: thread buffer for memory management
- * @opt: mapping options
- * @qname: query name
+ * @param mi minimap2 index
+ * @param n_segs number of query segments
+ * @param qlens array of segment lengths
+ * @param seqs array of segment sequences
+ * @param n_regs output number of mappings per segment
+ * @param regs output mapping regions
+ * @param b thread buffer for memory management
+ * @param opt mapping options
+ * @param qname query name
  * 
  * High-level wrapper that coordinates the entire three-stage mapping pipeline:
  * 1. Stage 1 (Seed): Finds candidate matches
@@ -1070,14 +1070,14 @@ void mm_map_frag(const mm_idx_t* mi, int n_segs, const int* qlens, const char** 
 
 /**
  * mm_map: Convenience wrapper for single-sequence mapping
- * @mi: minimap2 index
- * @qlen: query length
- * @seq: query sequence
- * @n_regs: output number of mappings
- * @b: thread buffer
- * @opt: mapping options
- * @qname: query name
- * @return: array of mapping regions
+ * @param mi minimap2 index
+ * @param qlen query length
+ * @param seq query sequence
+ * @param n_regs output number of mappings
+ * @param b thread buffer
+ * @param opt mapping options
+ * @param qname query name
+ * @return array of mapping regions
  *
  * Simplified entry point for mapping a single sequence.
  * Simply calls mm_map_frag() with n_segs=1.
@@ -1092,8 +1092,8 @@ mm_reg1_t* mm_map(const mm_idx_t* mi, int qlen, const char* seq, int* n_regs, mm
 // consolidate timers from worker threads
 /**
  * mm_consolidate_timers: Consolidate timing statistics from all worker threads
- * @s: step data with worker thread buffers
- * @p: pipeline data
+ * @param s step data with worker thread buffers
+ * @param p pipeline data
  *
  * Collects and aggregates timing information from each thread's buffer.
  * Calculates min/max/avg times for seed, chain, and align stages.
@@ -1147,8 +1147,8 @@ static void mm_consolidate_timers(step_t* s, pipeline_t* p)
 
 /**
  * mm_trbuf_is_full: Check if accumulation batch is full and manage pipelining
- * @tr: thread read buffer with 3-batch pipeline
- * @s: step data with batch configuration
+ * @param tr thread read buffer with 3-batch pipeline
+ * @param s step data with batch configuration
  * 
  * Monitors accumulation batch size and moves reads to pending batch when
  * accumulation exceeds the anchor limit. This implements the pipelined batching
@@ -1196,9 +1196,9 @@ static void mm_trbuf_is_full(mm_trbuf_t* tr, step_t* s)
 
 /**
  * worker_for: Worker thread callback for kt_for() parallelization
- * @_data: step_t structure passed to worker
- * @i_in: read index being processed (-1 signals end)
- * @tid: thread ID (used for per-thread buffers)
+ * @param _data step_t structure passed to worker
+ * @param i_in read index being processed (-1 signals end)
+ * @param tid thread ID (used for per-thread buffers)
  * 
  * Main worker function for multi-threaded mapping. Processes one read through
  * all three stages (seed->chain->align). When GPU support is enabled, uses
@@ -1250,47 +1250,68 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 			km = tr->pending_batch.km;
 		}
 
-		if (s->p->opt->flag & MM_F_INDEPEND_SEG) { // assign to different chain_read_t if segments are indepent
+		// Prepare read structures based on whether segments should be processed independently
+		// or together as a pair (for paired-end reads)
+		if (s->p->opt->flag & MM_F_INDEPEND_SEG) {
+			// Independent mode (--no-pairing): each segment gets its own chain_read_t structure
+			// Used when paired-end constraints should not be applied during mapping
 			for (j = 0; j < s->n_seg[i]; ++j) {
+				// Allocate arrays for single segment
 				read_ptr->qlens = (int*)kmalloc(km, sizeof(int));
 				read_ptr->qseqs = (const char**)kmalloc(km, sizeof(const char*));
+
+				// Apply reverse complement if needed based on paired-end orientation settings
+				// pe_ori bit 1: RC read 1 if set, bit 0: RC read 2 if set
 				if (s->n_seg[i] == 2 && ((j == 0 && (pe_ori >> 1 & 1)) || (j == 1 && (pe_ori & 1))))
 					mm_revcomp_bseq(&s->seq[off + j]);
+
+				// Store single segment data
 				read_ptr->qlens[0] = s->seq[off + j].l_seq;
 				read_ptr->qseqs[0] = s->seq[off + j].seq;
-				read_ptr->n_seg = 1;
+				read_ptr->n_seg = 1; // Mark as single segment
 
-				read_ptr->seq.i = i;
-				read_ptr->seq.seg_id = j;
+				// Set read metadata
+				read_ptr->seq.i = i; // Original read index
+				read_ptr->seq.seg_id = j; // Segment ID (0 or 1 for paired-end)
 				strcpy(read_ptr->seq.name, s->seq[off + j].name);
 				read_ptr->seq.n_alt = s->p->mi->n_alt;
 				read_ptr->seq.is_alt = 0;
 
-				read_ptr++;
+				read_ptr++; // Move to next independent read structure
 			}
 
 		} else {
+			// Paired mode (default): both segments stored in single chain_read_t structure
+			// Enables mate-aware mapping for better accuracy in paired-end data
+
+			// Allocate arrays to hold all segments (typically 2 for paired-end)
 			read_ptr->qlens = (int*)kmalloc(km, s->n_seg[i] * sizeof(int));
 			read_ptr->qseqs = (const char**)kmalloc(km, s->n_seg[i] * sizeof(const char*));
-			read_ptr->n_seg = s->n_seg[i];
+			read_ptr->n_seg = s->n_seg[i]; // Store number of segments (usually 2)
+
+			// Process each segment and store in the same structure
 			for (j = 0; j < s->n_seg[i]; ++j) {
+				// Apply reverse complement based on orientation settings
 				if (s->n_seg[i] == 2 && ((j == 0 && (pe_ori >> 1 & 1)) || (j == 1 && (pe_ori & 1))))
 					mm_revcomp_bseq(&s->seq[off + j]);
+
+				// Store segment data at index j
 				read_ptr->qlens[j] = s->seq[off + j].l_seq;
 				read_ptr->qseqs[j] = s->seq[off + j].seq;
 			}
 
+			// Set read metadata (uses first segment's name for the pair)
 			read_ptr->seq.i = i;
-			read_ptr->seq.seg_id = 0;
+			read_ptr->seq.seg_id = 0; // Primary segment ID
 			strcpy(read_ptr->seq.name, s->seq[off].name);
 			read_ptr->seq.n_alt = s->p->mi->n_alt;
 			read_ptr->seq.is_alt = 0;
 
-			read_ptr++;
+			read_ptr++; // Move past this paired read structure
 		}
 
 
-		// Seed
+		// Seed finding stage: generate minimizer seeds for each read
 		for (j = 0; j < n_indep_reads; j++) {
 			read_ptr--;
 			mm_map_seed(s->p->mi, s->p->opt, read_ptr, b, km);
@@ -1364,7 +1385,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 				// end of cpu kernel
 #ifdef MM_ENABLE_HIP
 			}
-		// GPU chaining only supports DP algorithm; fall back to CPU when MM_F_RMQ is set
+			// GPU chaining only supports DP algorithm; fall back to CPU when MM_F_RMQ is set
 		} else if ((s->p->opt->flag & MM_F_GPU_CHAIN) && !(s->p->opt->flag & MM_F_RMQ)) { // clean up if all the pending kernels have been launched
 			assert(i_in == -1 && tr->has_launched);
 			mm_batch_trbuf_t kernel_batch;
@@ -1456,7 +1477,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 
 /**
  * merge_hits: Merge mapping results from split indices
- * @s: step_t structure containing sequences and output arrays
+ * @param s step_t structure containing sequences and output arrays
  *
  * When minimap2 splits the reference into multiple indices for parallel
  * mapping, this function merges the partial results back together:
@@ -1535,10 +1556,10 @@ static void merge_hits(step_t* s)
 
 /**
  * worker_pipeline: Three-stage pipeline worker - coordinates read I/O, mapping, and output
- * @shared: pipeline_t structure with global settings
- * @step: pipeline stage (0=read, 1=map, 2=output)
- * @in: input data from previous stage (or NULL for stage 0)
- * @return: output to next stage (NULL for stage 2)
+ * @param shared pipeline_t structure with global settings
+ * @param step pipeline stage (0=read, 1=map, 2=output)
+ * @param in input data from previous stage (or NULL for stage 0)
+ * @return output to next stage (NULL for stage 2)
  *
  * Implements kt_pipeline() callback for three-stage processing:
  * - STAGE 0: Reads sequences from input file(s) into batches
@@ -1620,9 +1641,9 @@ static void* worker_pipeline(void* shared, int step, void* in)
 
 /**
  * open_bseqs: Open sequence input file handles
- * @n: number of files to open
- * @fn: array of filenames
- * @return: array of mm_bseq_file_t pointers (opened file handles)
+ * @param n number of files to open
+ * @param fn array of filenames
+ * @return array of mm_bseq_file_t pointers (opened file handles)
  *
  * Opens multiple sequence input files and returns file handles for batch reading.
  * Handles errors gracefully by closing any successfully opened files if any fail.
@@ -1647,12 +1668,12 @@ static mm_bseq_file_t** open_bseqs(int n, const char** fn)
 
 /**
  * mm_map_file_frag: Main entry point - map sequence files with multi-threading
- * @idx: minimap2 index
- * @n_segs: number of input file segments (1=single file, 2+=paired-end/fragment files)
- * @fn: array of filenames
- * @opt: mapping options
- * @n_threads: number of worker threads to use
- * @return: 0 on success, -1 on error
+ * @param idx minimap2 index
+ * @param n_segs number of input file segments (1=single file, 2+=paired-end/fragment files)
+ * @param fn array of filenames
+ * @param opt mapping options
+ * @param n_threads number of worker threads to use
+ * @return 0 on success, -1 on error
  *
  * High-level API function that:
  * 1. Opens input files
@@ -1693,11 +1714,11 @@ int mm_map_file_frag(const mm_idx_t* idx, int n_segs, const char** fn, const mm_
 
 /**
  * mm_map_file: Convenience wrapper for mapping a single sequence file
- * @idx: minimap2 index
- * @fn: filename
- * @opt: mapping options
- * @n_threads: number of worker threads
- * @return: 0 on success, -1 on error
+ * @param idx minimap2 index
+ * @param fn filename
+ * @param opt mapping options
+ * @param n_threads number of worker threads
+ * @return 0 on success, -1 on error
  *
  * Simplified entry point for single-file mapping.
  * Simply calls mm_map_file_frag() with n_segs=1.
@@ -1709,11 +1730,11 @@ int mm_map_file(const mm_idx_t* idx, const char* fn, const mm_mapopt_t* opt, int
 
 /**
  * mm_split_merge: Map sequences using split index files and merge results
- * @n_segs: number of input query sequence files
- * @fn: array of query filenames
- * @opt: mapping options
- * @n_split_idx: number of split index files (parts)
- * @return: 0 on success, -1 on error
+ * @param n_segs number of input query sequence files
+ * @param fn array of query filenames
+ * @param opt mapping options
+ * @param n_split_idx number of split index files (parts)
+ * @return 0 on success, -1 on error
  *
  * Handles mapping for large reference sequences split into multiple index files.
  * Reconstructs reference ID space by reading from split parts via separate FILE handles.

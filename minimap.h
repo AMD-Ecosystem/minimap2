@@ -22,12 +22,12 @@
 #define MM_F_NO_PRINT_2ND  0x4000
 #define MM_F_2_IO_THREADS  0x8000
 #define MM_F_LONG_CIGAR    0x10000
-#define MM_F_INDEPEND_SEG  0x20000
+#define MM_F_INDEPEND_SEG  0x20000 // treat paired-end read segments independently (--no-pairing)
 #define MM_F_SPLICE_FLANK  0x40000
 #define MM_F_SOFTCLIP      0x80000
 #define MM_F_FOR_ONLY      0x100000
 #define MM_F_REV_ONLY      0x200000
-#define MM_F_HEAP_SORT     0x400000
+#define MM_F_HEAP_SORT     0x400000 // use heap merge instead of radix sort for anchors (faster for short reads)
 #define MM_F_ALL_CHAINS    0x800000
 #define MM_F_OUT_MD        0x1000000
 #define MM_F_COPY_COMMENT  0x2000000

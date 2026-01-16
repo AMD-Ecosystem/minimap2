@@ -495,11 +495,11 @@ void init_stream_gpu(size_t* total_n, int* max_reads, int *min_n, char gpu_confi
 
 /**
  * post_chaining_helper: Helper for optional re-chaining with different parameters
- * @mi: minimap2 index
- * @opt: mapping options
- * @read: query read structure
- * @misc: chaining configuration
- * @km: memory pool for allocation
+ * @param mi minimap2 index
+ * @param opt mapping options
+ * @param read query read structure
+ * @param misc chaining configuration
+ * @param km memory pool for allocation
  * 
  * Checks if re-chaining is needed (when chains don't cover all segments or
  * when rescue mode is needed for long reads). If so, re-collects seeds and
