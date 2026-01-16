@@ -137,6 +137,23 @@ cmake -DMM_DEBUG_SEED_VERBOSE=ON -DMM_DEBUG_CHAIN_VERBOSE=ON -DMM_DEBUG_ALIGN_VE
 | `MAX_MICRO_BATCH` | integer | (empty) | Maximum micro batch size |
 | `SUFFIX` | string | (empty) | Suffix for executable name |
 
+### CLI Tools
+
+Standalone CLI tools for debugging individual mapping stages are available in the `cli/` directory.
+
+| Option | Values | Default | Description |
+|--------|--------|---------|-------------|
+| `BUILD_CLI_TOOLS` | ON/OFF | ON | Build mm2_seed, mm2_chain, mm2_align |
+
+These tools expose minimap2's internal pipeline stages (seeding → chaining → alignment) as separate executables, useful for debugging and testing.
+
+```bash
+# Build CLI tools
+cmake --build . --target mm2_seed mm2_chain mm2_align
+```
+
+See [cli/README.md](cli/README.md) for full documentation on usage and JSON output formats.
+
 ## CMake Presets
 
 CMakePresets.json provides pre-configured build configurations for common scenarios.
