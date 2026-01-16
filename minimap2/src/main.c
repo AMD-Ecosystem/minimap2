@@ -8,7 +8,7 @@
 
 #if defined(MM_ENABLE_HIP)
 
-#include "plutils.h"
+#include "gpu/plutils.h"
 #endif  // (MM_ENABLE_HIP)
 
 #define MM_VERSION "2.24-mm2-gb-biosys"
