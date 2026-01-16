@@ -19,7 +19,11 @@ target_link_libraries(test_core
 )
 
 target_include_directories(test_core PRIVATE
-    ${CMAKE_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/minimap2/include/minimap2
+    ${CMAKE_SOURCE_DIR}/minimap2/src
+    ${CMAKE_SOURCE_DIR}/minimap2/seed/include
+    ${CMAKE_SOURCE_DIR}/minimap2/chain/include
+    ${CMAKE_SOURCE_DIR}/minimap2/align/include
     ${CMAKE_SOURCE_DIR}/cJSON
 )
 
