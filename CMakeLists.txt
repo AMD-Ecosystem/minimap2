@@ -210,7 +210,7 @@ if(GPU STREQUAL "AMD")
             OUTPUT ${GPU_OBJ}
             COMMAND ${GPU_COMPILER} -c ${GPU_FLAGS} ${C_FLAGS_LIST} -fPIC 
                     -DHAVE_KALLOC -DMM_ENABLE_HIP ${CONFIG_DEFS}
-                    -I${CMAKE_SOURCE_DIR}/minimap2/include/minimap2 
+                    -I${CMAKE_SOURCE_DIR}/minimap2/include/ 
                     -I${CMAKE_SOURCE_DIR}/minimap2/src
                     -I${CMAKE_SOURCE_DIR}/minimap2/seed/include
                     -I${CMAKE_SOURCE_DIR}/minimap2/chain/include
@@ -233,7 +233,7 @@ target_include_directories(cjson PRIVATE ${CMAKE_SOURCE_DIR})
 # KSW2 SSE sources with architecture-specific flags
 # Set common include directories for KSW2 sources
 set(KSW2_INCLUDE_DIRS 
-    ${CMAKE_SOURCE_DIR}/minimap2/include/minimap2
+    ${CMAKE_SOURCE_DIR}/minimap2/include/
     ${CMAKE_SOURCE_DIR}/minimap2/src
     ${CMAKE_SOURCE_DIR}/minimap2/seed/include
     ${CMAKE_SOURCE_DIR}/minimap2/chain/include
@@ -339,7 +339,7 @@ set_target_properties(minimap2 PROPERTIES
 )
 target_include_directories(minimap2 
     PUBLIC 
-        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/minimap2/include/minimap2>
+        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/minimap2/include/>
         $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/minimap2/include>
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/minimap2>
     PRIVATE
@@ -363,7 +363,7 @@ else()
     set_target_properties(minimap2_tool PROPERTIES OUTPUT_NAME minimap2)
 endif()
 target_include_directories(minimap2_tool PRIVATE
-    ${CMAKE_SOURCE_DIR}/minimap2/include/minimap2
+    ${CMAKE_SOURCE_DIR}/minimap2/include/
     ${CMAKE_SOURCE_DIR}/minimap2/src
     ${CMAKE_SOURCE_DIR}/minimap2/seed/include
     ${CMAKE_SOURCE_DIR}/minimap2/chain/include
