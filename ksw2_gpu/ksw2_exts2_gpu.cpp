@@ -503,14 +503,12 @@ __global__ void ksw_exts2_gpu( // void *km,
 					int8_t a2 = x2t1 + vt1; 							
 					int8_t a2a = a2 + acceptor[tid];
 				
-					int8_t d;
-					d = a > z ? 1 : 0; 		
-					z = z > a ? z : a;
-					d = b > z ? 2 : d; 	
-					z = z > b ? z : b;
-					d = a2a > z ? 3 : d; 	
-					z = z > a2a ? z : a2a;
-					
+					// Tie-breaking must match SSE implementation: only switch
+					// state when the new candidate is strictly greater.
+					int8_t d = 0; // start from H state
+					if (a > z) { z = a; d = 1; }
+					if (b > z) { z = b; d = 2; }
+					if (a2a > z) { z = a2a; d = 3; }
 					u[tid] = z - vt1;
 					v[tid] = z - ut; 
 
@@ -519,16 +517,15 @@ __global__ void ksw_exts2_gpu( // void *km,
 					a2 = a2 - (z - q2);   											
 
 					x[tid] = (a > 0 ? a : 0)  - qe;
-					d = a > 0 ? 0x08 : 0;
+					d |= a > 0 ? 0x08 : 0;
 					y[tid] = (b > 0 ? b : 0) - qe;
-					d = b > 0 ? 0x10 : 0;
+					d |= b > 0 ? 0x10 : 0;
 
 					int8_t tmp = a2 > donor[tid] ? 0xFF : 0;
 					int8_t tmp2 = a2 > donor[tid] ? a2 : donor[tid];
 
 					x2[tid] = tmp2 - q2;
-					d = tmp & 0x20;
-					
+					d |= tmp & 0x20;
 					pr[tid] = d; 
 				}
 				
@@ -590,16 +587,15 @@ __global__ void ksw_exts2_gpu( // void *km,
 					a2 = a2 - (z - q2);   												
 
 					x[tid] = (a > 0 ? a : 0)  - qe;
-					d = a > 0 ? 0x08 : 0;
+					d |= a > 0 ? 0x08 : 0;
 					y[tid] = (b > 0 ? b : 0) - qe;
-					d = b > 0 ? 0x10 : 0;
+					d |= b > 0 ? 0x10 : 0;
 
 					int8_t tmp = a2 > donor[tid] ? 0xFF : 0;
 					int8_t tmp2 = a2 > donor[tid] ? a2 : donor[tid];
 
 					x2[tid] = tmp2 - q2;
-					d = a > 0 ? 0x20 : 0;
-					
+					d |= tmp & 0x20;
 					pr[tid] = d; 
 				}
 			}
