@@ -8,12 +8,14 @@
 #endif
 
 /* Forward declaration of GPU wrapper function (defined in gpu/backtrack_cigar_gpu.cpp) */
+#ifdef USE_GPU_ALIGNMENT
 #ifdef __cplusplus
 extern "C" {
 #endif
 void reverse_cigar_gpu(uint32_t *cigar, int n_cigar);
 #ifdef __cplusplus
 }
+#endif
 #endif
 
 #define KSW_NEG_INF -0x40000000
@@ -195,8 +197,17 @@ static inline void ksw_backtrack(void *km, int is_rot, int is_rev, int min_intro
 	if (i >= 0) cigar = ksw_push_cigar(km, &n_cigar, &m_cigar, cigar, min_intron_len > 0 && i >= min_intron_len? KSW_CIGAR_N_SKIP : KSW_CIGAR_DEL, i + 1); // first deletion
 	if (j >= 0) cigar = ksw_push_cigar(km, &n_cigar, &m_cigar, cigar, KSW_CIGAR_INS, j + 1); // first insertion
 	if (!is_rev){
-		// Call GPU wrapper to reverse CIGAR array
+		// Reverse CIGAR array
+#ifdef USE_GPU_ALIGNMENT
 		reverse_cigar_gpu(cigar, n_cigar);
+#else
+		// CPU implementation: reverse CIGAR in place
+		for (int k = 0; k < n_cigar >> 1; ++k) {
+			uint32_t t = cigar[k];
+			cigar[k] = cigar[n_cigar - 1 - k];
+			cigar[n_cigar - 1 - k] = t;
+		}
+#endif
 	}
 	*m_cigar_ = m_cigar, *n_cigar_ = n_cigar, *cigar_ = cigar;
 }
