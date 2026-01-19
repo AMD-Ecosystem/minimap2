@@ -1,0 +1,21 @@
+.*.swp
+*.dSYM
+*.a
+*.o
+__pycache__
+ksw2-test
+out*
+slurm*
+gpucore*
+.vscode
+log.txt
+benchmark-data
+*gfx90a.out 
+*.hipi 
+*.bc 
+*.hipfb 
+*.hifbc 
+*.s 
+*.out.resolution.txt
+*.out
+# test_suite/

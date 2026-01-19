@@ -1,5 +1,15 @@
 cmake_minimum_required(VERSION 3.18)
 project(minimap2 VERSION 2.0 LANGUAGES C CXX)
+# Set ROCm path - can be overridden via -DROCM_PATH=...
+if(NOT DEFINED ROCM_PATH)
+    if(DEFINED ENV{ROCM_PATH})
+        set(ROCM_PATH $ENV{ROCM_PATH})
+    elseif(EXISTS "/opt/rocm")
+        set(ROCM_PATH "/opt/rocm")
+    else()
+        message(FATAL_ERROR "ROCM_PATH not found. Please set ROCM_PATH or install ROCm.")
+    endif()
+endif()
 
 # Options
 option(BUILD_EXTRA "Build extra programs (sdust, minimap2-lite)" OFF)
@@ -118,8 +128,8 @@ if(GPU STREQUAL "AMD")
     set(GPU_ANALYZE_FLAGS "-Rpass-analysis=kernel-resource-usage")
     set(GPU_TEST_FLAGS "-G -ggdb")
     
-    # Define MM_ENABLE_HIP for AMD GPU builds
-    add_compile_definitions(MM_ENABLE_HIP)
+    # Note: MM_ENABLE_HIP is passed only to GPU sources and files that need it,
+    # not globally, to avoid SSE files trying to include hip_runtime.h
     
     # Find HIP runtime library (required)
     find_library(HIP_RT_LIB amdhip64 HINTS ${ROCM_PATH}/lib /opt/rocm/lib REQUIRED)
@@ -191,7 +201,14 @@ set(GPU_OBJECTS "")
 
 # Compile GPU sources (only if GPU support is enabled)
 if(GPU STREQUAL "AMD")
-    file(GLOB GPU_SOURCES "minimap2/chain/src/gpu/*.cu")
+    # Chain GPU sources (.cu files)
+    file(GLOB GPU_SOURCES_CHAIN "minimap2/chain/src/gpu/*.cu")
+    
+    # Alignment GPU sources (.cpp files for HIP kernels)
+    file(GLOB GPU_SOURCES_ALIGN "minimap2/align/src/gpu/*.cpp")
+    
+    # Combine all GPU sources
+    set(GPU_SOURCES ${GPU_SOURCES_CHAIN} ${GPU_SOURCES_ALIGN})
     
     # Add debug.c if debug mode is analyze or verbose
     if(DEBUG_MODE STREQUAL "analyze" OR DEBUG_MODE STREQUAL "verbose")
@@ -352,8 +369,14 @@ target_include_directories(minimap2
         $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/minimap2/align/include>
         $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/minimap2/align/src>
         $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/cJSON>
+        $<$<STREQUAL:${GPU},AMD>:${ROCM_PATH}/include>
 )
 target_link_libraries(minimap2 PUBLIC ZLIB::ZLIB Threads::Threads m ${GPU_LIBS})
+
+# Add USE_GPU_ALIGNMENT for GPU builds - this doesn't require HIP headers
+if(GPU STREQUAL "AMD")
+    target_compile_definitions(minimap2 PRIVATE USE_GPU_ALIGNMENT)
+endif()
 
 # Main executable
 add_executable(minimap2_tool minimap2/src/main.c)
