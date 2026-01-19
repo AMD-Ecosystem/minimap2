@@ -69,12 +69,17 @@ mm2_seed [options] <reference.fa> <query.fa> -o <output.json>
 |--------|-------------|---------|
 | `-k INT` | K-mer size | 15 |
 | `-w INT` | Minimizer window size | 10 |
+| `-d INT` | SDUST threshold for masking low-complexity | 0 (disabled) |
+| `-m INT` | Max occurrence threshold | auto-computed |
+| `-M INT` | Hard max occurrence limit | 4095 |
+| `-D INT` | Occurrence distance for selective filtering | 500 |
 | `-o FILE` | Output JSON file | (required) |
 | `-h` | Show help | |
 
 **Example:**
 ```bash
 ./mm2_seed ref.fa query.fa -o seeds.json
+./mm2_seed -k 19 -w 10 -d 12 ref.fa query.fa -o seeds.json  # with SDUST masking
 ```
 
 ---
@@ -84,21 +89,29 @@ mm2_seed [options] <reference.fa> <query.fa> -o <output.json>
 Groups seeds into chains (collinear seed clusters).
 
 ```bash
-mm2_chain [options] <reference.fa> <query.fa> -s <seeds.json> -o <output.json>
+mm2_chain [options] <reference.fa> -s <seeds.json> -o <output.json>
 ```
 
 **Options:**
 | Option | Description | Default |
 |--------|-------------|---------|
-| `-k INT` | K-mer size | from input JSON |
-| `-w INT` | Minimizer window size | from input JSON |
+| `-k INT` | K-mer size | from input JSON or 15 |
+| `-w INT` | Minimizer window size | from input JSON or 10 |
+| `-g INT` | Maximum gap in reference/query | 5000 |
+| `-G INT` | Maximum gap on reference (overrides -g) | 0 (use -g) |
+| `-b INT` | Bandwidth for DP chaining | 500 |
+| `-B INT` | Long-join bandwidth (for ultra-long reads) | 0 (disabled) |
+| `-n INT` | Minimum anchor count per chain | 3 |
+| `-c INT` | Minimum chain score | 40 |
+| `-r` | Use RMQ algorithm (faster for ultra-long reads) | |
 | `-s FILE` | Input seeds JSON (from mm2_seed) | (required) |
 | `-o FILE` | Output JSON file | (required) |
 | `-h` | Show help | |
 
 **Example:**
 ```bash
-./mm2_chain ref.fa query.fa -s seeds.json -o chains.json
+./mm2_chain ref.fa -s seeds.json -o chains.json
+./mm2_chain -g 10000 -r ref.fa -s seeds.json -o chains.json  # RMQ for long reads
 ```
 
 ---
@@ -114,8 +127,8 @@ mm2_align [options] <reference.fa> <query.fa> -c <chains.json> -o <output.json>
 **Options:**
 | Option | Description | Default |
 |--------|-------------|---------|
-| `-k INT` | K-mer size | from input JSON |
-| `-w INT` | Minimizer window size | from input JSON |
+| `-k INT` | K-mer size | 15 |
+| `-w INT` | Minimizer window size | 10 |
 | `-c FILE` | Input chains JSON (from mm2_chain) | (required) |
 | `-o FILE` | Output JSON file | (required) |
 | `-h` | Show help | |
@@ -132,12 +145,12 @@ mm2_align [options] <reference.fa> <query.fa> -c <chains.json> -o <output.json>
 ```bash
 # Run full pipeline
 ./mm2_seed ref.fa query.fa -o seeds.json
-./mm2_chain ref.fa query.fa -s seeds.json -o chains.json  
+./mm2_chain ref.fa -s seeds.json -o chains.json  
 ./mm2_align ref.fa query.fa -c chains.json -o alignments.json
 
 # Or as a one-liner
 ./mm2_seed ref.fa query.fa -o /tmp/s.json && \
-./mm2_chain ref.fa query.fa -s /tmp/s.json -o /tmp/c.json && \
+./mm2_chain ref.fa -s /tmp/s.json -o /tmp/c.json && \
 ./mm2_align ref.fa query.fa -c /tmp/c.json -o alignments.json
 ```
 
@@ -349,26 +362,32 @@ diff chains_cpu.json chains_gpu.json
 
 ```
 cli/
-├── cli_common.h     # Shared utilities (JSON I/O, resource management)
-├── mm2_seed.cpp     # Seeding stage CLI (~80 lines)
-├── mm2_chain.cpp    # Chaining stage CLI (~100 lines)
-├── mm2_align.cpp    # Alignment stage CLI (~120 lines)
+├── cli_common.h     # Shared utilities (context management, I/O helpers)
+├── cli_json.h       # JSON serialization/deserialization (seeds, chains, alignments)
+├── mm2_seed.cpp     # Seeding stage CLI
+├── mm2_chain.cpp    # Chaining stage CLI
+├── mm2_align.cpp    # Alignment stage CLI
 ├── CMakeLists.txt   # Build configuration
 └── README.md        # This file
 ```
 
-### Key Components in cli_common.h
+### Key Components
 
+**cli_common.h:**
 | Component | Description |
 |-----------|-------------|
 | `mm2_context` | RAII class managing index, sequences, and buffers |
+| `init_chain_read()` | Initialize chain_read_t from sequence |
+
+**cli_json.h:**
+| Component | Description |
+|-----------|-------------|
 | `anchor_to_json()` | Convert mm128_t anchor to JSON |
 | `chain_to_json()` | Convert chain data to JSON |
 | `alignment_to_json()` | Convert mm_reg1_t to JSON |
 | `load_seeds_from_json()` | Parse seeds from JSON input |
 | `load_chains_from_json()` | Parse chains from JSON input |
 | `create_output_json()` | Create standard output structure |
-| `init_chain_read()` | Initialize chain_read_t from sequence |
 
 ### Resource Management
 

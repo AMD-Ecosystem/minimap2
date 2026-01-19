@@ -290,10 +290,10 @@ EXPECT_STREQ("expected", actual);
 
 | Module     | File          | Description                            | Status |
 |------------|---------------|----------------------------------------|--------|
-| kalloc     | kalloc.c      | Memory pool allocator                  | ✅     |
-| mm_map_seed| map.c, seed.c | Seeding (k-mer matching)               | ✅     |
-| mm_map_chain| lchain.c     | Chaining (anchor grouping)             | ✅     |
-| mm_map_align| align.c      | Alignment (DP scoring, CIGAR)          | ✅     |
+| kalloc     | core/src/kalloc.c | Memory pool allocator              | ✅     |
+| mm_map_seed| seed/src/seed_map.c | Seeding (k-mer matching)         | ✅     |
+| mm_map_chain| chain/src/chain_map.c | Chaining (anchor grouping)     | ✅     |
+| mm_map_align| align/src/align.c | Alignment (DP scoring, CIGAR)    | ✅     |
 
 ### Test Architecture
 

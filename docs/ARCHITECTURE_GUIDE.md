@@ -281,13 +281,13 @@ t5    | Step 2: Output B3 | Step 1: Map B4    | Step 0: Read B5
 
 | Structure | Location | Contains | Used For |
 |-----------|----------|----------|----------|
-| `step_t` | [map_priv.h](../map_priv.h) | `seq`, `n_seq`, `reg`, `n_reg`, `buf`, `trbuf` | Represents one pipeline batch |
-| `ktp_t` | [kthread.c](../kthread.c#L100-L107) | `n_workers`, `n_steps`, `workers`, `mutex`, `cv` | Pipeline state & coordination |
-| `ktp_worker_t` | [kthread.c](../kthread.c#L95-L99) | `step`, `index`, `data` | Individual worker state |
-| `mm_tbuf_t` | [map.c](../map.c) | `km`, `rep_len`, `frag_gap` | Per-thread memory management |
-| `mm_trbuf_t` | [map.c](../map.c) | `acc_batch`, `pending_batch`, `launched_batch` | GPU batch pipeline |
-| `chain_read_t` | [map.c](../map.c) | `qseqs`, `qlens`, `a`, `u`, `n` | Per-read mapping data |
-| `pipeline_t` | [map.c](../map.c) | `fp`, `opt`, `mi`, `n_threads` | Pipeline context |
+| `step_t` | [map_priv.h](../minimap2/src/map_priv.h) | `seq`, `n_seq`, `reg`, `n_reg`, `buf`, `trbuf` | Represents one pipeline batch |
+| `ktp_t` | [kthread.c](../minimap2/core/src/kthread.c) | `n_workers`, `n_steps`, `workers`, `mutex`, `cv` | Pipeline state & coordination |
+| `ktp_worker_t` | [kthread.c](../minimap2/core/src/kthread.c) | `step`, `index`, `data` | Individual worker state |
+| `mm_tbuf_t` | [minimap.h](../minimap2/include/minimap.h) | `km`, `rep_len`, `frag_gap` | Per-thread memory management |
+| `mm_trbuf_t` | [map_priv.h](../minimap2/src/map_priv.h) | `acc_batch`, `pending_batch`, `launched_batch` | GPU batch pipeline |
+| `chain_read_t` | [chain_read.h](../minimap2/core/include/chain_read.h) | `qseqs`, `qlens`, `a`, `u`, `n` | Per-read mapping data |
+| `pipeline_t` | [map_priv.h](../minimap2/src/map_priv.h) | `fp`, `opt`, `mi`, `n_threads` | Pipeline context |
 
 ### Relationships
 
@@ -694,25 +694,24 @@ flowchart TD
 
 | File | Purpose | Key Functions | Reference Lines |
 |------|---------|----------------|-----------------|
-| [map.c](../map.c) | Main mapping pipeline | `mm_map_file`, `mm_map_file_frag`, `worker_pipeline`, `worker_for`, `init_step`, `free_step` | Lines 46-1720 |
-| [kthread.c](../kthread.c) | Threading utilities | `kt_pipeline`, `ktp_worker`, `kt_for`, `ktf_worker` | Lines 40-180 |
-| [minimap.h](../minimap.h) | Public API | `mm_set_opt`, `mm_check_opt`, `mm_map`, `mm_map_frag` | API definitions |
-| [mmpriv.h](../mmpriv.h) | Private API | `mm_map_file`, `worker_pipeline`, memory structures | Internal API |
-| [map_priv.h](../map_priv.h) | Private map structures | `step_t`, `chain_read_t`, `pipeline_t` | Structure definitions |
+| [map.c](../minimap2/src/map.c) | Main mapping pipeline | `mm_map_file`, `mm_map_file_frag`, `worker_pipeline`, `worker_for`, `init_step`, `free_step` | Main pipeline |
+| [kthread.c](../minimap2/core/src/kthread.c) | Threading utilities | `kt_pipeline`, `ktp_worker`, `kt_for`, `ktf_worker` | Threading |
+| [minimap.h](../minimap2/include/minimap.h) | Public API | `mm_set_opt`, `mm_check_opt`, `mm_map`, `mm_map_frag` | API definitions |
+| [map_priv.h](../minimap2/src/map_priv.h) | Private structures | `step_t`, `chain_read_t`, `pipeline_t`, `mm_tbuf_t`, `mm_trbuf_t` | Internal types |
 
 ### Key Events in Code
 
 | Event | Location | Details |
 |-------|----------|----------|
-| Entry point | [map.c](../map.c#L1689) | `mm_map_file()` → `mm_map_file_frag()` |
-| Pipeline setup | [kthread.c](../kthread.c#L153) | `kt_pipeline()` with worker synchronization |
-| Batch reading | [map.c](../map.c#L220) | `init_step()` calls `mm_bseq_read3/2()` |
-| Worker loop | [kthread.c](../kthread.c#L113) | Worker thread main loop cycles through stages |
-| Seeding | [map.c](../map.c#L1366) | `mm_map_seed()` finds seed anchors |
-| Chaining | [map.c](../map.c#L1411) | `mm_map_chain()` links anchors to chains |
-| Alignment | [map.c](../map.c#L1475) | `mm_map_align()` generates CIGAR strings |
-| Output | [map.c](../map.c#L1696) | Write SAM/PAF results, call `free_step()` |
-| Split index | [map.c](../map.c#L1676) | Check `n_parts > 0` for split mapping path |
+| Entry point | [map.c](../minimap2/src/map.c) | `mm_map_file()` → `mm_map_file_frag()` |
+| Pipeline setup | [kthread.c](../minimap2/core/src/kthread.c) | `kt_pipeline()` with worker synchronization |
+| Batch reading | [map.c](../minimap2/src/map.c) | `init_step()` calls `mm_bseq_read3/2()` |
+| Worker loop | [kthread.c](../minimap2/core/src/kthread.c) | Worker thread main loop cycles through stages |
+| Seeding | [seed_map.c](../minimap2/seed/src/seed_map.c) | `mm_map_seed()` finds seed anchors |
+| Chaining | [chain_map.c](../minimap2/chain/src/chain_map.c) | `mm_map_chain()` links anchors to chains |
+| Alignment | [align.c](../minimap2/align/src/align.c) | `mm_map_align()` generates CIGAR strings |
+| Output | [map.c](../minimap2/src/map.c) | Write SAM/PAF results, call `free_step()` |
+| Split index | [map.c](../minimap2/src/map.c) | Check `n_parts > 0` for split mapping path |
 
 ---
 
