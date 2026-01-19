@@ -18,10 +18,13 @@
 #define ALIGN_PRIV_H
 
 #include "minimap.h"
+#include "hit_priv.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+#define MM_DBG_PRINT_ALN_SEQ 0x8
 
 /**
  * @brief Perform skeleton alignment on chained anchors
@@ -60,23 +63,6 @@ mm_reg1_t *mm_align_skeleton(void *km, const mm_mapopt_t *opt, const mm_idx_t *m
  * @param b       Mismatch penalty
  */
 void mm_update_dp_max(int qlen, int n_regs, mm_reg1_t *regs, float frac, int a, int b);
-
-/**
- * @brief Estimate alignment errors from minimizer positions
- *
- * Estimates the number of alignment errors by analyzing gaps between
- * minimizer positions in the alignment. Updates region error estimates.
- *
- * @param mi        Minimap2 index
- * @param qlen      Query length
- * @param n_regs    Number of regions
- * @param regs      Region array
- * @param a         Anchor array
- * @param n         Number of minimizer positions
- * @param mini_pos  Minimizer positions array
- */
-void mm_est_err(const mm_idx_t *mi, int qlen, int n_regs, mm_reg1_t *regs,
-                const mm128_t *a, int32_t n, const uint64_t *mini_pos);
 
 /**
  * @brief Calculate event identity from a mapping region

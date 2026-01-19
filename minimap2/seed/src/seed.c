@@ -1,6 +1,8 @@
-#include "mmpriv.h"
 #include "kalloc.h"
 #include "ksort.h"
+#include "misc.h"
+#include "index.h"
+#include "seed_priv.h"
 
 /**
  * Filter minimizers that occur too frequently in the query sequence

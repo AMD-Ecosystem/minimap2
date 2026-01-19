@@ -11,55 +11,67 @@
 #include "kthread.h"
 #include "bseq.h"
 #include "minimap.h"
-#include "mmpriv.h"
 #include "kvec.h"
 #include "khash.h"
+#include "misc.h"
+#include "index.h"
+#include "seed_priv.h"
+#include <string.h>
 
-#define idx_hash(a) ((a)>>1)
-#define idx_eq(a, b) ((a)>>1 == (b)>>1)
+void mm_idxopt_init(mm_idxopt_t *opt)
+{
+	memset(opt, 0, sizeof(mm_idxopt_t));
+	opt->k = 15, opt->w = 10, opt->flag = 0;
+	opt->bucket_bits = 14;
+	opt->mini_batch_size = 50000000;
+	opt->batch_size = 4000000000ULL;
+}
+
+#define idx_hash(a) ((a) >> 1)
+#define idx_eq(a, b) ((a) >> 1 == (b) >> 1)
 KHASH_INIT(idx, uint64_t, uint64_t, 1, idx_hash, idx_eq)
 typedef khash_t(idx) idxhash_t;
 
 KHASH_MAP_INIT_STR(str, uint32_t)
 
-#define kroundup64(x) (--(x), (x)|=(x)>>1, (x)|=(x)>>2, (x)|=(x)>>4, (x)|=(x)>>8, (x)|=(x)>>16, (x)|=(x)>>32, ++(x))
+#define kroundup64(x) (--(x), (x) |= (x) >> 1, (x) |= (x) >> 2, (x) |= (x) >> 4, (x) |= (x) >> 8, (x) |= (x) >> 16, (x) |= (x) >> 32, ++(x))
 
 typedef struct mm_idx_bucket_s {
-	mm128_v a;   // (minimizer, position) array
-	int32_t n;   // size of the _p_ array
-	uint64_t *p; // position array for minimizers appearing >1 times
-	void *h;     // hash table indexing _p_ and minimizers appearing once
+	mm128_v a; // (minimizer, position) array
+	int32_t n; // size of the _p_ array
+	uint64_t* p; // position array for minimizers appearing >1 times
+	void* h; // hash table indexing _p_ and minimizers appearing once
 } mm_idx_bucket_t;
 
 typedef struct {
 	int32_t st, en, max; // max is not used for now
-	int32_t score:30, strand:2;
+	int32_t score : 30, strand : 2;
 } mm_idx_intv1_t;
 
 typedef struct mm_idx_intv_s {
 	int32_t n, m;
-	mm_idx_intv1_t *a;
+	mm_idx_intv1_t* a;
 } mm_idx_intv_t;
 
-mm_idx_t *mm_idx_init(int w, int k, int b, int flag)
+mm_idx_t* mm_idx_init(int w, int k, int b, int flag)
 {
-	mm_idx_t *mi;
-	if (k*2 < b) b = k * 2;
+	mm_idx_t* mi;
+	if (k * 2 < b) b = k * 2;
 	if (w < 1) w = 1;
 	mi = (mm_idx_t*)calloc(1, sizeof(mm_idx_t));
 	mi->w = w, mi->k = k, mi->b = b, mi->flag = flag;
-	mi->B = (mm_idx_bucket_t*)calloc(1<<b, sizeof(mm_idx_bucket_t));
+	mi->B = (mm_idx_bucket_t*)calloc(1 << b, sizeof(mm_idx_bucket_t));
 	if (!(mm_dbg_flag & 1)) mi->km = km_init();
 	return mi;
 }
 
-void mm_idx_destroy(mm_idx_t *mi)
+void mm_idx_destroy(mm_idx_t* mi)
 {
 	uint32_t i;
 	if (mi == 0) return;
 	if (mi->h) kh_destroy(str, (khash_t(str)*)mi->h);
 	if (mi->B) {
-		for (i = 0; i < 1U<<mi->b; ++i) {
+		for (i = 0; i < 1U << mi->b; ++i) {
 			free(mi->B[i].p);
 			free(mi->B[i].a.a);
 			kh_destroy(idx, (idxhash_t*)mi->B[i].h);
@@ -74,56 +86,59 @@ void mm_idx_destroy(mm_idx_t *mi)
 		for (i = 0; i < mi->n_seq; ++i)
 			free(mi->seq[i].name);
 		free(mi->seq);
-	} else km_destroy(mi->km);
-	free(mi->B); free(mi->S); free(mi);
+	} else
+		km_destroy(mi->km);
+	free(mi->B);
+	free(mi->S);
+	free(mi);
 }
 
-const uint64_t *mm_idx_get(const mm_idx_t *mi, uint64_t minier, int *n)
+const uint64_t* mm_idx_get(const mm_idx_t* mi, uint64_t minier, int* n)
 {
-	int mask = (1<<mi->b) - 1;
+	int mask = (1 << mi->b) - 1;
 	khint_t k;
-	mm_idx_bucket_t *b = &mi->B[minier&mask];
-	idxhash_t *h = (idxhash_t*)b->h;
+	mm_idx_bucket_t* b = &mi->B[minier & mask];
+	idxhash_t* h = (idxhash_t*)b->h;
 	*n = 0;
 	if (h == 0) return 0;
-	k = kh_get(idx, h, minier>>mi->b<<1);
+	k = kh_get(idx, h, minier >> mi->b << 1);
 	if (k == kh_end(h)) return 0;
-	if (kh_key(h, k)&1) { // special casing when there is only one k-mer
+	if (kh_key(h, k) & 1) { // special casing when there is only one k-mer
 		*n = 1;
 		return &kh_val(h, k);
 	} else {
 		*n = (uint32_t)kh_val(h, k);
-		return &b->p[kh_val(h, k)>>32];
+		return &b->p[kh_val(h, k) >> 32];
 	}
 }
 
-void mm_idx_stat(const mm_idx_t *mi)
+void mm_idx_stat(const mm_idx_t* mi)
 {
 	int n = 0, n1 = 0;
 	uint32_t i;
 	uint64_t sum = 0, len = 0;
-	fprintf(stderr, "[M::%s] kmer size: %d; skip: %d; is_hpc: %d; #seq: %d\n", __func__, mi->k, mi->w, mi->flag&MM_I_HPC, mi->n_seq);
+	fprintf(stderr, "[M::%s] kmer size: %d; skip: %d; is_hpc: %d; #seq: %d\n", __func__, mi->k, mi->w, mi->flag & MM_I_HPC, mi->n_seq);
 	for (i = 0; i < mi->n_seq; ++i)
 		len += mi->seq[i].len;
-	for (i = 0; i < 1U<<mi->b; ++i)
+	for (i = 0; i < 1U << mi->b; ++i)
 		if (mi->B[i].h) n += kh_size((idxhash_t*)mi->B[i].h);
-	for (i = 0; i < 1U<<mi->b; ++i) {
-		idxhash_t *h = (idxhash_t*)mi->B[i].h;
+	for (i = 0; i < 1U << mi->b; ++i) {
+		idxhash_t* h = (idxhash_t*)mi->B[i].h;
 		khint_t k;
 		if (h == 0) continue;
 		for (k = 0; k < kh_end(h); ++k)
 			if (kh_exist(h, k)) {
-				sum += kh_key(h, k)&1? 1 : (uint32_t)kh_val(h, k);
-				if (kh_key(h, k)&1) ++n1;
+				sum += kh_key(h, k) & 1 ? 1 : (uint32_t)kh_val(h, k);
+				if (kh_key(h, k) & 1) ++n1;
 			}
 	}
 	fprintf(stderr, "[M::%s::%.3f*%.2f] distinct minimizers: %d (%.2f%% are singletons); average occurrences: %.3lf; average spacing: %.3lf; total length: %ld\n",
-			__func__, realtime() - mm_realtime0, cputime() / (realtime() - mm_realtime0), n, 100.0*n1/n, (double)sum / n, (double)len / sum, (long)len);
+	    __func__, realtime() - mm_realtime0, cputime() / (realtime() - mm_realtime0), n, 100.0 * n1 / n, (double)sum / n, (double)len / sum, (long)len);
 }
 
-int mm_idx_index_name(mm_idx_t *mi)
+int mm_idx_index_name(mm_idx_t* mi)
 {
-	khash_t(str) *h;
+	khash_t(str) * h;
 	uint32_t i;
 	int has_dup = 0, absent;
 	if (mi->h) return 0;
@@ -131,8 +146,10 @@ int mm_idx_index_name(mm_idx_t *mi)
 	for (i = 0; i < mi->n_seq; ++i) {
 		khint_t k;
 		k = kh_put(str, h, mi->seq[i].name, &absent);
-		if (absent) kh_val(h, k) = i;
-		else has_dup = 1;
+		if (absent)
+			kh_val(h, k) = i;
+		else
+			has_dup = 1;
 	}
 	mi->h = h;
 	if (has_dup && mm_verbose >= 2)
@@ -140,16 +157,16 @@ int mm_idx_index_name(mm_idx_t *mi)
 	return has_dup;
 }
 
-int mm_idx_name2id(const mm_idx_t *mi, const char *name)
+int mm_idx_name2id(const mm_idx_t* mi, const char* name)
 {
-	khash_t(str) *h = (khash_t(str)*)mi->h;
+	khash_t(str)* h = (khash_t(str)*)mi->h;
 	khint_t k;
 	if (h == 0) return -2;
 	k = kh_get(str, h, name);
-	return k == kh_end(h)? -1 : kh_val(h, k);
+	return k == kh_end(h) ? -1 : kh_val(h, k);
 }
 
-int mm_idx_getseq(const mm_idx_t *mi, uint32_t rid, uint32_t st, uint32_t en, uint8_t *seq)
+int mm_idx_getseq(const mm_idx_t* mi, uint32_t rid, uint32_t st, uint32_t en, uint8_t* seq)
 {
 	uint64_t i, st1, en1;
 	if (rid >= mi->n_seq || st >= mi->seq[rid].len) return -1;
@@ -161,10 +178,10 @@ int mm_idx_getseq(const mm_idx_t *mi, uint32_t rid, uint32_t st, uint32_t en, ui
 	return en - st;
 }
 
-int mm_idx_getseq_rev(const mm_idx_t *mi, uint32_t rid, uint32_t st, uint32_t en, uint8_t *seq)
+int mm_idx_getseq_rev(const mm_idx_t* mi, uint32_t rid, uint32_t st, uint32_t en, uint8_t* seq)
 {
 	uint64_t i, st1, en1;
-	const mm_idx_seq_t *s;
+	const mm_idx_seq_t* s;
 	if (rid >= mi->n_seq || st >= mi->seq[rid].len) return -1;
 	s = &mi->seq[rid];
 	if (en > s->len) en = s->len;
@@ -172,33 +189,35 @@ int mm_idx_getseq_rev(const mm_idx_t *mi, uint32_t rid, uint32_t st, uint32_t en
 	en1 = s->offset + (s->len - st);
 	for (i = st1; i < en1; ++i) {
 		uint8_t c = mm_seq4_get(mi->S, i);
-		seq[en1 - i - 1] = c < 4? 3 - c : c;
+		seq[en1 - i - 1] = c < 4 ? 3 - c : c;
 	}
 	return en - st;
 }
 
-int mm_idx_getseq2(const mm_idx_t *mi, int is_rev, uint32_t rid, uint32_t st, uint32_t en, uint8_t *seq)
+int mm_idx_getseq2(const mm_idx_t* mi, int is_rev, uint32_t rid, uint32_t st, uint32_t en, uint8_t* seq)
 {
-	if (is_rev) return mm_idx_getseq_rev(mi, rid, st, en, seq);
-	else return mm_idx_getseq(mi, rid, st, en, seq);
+	if (is_rev)
+		return mm_idx_getseq_rev(mi, rid, st, en, seq);
+	else
+		return mm_idx_getseq(mi, rid, st, en, seq);
 }
 
-int32_t mm_idx_cal_max_occ(const mm_idx_t *mi, float f)
+int32_t mm_idx_cal_max_occ(const mm_idx_t* mi, float f)
 {
 	int i;
 	size_t n = 0;
 	uint32_t thres;
 	khint_t *a, k;
 	if (f <= 0.) return INT32_MAX;
-	for (i = 0; i < 1<<mi->b; ++i)
+	for (i = 0; i < 1 << mi->b; ++i)
 		if (mi->B[i].h) n += kh_size((idxhash_t*)mi->B[i].h);
 	a = (uint32_t*)malloc(n * 4);
-	for (i = n = 0; i < 1<<mi->b; ++i) {
-		idxhash_t *h = (idxhash_t*)mi->B[i].h;
+	for (i = n = 0; i < 1 << mi->b; ++i) {
+		idxhash_t* h = (idxhash_t*)mi->B[i].h;
 		if (h == 0) continue;
 		for (k = 0; k < kh_end(h); ++k) {
 			if (!kh_exist(h, k)) continue;
-			a[n++] = kh_key(h, k)&1? 1 : (uint32_t)kh_val(h, k);
+			a[n++] = kh_key(h, k) & 1 ? 1 : (uint32_t)kh_val(h, k);
 		}
 	}
 	thres = ks_ksmall_uint32_t(n, a, (uint32_t)((1. - f) * n)) + 1;
@@ -210,14 +229,14 @@ int32_t mm_idx_cal_max_occ(const mm_idx_t *mi, float f)
  * Sort and generate hash tables *
  *********************************/
 
-static void worker_post(void *g, long i, int tid)
+static void worker_post(void* g, long i, int tid)
 {
 	if (i == -1) return;
 	int n, n_keys;
 	size_t j, start_a, start_p;
-	idxhash_t *h;
-	mm_idx_t *mi = (mm_idx_t*)g;
-	mm_idx_bucket_t *b = &mi->B[i];
+	idxhash_t* h;
+	mm_idx_t* mi = (mm_idx_t*)g;
+	mm_idx_bucket_t* b = &mi->B[i];
 	if (b->a.n == 0) return;
 
 	// sort by minimizer
@@ -225,11 +244,12 @@ static void worker_post(void *g, long i, int tid)
 
 	// count and preallocate
 	for (j = 1, n = 1, n_keys = 0, b->n = 0; j <= b->a.n; ++j) {
-		if (j == b->a.n || b->a.a[j].x>>8 != b->a.a[j-1].x>>8) {
+		if (j == b->a.n || b->a.a[j].x >> 8 != b->a.a[j - 1].x >> 8) {
 			++n_keys;
 			if (n > 1) b->n += n;
 			n = 1;
-		} else ++n;
+		} else
+			++n;
 	}
 	h = kh_init(idx);
 	kh_resize(idx, h, n_keys);
@@ -237,11 +257,11 @@ static void worker_post(void *g, long i, int tid)
 
 	// create the hash table
 	for (j = 1, n = 1, start_a = start_p = 0; j <= b->a.n; ++j) {
-		if (j == b->a.n || b->a.a[j].x>>8 != b->a.a[j-1].x>>8) {
+		if (j == b->a.n || b->a.a[j].x >> 8 != b->a.a[j - 1].x >> 8) {
 			khint_t itr;
 			int absent;
-			mm128_t *p = &b->a.a[j-1];
-			itr = kh_put(idx, h, p->x>>8>>mi->b<<1, &absent);
+			mm128_t* p = &b->a.a[j - 1];
+			itr = kh_put(idx, h, p->x >> 8 >> mi->b << 1, &absent);
 			assert(absent && j == start_a + n);
 			if (n == 1) {
 				kh_key(h, itr) |= 1;
@@ -251,11 +271,12 @@ static void worker_post(void *g, long i, int tid)
 				for (k = 0; k < n; ++k)
 					b->p[start_p + k] = b->a.a[start_a + k].y;
 				radix_sort_64(&b->p[start_p], &b->p[start_p + n]); // sort by position; needed as in-place radix_sort_128x() is not stable
-				kh_val(h, itr) = (uint64_t)start_p<<32 | n;
+				kh_val(h, itr) = (uint64_t)start_p << 32 | n;
 				start_p += n;
 			}
 			start_a = j, n = 1;
-		} else ++n;
+		} else
+			++n;
 	}
 	b->h = h;
 	assert(b->n == (int32_t)start_p);
@@ -264,10 +285,10 @@ static void worker_post(void *g, long i, int tid)
 	kfree(0, b->a.a);
 	b->a.n = b->a.m = 0, b->a.a = 0;
 }
- 
-static void mm_idx_post(mm_idx_t *mi, int n_threads)
+
+static void mm_idx_post(mm_idx_t* mi, int n_threads)
 {
-	kt_for(n_threads, worker_post, mi, 1<<mi->b);
+	kt_for(n_threads, worker_post, mi, 1 << mi->b);
 }
 
 /******************
@@ -276,45 +297,45 @@ static void mm_idx_post(mm_idx_t *mi, int n_threads)
 
 #include <string.h>
 #include <zlib.h>
-#include "bseq.h"
 
 typedef struct {
 	int mini_batch_size;
 	uint64_t batch_size, sum_len;
-	mm_bseq_file_t *fp;
-	mm_idx_t *mi;
+	mm_bseq_file_t* fp;
+	mm_idx_t* mi;
 } pipeline_t;
 
 typedef struct {
-    int n_seq;
-	mm_bseq1_t *seq;
+	int n_seq;
+	mm_bseq1_t* seq;
 	mm128_v a;
 } step_t;
 
-static void mm_idx_add(mm_idx_t *mi, int n, const mm128_t *a)
+static void mm_idx_add(mm_idx_t* mi, int n, const mm128_t* a)
 {
-	int i, mask = (1<<mi->b) - 1;
+	int i, mask = (1 << mi->b) - 1;
 	for (i = 0; i < n; ++i) {
-		mm128_v *p = &mi->B[a[i].x>>8&mask].a;
+		mm128_v* p = &mi->B[a[i].x >> 8 & mask].a;
 		kv_push(mm128_t, 0, *p, a[i]);
 	}
 }
 
-static void *worker_pipeline(void *shared, int step, void *in)
+static void* worker_pipeline(void* shared, int step, void* in)
 {
 	int i;
-    pipeline_t *p = (pipeline_t*)shared;
-    if (step == 0) { // step 0: read sequences
-        step_t *s;
+	pipeline_t* p = (pipeline_t*)shared;
+	if (step == 0) { // step 0: read sequences
+		step_t* s;
 		if (p->sum_len > p->batch_size) return 0;
-        s = (step_t*)calloc(1, sizeof(step_t));
+		s = (step_t*)calloc(1, sizeof(step_t));
 		s->seq = mm_bseq_read(p->fp, p->mini_batch_size, 0, &s->n_seq); // read a mini-batch
 		if (s->seq) {
 			uint32_t old_m, m;
 			assert((uint64_t)p->mi->n_seq + s->n_seq <= UINT32_MAX); // to prevent integer overflow
 			// make room for p->mi->seq
 			old_m = p->mi->n_seq, m = p->mi->n_seq + s->n_seq;
-			kroundup32(m); kroundup32(old_m);
+			kroundup32(m);
+			kroundup32(old_m);
 			if (old_m != m)
 				p->mi->seq = (mm_idx_seq_t*)krealloc(p->mi->km, p->mi->seq, m * sizeof(mm_idx_seq_t));
 			// make room for p->mi->S
@@ -323,7 +344,8 @@ static void *worker_pipeline(void *shared, int step, void *in)
 				for (i = 0, sum_len = 0; i < s->n_seq; ++i) sum_len += s->seq[i].l_seq;
 				old_max_len = (p->sum_len + 7) / 8;
 				max_len = (p->sum_len + sum_len + 7) / 8;
-				kroundup64(old_max_len); kroundup64(max_len);
+				kroundup64(old_max_len);
+				kroundup64(max_len);
 				if (old_max_len != max_len) {
 					p->mi->S = (uint32_t*)realloc(p->mi->S, max_len * 4);
 					memset(&p->mi->S[old_max_len], 0, 4 * (max_len - old_max_len));
@@ -331,12 +353,13 @@ static void *worker_pipeline(void *shared, int step, void *in)
 			}
 			// populate p->mi->seq
 			for (i = 0; i < s->n_seq; ++i) {
-				mm_idx_seq_t *seq = &p->mi->seq[p->mi->n_seq];
+				mm_idx_seq_t* seq = &p->mi->seq[p->mi->n_seq];
 				uint32_t j;
 				if (!(p->mi->flag & MM_I_NO_NAME)) {
 					seq->name = (char*)kmalloc(p->mi->km, strlen(s->seq[i].name) + 1);
 					strcpy(seq->name, s->seq[i].name);
-				} else seq->name = 0;
+				} else
+					seq->name = 0;
 				seq->len = s->seq[i].l_seq;
 				seq->offset = p->sum_len;
 				seq->is_alt = 0;
@@ -353,38 +376,42 @@ static void *worker_pipeline(void *shared, int step, void *in)
 				s->seq[i].rid = p->mi->n_seq++;
 			}
 			return s;
-		} else free(s);
-    } else if (step == 1) { // step 1: compute sketch
-        step_t *s = (step_t*)in;
+		} else
+			free(s);
+	} else if (step == 1) { // step 1: compute sketch
+		step_t* s = (step_t*)in;
 		for (i = 0; i < s->n_seq; ++i) {
-			mm_bseq1_t *t = &s->seq[i];
+			mm_bseq1_t* t = &s->seq[i];
 			if (t->l_seq > 0)
-				mm_sketch(0, t->seq, t->l_seq, p->mi->w, p->mi->k, t->rid, p->mi->flag&MM_I_HPC, &s->a);
+				mm_sketch(0, t->seq, t->l_seq, p->mi->w, p->mi->k, t->rid, p->mi->flag & MM_I_HPC, &s->a);
 			else if (mm_verbose >= 2)
 				fprintf(stderr, "[WARNING] the length database sequence '%s' is 0\n", t->name);
-			free(t->seq); free(t->name);
+			free(t->seq);
+			free(t->name);
 		}
-		free(s->seq); s->seq = 0;
+		free(s->seq);
+		s->seq = 0;
 		return s;
-    } else if (step == 2) { // dispatch sketch to buckets
-        step_t *s = (step_t*)in;
+	} else if (step == 2) { // dispatch sketch to buckets
+		step_t* s = (step_t*)in;
 		mm_idx_add(p->mi, s->a.n, s->a.a);
-		kfree(0, s->a.a); free(s);
+		kfree(0, s->a.a);
+		free(s);
 	}
-    return 0;
+	return 0;
 }
 
-mm_idx_t *mm_idx_gen(mm_bseq_file_t *fp, int w, int k, int b, int flag, int mini_batch_size, int n_threads, uint64_t batch_size)
+mm_idx_t* mm_idx_gen(mm_bseq_file_t* fp, int w, int k, int b, int flag, int mini_batch_size, int n_threads, uint64_t batch_size)
 {
 	pipeline_t pl;
 	if (fp == 0 || mm_bseq_eof(fp)) return 0;
 	memset(&pl, 0, sizeof(pipeline_t));
-	pl.mini_batch_size = (uint64_t)mini_batch_size < batch_size? mini_batch_size : batch_size;
+	pl.mini_batch_size = (uint64_t)mini_batch_size < batch_size ? mini_batch_size : batch_size;
 	pl.batch_size = batch_size;
 	pl.fp = fp;
 	pl.mi = mm_idx_init(w, k, b, flag);
 
-	kt_pipeline(n_threads < 3? n_threads : 3, worker_pipeline, &pl, 3);
+	kt_pipeline(n_threads < 3 ? n_threads : 3, worker_pipeline, &pl, 3);
 	if (mm_verbose >= 3)
 		fprintf(stderr, "[M::%s::%.3f*%.2f] collected minimizers\n", __func__, realtime() - mm_realtime0, cputime() / (realtime() - mm_realtime0));
 
@@ -395,23 +422,23 @@ mm_idx_t *mm_idx_gen(mm_bseq_file_t *fp, int w, int k, int b, int flag, int mini
 	return pl.mi;
 }
 
-mm_idx_t *mm_idx_build(const char *fn, int w, int k, int flag, int n_threads) // a simpler interface; deprecated
+mm_idx_t* mm_idx_build(const char* fn, int w, int k, int flag, int n_threads) // a simpler interface; deprecated
 {
-	mm_bseq_file_t *fp;
-	mm_idx_t *mi;
+	mm_bseq_file_t* fp;
+	mm_idx_t* mi;
 	fp = mm_bseq_open(fn);
 	if (fp == 0) return 0;
-	mi = mm_idx_gen(fp, w, k, 14, flag, 1<<18, n_threads, UINT64_MAX);
+	mi = mm_idx_gen(fp, w, k, 14, flag, 1 << 18, n_threads, UINT64_MAX);
 	mm_bseq_close(fp);
 	return mi;
 }
 
-mm_idx_t *mm_idx_str(int w, int k, int is_hpc, int bucket_bits, int n, const char **seq, const char **name)
+mm_idx_t* mm_idx_str(int w, int k, int is_hpc, int bucket_bits, int n, const char** seq, const char** name)
 {
 	uint64_t sum_len = 0;
-	mm128_v a = {0,0,0};
-	mm_idx_t *mi;
-	khash_t(str) *h;
+	mm128_v a = {0, 0, 0};
+	mm_idx_t* mi;
+	khash_t(str) * h;
 	int i, flag = 0;
 
 	if (n <= 0) return 0;
@@ -426,8 +453,8 @@ mm_idx_t *mm_idx_str(int w, int k, int is_hpc, int bucket_bits, int n, const cha
 	mi->S = (uint32_t*)calloc((sum_len + 7) / 8, 4);
 	mi->h = h = kh_init(str);
 	for (i = 0, sum_len = 0; i < n; ++i) {
-		const char *s = seq[i];
-		mm_idx_seq_t *p = &mi->seq[i];
+		const char* s = seq[i];
+		mm_idx_seq_t* p = &mi->seq[i];
 		uint32_t j;
 		if (name && name[i]) {
 			int absent;
@@ -460,7 +487,7 @@ mm_idx_t *mm_idx_str(int w, int k, int is_hpc, int bucket_bits, int n, const cha
  * index I/O *
  *************/
 
-void mm_idx_dump(FILE *fp, const mm_idx_t *mi)
+void mm_idx_dump(FILE* fp, const mm_idx_t* mi)
 {
 	uint64_t sum_len = 0;
 	uint32_t x[5], i;
@@ -480,11 +507,11 @@ void mm_idx_dump(FILE *fp, const mm_idx_t *mi)
 		fwrite(&mi->seq[i].len, 4, 1, fp);
 		sum_len += mi->seq[i].len;
 	}
-	for (i = 0; i < 1<<mi->b; ++i) {
-		mm_idx_bucket_t *b = &mi->B[i];
+	for (i = 0; i < 1 << mi->b; ++i) {
+		mm_idx_bucket_t* b = &mi->B[i];
 		khint_t k;
-		idxhash_t *h = (idxhash_t*)b->h;
-		uint32_t size = h? h->size : 0;
+		idxhash_t* h = (idxhash_t*)b->h;
+		uint32_t size = h ? h->size : 0;
 		fwrite(&b->n, 4, 1, fp);
 		fwrite(b->p, 8, b->n, fp);
 		fwrite(&size, 4, 1, fp);
@@ -501,12 +528,12 @@ void mm_idx_dump(FILE *fp, const mm_idx_t *mi)
 	fflush(fp);
 }
 
-mm_idx_t *mm_idx_load(FILE *fp)
+mm_idx_t* mm_idx_load(FILE* fp)
 {
 	char magic[4];
 	uint32_t x[5], i;
 	uint64_t sum_len = 0;
-	mm_idx_t *mi;
+	mm_idx_t* mi;
 
 	if (fread(magic, 1, 4, fp) != 4) return 0;
 	if (strncmp(magic, MM_IDX_MAGIC, 4) != 0) return 0;
@@ -516,7 +543,7 @@ mm_idx_t *mm_idx_load(FILE *fp)
 	mi->seq = (mm_idx_seq_t*)kcalloc(mi->km, mi->n_seq, sizeof(mm_idx_seq_t));
 	for (i = 0; i < mi->n_seq; ++i) {
 		uint8_t l;
-		mm_idx_seq_t *s = &mi->seq[i];
+		mm_idx_seq_t* s = &mi->seq[i];
 		mm_err_fread(&l, 1, 1, fp);
 		if (l) {
 			s->name = (char*)kmalloc(mi->km, l + 1);
@@ -528,11 +555,11 @@ mm_idx_t *mm_idx_load(FILE *fp)
 		s->is_alt = 0;
 		sum_len += s->len;
 	}
-	for (i = 0; i < 1<<mi->b; ++i) {
-		mm_idx_bucket_t *b = &mi->B[i];
+	for (i = 0; i < 1 << mi->b; ++i) {
+		mm_idx_bucket_t* b = &mi->B[i];
 		uint32_t j, size;
 		khint_t k;
-		idxhash_t *h;
+		idxhash_t* h;
 		mm_err_fread(&b->n, 4, 1, fp);
 		b->p = (uint64_t*)malloc(b->n * 8);
 		mm_err_fread(b->p, 8, b->n, fp);
@@ -556,7 +583,7 @@ mm_idx_t *mm_idx_load(FILE *fp)
 	return mi;
 }
 
-int64_t mm_idx_is_idx(const char *fn)
+int64_t mm_idx_is_idx(const char* fn)
 {
 	int fd, is_idx = 0;
 	int64_t ret, off_end;
@@ -577,41 +604,46 @@ int64_t mm_idx_is_idx(const char *fn)
 			is_idx = 1;
 	}
 	close(fd);
-	return is_idx? off_end : 0;
+	return is_idx ? off_end : 0;
 }
 
-mm_idx_reader_t *mm_idx_reader_open(const char *fn, const mm_idxopt_t *opt, const char *fn_out)
+mm_idx_reader_t* mm_idx_reader_open(const char* fn, const mm_idxopt_t* opt, const char* fn_out)
 {
 	int64_t is_idx;
-	mm_idx_reader_t *r;
+	mm_idx_reader_t* r;
 	is_idx = mm_idx_is_idx(fn);
 	if (is_idx < 0) return 0; // failed to open the index
 	r = (mm_idx_reader_t*)calloc(1, sizeof(mm_idx_reader_t));
 	r->is_idx = is_idx;
-	if (opt) r->opt = *opt;
-	else mm_idxopt_init(&r->opt);
+	if (opt)
+		r->opt = *opt;
+	else
+		mm_idxopt_init(&r->opt);
 	if (r->is_idx) {
 		r->fp.idx = fopen(fn, "rb");
 		r->idx_size = is_idx;
-	} else r->fp.seq = mm_bseq_open(fn);
+	} else
+		r->fp.seq = mm_bseq_open(fn);
 	if (fn_out) r->fp_out = fopen(fn_out, "wb");
 	return r;
 }
 
-void mm_idx_reader_close(mm_idx_reader_t *r)
+void mm_idx_reader_close(mm_idx_reader_t* r)
 {
-	if (r->is_idx) fclose(r->fp.idx);
-	else mm_bseq_close(r->fp.seq);
+	if (r->is_idx)
+		fclose(r->fp.idx);
+	else
+		mm_bseq_close(r->fp.seq);
 	if (r->fp_out) fclose(r->fp_out);
 	free(r);
 }
 
-mm_idx_t *mm_idx_reader_read(mm_idx_reader_t *r, int n_threads)
+mm_idx_t* mm_idx_reader_read(mm_idx_reader_t* r, int n_threads)
 {
-	mm_idx_t *mi;
+	mm_idx_t* mi;
 	if (r->is_idx) {
 		mi = mm_idx_load(r->fp.idx);
-		if (mi && mm_verbose >= 2 && (mi->k != r->opt.k || mi->w != r->opt.w || (mi->flag&MM_I_HPC) != (r->opt.flag&MM_I_HPC)))
+		if (mi && mm_verbose >= 2 && (mi->k != r->opt.k || mi->w != r->opt.w || (mi->flag & MM_I_HPC) != (r->opt.flag & MM_I_HPC)))
 			fprintf(stderr, "[WARNING]\033[1;31m Indexing parameters (-k, -w or -H) overridden by parameters used in the prebuilt index.\033[0m\n");
 	} else
 		mi = mm_idx_gen(r->fp.seq, r->opt.w, r->opt.k, r->opt.bucket_bits, r->opt.flag, r->opt.mini_batch_size, n_threads, r->opt.batch_size);
@@ -622,9 +654,9 @@ mm_idx_t *mm_idx_reader_read(mm_idx_reader_t *r, int n_threads)
 	return mi;
 }
 
-int mm_idx_reader_eof(const mm_idx_reader_t *r) // TODO: in extremely rare cases, mm_bseq_eof() might not work
+int mm_idx_reader_eof(const mm_idx_reader_t* r) // TODO: in extremely rare cases, mm_bseq_eof() might not work
 {
-	return r->is_idx? (feof(r->fp.idx) || ftell(r->fp.idx) == r->idx_size) : mm_bseq_eof(r->fp.seq);
+	return r->is_idx ? (feof(r->fp.idx) || ftell(r->fp.idx) == r->idx_size) : mm_bseq_eof(r->fp.seq);
 }
 
 #include <ctype.h>
@@ -633,20 +665,20 @@ int mm_idx_reader_eof(const mm_idx_reader_t *r) // TODO: in extremely rare cases
 #include "kseq.h"
 KSTREAM_DECLARE(gzFile, gzread)
 
-int mm_idx_alt_read(mm_idx_t *mi, const char *fn)
+int mm_idx_alt_read(mm_idx_t* mi, const char* fn)
 {
 	int n_alt = 0;
 	gzFile fp;
-	kstream_t *ks;
-	kstring_t str = {0,0,0};
-	fp = fn && strcmp(fn, "-")? gzopen(fn, "r") : gzdopen(fileno(stdin), "r");
+	kstream_t* ks;
+	kstring_t str = {0, 0, 0};
+	fp = fn && strcmp(fn, "-") ? gzopen(fn, "r") : gzdopen(fileno(stdin), "r");
 	if (fp == 0) return -1;
 	ks = ks_init(fp);
 	if (mi->h == 0) mm_idx_index_name(mi);
 	while (ks_getuntil(ks, KS_SEP_LINE, &str, 0) >= 0) {
-		char *p;
+		char* p;
 		int id;
-		for (p = str.s; *p && !isspace(*p); ++p) { }
+		for (p = str.s; *p && !isspace(*p); ++p) {}
 		*p = 0;
 		id = mm_idx_name2id(mi, str.s);
 		if (id >= 0) mi->seq[id].is_alt = 1, ++n_alt;
@@ -660,20 +692,20 @@ int mm_idx_alt_read(mm_idx_t *mi, const char *fn)
 #define sort_key_bed(a) ((a).st)
 KRADIX_SORT_INIT(bed, mm_idx_intv1_t, sort_key_bed, 4)
 
-mm_idx_intv_t *mm_idx_read_bed(const mm_idx_t *mi, const char *fn, int read_junc)
+mm_idx_intv_t* mm_idx_read_bed(const mm_idx_t* mi, const char* fn, int read_junc)
 {
 	gzFile fp;
-	kstream_t *ks;
-	kstring_t str = {0,0,0};
-	mm_idx_intv_t *I;
+	kstream_t* ks;
+	kstring_t str = {0, 0, 0};
+	mm_idx_intv_t* I;
 
-	fp = fn && strcmp(fn, "-")? gzopen(fn, "r") : gzdopen(fileno(stdin), "r");
+	fp = fn && strcmp(fn, "-") ? gzopen(fn, "r") : gzdopen(fileno(stdin), "r");
 	if (fp == 0) return 0;
 	I = (mm_idx_intv_t*)calloc(mi->n_seq, sizeof(*I));
 	ks = ks_init(fp);
 	while (ks_getuntil(ks, KS_SEP_LINE, &str, 0) >= 0) {
-		mm_idx_intv_t *r;
-		mm_idx_intv1_t t = {-1,-1,-1,-1,0};
+		mm_idx_intv_t* r;
+		mm_idx_intv1_t t = {-1, -1, -1, -1, 0};
 		char *p, *q, *bl, *bs;
 		int32_t i, id = -1, n_blk = 0;
 		for (p = q = str.s, i = 0;; ++p) {
@@ -692,7 +724,8 @@ mm_idx_intv_t *mm_idx_read_bed(const mm_idx_t *mi, const char *fn, int read_junc
 				} else if (i == 4) { // BED score
 					t.score = atol(q);
 				} else if (i == 5) { // strand
-					t.strand = *q == '+'? 1 : *q == '-'? -1 : 0;
+					t.strand = *q == '+' ? 1 : *q == '-' ? -1
+									     : 0;
 				} else if (i == 9) {
 					if (!isdigit(*q)) break;
 					n_blk = atol(q);
@@ -710,24 +743,28 @@ mm_idx_intv_t *mm_idx_read_bed(const mm_idx_t *mi, const char *fn, int read_junc
 		r = &I[id];
 		if (i >= 11 && read_junc) { // BED12
 			int32_t st, sz, en;
-			st = strtol(bs, &bs, 10); ++bs;
-			sz = strtol(bl, &bl, 10); ++bl;
+			st = strtol(bs, &bs, 10);
+			++bs;
+			sz = strtol(bl, &bl, 10);
+			++bl;
 			en = t.st + st + sz;
 			for (i = 1; i < n_blk; ++i) {
 				mm_idx_intv1_t s = t;
 				if (r->n == r->m) {
-					r->m = r->m? r->m + (r->m>>1) : 16;
+					r->m = r->m ? r->m + (r->m >> 1) : 16;
 					r->a = (mm_idx_intv1_t*)realloc(r->a, sizeof(*r->a) * r->m);
 				}
-				st = strtol(bs, &bs, 10); ++bs;
-				sz = strtol(bl, &bl, 10); ++bl;
+				st = strtol(bs, &bs, 10);
+				++bs;
+				sz = strtol(bl, &bl, 10);
+				++bl;
 				s.st = en, s.en = t.st + st;
 				en = t.st + st + sz;
 				if (s.en > s.st) r->a[r->n++] = s;
 			}
 		} else {
 			if (r->n == r->m) {
-				r->m = r->m? r->m + (r->m>>1) : 16;
+				r->m = r->m ? r->m + (r->m >> 1) : 16;
 				r->a = (mm_idx_intv1_t*)realloc(r->a, sizeof(*r->a) * r->m);
 			}
 			r->a[r->n++] = t;
@@ -739,7 +776,7 @@ mm_idx_intv_t *mm_idx_read_bed(const mm_idx_t *mi, const char *fn, int read_junc
 	return I;
 }
 
-int mm_idx_bed_read(mm_idx_t *mi, const char *fn, int read_junc)
+int mm_idx_bed_read(mm_idx_t* mi, const char* fn, int read_junc)
 {
 	int32_t i;
 	if (mi->h == 0) mm_idx_index_name(mi);
@@ -750,18 +787,20 @@ int mm_idx_bed_read(mm_idx_t *mi, const char *fn, int read_junc)
 	return 0;
 }
 
-int mm_idx_bed_junc(const mm_idx_t *mi, int32_t ctg, int32_t st, int32_t en, uint8_t *s)
+int mm_idx_bed_junc(const mm_idx_t* mi, int32_t ctg, int32_t st, int32_t en, uint8_t* s)
 {
 	int32_t i, left, right;
-	mm_idx_intv_t *r;
+	mm_idx_intv_t* r;
 	memset(s, 0, en - st);
 	if (mi->I == 0 || ctg < 0 || ctg >= mi->n_seq) return -1;
 	r = &mi->I[ctg];
 	left = 0, right = r->n;
 	while (right > left) {
 		int32_t mid = left + ((right - left) >> 1);
-		if (r->a[mid].st >= st) right = mid;
-		else left = mid + 1;
+		if (r->a[mid].st >= st)
+			right = mid;
+		else
+			left = mid + 1;
 	}
 	for (i = left; i < r->n; ++i) {
 		if (st <= r->a[i].st && en >= r->a[i].en && r->a[i].strand != 0) {

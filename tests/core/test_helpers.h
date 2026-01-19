@@ -17,7 +17,7 @@
 #define TEST_HELPERS_H
 
 #include <gtest/gtest.h>
-#include "mmpriv.h"
+#include "map_priv.h"
 #include "bseq.h"
 #include "kalloc.h"
 #include <algorithm>

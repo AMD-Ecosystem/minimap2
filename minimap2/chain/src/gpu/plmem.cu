@@ -432,7 +432,7 @@ void plmem_sync_d2h_memcpy(hostMemPtr *host_mem, deviceMemPtr *dev_mem){
     cudaCheck();
 }
 
-//////////////////// Initialization and Cleanup <mmpriv.h>////////////////////////
+//////////////////// Initialization and Cleanup ////////////////////////
 streamSetup_t stream_setup;
 
 #include "cJSON.h"

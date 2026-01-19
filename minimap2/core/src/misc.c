@@ -1,5 +1,5 @@
 #include <stdlib.h>
-#include "mmpriv.h"
+#include "minimap.h"
 
 int mm_verbose = 1;
 int mm_dbg_flag = 0;

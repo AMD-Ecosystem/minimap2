@@ -18,7 +18,6 @@
 
 extern "C" {
 #include "minimap.h"
-#include "mmpriv.h"
 #include "map_priv.h"
 #include "kalloc.h"
 #include "bseq.h"

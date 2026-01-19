@@ -1,9 +1,10 @@
+#include <assert.h>
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>
-#include "mmpriv.h"
 #include "kalloc.h"
 #include "khash.h"
+#include "hit_priv.h"
 
 static inline void mm_cal_fuzzy_len(mm_reg1_t *r, const mm128_t *a)
 {

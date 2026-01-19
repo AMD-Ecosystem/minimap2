@@ -129,6 +129,7 @@ int main() {
 #include <string.h>
 #include <limits.h>
 #include "kalloc.h"
+#include "misc.h"
 
 /* compiler specific configuration */
 
@@ -172,10 +173,6 @@ typedef khint_t khiter_t;
 #define __ac_set_isdel_true(flag, i) (flag[i>>4]|=1ul<<((i&0xfU)<<1))
 
 #define __ac_fsize(m) ((m) < 16? 1 : (m)>>4)
-
-#ifndef kroundup32
-#define kroundup32(x) (--(x), (x)|=(x)>>1, (x)|=(x)>>2, (x)|=(x)>>4, (x)|=(x)>>8, (x)|=(x)>>16, ++(x))
-#endif
 
 static const double __ac_HASH_UPPER = 0.77;
 

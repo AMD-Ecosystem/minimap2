@@ -161,261 +161,35 @@ if(DEBUG_MODE STREQUAL "verbose")
     set(GPU_FLAGS "${GPU_FLAGS} ${GPU_TEST_FLAGS}")
 endif()
 
-# Include directories (will be set per-target for better encapsulation)
+# ============================================================================
+# Component Libraries (Static Libraries)
+# ============================================================================
+# Each component is built as a separate static library in its own subdirectory.
+# Dependency chain: core -> seed -> chain -> align -> libminimap2
 
-# Core source files (common/shared sources)
-set(CORE_SOURCES
-    minimap2/src/kthread.c
-    minimap2/src/kalloc.c
-    minimap2/src/misc.c
-    minimap2/src/bseq.c
-    minimap2/src/options.c
-    minimap2/src/index.c
-    minimap2/src/map.c
-    minimap2/src/format.c
-    minimap2/src/pe.c
-    minimap2/src/esterr.c
-    minimap2/src/splitidx.c
-)
-
-# Seeding stage sources
-set(SEED_SOURCES
-    minimap2/seed/src/seed.c
-    minimap2/seed/src/sketch.c
-    minimap2/seed/src/sdust.c
-)
-
-# Chaining stage sources
-set(CHAIN_SOURCES
-    minimap2/chain/src/lchain.c
-    minimap2/chain/src/hit.c
-)
-
-# Alignment stage sources
-set(ALIGN_SOURCES
-    minimap2/align/src/align.c
-)
-
-# GPU source files
-set(GPU_OBJECTS "")
-
-# Compile GPU sources (only if GPU support is enabled)
-if(GPU STREQUAL "AMD")
-    # Chain GPU sources (.cu files)
-    file(GLOB GPU_SOURCES_CHAIN "minimap2/chain/src/gpu/*.cu")
-    
-    # Alignment GPU sources (.cpp files for HIP kernels)
-    file(GLOB GPU_SOURCES_ALIGN "minimap2/align/src/gpu/*.cpp")
-    
-    # Combine all GPU sources
-    set(GPU_SOURCES ${GPU_SOURCES_CHAIN} ${GPU_SOURCES_ALIGN})
-    
-    # Add debug.c if debug mode is analyze or verbose
-    if(DEBUG_MODE STREQUAL "analyze" OR DEBUG_MODE STREQUAL "verbose")
-        list(APPEND GPU_SOURCES "${CMAKE_SOURCE_DIR}/minimap2/chain/src/gpu/debug.c")
-        message(STATUS "GPU debug support enabled (including debug.c)")
-    endif()
-    
-    foreach(GPU_SRC ${GPU_SOURCES})
-        get_filename_component(GPU_OBJ_NAME ${GPU_SRC} NAME_WE)
-        set(GPU_OBJ ${CMAKE_CURRENT_BINARY_DIR}/${GPU_OBJ_NAME}.o)
-        
-        # Separate CMAKE_C_FLAGS into a list to avoid space issues
-        separate_arguments(C_FLAGS_LIST UNIX_COMMAND "${CMAKE_C_FLAGS}")
-        
-        add_custom_command(
-            OUTPUT ${GPU_OBJ}
-            COMMAND ${GPU_COMPILER} -c ${GPU_FLAGS} ${C_FLAGS_LIST} -fPIC 
-                    -DHAVE_KALLOC -DMM_ENABLE_HIP ${CONFIG_DEFS}
-                    -I${CMAKE_SOURCE_DIR}/minimap2/include/ 
-                    -I${CMAKE_SOURCE_DIR}/minimap2/src
-                    -I${CMAKE_SOURCE_DIR}/minimap2/seed/include
-                    -I${CMAKE_SOURCE_DIR}/minimap2/chain/include
-                    -I${CMAKE_SOURCE_DIR}/minimap2/chain/include/gpu
-                    -I${CMAKE_SOURCE_DIR}/minimap2/align/include
-                    -I${CMAKE_SOURCE_DIR}/cJSON
-                    ${GPU_SRC} -o ${GPU_OBJ}
-            DEPENDS ${GPU_SRC}
-            COMMENT "Compiling GPU source ${GPU_SRC}"
-            VERBATIM
-        )
-        list(APPEND GPU_OBJECTS ${GPU_OBJ})
-    endforeach()
-endif()
-
-# cJSON library
-add_library(cjson OBJECT cJSON/cJSON.c)
-target_include_directories(cjson PRIVATE ${CMAKE_SOURCE_DIR})
-
-# KSW2 SSE sources with architecture-specific flags
-# Set common include directories for KSW2 sources
-set(KSW2_INCLUDE_DIRS 
-    ${CMAKE_SOURCE_DIR}/minimap2/include/
+# Common internal include paths for CLI tools, tests, and executables
+# that need access to private headers
+set(MM2_INTERNAL_INCLUDES
+    ${CMAKE_SOURCE_DIR}/minimap2/include
     ${CMAKE_SOURCE_DIR}/minimap2/src
+    ${CMAKE_SOURCE_DIR}/minimap2/core/include
     ${CMAKE_SOURCE_DIR}/minimap2/seed/include
     ${CMAKE_SOURCE_DIR}/minimap2/chain/include
     ${CMAKE_SOURCE_DIR}/minimap2/align/include
+    ${CMAKE_SOURCE_DIR}/cJSON
 )
 
-if(SSE2_ONLY)
-        # SSE2 only versions
-        add_library(ksw2_extz2_sse OBJECT minimap2/align/src/ksw2_extz2_sse.c)
-        target_compile_options(ksw2_extz2_sse PRIVATE -msse2)
-        target_include_directories(ksw2_extz2_sse PRIVATE ${KSW2_INCLUDE_DIRS})
-        
-        add_library(ksw2_extd2_sse OBJECT minimap2/align/src/ksw2_extd2_sse.c)
-        target_compile_options(ksw2_extd2_sse PRIVATE -msse2)
-        target_include_directories(ksw2_extd2_sse PRIVATE ${KSW2_INCLUDE_DIRS})
-        
-        add_library(ksw2_exts2_sse OBJECT minimap2/align/src/ksw2_exts2_sse.c)
-        target_compile_options(ksw2_exts2_sse PRIVATE -msse2)
-        target_include_directories(ksw2_exts2_sse PRIVATE ${KSW2_INCLUDE_DIRS})
-        
-        set(KSW2_OBJECTS 
-            $<TARGET_OBJECTS:ksw2_extz2_sse>
-            $<TARGET_OBJECTS:ksw2_extd2_sse>
-            $<TARGET_OBJECTS:ksw2_exts2_sse>
-        )
-        
-        # ksw2_ll_sse with SSE2
-        add_library(ksw2_ll_sse OBJECT minimap2/align/src/ksw2_ll_sse.c)
-        target_compile_options(ksw2_ll_sse PRIVATE -msse2)
-        target_include_directories(ksw2_ll_sse PRIVATE ${KSW2_INCLUDE_DIRS})
-        list(APPEND KSW2_OBJECTS $<TARGET_OBJECTS:ksw2_ll_sse>)
-else()
-    # CPU dispatch with SSE2 and SSE4.1 versions
-        # SSE4.1 versions
-        add_library(ksw2_extz2_sse41 OBJECT minimap2/align/src/ksw2_extz2_sse.c)
-        target_compile_options(ksw2_extz2_sse41 PRIVATE -msse4.1)
-        target_compile_definitions(ksw2_extz2_sse41 PRIVATE KSW_CPU_DISPATCH)
-        target_include_directories(ksw2_extz2_sse41 PRIVATE ${KSW2_INCLUDE_DIRS})
-        
-        add_library(ksw2_extd2_sse41 OBJECT minimap2/align/src/ksw2_extd2_sse.c)
-        target_compile_options(ksw2_extd2_sse41 PRIVATE -msse4.1)
-        target_compile_definitions(ksw2_extd2_sse41 PRIVATE KSW_CPU_DISPATCH)
-        target_include_directories(ksw2_extd2_sse41 PRIVATE ${KSW2_INCLUDE_DIRS})
-        
-        add_library(ksw2_exts2_sse41 OBJECT minimap2/align/src/ksw2_exts2_sse.c)
-        target_compile_options(ksw2_exts2_sse41 PRIVATE -msse4.1)
-        target_compile_definitions(ksw2_exts2_sse41 PRIVATE KSW_CPU_DISPATCH)
-        target_include_directories(ksw2_exts2_sse41 PRIVATE ${KSW2_INCLUDE_DIRS})
-        
-        # SSE2 versions
-        add_library(ksw2_extz2_sse2 OBJECT minimap2/align/src/ksw2_extz2_sse.c)
-        target_compile_options(ksw2_extz2_sse2 PRIVATE -msse2 -mno-sse4.1)
-        target_compile_definitions(ksw2_extz2_sse2 PRIVATE KSW_CPU_DISPATCH KSW_SSE2_ONLY)
-        target_include_directories(ksw2_extz2_sse2 PRIVATE ${KSW2_INCLUDE_DIRS})
-        
-        add_library(ksw2_extd2_sse2 OBJECT minimap2/align/src/ksw2_extd2_sse.c)
-        target_compile_options(ksw2_extd2_sse2 PRIVATE -msse2 -mno-sse4.1)
-        target_compile_definitions(ksw2_extd2_sse2 PRIVATE KSW_CPU_DISPATCH KSW_SSE2_ONLY)
-        target_include_directories(ksw2_extd2_sse2 PRIVATE ${KSW2_INCLUDE_DIRS})
-        
-        add_library(ksw2_exts2_sse2 OBJECT minimap2/align/src/ksw2_exts2_sse.c)
-        target_compile_options(ksw2_exts2_sse2 PRIVATE -msse2 -mno-sse4.1)
-        target_compile_definitions(ksw2_exts2_sse2 PRIVATE KSW_CPU_DISPATCH KSW_SSE2_ONLY)
-        target_include_directories(ksw2_exts2_sse2 PRIVATE ${KSW2_INCLUDE_DIRS})
-        
-        # Dispatch object
-        add_library(ksw2_dispatch OBJECT minimap2/align/src/ksw2_dispatch.c)
-        target_compile_options(ksw2_dispatch PRIVATE -msse4.1)
-        target_compile_definitions(ksw2_dispatch PRIVATE KSW_CPU_DISPATCH)
-        target_include_directories(ksw2_dispatch PRIVATE ${KSW2_INCLUDE_DIRS})
-        
-        set(KSW2_OBJECTS 
-            $<TARGET_OBJECTS:ksw2_extz2_sse41>
-            $<TARGET_OBJECTS:ksw2_extd2_sse41>
-            $<TARGET_OBJECTS:ksw2_exts2_sse41>
-            $<TARGET_OBJECTS:ksw2_extz2_sse2>
-            $<TARGET_OBJECTS:ksw2_extd2_sse2>
-            $<TARGET_OBJECTS:ksw2_exts2_sse2>
-            $<TARGET_OBJECTS:ksw2_dispatch>
-        )
-        
-        # ksw2_ll_sse with SSE2
-        add_library(ksw2_ll_sse OBJECT minimap2/align/src/ksw2_ll_sse.c)
-        target_compile_options(ksw2_ll_sse PRIVATE -msse2)
-        target_include_directories(ksw2_ll_sse PRIVATE ${KSW2_INCLUDE_DIRS})
-        list(APPEND KSW2_OBJECTS $<TARGET_OBJECTS:ksw2_ll_sse>)
-endif()
-# Note: SSE2/SSE4.1 CPU dispatch is the default
-
-# Build libminimap2.a
-add_library(minimap2 STATIC 
-    ${CORE_SOURCES}
-    ${SEED_SOURCES}
-    ${CHAIN_SOURCES}
-    ${ALIGN_SOURCES}
-    ${KSW2_OBJECTS}
-    $<TARGET_OBJECTS:cjson>
-    ${GPU_OBJECTS}
-)
-
-set_target_properties(minimap2 PROPERTIES 
-    PUBLIC_HEADER minimap2/include/minimap2/minimap.h
-)
-target_include_directories(minimap2 
+# cJSON library (third-party dependency)
+add_library(cjson STATIC cJSON/cJSON.c)
+target_include_directories(cjson 
     PUBLIC 
-        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/minimap2/include/>
-        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/minimap2/include>
-        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/minimap2>
-    PRIVATE
-        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/minimap2/src>
-        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/minimap2/seed/include>
-        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/minimap2/seed/src>
-        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/minimap2/chain/include>
-        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/minimap2/chain/include/gpu>
-        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/minimap2/chain/src>
-        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/minimap2/align/include>
-        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/minimap2/align/src>
         $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/cJSON>
-        $<$<STREQUAL:${GPU},AMD>:${ROCM_PATH}/include>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/minimap2>
 )
-target_link_libraries(minimap2 PUBLIC ZLIB::ZLIB Threads::Threads m ${GPU_LIBS})
+set_target_properties(cjson PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-# Add USE_GPU_ALIGNMENT for GPU builds - this doesn't require HIP headers
-if(GPU STREQUAL "AMD")
-    target_compile_definitions(minimap2 PRIVATE USE_GPU_ALIGNMENT)
-endif()
-
-# Main executable
-add_executable(minimap2_tool minimap2/src/main.c)
-if(SUFFIX)
-    set_target_properties(minimap2_tool PROPERTIES OUTPUT_NAME minimap2${SUFFIX})
-else()
-    set_target_properties(minimap2_tool PROPERTIES OUTPUT_NAME minimap2)
-endif()
-target_include_directories(minimap2_tool PRIVATE
-    ${CMAKE_SOURCE_DIR}/minimap2/include/
-    ${CMAKE_SOURCE_DIR}/minimap2/src
-    ${CMAKE_SOURCE_DIR}/minimap2/seed/include
-    ${CMAKE_SOURCE_DIR}/minimap2/chain/include
-    ${CMAKE_SOURCE_DIR}/minimap2/align/include
-)
-target_link_libraries(minimap2_tool PRIVATE minimap2)
-if(GPU STREQUAL "AMD")
-    target_link_libraries(minimap2_tool PRIVATE stdc++)
-endif()
-
-# Extra programs
-if(BUILD_EXTRA)
-    # minimap2-lite
-    add_executable(minimap2-lite minimap2/src/example.c)
-    target_link_libraries(minimap2-lite PRIVATE minimap2)
-    if(GPU STREQUAL "AMD")
-        target_link_libraries(minimap2-lite PRIVATE stdc++)
-    endif()
-    
-    # sdust
-    add_executable(sdust minimap2/seed/src/sdust.c)
-    target_sources(sdust PRIVATE minimap2/src/kalloc.c)
-    target_compile_definitions(sdust PRIVATE _SDUST_MAIN)
-    target_include_directories(sdust PRIVATE 
-        ${CMAKE_SOURCE_DIR}/minimap2/src
-        ${CMAKE_SOURCE_DIR}/minimap2/seed/include
-    )
-    target_link_libraries(sdust PRIVATE ZLIB::ZLIB)
-endif()
+# Add minimap2 library subdirectory (builds components and libminimap2)
+add_subdirectory(minimap2)
 
 # Install targets
 include(GNUInstallDirs)
@@ -442,14 +216,11 @@ install(FILES CMAKE_BUILD.md
 # ============================================================================
 include(CMakePackageConfigHelpers)
 
-# Export targets - library
+# Export targets - shared library
 install(TARGETS minimap2
     EXPORT minimap2Targets
-    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
     PUBLIC_HEADER DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/minimap2
-    INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/minimap2
 )
 
 # Export targets - main executable
@@ -518,6 +289,8 @@ if(BUILD_TESTING)
     )
     # For Windows: Prevent overriding the parent project's compiler/linker settings
     set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+    # Disable installation of gtest/gmock
+    set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(googletest)
     
     # Add test subdirectory

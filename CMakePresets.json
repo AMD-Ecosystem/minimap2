@@ -22,6 +22,8 @@
       "description": "Build for AMD GPU with auto-detected architecture",
       "inherits": "default",
       "cacheVariables": {
+        "BUILD_TESTING": "ON",
+        "BUILD_EXTRA": "ON",
         "GPU": "AMD"
       }
     },

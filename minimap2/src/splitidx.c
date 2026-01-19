@@ -3,7 +3,8 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <errno.h>
-#include "mmpriv.h"
+#include "minimap.h"
+#include "misc.h"
 
 FILE *mm_split_init(const char *prefix, const mm_idx_t *mi)
 {

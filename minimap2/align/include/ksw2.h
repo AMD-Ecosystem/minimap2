@@ -3,10 +3,6 @@
 
 #include <stdint.h>
 
-#ifdef __cplusplus
-#include <iostream>
-#endif
-
 /* Forward declaration of GPU wrapper function (defined in gpu/backtrack_cigar_gpu.cpp) */
 #ifdef USE_GPU_ALIGNMENT
 #ifdef __cplusplus

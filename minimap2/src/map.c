@@ -6,7 +6,6 @@
 #include "kvec.h"
 #include "kalloc.h"
 #include "sdust.h"
-#include "mmpriv.h"
 #include "map_priv.h"
 #include "khash.h"
 

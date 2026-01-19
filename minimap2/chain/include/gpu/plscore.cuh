@@ -2,7 +2,7 @@
 #define _PLSCORE_CUH_
 
 #include "plmem.cuh"
-#include "mmpriv.h"
+#include "chain_priv.h"
 
 #ifdef __cplusplus
 extern "C"{

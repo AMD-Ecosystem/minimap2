@@ -10,9 +10,28 @@
 #ifndef MAP_PRIV_H
 #define MAP_PRIV_H
 
+#include <assert.h>
 #include "minimap.h"
 #include "bseq.h"
 #include "kseq.h"
+
+/* Core headers */
+#include "misc.h"
+#include "index.h"
+#include "format.h"
+#include "splitidx.h"
+
+/* Stage-specific private headers */
+#include "seed_priv.h"
+#include "chain_priv.h"
+#include "hit_priv.h"
+#include "align_priv.h"
+
+/* Debug flags */
+#define MM_DBG_NO_KALLOC     0x1
+#define MM_DBG_PRINT_QNAME   0x2
+#define MM_DBG_PRINT_SEED    0x4
+#define MM_DBG_PRINT_CHAIN   0x10
 
 #define N_ACCUM 64
 
@@ -138,6 +157,10 @@ extern "C" {
 void mm_map_seed(const mm_idx_t *mi, const mm_mapopt_t *opt, chain_read_t *read_, mm_tbuf_t *b, void *km);
 void mm_map_chain(const mm_idx_t *mi, const mm_mapopt_t *opt, chain_read_t *read_, mm_tbuf_t *b, void *km);
 void mm_map_align(const mm_idx_t *mi, const mm_mapopt_t *opt, chain_read_t *read_, mm_reg1_t **regs, int *n_regs, mm_tbuf_t *b, void *km);
+
+// Error estimation
+void mm_est_err(const mm_idx_t *mi, int qlen, int n_regs, mm_reg1_t *regs,
+                const mm128_t *a, int32_t n, const uint64_t *mini_pos);
 
 // Seed collection functions - exposed for GPU code usage
 mm128_t* collect_seed_hits_heap(void* km, const mm_mapopt_t* opt, int max_occ, const mm_idx_t* mi, const char* qname, const mm128_v* mv, int qlen, int64_t* n_a, int* rep_len, int* n_mini_pos, uint64_t** mini_pos);
