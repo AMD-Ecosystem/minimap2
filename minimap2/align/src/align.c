@@ -1121,11 +1121,13 @@ void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
 #ifdef MM_DEBUG_ALIGN_VERBOSE
 	fprintf(stderr, "DEBUG_ALIGN_INPUT: qname=%s n_seg=%d qlen_sum=%d n_chains=%d rep_len=%d frag_gap=%d n_mini_pos=%d\n",
 	    qname, n_segs, qlen_sum, *n_regs0, rep_len, frag_gap, n_mini_pos);
+	// Print chain info (u array)
 	int64_t anchor_offset = 0;
 	for (int ci = 0; ci < *n_regs0; ci++) {
 		int32_t chain_len = (int32_t)(u[ci] & 0xFFFFFFFF);
 		int32_t chain_score = (int32_t)(u[ci] >> 32);
 		fprintf(stderr, "DEBUG_ALIGN_CHAIN_IN: %d score=%d len=%d\n", ci, chain_score, chain_len);
+		// Print first and last anchor of each chain
 		if (chain_len > 0) {
 			uint32_t first_qpos = (uint32_t)(a[anchor_offset].y & 0xFFFFFFFF);
 			uint32_t first_tpos = (uint32_t)(a[anchor_offset].x);
@@ -1138,7 +1140,7 @@ void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	}
 #endif
 
-	int i;
+	int i, j;
 	int max_chain_gap_ref = frag_gap;
 	int is_sr = !!(opt->flag & MM_F_SR);
 	uint32_t hash;
@@ -1154,8 +1156,14 @@ void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	regs0 = mm_gen_regs(km, hash, qlen_sum, *n_regs0, u, a, !!(opt->flag & MM_F_QSTRAND));
 	if (mi->n_alt) {
 		mm_mark_alt(mi, *n_regs0, regs0);
-		mm_hit_sort(km, n_regs0, regs0, opt->alt_drop);
+		mm_hit_sort(km, n_regs0, regs0, opt->alt_drop); // this step can be merged into mm_gen_regs(); will do if this shows up in profile
 	}
+
+	if (mm_dbg_flag & (MM_DBG_PRINT_SEED | MM_DBG_PRINT_CHAIN))
+		for (j = 0; j < *n_regs0; ++j)
+			for (i = regs0[j].as; i < regs0[j].as + regs0[j].cnt; ++i)
+				fprintf(stderr, "CN\t%d\t%s\t%d\t%c\t%d\t%d\t%d\n", j, mi->seq[a[i].x << 1 >> 33].name, (int32_t)a[i].x, "+-"[a[i].x >> 63], (int32_t)a[i].y, (int32_t)(a[i].y >> 32 & 0xff),
+				    i == regs0[j].as ? 0 : ((int32_t)a[i].y - (int32_t)a[i - 1].y) - ((int32_t)a[i].x - (int32_t)a[i - 1].x));
 
 	chain_post(opt, max_chain_gap_ref, mi, km, qlen_sum, n_segs, qlens, n_regs0, regs0, a);
 	if (!is_sr && !(opt->flag & MM_F_QSTRAND)) {
@@ -1170,16 +1178,16 @@ void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
 		n_regs[0] = *n_regs0, regs[0] = regs0;
 	} else { // multi-segment
 		mm_seg_t* seg;
-		seg = mm_seg_gen(km, hash, n_segs, qlens, *n_regs0, regs0, n_regs, regs, a);
+		seg = mm_seg_gen(km, hash, n_segs, qlens, *n_regs0, regs0, n_regs, regs, a); // split fragment chain to separate segment chains
 		free(regs0);
 		for (i = 0; i < n_segs; ++i) {
-			mm_set_parent(km, opt->mask_level, opt->mask_len, n_regs[i], regs[i], opt->a * 2 + opt->b, opt->flag & MM_F_HARD_MLEVEL, opt->alt_drop);
+			mm_set_parent(km, opt->mask_level, opt->mask_len, n_regs[i], regs[i], opt->a * 2 + opt->b, opt->flag & MM_F_HARD_MLEVEL, opt->alt_drop); // update mm_reg1_t::parent
 			regs[i] = align_regs(opt, mi, km, qlens[i], seqs[i], &n_regs[i], regs[i], seg[i].a);
 			mm_set_mapq(km, n_regs[i], regs[i], opt->min_chain_score, opt->a, rep_len, is_sr);
 		}
 		mm_seg_free(km, n_segs, seg);
 		if (n_segs == 2 && opt->pe_ori >= 0 && (opt->flag & MM_F_CIGAR))
-			mm_pair(km, max_chain_gap_ref, opt->pe_bonus, opt->a * 2 + opt->b, opt->a, qlens, n_regs, regs);
+			mm_pair(km, max_chain_gap_ref, opt->pe_bonus, opt->a * 2 + opt->b, opt->a, qlens, n_regs, regs); // pairing
 	}
 	if (t_align) *t_align += realtime() - t1;
 
@@ -1188,7 +1196,7 @@ void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	fprintf(stderr, "Query: %s (length: %d, n_segs: %d)\n", qname, qlen_sum, n_segs);
 	for (i = 0; i < n_segs; ++i) {
 		fprintf(stderr, "Segment %d: n_regs=%d\n", i, n_regs[i]);
-		for (int j = 0; j < n_regs[i]; ++j) {
+		for (j = 0; j < n_regs[i]; ++j) {
 			mm_reg1_t* r = &regs[i][j];
 			fprintf(stderr, "  Reg %d: rid=%d, score=%d, qs=%d, qe=%d, rs=%d, re=%d, mapq=%d, rev=%d\n",
 			    j, r->rid, r->score, r->qs, r->qe, r->rs, r->re, r->mapq, r->rev);

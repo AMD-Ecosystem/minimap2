@@ -25,8 +25,6 @@
 extern "C" {
 #endif
 
-#define MM_DBG_PRINT_ALN_SEQ 0x8
-
 /**
  * @brief Perform skeleton alignment on chained anchors
  *

@@ -24,6 +24,13 @@ extern int mm_verbose;
 extern int mm_dbg_flag;
 extern double mm_realtime0;
 
+/* Debug flags */
+#define MM_DBG_NO_KALLOC     0x1
+#define MM_DBG_PRINT_QNAME   0x2
+#define MM_DBG_PRINT_SEED    0x4
+#define MM_DBG_PRINT_CHAIN   0x10
+#define MM_DBG_PRINT_ALN_SEQ 0x20
+
 /* Timing statistics */
 extern double mm_time_seed_min;
 extern double mm_time_seed_max;

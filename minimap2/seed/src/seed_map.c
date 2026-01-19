@@ -112,6 +112,14 @@ void mm_map_seed(const mm_idx_t* mi, const mm_mapopt_t* opt,
 		*a = collect_seed_hits(km, opt, opt->mid_occ, mi, qname, &mv,
 		                       *qlen_sum, n_a, rep_len, n_mini_pos, mini_pos);
 
+	/* Debug output: print seeds when --print-seed is used */
+	if (mm_dbg_flag & MM_DBG_PRINT_SEED) {
+		fprintf(stderr, "RS\t%d\n", *rep_len);
+		for (i = 0; i < *n_a; ++i)
+			fprintf(stderr, "SD\t%s\t%d\t%c\t%d\t%d\t%d\n", mi->seq[(*a)[i].x<<1>>33].name, (int32_t)(*a)[i].x, "+-"[(*a)[i].x>>63], (int32_t)(*a)[i].y, (int32_t)((*a)[i].y>>32&0xff),
+			    i == 0 ? 0 : ((int32_t)(*a)[i].y - (int32_t)(*a)[i-1].y) - ((int32_t)(*a)[i].x - (int32_t)(*a)[i-1].x));
+	}
+
 #ifdef MM_DEBUG_SEED_VERBOSE
 	// DEBUG: Print output values
 	fprintf(stderr, "\n=== mm_map_seed OUTPUT ===\n");

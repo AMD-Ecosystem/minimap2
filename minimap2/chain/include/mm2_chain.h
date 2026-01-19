@@ -27,6 +27,7 @@
 
 #include <stdint.h>
 #include "mm2_seed.h"  /* Provides mm128_t, chain_read_t, and other seed types */
+#include "minimap.h"   /* Provides mm_idx_t, mm_mapopt_t */
 
 #ifdef __cplusplus
 extern "C" {
@@ -36,12 +37,6 @@ extern "C" {
 #ifndef MM_CHAIN_API
 #define MM_CHAIN_API
 #endif
-
-/* Forward declarations - full definitions in minimap.h */
-struct mm_idx_s;
-typedef struct mm_idx_s mm_idx_t;
-struct mm_mapopt_s;
-typedef struct mm_mapopt_s mm_mapopt_t;
 
 /**
  * @brief Main chaining stage entry point - link seed hits into chains

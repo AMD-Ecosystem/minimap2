@@ -21,7 +21,8 @@ extern "C" {
 #include "kalloc.h"
 #include "bseq.h"
 #include "index.h"
-#include "option.h"  /* For mm_idxopt_init, mm_mapopt_init */
+#include "option.h"       /* For mm_idxopt_init, mm_mapopt_init */
+#include "chain_read.h"   /* For chain_read_t */
 }
 
 /* ============================================================================
@@ -101,6 +102,62 @@ static inline void free_queries(mm_bseq1_t* seqs, int n_seqs) {
         free(seqs[i].comment);
     }
     free(seqs);
+}
+
+/* ============================================================================
+ * chain_read_t Helpers
+ * ============================================================================ */
+
+/** Initialize a chain_read_t structure from a mm_bseq1_t sequence. */
+static inline void init_chain_read(chain_read_t* read, const mm_bseq1_t* seq, void* km) {
+    memset(read, 0, sizeof(*read));
+    if (seq) {
+        strncpy(read->seq.name, seq->name ? seq->name : "", sizeof(read->seq.name) - 1);
+        read->seq.len = seq->l_seq;
+        read->seq.qlen_sum = seq->l_seq;
+        read->n_seg = 1;
+        read->qlens = (int*)malloc(sizeof(int));
+        read->qseqs = (const char**)malloc(sizeof(char*));
+        if (read->qlens && read->qseqs) {
+            read->qlens[0] = seq->l_seq;
+            read->qseqs[0] = seq->seq;
+        }
+    }
+}
+
+/** Free resources in a chain_read_t (but not the struct itself). */
+static inline void free_chain_read(chain_read_t* read) {
+    if (read) {
+        free(read->qlens);
+        free((void*)read->qseqs);
+        read->qlens = NULL;
+        read->qseqs = NULL;
+    }
+}
+
+/** Add chains array to query JSON from chain_read_t. */
+static inline void add_chains_to_query_json(cJSON* query_item, const chain_read_t* read) {
+    cJSON* chains_arr = cJSON_CreateArray();
+    int64_t anchor_offset = 0;
+    
+    for (int j = 0; j < read->n_u; j++) {
+        int32_t score = (int32_t)(read->u[j] >> 32);
+        int32_t len = (int32_t)(read->u[j] & 0xFFFFFFFF);
+        
+        if (len > 0 && anchor_offset + len <= read->n) {
+            uint32_t first_qpos = (uint32_t)(read->a[anchor_offset].y & 0xFFFFFFFF);
+            uint32_t first_tpos = (uint32_t)(read->a[anchor_offset].x);
+            uint32_t last_qpos = (uint32_t)(read->a[anchor_offset + len - 1].y & 0xFFFFFFFF);
+            uint32_t last_tpos = (uint32_t)(read->a[anchor_offset + len - 1].x);
+            
+            cJSON_AddItemToArray(chains_arr, json_chain(score, len, 
+                first_qpos, first_tpos, last_qpos, last_tpos));
+        }
+        anchor_offset += len;
+    }
+    
+    cJSON_AddItemToObject(query_item, "chains", chains_arr);
+    cJSON_AddNumberToObject(query_item, "n_chains", read->n_u);
 }
 
 /* ============================================================================

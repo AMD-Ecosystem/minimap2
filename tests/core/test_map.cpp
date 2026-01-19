@@ -222,7 +222,7 @@ TEST_P(MapParamTest, MappingDeterminismAndConsistency) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr) << "Index should be loaded";
     
-    // Keep first result alive to avoid use-after-free when comparing pointers (p->n_cigar)
+    // Keep first result alive for comparison in subsequent iterations
     ScopedAlignments first_result;
     
     // Run mapping 3 times and verify full consistency

@@ -13,7 +13,7 @@ target_include_directories(mm2_seed_cli PRIVATE ${MM2_INTERNAL_INCLUDES})
 # Chain stage executable - uses mm_map_chain from minimap2 lib
 add_executable(mm2_chain_cli mm2_chain.cpp)
 set_target_properties(mm2_chain_cli PROPERTIES OUTPUT_NAME mm2_chain)
-target_link_libraries(mm2_chain_cli PRIVATE minimap2 cjson)
+target_link_libraries(mm2_chain_cli PRIVATE mm2_chain cjson)
 target_include_directories(mm2_chain_cli PRIVATE ${MM2_INTERNAL_INCLUDES})
 
 # Align stage executable - uses mm2_align (which includes mm2_chain -> mm2_seed -> mm2_core)

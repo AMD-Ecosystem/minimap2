@@ -20,17 +20,9 @@
 #include "cli_common.h"
 
 extern "C" {
-#include "map_priv.h"
 #include "chain_read.h"
-}
-
-// ============================================================================
-// chain_read_t helpers
-// ============================================================================
-
-/** Initialize a chain_read_t structure with basic info. */
-static void init_chain_read_basic(chain_read_t* read) {
-    memset(read, 0, sizeof(*read));
+#include "minimap.h"  /* Include before mm2_chain.h for typedefs */
+#include "mm2_chain.h"
 }
 
 // ============================================================================
@@ -69,28 +61,7 @@ static cJSON* create_chain_output_json(cJSON* input_json, const mm_mapopt_t* opt
 
 /** Add chains to query item from chain_read_t. */
 static void add_chains_to_query_from_read(cJSON* query_item, const chain_read_t* read) {
-    cJSON* chains_arr = cJSON_CreateArray();
-    int64_t anchor_offset = 0;
-    
-    for (int j = 0; j < read->n_u; j++) {
-        int32_t score = (int32_t)(read->u[j] >> 32);
-        int32_t len = (int32_t)(read->u[j] & 0xFFFFFFFF);
-        
-        if (len > 0) {
-            uint32_t first_qpos = (uint32_t)(read->a[anchor_offset].y & 0xFFFFFFFF);
-            uint32_t first_tpos = (uint32_t)(read->a[anchor_offset].x);
-            int64_t last_idx = anchor_offset + len - 1;
-            uint32_t last_qpos = (uint32_t)(read->a[last_idx].y & 0xFFFFFFFF);
-            uint32_t last_tpos = (uint32_t)(read->a[last_idx].x);
-            
-            cJSON_AddItemToArray(chains_arr, json_chain(score, len, 
-                first_qpos, first_tpos, last_qpos, last_tpos));
-        }
-        anchor_offset += len;
-    }
-    
-    cJSON_AddItemToObject(query_item, "chains", chains_arr);
-    cJSON_AddNumberToObject(query_item, "n_chains", read->n_u);
+    add_chains_to_query_json(query_item, read);
     cJSON_AddNumberToObject(query_item, "frag_gap", read->frag_gap);
     cJSON_AddNumberToObject(query_item, "rep_len", read->rep_len);
 }
@@ -229,14 +200,6 @@ int main(int argc, char* argv[]) {
         return 1;
     }
     
-    /* Create thread buffer for mm_map_chain */
-    mm_tbuf_t* tbuf = mm_tbuf_init();
-    if (!tbuf) {
-        fprintf(stderr, "Error: Failed to create thread buffer\n");
-        mm_idx_destroy(mi);
-        return 1;
-    }
-    
     /* Create output JSON */
     JsonGuard output_json(create_chain_output_json(input_json, &opt, mi));
     cJSON* queries_arr = cJSON_CreateArray();
@@ -244,7 +207,6 @@ int main(int argc, char* argv[]) {
     cJSON* input_queries = cJSON_GetObjectItem(input_json, "queries");
     if (!input_queries) {
         fprintf(stderr, "Error: No queries found in input JSON\n");
-        mm_tbuf_destroy(tbuf);
         mm_idx_destroy(mi);
         return 1;
     }
@@ -254,7 +216,7 @@ int main(int argc, char* argv[]) {
     
     cJSON* query_in;
     cJSON_ArrayForEach(query_in, input_queries) {
-        void* km = mm_tbuf_get_km(tbuf);
+        KallocGuard km;
         
         /* Get query info */
         cJSON* name_item = cJSON_GetObjectItem(query_in, "name");
@@ -264,14 +226,14 @@ int main(int argc, char* argv[]) {
         
         /* Initialize chain_read_t */
         chain_read_t read;
-        init_chain_read_basic(&read);
+        memset(&read, 0, sizeof(read));
         read.n_seg = 1;
         read.seq.qlen_sum = qlen;
         strncpy(read.seq.name, qname, sizeof(read.seq.name) - 1);
         read.seq.name[sizeof(read.seq.name) - 1] = '\0';
         
         /* Load seeds into chain_read_t */
-        read.n = load_seeds_from_json(query_in, &read.a, km);
+        read.n = load_seeds_from_json(query_in, &read.a, km.get());
         
         /* Create query output item */
         cJSON* query_out = cJSON_CreateObject();
@@ -283,7 +245,8 @@ int main(int argc, char* argv[]) {
             add_seeds_to_query(query_out, read.a, read.n);
             
             /* Run chaining using mm_map_chain */
-            mm_map_chain(mi, &opt, &read, &tbuf->timers[MM_TIME_CHAIN], km);
+            double t_chain = 0.0;
+            mm_map_chain(mi, &opt, &read, &t_chain, km.get());
             n_chains_total += read.n_u;
         }
         
@@ -293,10 +256,7 @@ int main(int argc, char* argv[]) {
         cJSON_AddItemToArray(queries_arr, query_out);
         n_queries++;
         
-        /* Free chain_read memory (allocated with km) */
-        if (read.a) kfree(km, read.a);
-        if (read.u) kfree(km, read.u);
-        if (read.mini_pos) kfree(km, read.mini_pos);
+        /* Memory freed when km goes out of scope */
     }
     
     cJSON_AddItemToObject(output_json, "queries", queries_arr);
@@ -304,7 +264,6 @@ int main(int argc, char* argv[]) {
     /* Write output */
     if (json_write_file(output_path, output_json) != 0) {
         fprintf(stderr, "Error: Failed to write output file\n");
-        mm_tbuf_destroy(tbuf);
         mm_idx_destroy(mi);
         return 1;
     }
@@ -312,7 +271,6 @@ int main(int argc, char* argv[]) {
     fprintf(stderr, "Chaining complete. Processed %d queries, found %d chains.\n", 
             n_queries, n_chains_total);
     
-    mm_tbuf_destroy(tbuf);
     mm_idx_destroy(mi);
     return 0;
 }
