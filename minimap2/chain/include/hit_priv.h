@@ -14,7 +14,7 @@
 #define HIT_PRIV_H
 
 #include "minimap.h"
-#include "seed_priv.h"
+#include "mm2_seed.h"
 
 #ifdef __cplusplus
 extern "C" {

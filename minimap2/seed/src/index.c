@@ -15,7 +15,7 @@
 #include "khash.h"
 #include "misc.h"
 #include "index.h"
-#include "seed_priv.h"
+#include "mm2_seed.h"
 #include <string.h>
 
 void mm_idxopt_init(mm_idxopt_t *opt)

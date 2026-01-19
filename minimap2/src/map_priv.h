@@ -22,7 +22,7 @@
 #include "splitidx.h"
 
 /* Stage-specific private headers */
-#include "seed_priv.h"
+#include "mm2_seed.h"
 #include "chain_priv.h"
 #include "hit_priv.h"
 #include "align_priv.h"

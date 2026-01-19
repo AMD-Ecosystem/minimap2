@@ -5,10 +5,10 @@
 # Use common internal include paths defined in top-level CMakeLists.txt
 # CLI tools need internal headers not exposed by libminimap2
 
-# Seed stage executable
+# Seed stage executable - uses mm2_seed library only (standalone seeding)
 add_executable(mm2_seed_cli mm2_seed.cpp)
 set_target_properties(mm2_seed_cli PROPERTIES OUTPUT_NAME mm2_seed)
-target_link_libraries(mm2_seed_cli PRIVATE minimap2)
+target_link_libraries(mm2_seed_cli PRIVATE mm2_seed cjson)
 target_include_directories(mm2_seed_cli PRIVATE ${MM2_INTERNAL_INCLUDES})
 
 # Chain stage executable  

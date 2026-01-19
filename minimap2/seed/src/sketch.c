@@ -4,7 +4,7 @@
 #include <string.h>
 #define __STDC_LIMIT_MACROS
 #include "kvec.h"
-#include "seed_priv.h"
+#include "mm2_seed.h"
 
 unsigned char seq_nt4_table[256] = {
     0, 1, 2, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
