@@ -329,16 +329,28 @@ static void mm_align_pair(void *km, const mm_mapopt_t *opt, int qlen, const uint
 	} else if (opt->flag & MM_F_SPLICE)
 		ksw_exts2_sse(km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, opt->q2, opt->noncan, zdrop, opt->junc_bonus, flag, junc, ez);
 	else if (opt->q == opt->q2 && opt->e == opt->e2)
+#ifdef USE_GPU_ALIGNMENT
+		// printf("calling extz2_gpu kernel\n");
+		ksw_extz2_gpu_wrapper(km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, w, zdrop, end_bonus, flag, ez);
+#else
+		// printf("calling extz2_sse\n");
 		ksw_extz2_sse(km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, w, zdrop, end_bonus, flag, ez);
+#endif
 	else
+#ifdef USE_GPU_ALIGNMENT
+		// printf("calling extd2_gpu kernel\n");
+		ksw_extd2_gpu_wrapper(km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, opt->q2, opt->e2, w, zdrop, end_bonus, flag, ez);
+#else
+		// printf("calling extd2_sse\n");
 		ksw_extd2_sse(km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, opt->q2, opt->e2, w, zdrop, end_bonus, flag, ez);
-	if (mm_dbg_flag & MM_DBG_PRINT_ALN_SEQ) {
-		int i;
-		fprintf(stderr, "score=%d, cigar=", ez->score);
-		for (i = 0; i < ez->n_cigar; ++i)
-			fprintf(stderr, "%d%c", ez->cigar[i]>>4, MM_CIGAR_STR[ez->cigar[i]&0xf]);
-		fprintf(stderr, "\n");
-	}
+#endif
+	// if (mm_dbg_flag & MM_DBG_PRINT_ALN_SEQ) {
+	// 	int i;
+	// 	fprintf(stderr, "score=%d, cigar=", ez->score);
+	// 	for (i = 0; i < ez->n_cigar; ++i)
+	// 		fprintf(stderr, "%d%c", ez->cigar[i]>>4, MM_CIGAR_STR[ez->cigar[i]&0xf]);
+	// 	fprintf(stderr, "\n");
+	// }
 }
 
 static inline int mm_get_hplen_back(const mm_idx_t *mi, uint32_t rid, uint32_t x)
@@ -819,6 +831,17 @@ static void mm_align1(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int 
 		mm_update_extra(r, qseq, tseq, mat, opt->q, opt->e, opt->flag & MM_F_EQX, !(opt->flag & MM_F_SR));
 		if (rev && r->p->trans_strand)
 			r->p->trans_strand ^= 3; // flip to the read strand
+
+		// Print final accumulated CIGAR from GPU alignment
+#ifdef USE_GPU_ALIGNMENT
+		if (r->p->n_cigar > 0) {
+			printf("[GPU FINAL CIGAR] n_cigar=%d: ", r->p->n_cigar);
+			for (uint32_t k = 0; k < r->p->n_cigar; ++k) {
+				printf("%u%c", r->p->cigar[k] >> 4, "MIDNSHP=XB"[r->p->cigar[k] & 0xf]);
+			}
+			printf("\n");
+		}
+#endif
 	}
 
 	kfree(km, tseq);

@@ -3,6 +3,19 @@
 
 #include <stdint.h>
 
+#ifdef __cplusplus
+#include <iostream>
+#endif
+
+/* Forward declaration of GPU wrapper function (defined in gpu/backtrack_cigar_gpu.cpp) */
+#ifdef __cplusplus
+extern "C" {
+#endif
+void reverse_cigar_gpu(uint32_t *cigar, int n_cigar);
+#ifdef __cplusplus
+}
+#endif
+
 #define KSW_NEG_INF -0x40000000
 
 #define KSW_EZ_SCORE_ONLY  0x01 // don't record alignment path/cigar
@@ -15,6 +28,11 @@
 #define KSW_EZ_SPLICE_FOR  0x100
 #define KSW_EZ_SPLICE_REV  0x200
 #define KSW_EZ_SPLICE_FLANK 0x400
+#define KSW_EZ_EQX         0x800
+
+// Added from minimap2
+#define KSW_EZ_SPLICE_CMPLX 0x800  // use the miniprot splice model
+#define KSW_EZ_SPLICE_SCORE 0x1000 // use splice score
 
 // The subset of CIGAR operators used by ksw code.
 // Use MM_CIGAR_* from minimap.h if you need the full list.
@@ -22,6 +40,15 @@
 #define KSW_CIGAR_INS    1
 #define KSW_CIGAR_DEL    2
 #define KSW_CIGAR_N_SKIP 3
+#define KSW_CIGAR_EQ     7
+#define KSW_CIGAR_X      8
+
+#define VECT_SIZE 16
+
+#define BLOCK_DIM 64
+
+// From minimap2
+#define KSW_SPSC_OFFSET  64
 
 #ifdef __cplusplus
 extern "C" {
@@ -37,6 +64,17 @@ typedef struct {
 	int reach_end;
 	uint32_t *cigar;
 } ksw_extz_t;
+
+typedef struct {
+	uint32_t max:31, zdropped:1;
+	int max_q, max_t;      // max extension coordinate
+	int mqe, mqe_t;        // max score when reaching the end of query
+	int mte, mte_q;        // max score when reaching the end of target
+	int score;             // max score reaching both ends; may be KSW_NEG_INF
+	int m_cigar, n_cigar;
+	int reach_end;
+	// uint32_t *cigar;
+} ksw_extz_gpu_t;
 
 /**
  * NW-like extension
@@ -71,6 +109,11 @@ void ksw_exts2_sse(void *km, int qlen, const uint8_t *query, int tlen, const uin
 				   int8_t gapo, int8_t gape, int8_t gapo2, int8_t noncan, int zdrop, int8_t junc_bonus, int flag, const uint8_t *junc, ksw_extz_t *ez);
 
 void ksw_extf2_sse(void *km, int qlen, const uint8_t *query, int tlen, const uint8_t *target, int8_t mch, int8_t mis, int8_t e, int w, int xdrop, ksw_extz_t *ez);
+
+/* Note: GPU kernel declarations (__global__ functions) are NOT included here.
+ * They are defined in the gpu source files and compiled with hipcc.
+ * This header can be safely included by regular C files compiled with gcc.
+ */
 
 /**
  * Global alignment
@@ -151,10 +194,32 @@ static inline void ksw_backtrack(void *km, int is_rot, int is_rev, int min_intro
 	}
 	if (i >= 0) cigar = ksw_push_cigar(km, &n_cigar, &m_cigar, cigar, min_intron_len > 0 && i >= min_intron_len? KSW_CIGAR_N_SKIP : KSW_CIGAR_DEL, i + 1); // first deletion
 	if (j >= 0) cigar = ksw_push_cigar(km, &n_cigar, &m_cigar, cigar, KSW_CIGAR_INS, j + 1); // first insertion
-	if (!is_rev)
-		for (i = 0; i < n_cigar>>1; ++i) // reverse CIGAR
-			tmp = cigar[i], cigar[i] = cigar[n_cigar-1-i], cigar[n_cigar-1-i] = tmp;
+	if (!is_rev){
+		// Call GPU wrapper to reverse CIGAR array
+		reverse_cigar_gpu(cigar, n_cigar);
+	}
 	*m_cigar_ = m_cigar, *n_cigar_ = n_cigar, *cigar_ = cigar;
+}
+
+static inline void ksw_cigar2eqx(void *km, const uint8_t *query, const uint8_t *target, int nc0, const uint32_t *ci0, int *mc1, int *nc1, uint32_t **ci1)
+{
+	int i, k, x = 0, y = 0;
+	*nc1 = 0;
+	for (k = 0; k < nc0; ++k) {
+		int op = ci0[k]&0xf, len = ci0[k]>>4;
+		if (op == KSW_CIGAR_MATCH) {
+			for (i = 0; i < len; ++i) {
+				if (target[x + i] == query[y + i]) ksw_push_cigar(km, nc1, mc1, *ci1, KSW_CIGAR_EQ, 1);
+				else ksw_push_cigar(km, nc1, mc1, *ci1, KSW_CIGAR_X, 1);
+			}
+			x += len, y += len;
+		} else {
+			ksw_push_cigar(km, nc1, mc1, *ci1, op, len);
+			if (op == KSW_CIGAR_DEL || op == KSW_CIGAR_N_SKIP) x += len;
+			else if (op == KSW_CIGAR_INS) y += len;
+			else if (op == KSW_CIGAR_EQ || op == KSW_CIGAR_X) x += len, y += len;
+		}
+	}
 }
 
 static inline void ksw_reset_extz(ksw_extz_t *ez)
