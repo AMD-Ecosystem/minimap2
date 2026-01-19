@@ -697,7 +697,19 @@ flowchart TD
 | [map.c](../minimap2/src/map.c) | Main mapping pipeline | `mm_map_file`, `mm_map_file_frag`, `worker_pipeline`, `worker_for`, `init_step`, `free_step` | Main pipeline |
 | [kthread.c](../minimap2/core/src/kthread.c) | Threading utilities | `kt_pipeline`, `ktp_worker`, `kt_for`, `ktf_worker` | Threading |
 | [minimap.h](../minimap2/include/minimap.h) | Public API | `mm_set_opt`, `mm_check_opt`, `mm_map`, `mm_map_frag` | API definitions |
-| [map_priv.h](../minimap2/src/map_priv.h) | Private structures | `step_t`, `chain_read_t`, `pipeline_t`, `mm_tbuf_t`, `mm_trbuf_t` | Internal types |
+| [map_priv.h](../minimap2/src/map_priv.h) | Private structures | `step_t`, `pipeline_t`, `mm_tbuf_t`, `mm_trbuf_t` | Internal types |
+
+#### Staged Library Headers
+
+| File | Purpose | Key Functions |
+|------|---------|----------------|
+| [mm2_seed.h](../minimap2/seed/include/mm2_seed.h) | Seeding public API | `mm_map_seed` |
+| [seed_priv.h](../minimap2/seed/include/seed_priv.h) | Seeding internals | `mm_sketch`, `mm_collect_minimizers`, `collect_seed_hits` |
+| [mm2_chain.h](../minimap2/chain/include/mm2_chain.h) | Chaining public API | `mm_map_chain` |
+| [chain_priv.h](../minimap2/chain/include/chain_priv.h) | Chaining internals | `mg_lchain_dp`, `mg_lchain_rmq` |
+| [mm2_align.h](../minimap2/align/include/mm2_align.h) | Alignment public API | `mm_map_align`, `mm_event_identity` |
+| [align_priv.h](../minimap2/align/include/align_priv.h) | Alignment internals | `mm_align_skeleton`, `mm_est_err` |
+| [chain_read.h](../minimap2/core/include/chain_read.h) | Shared data structure | `chain_read_t` |
 
 ### Key Events in Code
 
