@@ -11,7 +11,7 @@
 #define CHAIN_PRIV_H
 
 #include "minimap.h"
-#include "mm2_seed.h"
+#include "seed_priv.h"
 #include "chain_read.h"
 
 #ifdef __cplusplus

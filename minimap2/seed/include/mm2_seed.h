@@ -1,10 +1,24 @@
 /**
  * @file mm2_seed.h
- * @brief Public API for the minimap2 seeding library
+ * @brief Public API for the mm2_seed library
  *
- * This header provides the public API for the mm2_seed library, which handles
- * minimizer sketch generation, seed collection, and occurrence filtering
- * for the seeding stage of the mapping pipeline.
+ * This header provides the public interface for the mm2_seed library,
+ * which implements the seeding stage of the minimap2 mapping pipeline.
+ * Seeding finds k-mer minimizer matches between query and reference sequences.
+ *
+ * Main entry point: mm_map_seed()
+ *
+ * Usage (with full minimap2 pipeline):
+ * @code
+ *   // Initialize read_ structure with query sequences
+ *   mm_map_seed(mi, opt, read_, &t_seed, km);
+ *   // Process read_->n anchors in read_->a[]
+ * @endcode
+ *
+ * Thread safety: mm_map_seed() is thread-safe when each thread uses its own
+ * memory pool (km).
+ *
+ * Library dependencies: mm2_core (for kalloc, kseq)
  */
 
 #ifndef MM2_SEED_H
@@ -17,7 +31,15 @@
 extern "C" {
 #endif
 
-/* Seed-related constants */
+/* API export macro */
+#ifndef MM_SEED_API
+#define MM_SEED_API
+#endif
+
+/* ============================================================================
+ * Seed-related constants
+ * ============================================================================ */
+
 #define MM_SEED_LONG_JOIN  (1ULL<<40)
 #define MM_SEED_IGNORE     (1ULL<<41)
 #define MM_SEED_TANDEM     (1ULL<<42)
@@ -25,6 +47,10 @@ extern "C" {
 
 #define MM_SEED_SEG_SHIFT  48
 #define MM_SEED_SEG_MASK   (0xffULL<<(MM_SEED_SEG_SHIFT))
+
+/* ============================================================================
+ * Types
+ * ============================================================================ */
 
 /**
  * @brief Seed structure containing minimizer hit information
@@ -39,133 +65,9 @@ typedef struct {
 	const uint64_t *cr;      /**< Pointer to reference hits */
 } mm_seed_t;
 
-/**
- * @brief Generate minimizer sketch from a sequence
- * @param km      Memory pool
- * @param str     Input sequence
- * @param len     Sequence length
- * @param w       Window size
- * @param k       K-mer size
- * @param rid     Reference ID
- * @param is_hpc  Use homopolymer compression
- * @param p       Output minimizer vector
- */
-void mm_sketch(void *km, const char *str, int len, int w, int k, uint32_t rid, int is_hpc, mm128_v *p);
-
-/**
- * @brief Filter high-occurrence query minimizers in-place
- * @param km          Memory pool
- * @param mv          Vector of minimizers to filter and compact
- * @param q_occ_max   Absolute cap on occurrences before filtering
- * @param q_occ_frac  Fractional cap relative to total minimizers
- */
-void mm_seed_mz_flt(void *km, mm128_v *mv, int32_t q_occ_max, float q_occ_frac);
-
-/**
- * @brief Collect all seed matches from index
- * @param km          Memory pool
- * @param mi          Minimap2 index
- * @param mv          Input minimizer vector
- * @param n_m_        Output: number of seeds
- * @return            Array of mm_seed_t entries with index lookup results
- */
-mm_seed_t *mm_seed_collect_all(void *km, const mm_idx_t *mi, const mm128_v *mv, int32_t *n_m_);
-
-/**
- * @brief Select seeds based on occurrence thresholds
- * @param n           Number of seeds
- * @param a           Array of seeds
- * @param len         Query length
- * @param max_occ     Maximum occurrence threshold
- * @param max_max_occ Hard maximum occurrence limit
- * @param dist        Distance threshold for selection
- */
-void mm_seed_select(int32_t n, mm_seed_t *a, int len, int max_occ, int max_max_occ, int dist);
-
-/**
- * @brief Collect and filter seed matches
- * @param km            Memory pool
- * @param _n_m          Output: number of seeds
- * @param qlen          Query length
- * @param max_occ       Maximum occurrence threshold
- * @param max_max_occ   Hard maximum occurrence limit
- * @param dist          Distance threshold
- * @param mi            Minimap2 index
- * @param mv            Input minimizer vector
- * @param n_a           Output: total number of anchors
- * @param rep_len       Output: repetitive length
- * @param n_mini_pos    Output: number of minimizer positions
- * @param mini_pos      Output: minimizer positions array
- * @return              Array of filtered seeds
- */
-mm_seed_t *mm_collect_matches(void *km, int *_n_m, int qlen, int max_occ, int max_max_occ, int dist,
-                              const mm_idx_t *mi, const mm128_v *mv, int64_t *n_a, int *rep_len,
-                              int *n_mini_pos, uint64_t **mini_pos);
-
-/**
- * @brief Filter minimizers overlapping low-complexity regions (DUST)
- * @param km          Memory pool
- * @param n           Number of minimizers
- * @param a           Array of minimizers to filter
- * @param l_seq       Sequence length
- * @param seq         Sequence string
- * @param sdust_thres SDUST threshold (<=0 disables)
- * @return            Number of minimizers after filtering
- */
-int mm_dust_minier(void *km, int n, mm128_t *a, int l_seq, const char *seq, int sdust_thres);
-
-/**
- * @brief Collect all k-mer minimizers from query sequence(s)
- * @param km          Memory pool
- * @param mi          Minimap2 index (provides k, w, hpc flag)
- * @param n_segs      Number of query segments
- * @param qlens       Array of query lengths
- * @param seqs        Array of query sequences
- * @param sdust_thres SDUST threshold (0 to disable)
- * @param mv          Output vector of minimizers
- */
-void mm_collect_minimizers(void *km, const mm_idx_t *mi, int n_segs, const int *qlens,
-                           const char **seqs, int sdust_thres, mm128_v *mv);
-
-/**
- * @brief Collect seed hits using heap-based sorting
- * @param km          Memory pool
- * @param opt         Mapping options (flag, max_max_occ, occ_dist used)
- * @param max_occ     Maximum seed occurrence threshold
- * @param mi          Minimap2 index
- * @param qname       Query name
- * @param mv          Minimizers vector
- * @param qlen        Query length
- * @param n_a         Output: number of anchors
- * @param rep_len     Output: repetitive length
- * @param n_mini_pos  Output: number of minimizer positions
- * @param mini_pos    Output: minimizer positions array
- * @return            Array of seed anchors
- */
-mm128_t *collect_seed_hits_heap(void *km, const mm_mapopt_t *opt, int max_occ,
-                                   const mm_idx_t *mi, const char *qname, const mm128_v *mv,
-                                   int qlen, int64_t *n_a, int *rep_len,
-                                   int *n_mini_pos, uint64_t **mini_pos);
-
-/**
- * @brief Collect seed hits using radix sort
- * @param km          Memory pool
- * @param opt         Mapping options (flag, max_max_occ, occ_dist used)
- * @param max_occ     Maximum seed occurrence threshold
- * @param mi          Minimap2 index
- * @param qname       Query name
- * @param mv          Minimizers vector
- * @param qlen        Query length
- * @param n_a         Output: number of anchors
- * @param rep_len     Output: repetitive length
- * @param n_mini_pos  Output: number of minimizer positions
- * @param mini_pos    Output: minimizer positions array
- * @return            Array of sorted seed anchors
- */
-mm128_t *collect_seed_hits(void *km, const mm_mapopt_t *opt, int max_occ,
-                              const mm_idx_t *mi, const char *qname, const mm128_v *mv,
-                              int qlen, int64_t *n_a, int *rep_len,
-                              int *n_mini_pos, uint64_t **mini_pos);
+/* ============================================================================
+ * Public API
+ * ============================================================================ */
 
 /**
  * @brief Main seeding stage entry point - find k-mer matches
@@ -174,30 +76,30 @@ mm128_t *collect_seed_hits(void *km, const mm_mapopt_t *opt, int max_occ,
  * filters by seed quality/occupancy, and looks up in the index to find
  * candidate seed hits.
  *
- * @param mi      Minimap2 index
- * @param opt     Mapping options
- * @param read_   Query read structure (input/output)
- * @param t_seed  Pointer to seed timer (can be NULL to skip timing)
- * @param km      Memory pool for allocation (NULL uses malloc)
+ * Input through chain_read_t structure:
+ * - read_->n_seg: Number of query segments
+ * - read_->qlens: Array of query lengths
+ * - read_->qseqs: Array of query sequences
+ * - read_->seq.name: Query name
  *
- * Input from read_:
- *   - n_seg: Number of query segments
- *   - qlens: Array of query lengths
- *   - qseqs: Array of query sequences
- *   - seq.name: Query name
+ * Output through chain_read_t structure:
+ * - read_->a: Array of seed anchors
+ * - read_->n: Number of anchors
+ * - read_->rep_len: Repetitive length
+ * - read_->n_mini_pos: Number of minimizer positions
+ * - read_->mini_pos: Minimizer positions array
+ * - read_->seq.qlen_sum: Sum of query lengths
  *
- * Output to read_:
- *   - a: Array of seed anchors
- *   - n: Number of anchors
- *   - rep_len: Repetitive length
- *   - n_mini_pos: Number of minimizer positions
- *   - mini_pos: Minimizer positions array
- *   - seq.qlen_sum: Sum of query lengths
+ * @param mi      minimap2 index
+ * @param opt     mapping options (controls k, w, occurrence thresholds)
+ * @param read_   query read structure (containing query sequences)
+ * @param t_seed  optional pointer to seed timer (can be NULL)
+ * @param km      memory pool for allocation (NULL uses malloc)
  *
  * Thread safety: Thread-safe when each thread uses its own memory pool.
  */
-void mm_map_seed(const mm_idx_t *mi, const mm_mapopt_t *opt,
-                 chain_read_t *read_, double *t_seed, void *km);
+MM_SEED_API void mm_map_seed(const mm_idx_t *mi, const mm_mapopt_t *opt,
+                             chain_read_t *read_, double *t_seed, void *km);
 
 #ifdef __cplusplus
 }

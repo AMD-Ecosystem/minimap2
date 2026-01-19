@@ -4,7 +4,7 @@
 #include "misc.h"
 #include "index.h"
 #include "sdust.h"
-#include "mm2_seed.h"
+#include "seed_priv.h"
 
 #define heap_lt(a, b) ((a).x > (b).x)
 KSORT_INIT(heap, mm128_t, heap_lt)

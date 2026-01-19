@@ -9,7 +9,7 @@
 
 #include <stdio.h>
 #include <string.h>
-#include "mm2_seed.h"
+#include "seed_priv.h"
 #include "chain_read.h"
 #include "kalloc.h"
 #include "misc.h"

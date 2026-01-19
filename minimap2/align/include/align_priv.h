@@ -17,8 +17,7 @@
 #ifndef ALIGN_PRIV_H
 #define ALIGN_PRIV_H
 
-#include "minimap.h"
-#include "chain_read.h"
+#include "mm2_align.h"  /* Public API (mm_map_align, mm_event_identity) */
 #include "hit_priv.h"
 
 #ifdef __cplusplus
@@ -90,28 +89,6 @@ double mm_event_identity(const mm_reg1_t *r);
  */
 void mm_est_err(const mm_idx_t *mi, int qlen, int n_regs, mm_reg1_t *regs,
                 const mm128_t *a, int32_t n, const uint64_t *mini_pos);
-
-/**
- * @brief STAGE 3 - Align chains and generate final mappings
- *
- * Third and final stage of the mapping pipeline:
- * 1. Converts chains into mapping regions with reference coordinates
- * 2. Filters regions and estimates error rates
- * 3. Performs sequence alignment if CIGAR strings requested
- * 4. Computes mapping quality (MAPQ) scores
- * 5. Handles paired-end pairing if PE mode
- *
- * @param mi      Minimap2 index
- * @param opt     Mapping options
- * @param read_   Query read structure (containing chains from Stage 2)
- * @param regs    Output array of mapping regions (one per segment)
- * @param n_regs  Output number of mappings per segment
- * @param t_align Optional pointer to alignment timer (can be NULL to skip timing)
- * @param km      Memory pool for allocation
- */
-void mm_map_align(const mm_idx_t *mi, const mm_mapopt_t *opt,
-                  chain_read_t *read_, mm_reg1_t **regs, int *n_regs,
-                  double *t_align, void *km);
 
 #ifdef __cplusplus
 }

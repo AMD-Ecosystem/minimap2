@@ -15,7 +15,7 @@
 
 extern "C" {
 #include "chain_read.h"
-#include "align_priv.h"
+#include "mm2_align.h"
 }
 
 // ============================================================================

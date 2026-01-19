@@ -16,7 +16,7 @@
 #include "misc.h"
 #include "index.h"
 #include "option.h"
-#include "mm2_seed.h"
+#include "seed_priv.h"
 #include <string.h>
 
 #define idx_hash(a) ((a) >> 1)
