@@ -11,10 +11,10 @@ set_target_properties(mm2_seed_cli PROPERTIES OUTPUT_NAME mm2_seed)
 target_link_libraries(mm2_seed_cli PRIVATE mm2_seed cjson)
 target_include_directories(mm2_seed_cli PRIVATE ${MM2_INTERNAL_INCLUDES})
 
-# Chain stage executable  
+# Chain stage executable - uses mm2_chain library only (standalone chaining)
 add_executable(mm2_chain_cli mm2_chain.cpp)
 set_target_properties(mm2_chain_cli PROPERTIES OUTPUT_NAME mm2_chain)
-target_link_libraries(mm2_chain_cli PRIVATE minimap2)
+target_link_libraries(mm2_chain_cli PRIVATE mm2_chain cjson)
 target_include_directories(mm2_chain_cli PRIVATE ${MM2_INTERNAL_INCLUDES})
 
 # Align stage executable

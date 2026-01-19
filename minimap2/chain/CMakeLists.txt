@@ -1,8 +1,11 @@
 # minimap2 Chaining Library
 # Contains: anchor chaining (DP, RMQ), hit processing, GPU chaining
 # Dependency chain: core -> seed -> chain
+#
+# Public API: mm2_chain.h with mm_chain_query() entry point
 
 set(MM2_CHAIN_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/chain_query.c
     ${CMAKE_CURRENT_SOURCE_DIR}/src/lchain.c
     ${CMAKE_CURRENT_SOURCE_DIR}/src/hit.c
     ${CMAKE_CURRENT_SOURCE_DIR}/src/pe.c

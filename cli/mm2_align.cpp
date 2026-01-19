@@ -1,5 +1,6 @@
 /**
- * mm2_align - Minimap2 Alignment Stage CLI
+ * @file mm2_align.cpp
+ * @brief Minimap2 Alignment Stage CLI
  * 
  * Performs the alignment stage of minimap2's mapping pipeline.
  * Takes reference, query files, and chains JSON as input.
@@ -73,7 +74,7 @@ int main(int argc, char* argv[]) {
         init_chain_read(&read, &ctx.seqs[i], km);
         
         // Load seeds and chains from input JSON
-        cJSON* chain_query = find_query_in_json(input_queries, ctx.seqs[i].name);
+        cJSON* chain_query = json_find_query(input_queries, ctx.seqs[i].name);
         if (chain_query) {
             read.n = load_seeds_from_json(chain_query, &read.a, km);
             read.n_u = load_chains_from_json(chain_query, &read.u, km);
@@ -81,7 +82,10 @@ int main(int argc, char* argv[]) {
         }
         
         // Create query JSON with seeds and chains
-        cJSON* query_item = create_query_item(ctx.seqs[i].name, ctx.seqs[i].l_seq);
+        cJSON* query_item = cJSON_CreateObject();
+        cJSON_AddStringToObject(query_item, "name", ctx.seqs[i].name);
+        cJSON_AddNumberToObject(query_item, "length", ctx.seqs[i].l_seq);
+        
         add_seeds_to_query(query_item, read.a, read.n);
         add_chains_to_query(query_item, &read);
         
