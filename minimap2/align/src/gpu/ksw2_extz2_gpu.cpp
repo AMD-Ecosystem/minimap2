@@ -29,7 +29,7 @@ __global__ void ksw_extz2_gpu( //void *km,
 	int qlen, const uint8_t *query, int tlen, const uint8_t *target, int8_t m, const int8_t *mat, int8_t q, int8_t e, int w, int zdrop, int end_bonus, int flag, ksw_extz_t *ez)
 // ~KSW_CPU_DISPATCH
 {
-	printf("in extz2_gpu kernel\n");
+	// printf("in extz2_gpu kernel\n");
 	if (m <= 0 || qlen <= 0 || tlen <= 0) return;
 
 	int r, t, qe = q + e, n_col_, tlen_, qlen_, last_st, last_en, wl, wr, max_sc, min_sc;

@@ -34,7 +34,7 @@ __global__ void ksw_extd2_gpu(// void *km,
 					const int qlen, const uint8_t* __restrict__ const query, const int tlen, const uint8_t* __restrict__ const target, int8_t m, const int8_t* __restrict__ const mat,
 				   	int8_t q, int8_t e, int8_t q2, int8_t e2, int w, const int zdrop, const int end_bonus, const int flag, ksw_extz_t* __restrict__ const ez)
 {
-	printf("in extd2_gpu kernel\n");
+	// printf("in extd2_gpu kernel\n");
 	if (m <= 1 || qlen <= 0 || tlen <= 0) return; // end due to invalid alignment
 
 	int r, t, n_col_, last_st, last_en, max_sc, min_sc, long_thres;
