@@ -10,10 +10,12 @@
  */
 
 #include <getopt.h>
+#include <cstring>
 #include "cli_common.h"
 
 extern "C" {
 #include "mm2_seed.h"
+#include "chain_read.h"
 #include "index.h"
 }
 
@@ -65,6 +67,16 @@ int main(int argc, char* argv[]) {
         return 1;
     }
     
+    // Validate parameters
+    if (k <= 0 || k > 28) {
+        fprintf(stderr, "Error: k must be between 1 and 28\n");
+        return 1;
+    }
+    if (w <= 0) {
+        fprintf(stderr, "Error: w must be positive\n");
+        return 1;
+    }
+    
     const char* ref_path = argv[optind];
     const char* query_path = argv[optind + 1];
     
@@ -77,14 +89,21 @@ int main(int argc, char* argv[]) {
     mm_idx_t* mi = load_index(ref_path, &iopt);
     if (!mi) return 1;
     
+    // Initialize mapping options
+    mm_mapopt_t opt;
+    mm_mapopt_init(&opt);
+    opt.sdust_thres = sdust_thres;
+    opt.max_max_occ = max_max_occ;
+    opt.occ_dist = occ_dist;
+    opt.q_occ_frac = DEFAULT_Q_OCC_FRAC;
+    
     // Compute mid_occ dynamically like mm_mapopt_update() does, unless overridden
-    int mid_occ;
     if (max_occ_override > 0) {
-        mid_occ = max_occ_override;
+        opt.mid_occ = max_occ_override;
     } else {
-        mid_occ = mm_idx_cal_max_occ(mi, 2e-4f);
-        if (mid_occ < 10) mid_occ = 10;
-        if (mid_occ > 1000000) mid_occ = 1000000;
+        opt.mid_occ = mm_idx_cal_max_occ(mi, 2e-4f);
+        if (opt.mid_occ < 10) opt.mid_occ = 10;
+        if (opt.mid_occ > 1000000) opt.mid_occ = 1000000;
     }
     
     // Load queries
@@ -101,37 +120,33 @@ int main(int argc, char* argv[]) {
     
     // Add additional seeding params
     cJSON* params = cJSON_GetObjectItem(output_json, "index_params");
-    cJSON_AddNumberToObject(params, "sdust_thres", sdust_thres);
-    cJSON_AddNumberToObject(params, "mid_occ", mid_occ);
-    cJSON_AddNumberToObject(params, "max_max_occ", max_max_occ);
-    cJSON_AddNumberToObject(params, "occ_dist", occ_dist);
+    cJSON_AddNumberToObject(params, "sdust_thres", opt.sdust_thres);
+    cJSON_AddNumberToObject(params, "mid_occ", opt.mid_occ);
+    cJSON_AddNumberToObject(params, "max_max_occ", opt.max_max_occ);
+    cJSON_AddNumberToObject(params, "occ_dist", opt.occ_dist);
     
     cJSON* queries_arr = cJSON_CreateArray();
     
-    // Process each query using seed library directly
+    // Process each query using seed library
     for (int i = 0; i < n_seqs; i++) {
         KallocGuard km;
         
-        // Setup query parameters
+        // Setup chain_read_t structure
+        chain_read_t read;
+        memset(&read, 0, sizeof(chain_read_t));
+        
         int qlens[1] = { seqs[i].l_seq };
         const char* qseqs[1] = { seqs[i].seq };
         
-        // Call seed library directly using parameters matching mm_mapopt_init()
-        int64_t n_a = 0;
-        int rep_len = 0;
-        int n_mini_pos = 0;
-        uint64_t* mini_pos = NULL;
+        read.n_seg = 1;
+        read.qlens = qlens;
+        read.qseqs = qseqs;
+        strncpy(read.seq.name, seqs[i].name, sizeof(read.seq.name) - 1);
+        read.seq.name[sizeof(read.seq.name) - 1] = '\0';
         
-        mm128_t* anchors = mm_seed_query(km.get(), mi, 1, qlens, qseqs,
-                                         seqs[i].name, 
-                                         0,  // flag: no special flags
-                                         sdust_thres,
-                                         mid_occ,
-                                         max_max_occ,
-                                         occ_dist,
-                                         DEFAULT_Q_OCC_FRAC,
-                                         &n_a, &rep_len,
-                                         &n_mini_pos, &mini_pos);
+        // Call mm_map_seed
+        double t_seed = 0.0;
+        mm_map_seed(mi, &opt, &read, &t_seed, km.get());
         
         // Create query JSON
         cJSON* query_item = cJSON_CreateObject();
@@ -140,18 +155,15 @@ int main(int argc, char* argv[]) {
         
         // Add seeds array
         cJSON* seeds_arr = cJSON_CreateArray();
-        for (int64_t j = 0; j < n_a; j++) {
-            cJSON_AddItemToArray(seeds_arr, json_anchor(anchors[j].x, anchors[j].y));
+        for (int64_t j = 0; j < read.n; j++) {
+            cJSON_AddItemToArray(seeds_arr, json_anchor(read.a[j].x, read.a[j].y));
         }
         cJSON_AddItemToObject(query_item, "seeds", seeds_arr);
-        cJSON_AddNumberToObject(query_item, "n_seeds", (int)n_a);
+        cJSON_AddNumberToObject(query_item, "n_seeds", (int)read.n);
         
         cJSON_AddItemToArray(queries_arr, query_item);
         
-        // kfree before km goes out of scope (kalloc memory freed with km)
-        if (anchors) kfree(km.get(), anchors);
-        if (mini_pos) kfree(km.get(), mini_pos);
-        // km automatically destroyed at end of loop iteration
+        // Memory freed when km goes out of scope
     }
     
     cJSON_AddItemToObject(output_json, "queries", queries_arr);

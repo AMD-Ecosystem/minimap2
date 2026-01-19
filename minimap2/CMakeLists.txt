@@ -24,13 +24,12 @@ add_subdirectory(align)
 # Main minimap2 Library (combines all component libraries)
 # ============================================================================
 # Build libminimap2.so - combines remaining sources with all component static libraries
-# Sources here: map.c, pe.c, esterr.c (high-level mapping orchestration)
-# Also includes: options.c, format.c, splitidx.c (minimap2-level utilities)
+# Sources here: map.c (high-level mapping orchestration)
+# Also includes: format.c, splitidx.c (minimap2-level utilities)
+# Note: esterr.c is now in mm2_align library, options.c is in mm2_core library
 
 set(MM2_MAIN_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/map.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/esterr.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/options.c
     ${CMAKE_CURRENT_SOURCE_DIR}/src/format.c
     ${CMAKE_CURRENT_SOURCE_DIR}/src/splitidx.c
 )

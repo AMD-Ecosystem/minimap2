@@ -20,12 +20,16 @@
 #include "index.h"
 #include "format.h"
 #include "splitidx.h"
+#include "option.h"
 
 /* Stage-specific private headers */
 #include "mm2_seed.h"
 #include "chain_priv.h"
 #include "hit_priv.h"
 #include "align_priv.h"
+
+/* Shared types */
+#include "chain_read.h"
 
 /* Debug flags */
 #define MM_DBG_NO_KALLOC     0x1
@@ -44,51 +48,6 @@ struct mm_tbuf_s {
 // Forward declarations
 typedef struct pipeline_s pipeline_t;
 typedef struct step_s step_t;
-
-// Sequence metadata
-typedef struct {
-	long i; // read id
-	int seg_id; // segment id
-	char name[200]; // name of the sequence
-	uint32_t len; // length of the sequence
-
-	// index metadata
-	int n_alt; // number of alternate mappings
-	int is_alt; // reference sequences only
-
-	// sequence info
-	int qlen_sum; // sum of query lengths
-} mm_seq_meta_t;
-
-// Chain read structure - holds data for one read through the mapping pipeline
-typedef struct chain_read_s {
-	mm_seq_meta_t seq;
-
-	// minimap2 input data for reads
-	const char** qseqs; // sequences for each segment (allocated in worker_for, freed after seeding)
-	int* qlens; // query length for each segment (allocated in worker_for, freed after seeding)
-	int n_seg; // number of segments
-
-	// DEBUG: for SCORE CHECK after chaining
-#if defined(DEBUG_CHECK) && 0
-	int32_t* f;
-	int64_t* p;
-#endif
-	int rep_len; // repetitive length
-	int frag_gap; // fragment gap
-
-	// seeding outputs
-	uint64_t* mini_pos; // minimizer positions
-	int n_mini_pos; // number of minimizer positions
-
-	// seeding output, updated in chaining
-	mm128_t* a; // array of anchors
-	int64_t n; // number of anchors (n_a)
-
-	// chaining outputs
-	uint64_t* u; // chain scores and lengths
-	int n_u; // number of chains (n_regs0)
-} chain_read_t;
 
 // Pipeline structure - global state for multi-threaded mapping
 typedef struct pipeline_s {
@@ -149,25 +108,8 @@ typedef struct step_s {
 	int gpu_min_n; // minimum anchors for GPU chaining
 } step_t;
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-// Mapping pipeline functions
-void mm_map_seed(const mm_idx_t *mi, const mm_mapopt_t *opt, chain_read_t *read_, mm_tbuf_t *b, void *km);
-void mm_map_chain(const mm_idx_t *mi, const mm_mapopt_t *opt, chain_read_t *read_, mm_tbuf_t *b, void *km);
-void mm_map_align(const mm_idx_t *mi, const mm_mapopt_t *opt, chain_read_t *read_, mm_reg1_t **regs, int *n_regs, mm_tbuf_t *b, void *km);
-
-// Error estimation
-void mm_est_err(const mm_idx_t *mi, int qlen, int n_regs, mm_reg1_t *regs,
-                const mm128_t *a, int32_t n, const uint64_t *mini_pos);
-
-// Seed collection functions - exposed for GPU code usage
-mm128_t* collect_seed_hits_heap(void* km, const mm_mapopt_t* opt, int max_occ, const mm_idx_t* mi, const char* qname, const mm128_v* mv, int qlen, int64_t* n_a, int* rep_len, int* n_mini_pos, uint64_t** mini_pos);
-mm128_t* collect_seed_hits(void* km, const mm_mapopt_t* opt, int max_occ, const mm_idx_t* mi, const char* qname, const mm128_v* mv, int qlen, int64_t* n_a, int* rep_len, int* n_mini_pos, uint64_t** mini_pos);
-
-#ifdef __cplusplus
-}
-#endif
+// mm_map_seed is declared in mm2_seed.h
+// mm_map_chain is declared in mm2_chain.h
+// mm_map_align is declared in align_priv.h
 
 #endif // MAP_PRIV_H

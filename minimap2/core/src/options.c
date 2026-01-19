@@ -1,9 +1,32 @@
+/**
+ * @file options.c
+ * @brief Minimap2 options initialization and preset configuration
+ * 
+ * Contains:
+ * - mm_idxopt_init(): Initialize index options with defaults
+ * - mm_mapopt_init(): Initialize mapping options with defaults
+ * - mm_set_opt(): Apply preset configurations
+ * - mm_check_opt(): Validate option combinations
+ * - mm_mapopt_max_intron_len(): Set max intron length for splice mode
+ * 
+ * Note: mm_mapopt_update() is in minimap2/seed/src/index.c
+ */
+
 #include <stdio.h>
 #include <string.h>
 #include <limits.h>
 #include "minimap.h"
 #include "misc.h"
-#include "index.h"
+#include "option.h"
+
+void mm_idxopt_init(mm_idxopt_t *opt)
+{
+	memset(opt, 0, sizeof(mm_idxopt_t));
+	opt->k = 15, opt->w = 10, opt->flag = 0;
+	opt->bucket_bits = 14;
+	opt->mini_batch_size = 50000000;
+	opt->batch_size = 4000000000ULL;
+}
 
 void mm_mapopt_init(mm_mapopt_t *opt)
 {
@@ -56,23 +79,7 @@ void mm_mapopt_init(mm_mapopt_t *opt)
 	opt->pe_ori = 0; // FF
 	opt->pe_bonus = 33;
 
-    strcpy(opt->gpu_config_file, "gpu_config.json");
-}
-
-void mm_mapopt_update(mm_mapopt_t *opt, const mm_idx_t *mi)
-{
-	if ((opt->flag & MM_F_SPLICE_FOR) || (opt->flag & MM_F_SPLICE_REV))
-		opt->flag |= MM_F_SPLICE;
-	if (opt->mid_occ <= 0) {
-		opt->mid_occ = mm_idx_cal_max_occ(mi, opt->mid_occ_frac);
-		if (opt->mid_occ < opt->min_mid_occ)
-			opt->mid_occ = opt->min_mid_occ;
-		if (opt->max_mid_occ > opt->min_mid_occ && opt->mid_occ > opt->max_mid_occ)
-			opt->mid_occ = opt->max_mid_occ;
-	}
-	if (opt->bw_long < opt->bw) opt->bw_long = opt->bw;
-	if (mm_verbose >= 3)
-		fprintf(stderr, "[M::%s::%.3f*%.2f] mid_occ = %d\n", __func__, realtime() - mm_realtime0, cputime() / (realtime() - mm_realtime0), opt->mid_occ);
+	strcpy(opt->gpu_config_file, "gpu_config.json");
 }
 
 void mm_mapopt_max_intron_len(mm_mapopt_t *opt, int max_intron_len)

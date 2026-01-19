@@ -293,10 +293,8 @@ static inline int skip_seed(int flag, uint64_t r, const mm_seed_t* q, const char
 /**
  * Collect seed hits using heap-based sorting.
  * @param km memory pool for allocation
- * @param flag mapping flags for filtering
+ * @param opt mapping options (flag, max_max_occ, occ_dist extracted from here)
  * @param max_occ maximum seed occurrence threshold
- * @param max_max_occ hard maximum occurrence limit
- * @param occ_dist distance for occurrence filtering
  * @param mi minimap2 index
  * @param qname query name
  * @param mv minimizers vector
@@ -307,7 +305,7 @@ static inline int skip_seed(int flag, uint64_t r, const mm_seed_t* q, const char
  * @param mini_pos output minimizer positions
  * @return mm128_t array of seed anchors
  */
-mm128_t* mm_collect_seed_hits_heap(void* km, int flag, int max_occ, int max_max_occ, int occ_dist,
+mm128_t* collect_seed_hits_heap(void* km, const mm_mapopt_t* opt, int max_occ,
                                    const mm_idx_t* mi, const char* qname, const mm128_v* mv, 
                                    int qlen, int64_t* n_a, int* rep_len,
                                    int* n_mini_pos, uint64_t** mini_pos)
@@ -316,8 +314,9 @@ mm128_t* mm_collect_seed_hits_heap(void* km, int flag, int max_occ, int max_max_
 	int64_t j, n_for = 0, n_rev = 0;
 	mm_seed_t* m;
 	mm128_t *a, *heap;
+	int flag = opt->flag;
 
-	m = mm_collect_matches(km, &n_m, qlen, max_occ, max_max_occ, occ_dist, mi, mv, n_a, rep_len, n_mini_pos, mini_pos);
+	m = mm_collect_matches(km, &n_m, qlen, max_occ, opt->max_max_occ, opt->occ_dist, mi, mv, n_a, rep_len, n_mini_pos, mini_pos);
 
 	heap = (mm128_t*)kmalloc(km, n_m * sizeof(mm128_t));
 	a = (mm128_t*)kmalloc(km, *n_a * sizeof(mm128_t));
@@ -380,10 +379,8 @@ mm128_t* mm_collect_seed_hits_heap(void* km, int flag, int max_occ, int max_max_
 /**
  * Collect all seed hits and sort them using radix sort.
  * @param km memory pool for allocation
- * @param flag mapping flags for filtering
+ * @param opt mapping options (flag, max_max_occ, occ_dist extracted from here)
  * @param max_occ maximum seed occurrence threshold
- * @param max_max_occ hard maximum occurrence limit
- * @param occ_dist distance for occurrence filtering
  * @param mi minimap2 index
  * @param qname query name
  * @param mv minimizers vector
@@ -394,15 +391,16 @@ mm128_t* mm_collect_seed_hits_heap(void* km, int flag, int max_occ, int max_max_
  * @param mini_pos output minimizer positions
  * @return mm128_t array of sorted seed anchors
  */
-mm128_t* mm_collect_seed_hits(void* km, int flag, int max_occ, int max_max_occ, int occ_dist,
+mm128_t* collect_seed_hits(void* km, const mm_mapopt_t* opt, int max_occ,
                               const mm_idx_t* mi, const char* qname, const mm128_v* mv, 
                               int qlen, int64_t* n_a, int* rep_len,
                               int* n_mini_pos, uint64_t** mini_pos)
 {
 	int i, n_m;
+	int flag = opt->flag;
 	mm_seed_t* m;
 	mm128_t* a;
-	m = mm_collect_matches(km, &n_m, qlen, max_occ, max_max_occ, occ_dist, mi, mv, n_a, rep_len, n_mini_pos, mini_pos);
+	m = mm_collect_matches(km, &n_m, qlen, max_occ, opt->max_max_occ, opt->occ_dist, mi, mv, n_a, rep_len, n_mini_pos, mini_pos);
 	a = (mm128_t*)kmalloc(km, *n_a * sizeof(mm128_t));
 	for (i = 0, *n_a = 0; i < n_m; ++i) {
 		mm_seed_t* q = &m[i];
@@ -434,62 +432,5 @@ mm128_t* mm_collect_seed_hits(void* km, int flag, int max_occ, int max_max_occ, 
 	}
 	kfree(km, m);
 	radix_sort_128x(a, a + (*n_a));
-	return a;
-}
-
-/**
- * mm_seed_query: Main seeding function for a query sequence.
- * This is the standalone API for the seed library.
- * 
- * @param km memory pool for allocation
- * @param mi minimap2 index
- * @param n_segs number of query segments
- * @param qlens array of query lengths
- * @param seqs array of query sequences
- * @param qname query name (for NO_DIAG/NO_DUAL filtering)
- * @param flag mapping flags (MM_F_HEAP_SORT, MM_F_NO_DIAG, etc.)
- * @param sdust_thres SDUST threshold (0 to disable)
- * @param max_occ maximum seed occurrence
- * @param max_max_occ hard maximum occurrence
- * @param occ_dist distance for occurrence filtering
- * @param q_occ_frac query occurrence fraction filter
- * @param n_a output number of anchors
- * @param rep_len output repetitive length
- * @param n_mini_pos output number of minimizer positions
- * @param mini_pos output minimizer positions array (caller frees with km)
- * @return mm128_t array of seed anchors (caller frees with km)
- */
-mm128_t* mm_seed_query(void* km, const mm_idx_t* mi, int n_segs, const int* qlens, const char** seqs,
-                       const char* qname, int flag, int sdust_thres, int max_occ, int max_max_occ,
-                       int occ_dist, float q_occ_frac, int64_t* n_a, int* rep_len,
-                       int* n_mini_pos, uint64_t** mini_pos)
-{
-	int i, qlen_sum = 0;
-	mm128_v mv = {0, 0, 0};
-	mm128_t* a;
-
-	for (i = 0; i < n_segs; ++i) qlen_sum += qlens[i];
-	if (qlen_sum == 0 || n_segs <= 0) {
-		*n_a = 0;
-		*rep_len = 0;
-		*n_mini_pos = 0;
-		*mini_pos = NULL;
-		return NULL;
-	}
-
-	// Collect minimizers from all query segments
-	mm_collect_minimizers(km, mi, n_segs, qlens, seqs, sdust_thres, &mv);
-	
-	// Filter high-frequency minimizers
-	if (q_occ_frac > 0.0f) 
-		mm_seed_mz_flt(km, &mv, max_occ, q_occ_frac);
-
-	// Collect seed hits using heap or radix sort
-	if (flag & MM_F_HEAP_SORT)
-		a = mm_collect_seed_hits_heap(km, flag, max_occ, max_max_occ, occ_dist, mi, qname, &mv, qlen_sum, n_a, rep_len, n_mini_pos, mini_pos);
-	else
-		a = mm_collect_seed_hits(km, flag, max_occ, max_max_occ, occ_dist, mi, qname, &mv, qlen_sum, n_a, rep_len, n_mini_pos, mini_pos);
-
-	kfree(km, mv.a);
 	return a;
 }

@@ -9,9 +9,6 @@
 extern "C" {
 #endif
 
-/* Index initialization/destruction (also in minimap.h public API) */
-void mm_idxopt_init(mm_idxopt_t *opt);
-
 /* Index query functions */
 const uint64_t *mm_idx_get(const mm_idx_t *mi, uint64_t minier, int *n);
 int32_t mm_idx_cal_max_occ(const mm_idx_t *mi, float f);

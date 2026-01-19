@@ -2,10 +2,10 @@
 # Contains: anchor chaining (DP, RMQ), hit processing, GPU chaining
 # Dependency chain: core -> seed -> chain
 #
-# Public API: mm2_chain.h with mm_chain_query() entry point
+# Public API: mm2_chain.h with mm_map_chain() entry point
 
 set(MM2_CHAIN_SOURCES
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/chain_query.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/chain_map.c
     ${CMAKE_CURRENT_SOURCE_DIR}/src/lchain.c
     ${CMAKE_CURRENT_SOURCE_DIR}/src/hit.c
     ${CMAKE_CURRENT_SOURCE_DIR}/src/pe.c
@@ -59,11 +59,9 @@ if(GPU STREQUAL "AMD")
                     -DHAVE_KALLOC -DMM_ENABLE_HIP ${CONFIG_DEFS}
                     -I${CMAKE_SOURCE_DIR}/minimap2/include
                     -I${CMAKE_SOURCE_DIR}/minimap2/core/include
-                    -I${CMAKE_SOURCE_DIR}/minimap2/src
                     -I${CMAKE_SOURCE_DIR}/minimap2/seed/include
                     -I${CMAKE_SOURCE_DIR}/minimap2/chain/include
                     -I${CMAKE_SOURCE_DIR}/minimap2/chain/include/gpu
-                    -I${CMAKE_SOURCE_DIR}/minimap2/align/include
                     -I${CMAKE_SOURCE_DIR}/cJSON
                     ${GPU_SRC} -o ${GPU_OBJ}
             DEPENDS ${GPU_SRC}

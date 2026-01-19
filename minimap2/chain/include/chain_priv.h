@@ -12,6 +12,7 @@
 
 #include "minimap.h"
 #include "mm2_seed.h"
+#include "chain_read.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -87,6 +88,26 @@ mm128_t *mg_lchain_rmq(int max_dist, int max_dist_inner, int bw, int max_chn_ski
                        int cap_rmq_size, int min_cnt, int min_sc, float chn_pen_gap,
                        float chn_pen_skip, int64_t n, mm128_t *a, int *n_u_,
                        uint64_t **_u, void *km);
+
+/**
+ * @brief Main chaining stage entry point - link seed hits into chains
+ * @param mi minimap2 index (used for k-mer size and re-seeding)
+ * @param opt mapping options
+ * @param read_ query read structure (containing seed anchors from Stage 1)
+ * @param t_chain pointer to chain timer (can be NULL to skip timing)
+ * @param km memory pool for allocation
+ *
+ * Second stage of the mapping pipeline:
+ * 1. Calculates chaining gap parameters based on query/reference spans
+ * 2. Calls chaining algorithm (mg_lchain_dp or mg_lchain_rmq)
+ * 3. Handles long-range chaining if bw_long mode is enabled
+ * 4. Re-chains with higher max_occ threshold if chains incomplete (short reads)
+ *
+ * Links individual seed anchors into chains that represent colinear matches.
+ * Output stored in read_->u (chain info) and chains point back into read_->a.
+ */
+void mm_map_chain(const mm_idx_t* mi, const mm_mapopt_t* opt,
+    chain_read_t* read_, double* t_chain, void* km);
 
 #ifdef __cplusplus
 }

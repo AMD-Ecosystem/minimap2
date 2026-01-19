@@ -241,6 +241,42 @@ static inline cJSON* json_find_query(cJSON* queries_arr, const char* name) {
     return NULL;
 }
 
+/** Get index params (k, w) from JSON. */
+static inline void get_params_from_json(cJSON* json, int* k, int* w) {
+    cJSON* params = cJSON_GetObjectItem(json, "index_params");
+    if (!params) return;
+    *k = json_get_int(cJSON_GetObjectItem(params, "k"), *k);
+    *w = json_get_int(cJSON_GetObjectItem(params, "w"), *w);
+}
+
+/* ============================================================================
+ * JSON Output Helpers
+ * ============================================================================ */
+
+/** Create base output JSON with common fields. */
+static inline cJSON* create_output_json(const char* name, const char* description,
+                                        const char* ref_path, const char* query_path,
+                                        int k, int w) {
+    cJSON* root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "name", name);
+    cJSON_AddStringToObject(root, "description", description);
+    
+    cJSON* ref_obj = cJSON_CreateObject();
+    cJSON_AddStringToObject(ref_obj, "file", ref_path);
+    cJSON_AddItemToObject(root, "reference", ref_obj);
+    
+    cJSON* query_obj = cJSON_CreateObject();
+    cJSON_AddStringToObject(query_obj, "file", query_path);
+    cJSON_AddItemToObject(root, "query", query_obj);
+    
+    cJSON* params = cJSON_CreateObject();
+    cJSON_AddNumberToObject(params, "k", k);
+    cJSON_AddNumberToObject(params, "w", w);
+    cJSON_AddItemToObject(root, "index_params", params);
+    
+    return root;
+}
+
 /* ============================================================================
  * RAII Wrappers (C++ only)
  * ============================================================================ */

@@ -1,5 +1,5 @@
 # minimap2 Core Library
-# Contains: memory management, threading, sequence I/O, misc utilities
+# Contains: memory management, threading, sequence I/O, misc utilities, option init/presets
 # This is the base library - all other mm2 components depend on this
 
 set(MM2_CORE_SOURCES
@@ -7,6 +7,7 @@ set(MM2_CORE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/kthread.c
     ${CMAKE_CURRENT_SOURCE_DIR}/src/bseq.c
     ${CMAKE_CURRENT_SOURCE_DIR}/src/misc.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/options.c
 )
 
 # Build as STATIC library

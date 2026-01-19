@@ -108,11 +108,12 @@ else()
 endif()
 
 # ============================================================================
-# Alignment Library - includes align.c and KSW2 objects
+# Alignment Library - includes align.c, esterr.c and KSW2 objects
 # ============================================================================
 
 set(MM2_ALIGN_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/align.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/esterr.c
 )
 
 add_library(mm2_align STATIC 
