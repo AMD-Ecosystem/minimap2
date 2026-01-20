@@ -132,6 +132,7 @@ target_include_directories(mm2_align
 target_link_libraries(mm2_align
     PUBLIC
         mm2_chain
+        ${GPU_LIBS}
 )
 
 set_target_properties(mm2_align PROPERTIES

@@ -3,17 +3,6 @@
 
 #include <stdint.h>
 
-/* Forward declaration of GPU wrapper function (defined in gpu/backtrack_cigar_gpu.cpp) */
-#ifdef USE_GPU_ALIGNMENT
-#ifdef __cplusplus
-extern "C" {
-#endif
-void reverse_cigar_gpu(uint32_t *cigar, int n_cigar);
-#ifdef __cplusplus
-}
-#endif
-#endif
-
 #define KSW_NEG_INF -0x40000000
 
 #define KSW_EZ_SCORE_ONLY  0x01 // don't record alignment path/cigar
@@ -73,6 +62,17 @@ typedef struct {
 	int reach_end;
 	// uint32_t *cigar;
 } ksw_extz_gpu_t;
+
+/* GPU wrapper function declarations (defined in gpu/*.cpp) */
+#ifdef USE_GPU_ALIGNMENT
+void reverse_cigar_gpu(uint32_t *cigar, int n_cigar);
+void ksw_extz2_gpu_wrapper(void *km, int qlen, const uint8_t *query, int tlen, const uint8_t *target,
+                           int8_t m, const int8_t *mat, int8_t q, int8_t e, int w, int zdrop,
+                           int end_bonus, int flag, ksw_extz_t *ez);
+void ksw_extd2_gpu_wrapper(void *km, int qlen, const uint8_t *query, int tlen, const uint8_t *target,
+                           int8_t m, const int8_t *mat, int8_t gapo, int8_t gape, int8_t gapo2, int8_t gape2,
+                           int w, int zdrop, int end_bonus, int flag, ksw_extz_t *ez);
+#endif
 
 /**
  * NW-like extension
