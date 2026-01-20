@@ -153,8 +153,8 @@ void ksw_extd2_gpu_wrapper(void *km, int qlen, const uint8_t *query, int tlen, c
         call_count++;
         
         // Debug: print values used for backtracking
-        printf("[GPU extd2 #%d] qlen=%d tlen=%d score=%d zdropped=%d reach_end=%d mqe=%d mqe_t=%d max=%d max_t=%d max_q=%d end_bonus=%d flag=0x%x\n",
-               call_count, qlen, tlen, ez->score, ez->zdropped, ez->reach_end, ez->mqe, ez->mqe_t, (int)ez->max, ez->max_t, ez->max_q, end_bonus, flag);
+        // printf("[GPU extd2 #%d] qlen=%d tlen=%d score=%d zdropped=%d reach_end=%d mqe=%d mqe_t=%d max=%d max_t=%d max_q=%d end_bonus=%d flag=0x%x\n",
+        //        call_count, qlen, tlen, ez->score, ez->zdropped, ez->reach_end, ez->mqe, ez->mqe_t, (int)ez->max, ez->max_t, ez->max_q, end_bonus, flag);
         
         
         // if (flag & KSW_EZ_EXTZ_ONLY) {
