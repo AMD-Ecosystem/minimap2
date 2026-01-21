@@ -23,8 +23,8 @@ class MapChainParamTest : public MapParamTestFixture {
 protected:
     // Helper: Run seed -> chain pipeline
     void runChainPipeline(chain_read_t& read, void* km) {
-        mm_map_seed(mi, &opt, &read, tbuf, km);
-        mm_map_chain(mi, &opt, &read, tbuf, km);
+        mm_map_seed(mi, &opt, &read, &tbuf->timers[MM_TIME_SEED], km);
+        mm_map_chain(mi, &opt, &read, &tbuf->timers[MM_TIME_CHAIN], km);
     }
 };
 
@@ -52,7 +52,7 @@ TEST_P(MapChainParamTest, ChainFromConstantAnchors) {
     int64_t n_anchors_before = read.n;
     
     // Run mm_map_chain directly on constant anchors
-    mm_map_chain(mi, &opt, &read, tbuf, km);
+    mm_map_chain(mi, &opt, &read, &tbuf->timers[MM_TIME_CHAIN], km);
     
     // Verify chain outputs
     ASSERT_GT(read.n_u, 0) << "Should have at least one chain";
@@ -171,7 +171,7 @@ TEST_P(MapChainParamTest, ChainPropertiesAndValidation) {
     chain_read_t read = createMinimalRead(getQueryName(), getQueryLen(), km);
     
     populateAnchorsFromConstants(read, km, tc);
-    mm_map_chain(mi, &opt, &read, tbuf, km);
+    mm_map_chain(mi, &opt, &read, &tbuf->timers[MM_TIME_CHAIN], km);
     
     // Verify chains are sorted by score (descending)
     if (read.n_u > 1) {
@@ -209,8 +209,8 @@ TEST_P(MapChainParamTest, ChainDeterminism) {
     for (int iter = 0; iter < 3; iter++) {
         ScopedMemPool km;
         chain_read_t read = createReadFromSeq(km, getPrimaryQuery());
-        mm_map_seed(mi, &opt, &read, tbuf, km);
-        mm_map_chain(mi, &opt, &read, tbuf, km);
+        mm_map_seed(mi, &opt, &read, &tbuf->timers[MM_TIME_SEED], km);
+        mm_map_chain(mi, &opt, &read, &tbuf->timers[MM_TIME_CHAIN], km);
         
         if (read.n_u > 0) {
             int first_len = getChainLen(read.u[0]);
@@ -238,7 +238,7 @@ TEST_P(MapChainParamTest, ChainDeterminism) {
         ScopedMemPool km;
         chain_read_t read = createMinimalRead(getQueryName(), getQueryLen(), km);
         populateAnchorsFromConstants(read, km, tc);
-        mm_map_chain(mi, &opt, &read, tbuf, km);
+        mm_map_chain(mi, &opt, &read, &tbuf->timers[MM_TIME_CHAIN], km);
         std::vector<uint64_t> chains(read.u, read.u + read.n_u);
         return chains;
     };
@@ -262,11 +262,11 @@ TEST_P(MapChainParamTest, ChainWithRMQMode) {
     // Baseline: chain without RMQ
     chain_read_t read_base = createReadFromSeq(km, getPrimaryQuery());
     
-    mm_map_seed(mi, &opt, &read_base, tbuf, km);
+    mm_map_seed(mi, &opt, &read_base, &tbuf->timers[MM_TIME_SEED], km);
     int64_t n_anchors = read_base.n;
     
     if (n_anchors > 0) {
-        mm_map_chain(mi, &opt, &read_base, tbuf, km);
+        mm_map_chain(mi, &opt, &read_base, &tbuf->timers[MM_TIME_CHAIN], km);
         int n_chains_base = read_base.n_u;
         
         // Skip if baseline produces no chains (can happen with very few anchors)
@@ -285,7 +285,7 @@ TEST_P(MapChainParamTest, ChainWithRMQMode) {
         mm_mapopt_t opt_rmq = opt;
         opt_rmq.flag |= MM_F_RMQ;
         
-        mm_map_chain(mi, &opt_rmq, &read_rmq, tbuf, km);
+        mm_map_chain(mi, &opt_rmq, &read_rmq, &tbuf->timers[MM_TIME_CHAIN], km);
         
         // RMQ might produce different results; skip comparison if no chains
         if (read_rmq.n_u == 0) {
@@ -323,11 +323,11 @@ TEST_P(MapChainParamTest, ChainWithShortReadMode) {
     // Baseline: normal chaining
     chain_read_t read_base = createReadFromSeq(km, getPrimaryQuery());
     
-    mm_map_seed(mi, &opt, &read_base, tbuf, km);
+    mm_map_seed(mi, &opt, &read_base, &tbuf->timers[MM_TIME_SEED], km);
     int64_t n_anchors = read_base.n;
     
     if (n_anchors > 0) {
-        mm_map_chain(mi, &opt, &read_base, tbuf, km);
+        mm_map_chain(mi, &opt, &read_base, &tbuf->timers[MM_TIME_CHAIN], km);
         int n_chains_base = read_base.n_u;
         
         // Skip if baseline produces no chains
@@ -344,7 +344,7 @@ TEST_P(MapChainParamTest, ChainWithShortReadMode) {
         mm_mapopt_t opt_sr = opt;
         opt_sr.flag |= MM_F_SR;
         
-        mm_map_chain(mi, &opt_sr, &read_sr, tbuf, km);
+        mm_map_chain(mi, &opt_sr, &read_sr, &tbuf->timers[MM_TIME_CHAIN], km);
         
         // SR mode might produce different results; skip if no chains
         if (read_sr.n_u == 0) {
@@ -378,13 +378,13 @@ TEST_P(MapChainParamTest, ChainWithSpliceMode) {
     mm_mapopt_t opt_splice = opt;
     opt_splice.flag |= MM_F_SPLICE;
     
-    mm_map_seed(mi, &opt_splice, &read, tbuf, km);
+    mm_map_seed(mi, &opt_splice, &read, &tbuf->timers[MM_TIME_SEED], km);
     
     if (read.n == 0) {
         GTEST_SKIP() << "No seeds found - skipping splice mode test";
     }
     
-    mm_map_chain(mi, &opt_splice, &read, tbuf, km);
+    mm_map_chain(mi, &opt_splice, &read, &tbuf->timers[MM_TIME_CHAIN], km);
     
     // Chaining may or may not produce results depending on seed quality
     EXPECT_GE(read.n_u, 0) << "Splice chaining should handle seeds gracefully";
@@ -402,10 +402,10 @@ TEST_P(MapChainParamTest, ChainPostWithMaxGapRef) {
     mm_mapopt_t opt_gap = opt;
     opt_gap.max_gap_ref = 5000;
     
-    mm_map_seed(mi, &opt_gap, &read, tbuf, km);
+    mm_map_seed(mi, &opt_gap, &read, &tbuf->timers[MM_TIME_SEED], km);
     
     if (read.n > 0) {
-        mm_map_chain(mi, &opt_gap, &read, tbuf, km);
+        mm_map_chain(mi, &opt_gap, &read, &tbuf->timers[MM_TIME_CHAIN], km);
         
         // frag_gap should be set to max_gap_ref
         EXPECT_EQ(read.frag_gap, opt_gap.max_gap_ref);
@@ -424,10 +424,10 @@ TEST_P(MapChainParamTest, ChainWithMaxFragLen) {
     mm_mapopt_t opt_frag = opt;
     opt_frag.max_frag_len = 10000;  // 10kb max fragment
     
-    mm_map_seed(mi, &opt_frag, &read, tbuf, km);
+    mm_map_seed(mi, &opt_frag, &read, &tbuf->timers[MM_TIME_SEED], km);
     
     if (read.n > 0) {
-        mm_map_chain(mi, &opt_frag, &read, tbuf, km);
+        mm_map_chain(mi, &opt_frag, &read, &tbuf->timers[MM_TIME_CHAIN], km);
         
         // Should still produce valid chains
         EXPECT_GE(read.n_u, 0);
@@ -463,10 +463,10 @@ TEST_P(MapChainParamTest, LongReadRMQRescue) {
     opt_long.bw_long = 20000;  // Wide bandwidth for long reads
     opt_long.rmq_rescue_size = 100000;  // Trigger RMQ rescue
     
-    mm_map_seed(mi, &opt_long, &read, tbuf, km);
+    mm_map_seed(mi, &opt_long, &read, &tbuf->timers[MM_TIME_SEED], km);
     
     if (read.n > 0) {
-        mm_map_chain(mi, &opt_long, &read, tbuf, km);
+        mm_map_chain(mi, &opt_long, &read, &tbuf->timers[MM_TIME_CHAIN], km);
         
         // Should handle long reads without crash
         EXPECT_GE(read.n_u, 0) << "Long read chaining should complete";
@@ -488,10 +488,10 @@ TEST_P(MapChainParamTest, MultiSegmentRechaining) {
     opt_rechain.max_occ = 1000;
     opt_rechain.mid_occ = 50;  // Lower threshold for rechaining
     
-    mm_map_seed(mi, &opt_rechain, &read, tbuf, km);
+    mm_map_seed(mi, &opt_rechain, &read, &tbuf->timers[MM_TIME_SEED], km);
     
     if (read.n > 0) {
-        mm_map_chain(mi, &opt_rechain, &read, tbuf, km);
+        mm_map_chain(mi, &opt_rechain, &read, &tbuf->timers[MM_TIME_CHAIN], km);
         
         // Should produce chains even with rechaining
         EXPECT_GE(read.n_u, 0);
@@ -511,14 +511,14 @@ TEST_P(MapChainParamTest, ErrorHandlingInvalidParams) {
     
     // Test with zero segments
     read.n_seg = 0;
-    mm_map_chain(mi, &opt, &read, tbuf, km);
+    mm_map_chain(mi, &opt, &read, &tbuf->timers[MM_TIME_CHAIN], km);
     EXPECT_EQ(read.n_u, 0) << "Should handle zero segments gracefully";
     
     // Test with no anchors
     read.n_seg = 1;
     read.n = 0;
     read.a = nullptr;
-    mm_map_chain(mi, &opt, &read, tbuf, km);
+    mm_map_chain(mi, &opt, &read, &tbuf->timers[MM_TIME_CHAIN], km);
     EXPECT_EQ(read.n_u, 0) << "Should handle no anchors gracefully";
 }
 
@@ -536,8 +536,8 @@ TEST_P(MapChainParamTest, ChainParameterSensitivity) {
     
     // Baseline chaining
     chain_read_t read_base = createReadFromSeq(km, getPrimaryQuery());
-    mm_map_seed(mi, &opt, &read_base, tbuf, km);
-    mm_map_chain(mi, &opt, &read_base, tbuf, km);
+    mm_map_seed(mi, &opt, &read_base, &tbuf->timers[MM_TIME_SEED], km);
+    mm_map_chain(mi, &opt, &read_base, &tbuf->timers[MM_TIME_CHAIN], km);
     int n_chains_base = read_base.n_u;
     
     if (n_chains_base == 0) {
@@ -549,8 +549,8 @@ TEST_P(MapChainParamTest, ChainParameterSensitivity) {
     opt_relax.max_gap = 10000;  // Much larger gap tolerance
     
     chain_read_t read_relax = createReadFromSeq(km, getPrimaryQuery());
-    mm_map_seed(mi, &opt, &read_relax, tbuf, km);  // Same seeds
-    mm_map_chain(mi, &opt_relax, &read_relax, tbuf, km);
+    mm_map_seed(mi, &opt, &read_relax, &tbuf->timers[MM_TIME_SEED], km);  // Same seeds
+    mm_map_chain(mi, &opt_relax, &read_relax, &tbuf->timers[MM_TIME_CHAIN], km);
     
     // Relaxed gap should find >= chains (allows more flexibility)
     EXPECT_GE(read_relax.n_u, n_chains_base - 1)
@@ -562,8 +562,8 @@ TEST_P(MapChainParamTest, ChainParameterSensitivity) {
     opt_strict.max_gap = 100;  // Very tight gap tolerance
     
     chain_read_t read_strict = createReadFromSeq(km, getPrimaryQuery());
-    mm_map_seed(mi, &opt, &read_strict, tbuf, km);  // Same seeds
-    mm_map_chain(mi, &opt_strict, &read_strict, tbuf, km);
+    mm_map_seed(mi, &opt, &read_strict, &tbuf->timers[MM_TIME_SEED], km);  // Same seeds
+    mm_map_chain(mi, &opt_strict, &read_strict, &tbuf->timers[MM_TIME_CHAIN], km);
     
     // Strict gap should find <= chains
     EXPECT_LE(read_strict.n_u, n_chains_base + 1)
@@ -582,13 +582,13 @@ TEST_P(MapChainParamTest, ChainScoreValidity) {
     
     ScopedMemPool km;
     chain_read_t read = createReadFromSeq(km, getPrimaryQuery());
-    mm_map_seed(mi, &opt, &read, tbuf, km);
+    mm_map_seed(mi, &opt, &read, &tbuf->timers[MM_TIME_SEED], km);
     
     if (read.n == 0) {
         GTEST_SKIP() << "No seeds to chain";
     }
     
-    mm_map_chain(mi, &opt, &read, tbuf, km);
+    mm_map_chain(mi, &opt, &read, &tbuf->timers[MM_TIME_CHAIN], km);
     
     if (read.n_u == 0) {
         GTEST_SKIP() << "No chains produced";

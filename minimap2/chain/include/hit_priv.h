@@ -14,10 +14,21 @@
 #define HIT_PRIV_H
 
 #include "minimap.h"
+#include "mm2_seed.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+#define MM_PARENT_UNSET (-1)
+#define MM_PARENT_TMP_PRI (-2)
+
+
+typedef struct {
+	int n_u, n_a;
+	uint64_t* u;
+	mm128_t* a;
+} mm_seg_t;
 
 /**
  * @brief Generate regions from chain scores
@@ -34,8 +45,8 @@ extern "C" {
  * @param is_qstrand Query strand flag (if true, coordinates are query-relative)
  * @return           Array of mapping regions (caller must free)
  */
-mm_reg1_t *mm_gen_regs(void *km, uint32_t hash, int qlen, int n_u, uint64_t *u,
-                       mm128_t *a, int is_qstrand);
+mm_reg1_t* mm_gen_regs(void* km, uint32_t hash, int qlen, int n_u, uint64_t* u,
+    mm128_t* a, int is_qstrand);
 
 /**
  * @brief Mark alternate mappings in the index
@@ -47,7 +58,7 @@ mm_reg1_t *mm_gen_regs(void *km, uint32_t hash, int qlen, int n_u, uint64_t *u,
  * @param n   Number of regions
  * @param r   Region array
  */
-void mm_mark_alt(const mm_idx_t *mi, int n, mm_reg1_t *r);
+void mm_mark_alt(const mm_idx_t* mi, int n, mm_reg1_t* r);
 
 /**
  * @brief Split a region into two at a breakpoint
@@ -63,7 +74,7 @@ void mm_mark_alt(const mm_idx_t *mi, int n, mm_reg1_t *r);
  * @param a          Anchor array
  * @param is_qstrand Query strand flag
  */
-void mm_split_reg(mm_reg1_t *r, mm_reg1_t *r2, int n, int qlen, mm128_t *a, int is_qstrand);
+void mm_split_reg(mm_reg1_t* r, mm_reg1_t* r2, int n, int qlen, mm128_t* a, int is_qstrand);
 
 /**
  * @brief Synchronize region IDs and parent pointers
@@ -75,7 +86,7 @@ void mm_split_reg(mm_reg1_t *r, mm_reg1_t *r2, int n, int qlen, mm128_t *a, int 
  * @param n_regs  Number of regions
  * @param regs    Region array
  */
-void mm_sync_regs(void *km, int n_regs, mm_reg1_t *regs);
+void mm_sync_regs(void* km, int n_regs, mm_reg1_t* regs);
 
 /**
  * @brief Squeeze anchor array to remove gaps
@@ -89,7 +100,7 @@ void mm_sync_regs(void *km, int n_regs, mm_reg1_t *regs);
  * @param a       Anchor array (modified in place)
  * @return        New total anchor count
  */
-int mm_squeeze_a(void *km, int n_regs, mm_reg1_t *regs, mm128_t *a);
+int mm_squeeze_a(void* km, int n_regs, mm_reg1_t* regs, mm128_t* a);
 
 /**
  * @brief Set SAM primary alignment flag
@@ -101,7 +112,7 @@ int mm_squeeze_a(void *km, int n_regs, mm_reg1_t *regs, mm128_t *a);
  * @param r  Region array
  * @return   Index of primary alignment (-1 if none)
  */
-int mm_set_sam_pri(int n, mm_reg1_t *r);
+int mm_set_sam_pri(int n, mm_reg1_t* r);
 
 /**
  * @brief Set parent relationships for overlapping regions
@@ -119,8 +130,8 @@ int mm_set_sam_pri(int n, mm_reg1_t *r);
  * @param hard_mask_level  If true, skip uncovered length calculation
  * @param alt_diff_frac    Score adjustment fraction for alt contigs
  */
-void mm_set_parent(void *km, float mask_level, int mask_len, int n, mm_reg1_t *r,
-                   int sub_diff, int hard_mask_level, float alt_diff_frac);
+void mm_set_parent(void* km, float mask_level, int mask_len, int n, mm_reg1_t* r,
+    int sub_diff, int hard_mask_level, float alt_diff_frac);
 
 /**
  * @brief Select suboptimal alignments
@@ -138,8 +149,8 @@ void mm_set_parent(void *km, float mask_level, int mask_len, int n, mm_reg1_t *r
  * @param n_            Input/output: number of regions (updated on return)
  * @param r             Region array (filtered in place)
  */
-void mm_select_sub(void *km, float pri_ratio, int min_diff, int best_n,
-                   int check_strand, int min_strand_sc, int *n_, mm_reg1_t *r);
+void mm_select_sub(void* km, float pri_ratio, int min_diff, int best_n,
+    int check_strand, int min_strand_sc, int* n_, mm_reg1_t* r);
 
 /**
  * @brief Select suboptimal alignments for multiple segments (paired-end)
@@ -159,9 +170,9 @@ void mm_select_sub(void *km, float pri_ratio, int min_diff, int best_n,
  * @param n_           Input/output: number of regions
  * @param r            Region array
  */
-void mm_select_sub_multi(void *km, float pri_ratio, float pri1, float pri2,
-                         int max_gap_ref, int min_diff, int best_n, int n_segs,
-                         const int *qlens, int *n_, mm_reg1_t *r);
+void mm_select_sub_multi(void* km, float pri_ratio, float pri1, float pri2,
+    int max_gap_ref, int min_diff, int best_n, int n_segs,
+    const int* qlens, int* n_, mm_reg1_t* r);
 
 /**
  * @brief Filter strand-retained mappings
@@ -173,7 +184,7 @@ void mm_select_sub_multi(void *km, float pri_ratio, float pri1, float pri2,
  * @param r       Region array
  * @return        Number of retained regions
  */
-int mm_filter_strand_retained(int n_regs, mm_reg1_t *r);
+int mm_filter_strand_retained(int n_regs, mm_reg1_t* r);
 
 /**
  * @brief Filter regions based on mapping options
@@ -186,7 +197,7 @@ int mm_filter_strand_retained(int n_regs, mm_reg1_t *r);
  * @param n_regs  Input/output: number of regions
  * @param regs    Region array
  */
-void mm_filter_regs(const mm_mapopt_t *opt, int qlen, int *n_regs, mm_reg1_t *regs);
+void mm_filter_regs(const mm_mapopt_t* opt, int qlen, int* n_regs, mm_reg1_t* regs);
 
 /**
  * @brief Sort hits by score and position
@@ -199,7 +210,7 @@ void mm_filter_regs(const mm_mapopt_t *opt, int qlen, int *n_regs, mm_reg1_t *re
  * @param r              Region array
  * @param alt_diff_frac  Score adjustment for alt contigs
  */
-void mm_hit_sort(void *km, int *n_regs, mm_reg1_t *r, float alt_diff_frac);
+void mm_hit_sort(void* km, int* n_regs, mm_reg1_t* r, float alt_diff_frac);
 
 /**
  * @brief Set mapping quality scores
@@ -215,8 +226,13 @@ void mm_hit_sort(void *km, int *n_regs, mm_reg1_t *r, float alt_diff_frac);
  * @param rep_len      Repetitive length (reduces uniqueness)
  * @param is_sr        Short read mode flag (uses different MAPQ formula)
  */
-void mm_set_mapq(void *km, int n_regs, mm_reg1_t *regs, int min_chain_sc,
-                 int match_sc, int rep_len, int is_sr);
+void mm_set_mapq(void* km, int n_regs, mm_reg1_t* regs, int min_chain_sc,
+    int match_sc, int rep_len, int is_sr);
+
+/* Segment/pair functions - for paired-end and segmented reads */
+mm_seg_t *mm_seg_gen(void *km, uint32_t hash, int n_segs, const int *qlens, int n_regs0, const mm_reg1_t *regs0, int *n_regs, mm_reg1_t **regs, const mm128_t *a);
+void mm_seg_free(void *km, int n_segs, mm_seg_t *segs);
+void mm_pair(void *km, int max_gap_ref, int dp_bonus, int sub_diff, int match_sc, const int *qlens, int *n_regs, mm_reg1_t **regs);
 
 #ifdef __cplusplus
 }

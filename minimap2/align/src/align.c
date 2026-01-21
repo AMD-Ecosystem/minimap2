@@ -2,9 +2,12 @@
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>
-#include "minimap.h"
-#include "mmpriv.h"
+#include "align_priv.h"
+#include "misc.h"
+#include "index.h"
 #include "ksw2.h"
+#include "kalloc.h"
+#include "khash.h"
 
 static void ksw_gen_simple_mat(int m, int8_t *mat, int8_t a, int8_t b, int8_t sc_ambi)
 {
@@ -1040,4 +1043,172 @@ mm_reg1_t *mm_align_skeleton(void *km, const mm_mapopt_t *opt, const mm_idx_t *m
 	}
 	mm_hit_sort(km, n_regs_, regs, opt->alt_drop);
 	return regs;
+}
+
+/* ============================================================================
+ * STAGE 3 - Alignment Orchestration Functions
+ * ============================================================================ */
+
+/**
+ * chain_post: Post-process chains - set parent relationships and select suboptimal chains
+ */
+static void chain_post(const mm_mapopt_t* opt, int max_chain_gap_ref, const mm_idx_t* mi,
+                       void* km, int qlen, int n_segs, const int* qlens,
+                       int* n_regs, mm_reg1_t* regs, mm128_t* a)
+{
+	if (!(opt->flag & MM_F_ALL_CHAINS)) { // don't choose primary mapping(s)
+		mm_set_parent(km, opt->mask_level, opt->mask_len, *n_regs, regs, opt->a * 2 + opt->b, opt->flag & MM_F_HARD_MLEVEL, opt->alt_drop);
+		if (n_segs <= 1)
+			mm_select_sub(km, opt->pri_ratio, mi->k * 2, opt->best_n, 1, opt->max_gap * 0.8, n_regs, regs);
+		else
+			mm_select_sub_multi(km, opt->pri_ratio, 0.2f, 0.7f, max_chain_gap_ref, mi->k * 2, opt->best_n, n_segs, qlens, n_regs, regs);
+	}
+}
+
+/**
+ * align_regs: Perform sequence alignment on regions to generate CIGAR strings
+ */
+static mm_reg1_t* align_regs(const mm_mapopt_t* opt, const mm_idx_t* mi, void* km,
+                             int qlen, const char* seq, int* n_regs,
+                             mm_reg1_t* regs, mm128_t* a)
+{
+	if (!(opt->flag & MM_F_CIGAR))
+		return regs;
+	regs = mm_align_skeleton(km, opt, mi, qlen, seq, n_regs, regs, a); // this calls mm_filter_regs()
+	if (!(opt->flag & MM_F_ALL_CHAINS)) { // don't choose primary mapping(s)
+		mm_set_parent(km, opt->mask_level, opt->mask_len, *n_regs, regs, opt->a * 2 + opt->b, opt->flag & MM_F_HARD_MLEVEL, opt->alt_drop);
+		mm_select_sub(km, opt->pri_ratio, mi->k * 2, opt->best_n, 0, opt->max_gap * 0.8, n_regs, regs);
+		mm_set_sam_pri(*n_regs, regs);
+	}
+	return regs;
+}
+
+/**
+ * mm_map_align: STAGE 3 - Align chains and generate final mappings
+ * @param mi minimap2 index
+ * @param opt mapping options
+ * @param read_ query read structure (containing chains from Stage 2)
+ * @param regs output array of mapping regions (one per segment)
+ * @param n_regs output number of mappings per segment
+ * @param t_align optional pointer to alignment timer (can be NULL to skip timing)
+ * @param km memory pool for allocation
+ * 
+ * Third and final stage of the mapping pipeline:
+ * 1. Converts chains into mapping regions with reference coordinates
+ * 2. Filters regions and estimates error rates
+ * 3. Performs sequence alignment if CIGAR strings requested
+ * 4. Computes mapping quality (MAPQ) scores
+ * 5. Handles paired-end pairing if PE mode
+ * 
+ * Produces final output mappings with all metrics needed for SAM/PAF output.
+ */
+void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
+    chain_read_t* read_, mm_reg1_t** regs, int* n_regs, double* t_align, void* km)
+{
+	int n_segs = read_->n_seg;
+	const int* qlens = read_->qlens;
+	const char** seqs = read_->qseqs;
+	const char* qname = read_->seq.name;
+	int rep_len = read_->rep_len;
+	int frag_gap = read_->frag_gap;
+	int qlen_sum = read_->seq.qlen_sum;
+	int* n_regs0 = &read_->n_u;
+	int n_mini_pos = read_->n_mini_pos;
+	uint64_t** mini_pos = &read_->mini_pos;
+	uint64_t* u = read_->u;
+	mm128_t* a = read_->a;
+
+#ifdef MM_DEBUG_ALIGN_VERBOSE
+	fprintf(stderr, "DEBUG_ALIGN_INPUT: qname=%s n_seg=%d qlen_sum=%d n_chains=%d rep_len=%d frag_gap=%d n_mini_pos=%d\n",
+	    qname, n_segs, qlen_sum, *n_regs0, rep_len, frag_gap, n_mini_pos);
+	// Print chain info (u array)
+	int64_t anchor_offset = 0;
+	for (int ci = 0; ci < *n_regs0; ci++) {
+		int32_t chain_len = (int32_t)(u[ci] & 0xFFFFFFFF);
+		int32_t chain_score = (int32_t)(u[ci] >> 32);
+		fprintf(stderr, "DEBUG_ALIGN_CHAIN_IN: %d score=%d len=%d\n", ci, chain_score, chain_len);
+		// Print first and last anchor of each chain
+		if (chain_len > 0) {
+			uint32_t first_qpos = (uint32_t)(a[anchor_offset].y & 0xFFFFFFFF);
+			uint32_t first_tpos = (uint32_t)(a[anchor_offset].x);
+			uint32_t last_qpos = (uint32_t)(a[anchor_offset + chain_len - 1].y & 0xFFFFFFFF);
+			uint32_t last_tpos = (uint32_t)(a[anchor_offset + chain_len - 1].x);
+			fprintf(stderr, "  First anchor: qpos=%u, tpos=%u; Last anchor: qpos=%u, tpos=%u\n",
+			    first_qpos, first_tpos, last_qpos, last_tpos);
+		}
+		anchor_offset += chain_len;
+	}
+#endif
+
+	int i, j;
+	int max_chain_gap_ref = frag_gap;
+	int is_sr = !!(opt->flag & MM_F_SR);
+	uint32_t hash;
+	mm_reg1_t* regs0;
+	double t1 = t_align ? realtime() : 0;
+
+	for (i = 0; i < n_segs; ++i) n_regs[i] = 0, regs[i] = 0; // initialize regs
+
+	hash = qname && !(opt->flag & MM_F_NO_HASH_NAME) ? __ac_X31_hash_string(qname) : 0;
+	hash ^= __ac_Wang_hash(qlen_sum) + __ac_Wang_hash(opt->seed);
+	hash = __ac_Wang_hash(hash);
+
+	regs0 = mm_gen_regs(km, hash, qlen_sum, *n_regs0, u, a, !!(opt->flag & MM_F_QSTRAND));
+	if (mi->n_alt) {
+		mm_mark_alt(mi, *n_regs0, regs0);
+		mm_hit_sort(km, n_regs0, regs0, opt->alt_drop); // this step can be merged into mm_gen_regs(); will do if this shows up in profile
+	}
+
+	if (mm_dbg_flag & (MM_DBG_PRINT_SEED | MM_DBG_PRINT_CHAIN))
+		for (j = 0; j < *n_regs0; ++j)
+			for (i = regs0[j].as; i < regs0[j].as + regs0[j].cnt; ++i)
+				fprintf(stderr, "CN\t%d\t%s\t%d\t%c\t%d\t%d\t%d\n", j, mi->seq[a[i].x << 1 >> 33].name, (int32_t)a[i].x, "+-"[a[i].x >> 63], (int32_t)a[i].y, (int32_t)(a[i].y >> 32 & 0xff),
+				    i == regs0[j].as ? 0 : ((int32_t)a[i].y - (int32_t)a[i - 1].y) - ((int32_t)a[i].x - (int32_t)a[i - 1].x));
+
+	chain_post(opt, max_chain_gap_ref, mi, km, qlen_sum, n_segs, qlens, n_regs0, regs0, a);
+	if (!is_sr && !(opt->flag & MM_F_QSTRAND)) {
+		mm_est_err(mi, qlen_sum, *n_regs0, regs0, a, n_mini_pos, *mini_pos);
+		*n_regs0 = mm_filter_strand_retained(*n_regs0, regs0);
+	}
+
+	if (n_segs == 1) { // uni-segment
+		regs0 = align_regs(opt, mi, km, qlens[0], seqs[0], n_regs0, regs0, a);
+		regs0 = (mm_reg1_t*)realloc(regs0, sizeof(*regs0) * *n_regs0);
+		mm_set_mapq(km, *n_regs0, regs0, opt->min_chain_score, opt->a, rep_len, is_sr);
+		n_regs[0] = *n_regs0, regs[0] = regs0;
+	} else { // multi-segment
+		mm_seg_t* seg;
+		seg = mm_seg_gen(km, hash, n_segs, qlens, *n_regs0, regs0, n_regs, regs, a); // split fragment chain to separate segment chains
+		free(regs0);
+		for (i = 0; i < n_segs; ++i) {
+			mm_set_parent(km, opt->mask_level, opt->mask_len, n_regs[i], regs[i], opt->a * 2 + opt->b, opt->flag & MM_F_HARD_MLEVEL, opt->alt_drop); // update mm_reg1_t::parent
+			regs[i] = align_regs(opt, mi, km, qlens[i], seqs[i], &n_regs[i], regs[i], seg[i].a);
+			mm_set_mapq(km, n_regs[i], regs[i], opt->min_chain_score, opt->a, rep_len, is_sr);
+		}
+		mm_seg_free(km, n_segs, seg);
+		if (n_segs == 2 && opt->pe_ori >= 0 && (opt->flag & MM_F_CIGAR))
+			mm_pair(km, max_chain_gap_ref, opt->pe_bonus, opt->a * 2 + opt->b, opt->a, qlens, n_regs, regs); // pairing
+	}
+	if (t_align) *t_align += realtime() - t1;
+
+#ifdef MM_DEBUG_ALIGN_VERBOSE
+	fprintf(stderr, "\n=== mm_map_align Results ===\n");
+	fprintf(stderr, "Query: %s (length: %d, n_segs: %d)\n", qname, qlen_sum, n_segs);
+	for (i = 0; i < n_segs; ++i) {
+		fprintf(stderr, "Segment %d: n_regs=%d\n", i, n_regs[i]);
+		for (j = 0; j < n_regs[i]; ++j) {
+			mm_reg1_t* r = &regs[i][j];
+			fprintf(stderr, "  Reg %d: rid=%d, score=%d, qs=%d, qe=%d, rs=%d, re=%d, mapq=%d, rev=%d\n",
+			    j, r->rid, r->score, r->qs, r->qe, r->rs, r->re, r->mapq, r->rev);
+			if (r->p) {
+				fprintf(stderr, "    CIGAR: dp_score=%d, n_cigar=%d\n", r->p->dp_score, r->p->n_cigar);
+			}
+		}
+	}
+	fprintf(stderr, "============================\n\n");
+#endif
+
+	kfree(km, a);
+	kfree(km, u);
+	kfree(km, *mini_pos);
 }

@@ -14,7 +14,6 @@
 
 #include <gtest/gtest.h>
 #include "map_priv.h"
-#include "mmpriv.h"
 #include "bseq.h"
 #include "kalloc.h"
 #include <algorithm>

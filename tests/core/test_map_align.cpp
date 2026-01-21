@@ -29,9 +29,9 @@ protected:
     
     // Helper: Run full seed -> chain -> align pipeline
     void runAlignPipeline(chain_read_t& read, mm_reg1_t** regs, int* n_regs, void* km) {
-        mm_map_seed(mi, &opt, &read, tbuf, km);
-        mm_map_chain(mi, &opt, &read, tbuf, km);
-        mm_map_align(mi, &opt, &read, regs, n_regs, tbuf, km);
+        mm_map_seed(mi, &opt, &read, &tbuf->timers[MM_TIME_SEED], km);
+        mm_map_chain(mi, &opt, &read, &tbuf->timers[MM_TIME_CHAIN], km);
+        mm_map_align(mi, &opt, &read, regs, n_regs, &tbuf->timers[MM_TIME_ALIGN], km);
     }
 };
 
@@ -61,7 +61,7 @@ TEST_P(MapAlignParamTest, AlignRealSequence) {
     
     mm_reg1_t* regs[1] = {nullptr};
     int n_regs[1] = {0};
-    mm_map_align(mi, &opt, &read, regs, n_regs, tbuf, km);
+    mm_map_align(mi, &opt, &read, regs, n_regs, &tbuf->timers[MM_TIME_ALIGN], km);
     
     ASSERT_GT(n_regs[0], 0) << "Should have at least one alignment";
     ASSERT_NE(regs[0], nullptr) << "Alignment array should be allocated";
@@ -182,7 +182,7 @@ TEST_P(MapAlignParamTest, AlignmentResultValidation) {
     
     mm_reg1_t* regs[1] = {nullptr};
     int n_regs[1] = {0};
-    mm_map_align(mi, &opt, &read_normal, regs, n_regs, tbuf, km);
+    mm_map_align(mi, &opt, &read_normal, regs, n_regs, &tbuf->timers[MM_TIME_ALIGN], km);
     
     if (n_regs[0] > 1) {
         for (int i = 1; i < n_regs[0]; i++) {
@@ -244,7 +244,7 @@ TEST_P(MapAlignParamTest, MappingQuality) {
     
     mm_reg1_t* regs[1] = {nullptr};
     int n_regs[1] = {0};
-    mm_map_align(mi, &opt, &read, regs, n_regs, tbuf, km);
+    mm_map_align(mi, &opt, &read, regs, n_regs, &tbuf->timers[MM_TIME_ALIGN], km);
     
     if (n_regs[0] == 0) {
         GTEST_SKIP() << "No alignments produced";
@@ -279,7 +279,7 @@ TEST_P(MapAlignParamTest, CIGARVerification) {
     
     mm_reg1_t* regs[1] = {nullptr};
     int n_regs[1] = {0};
-    mm_map_align(mi, &opt, &read, regs, n_regs, tbuf, km);
+    mm_map_align(mi, &opt, &read, regs, n_regs, &tbuf->timers[MM_TIME_ALIGN], km);
     
     if (n_regs[0] == 0) {
         GTEST_SKIP() << "No alignments produced";
@@ -326,7 +326,7 @@ TEST_P(MapAlignParamTest, AlignmentIdentity) {
     
     mm_reg1_t* regs[1] = {nullptr};
     int n_regs[1] = {0};
-    mm_map_align(mi, &opt, &read, regs, n_regs, tbuf, km);
+    mm_map_align(mi, &opt, &read, regs, n_regs, &tbuf->timers[MM_TIME_ALIGN], km);
     
     if (n_regs[0] == 0) {
         GTEST_SKIP() << "No alignments produced";
@@ -406,7 +406,7 @@ TEST_P(MapAlignParamTest, CoordinateConsistency) {
     
     mm_reg1_t* regs[1] = {nullptr};
     int n_regs[1] = {0};
-    mm_map_align(mi, &opt, &read, regs, n_regs, tbuf, km);
+    mm_map_align(mi, &opt, &read, regs, n_regs, &tbuf->timers[MM_TIME_ALIGN], km);
     
     if (n_regs[0] == 0) {
         GTEST_SKIP() << "No alignments produced";
@@ -456,7 +456,7 @@ TEST_P(MapAlignParamTest, AlignmentDeterminism) {
         
         mm_reg1_t* regs[1] = {nullptr};
         int n_regs[1] = {0};
-        mm_map_align(mi, &opt, &read, regs, n_regs, tbuf, km);
+        mm_map_align(mi, &opt, &read, regs, n_regs, &tbuf->timers[MM_TIME_ALIGN], km);
         
         for (int i = 0; i < n_regs[0]; i++) {
             AlignResult r;
@@ -519,7 +519,7 @@ TEST_P(MapAlignParamTest, AlignWithQStrandMode) {
     
     mm_reg1_t* regs_base[1] = {nullptr};
     int n_regs_base[1] = {0};
-    mm_map_align(mi, &opt, &read_base, regs_base, n_regs_base, tbuf, km);
+    mm_map_align(mi, &opt, &read_base, regs_base, n_regs_base, &tbuf->timers[MM_TIME_ALIGN], km);
     
     // Query-strand mode
     chain_read_t read_qs;
@@ -530,7 +530,7 @@ TEST_P(MapAlignParamTest, AlignWithQStrandMode) {
     
     mm_reg1_t* regs_qs[1] = {nullptr};
     int n_regs_qs[1] = {0};
-    mm_map_align(mi, &opt_qs, &read_qs, regs_qs, n_regs_qs, tbuf, km);
+    mm_map_align(mi, &opt_qs, &read_qs, regs_qs, n_regs_qs, &tbuf->timers[MM_TIME_ALIGN], km);
     
     // Both should produce alignments (or skip if baseline doesn't)
     if (n_regs_base[0] == 0) {
@@ -587,7 +587,7 @@ TEST_P(MapAlignParamTest, AlignWithAllChainsFlag) {
     
     mm_reg1_t* regs_base[1] = {nullptr};
     int n_regs_base[1] = {0};
-    mm_map_align(mi, &opt, &read_base, regs_base, n_regs_base, tbuf, km);
+    mm_map_align(mi, &opt, &read_base, regs_base, n_regs_base, &tbuf->timers[MM_TIME_ALIGN], km);
     
     // ALL_CHAINS mode (no filtering)
     chain_read_t read_all;
@@ -598,7 +598,7 @@ TEST_P(MapAlignParamTest, AlignWithAllChainsFlag) {
     
     mm_reg1_t* regs_all[1] = {nullptr};
     int n_regs_all[1] = {0};
-    mm_map_align(mi, &opt_all, &read_all, regs_all, n_regs_all, tbuf, km);
+    mm_map_align(mi, &opt_all, &read_all, regs_all, n_regs_all, &tbuf->timers[MM_TIME_ALIGN], km);
     
     // ALL_CHAINS should produce same or more alignments (no filtering)
     EXPECT_GE(n_regs_all[0], n_regs_base[0]) 
@@ -652,7 +652,7 @@ TEST_P(MapAlignParamTest, AlignWithShortReadMode) {
     
     mm_reg1_t* regs[1] = {nullptr};
     int n_regs[1] = {0};
-    mm_map_align(mi, &opt_sr, &read, regs, n_regs, tbuf, km);
+    mm_map_align(mi, &opt_sr, &read, regs, n_regs, &tbuf->timers[MM_TIME_ALIGN], km);
     
     if (n_regs[0] > 0) {
         EXPECT_NE(regs[0], nullptr);
@@ -686,7 +686,7 @@ TEST_P(MapAlignParamTest, AlignWithEQXFlag) {
     
     mm_reg1_t* regs[1] = {nullptr};
     int n_regs[1] = {0};
-    mm_map_align(mi, &opt_eqx, &read, regs, n_regs, tbuf, km);
+    mm_map_align(mi, &opt_eqx, &read, regs, n_regs, &tbuf->timers[MM_TIME_ALIGN], km);
     
     if (n_regs[0] == 0) {
         GTEST_SKIP() << "No alignments produced for EQX test";
@@ -739,7 +739,7 @@ TEST_P(MapAlignParamTest, AlignWithSpliceMode) {
     
     mm_reg1_t* regs[1] = {nullptr};
     int n_regs[1] = {0};
-    mm_map_align(mi, &opt_splice, &read, regs, n_regs, tbuf, km);
+    mm_map_align(mi, &opt_splice, &read, regs, n_regs, &tbuf->timers[MM_TIME_ALIGN], km);
     
     // Splice mode should complete without crash
     EXPECT_GE(n_regs[0], 0) << "Splice mode alignment should complete";

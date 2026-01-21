@@ -3,7 +3,7 @@
 #include <string.h>
 #include <errno.h>
 #include "minimap.h"
-#include "mmpriv.h"
+#include "map_priv.h"
 #include "ketopt.h"
 
 #if defined(MM_ENABLE_HIP)

@@ -1,0 +1,121 @@
+# minimap2 Library CMakeLists.txt
+# This file builds libminimap2 and the main executable
+# Dependency chain: core -> seed -> chain -> align -> libminimap2
+
+# ============================================================================
+# Component Libraries (Static Libraries)
+# ============================================================================
+# Each component is built as a separate static library in its own subdirectory.
+
+# Add component subdirectories (order matters for dependencies)
+# 1. Core - foundational utilities, no dependencies on other mm2 components
+add_subdirectory(core)
+
+# 2. Seed - depends on core
+add_subdirectory(seed)
+
+# 3. Chain - depends on seed (which depends on core)
+add_subdirectory(chain)
+
+# 4. Align - depends on chain (which depends on seed, core)
+add_subdirectory(align)
+
+# ============================================================================
+# Main minimap2 Library (combines all component libraries)
+# ============================================================================
+# Build libminimap2.so - combines remaining sources with all component static libraries
+# Sources here: map.c (high-level mapping orchestration)
+# Also includes: format.c, splitidx.c (minimap2-level utilities)
+# Note: esterr.c is now in mm2_align library, options.c is in mm2_core library
+
+set(MM2_MAIN_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/map.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/format.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/splitidx.c
+)
+
+add_library(minimap2 SHARED 
+    ${MM2_MAIN_SOURCES}
+    $<TARGET_OBJECTS:cjson>
+)
+
+# Set public header for the library
+set_target_properties(minimap2 PROPERTIES 
+    PUBLIC_HEADER ${CMAKE_CURRENT_SOURCE_DIR}/include/minimap.h
+)
+
+# Include directories for libminimap2
+target_include_directories(minimap2 
+    PUBLIC 
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/minimap2>
+    PRIVATE
+        # Implementation includes for compiling map.c, pe.c, esterr.c
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/core/include>
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/seed/include>
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/chain/include>
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/chain/include/gpu>
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/align/include>
+        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/cJSON>
+)
+
+# Link component libraries (chain of dependencies: align->chain->seed->core)
+# Only need to link mm2_align since it transitively pulls in all others
+# PRIVATE linkage embeds static libs into shared lib, avoiding export issues
+target_link_libraries(minimap2 
+    PRIVATE 
+        mm2_align
+    PUBLIC
+        ${GPU_LIBS}
+)
+
+# ============================================================================
+# Main Executable
+# ============================================================================
+
+add_executable(minimap2_tool ${CMAKE_CURRENT_SOURCE_DIR}/src/main.c)
+if(SUFFIX)
+    set_target_properties(minimap2_tool PROPERTIES OUTPUT_NAME minimap2${SUFFIX})
+else()
+    set_target_properties(minimap2_tool PROPERTIES OUTPUT_NAME minimap2)
+endif()
+# Ensure executable goes to bin/ to avoid conflict with minimap2/ directory
+set_target_properties(minimap2_tool PROPERTIES 
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin
+)
+# Need internal headers not exposed by libminimap2
+target_include_directories(minimap2_tool PRIVATE ${MM2_INTERNAL_INCLUDES})
+target_link_libraries(minimap2_tool PRIVATE minimap2)
+if(GPU STREQUAL "AMD")
+    target_link_libraries(minimap2_tool PRIVATE stdc++)
+endif()
+
+# ============================================================================
+# Extra Programs (optional)
+# ============================================================================
+
+if(BUILD_EXTRA)
+    # minimap2-lite
+    add_executable(minimap2-lite ${CMAKE_CURRENT_SOURCE_DIR}/src/example.c)
+    target_include_directories(minimap2-lite PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/core/include
+    )
+    target_link_libraries(minimap2-lite PRIVATE minimap2 ZLIB::ZLIB)
+    if(GPU STREQUAL "AMD")
+        target_link_libraries(minimap2-lite PRIVATE stdc++)
+    endif()
+    
+    # sdust
+    add_executable(sdust ${CMAKE_CURRENT_SOURCE_DIR}/seed/src/sdust.c)
+    target_sources(sdust PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/src/kalloc.c)
+    target_compile_definitions(sdust PRIVATE _SDUST_MAIN)
+    target_include_directories(sdust PRIVATE 
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/core/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/seed/include
+    )
+    target_link_libraries(sdust PRIVATE ZLIB::ZLIB)
+endif()

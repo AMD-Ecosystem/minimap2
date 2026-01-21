@@ -4,7 +4,11 @@
 #include <assert.h>
 #include <stdio.h>
 #include "kalloc.h"
-#include "mmpriv.h"
+#include "misc.h"
+#include "index.h"
+#include "align_priv.h"
+#include "kseq.h"
+#include "bseq.h"
 
 static char mm_rg_id[256];
 

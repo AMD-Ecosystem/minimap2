@@ -18,14 +18,7 @@ target_link_libraries(test_core
     GTest::gtest_main
 )
 
-target_include_directories(test_core PRIVATE
-    ${CMAKE_SOURCE_DIR}/minimap2/include/minimap2
-    ${CMAKE_SOURCE_DIR}/minimap2/src
-    ${CMAKE_SOURCE_DIR}/minimap2/seed/include
-    ${CMAKE_SOURCE_DIR}/minimap2/chain/include
-    ${CMAKE_SOURCE_DIR}/minimap2/align/include
-    ${CMAKE_SOURCE_DIR}/cJSON
-)
+target_include_directories(test_core PRIVATE ${MM2_INTERNAL_INCLUDES})
 
 # Set directories for tests - test data is now in test_suite/*/expected/
 target_compile_definitions(test_core PRIVATE

@@ -1,5 +1,6 @@
 /**
- * mm2_seed - Minimap2 Seeding Stage CLI
+ * @file mm2_seed.cpp
+ * @brief Minimap2 Seeding Stage CLI
  * 
  * Performs only the seeding stage of minimap2's mapping pipeline.
  * Takes reference and query files as input, outputs JSON with seed matches.
@@ -9,26 +10,51 @@
  */
 
 #include <getopt.h>
+#include <cstring>
 #include "cli_common.h"
+
+extern "C" {
+#include "mm2_seed.h"
+#include "chain_read.h"
+#include "index.h"
+}
+
+/* Default seeding parameters from mm_mapopt_init() in options.c */
+#define DEFAULT_SDUST_THRES 0        /* opt->sdust_thres = 0 (no SDUST masking) */
+#define DEFAULT_MAX_MAX_OCC 4095     /* opt->max_max_occ = 4095 */
+#define DEFAULT_OCC_DIST 500         /* opt->occ_dist = 500 */
+#define DEFAULT_Q_OCC_FRAC 0.01f     /* opt->q_occ_frac = 0.01f */
 
 static void print_usage(const char* prog) {
     fprintf(stderr, "Usage: %s [options] <reference.fa> <query.fa> -o <output.json>\n\n", prog);
     fprintf(stderr, "Options:\n");
     fprintf(stderr, "  -k INT    K-mer size (default: 15)\n");
     fprintf(stderr, "  -w INT    Minimizer window size (default: 10)\n");
+    fprintf(stderr, "  -d INT    SDUST threshold for masking low-complexity (default: 0, disabled)\n");
+    fprintf(stderr, "  -m INT    Max occurrence threshold (default: auto-computed from index)\n");
+    fprintf(stderr, "  -M INT    Hard max occurrence limit (default: 4095)\n");
+    fprintf(stderr, "  -D INT    Occurrence distance for selective filtering (default: 500)\n");
     fprintf(stderr, "  -o FILE   Output JSON file (required)\n");
     fprintf(stderr, "  -h        Show help\n");
 }
 
 int main(int argc, char* argv[]) {
     int k = 15, w = 10;
+    int sdust_thres = DEFAULT_SDUST_THRES;
+    int max_occ_override = -1;  // -1 means auto-compute from index
+    int max_max_occ = DEFAULT_MAX_MAX_OCC;
+    int occ_dist = DEFAULT_OCC_DIST;
     const char* output_path = NULL;
     
     int c;
-    while ((c = getopt(argc, argv, "k:w:o:h")) != -1) {
+    while ((c = getopt(argc, argv, "k:w:d:m:M:D:o:h")) != -1) {
         switch (c) {
             case 'k': k = atoi(optarg); break;
             case 'w': w = atoi(optarg); break;
+            case 'd': sdust_thres = atoi(optarg); break;
+            case 'm': max_occ_override = atoi(optarg); break;
+            case 'M': max_max_occ = atoi(optarg); break;
+            case 'D': occ_dist = atoi(optarg); break;
             case 'o': output_path = optarg; break;
             case 'h': print_usage(argv[0]); return 0;
             default:  print_usage(argv[0]); return 1;
@@ -41,44 +67,121 @@ int main(int argc, char* argv[]) {
         return 1;
     }
     
-    const char* ref_path = argv[optind];
-    const char* query_path = argv[optind + 1];
-    
-    // Initialize context (handles cleanup automatically)
-    mm2_context ctx;
-    if (!ctx.init(ref_path, query_path, k, w)) return 1;
-    
-    // Create output JSON
-    ctx.create_output("seed_output", "Minimap2 seeding stage output",
-                      ref_path, query_path, k, w);
-    
-    cJSON* queries_arr = cJSON_CreateArray();
-    
-    // Process each query
-    for (int i = 0; i < ctx.n_seqs; i++) {
-        void* km = km_init();
-        
-        chain_read_t read;
-        init_chain_read(&read, &ctx.seqs[i], km);
-        
-        // Run seeding
-        mm_map_seed(ctx.mi, &ctx.opt, &read, ctx.tbuf, km);
-        
-        // Create query JSON
-        cJSON* query_item = create_query_item(ctx.seqs[i].name, ctx.seqs[i].l_seq);
-        add_seeds_to_query(query_item, read.a, read.n);
-        cJSON_AddItemToArray(queries_arr, query_item);
-        
-        km_destroy(km);
+    // Validate parameters
+    if (k <= 0 || k > 28) {
+        fprintf(stderr, "Error: k must be between 1 and 28\n");
+        return 1;
     }
-    
-    cJSON_AddItemToObject(ctx.output_json, "queries", queries_arr);
-    
-    if (ctx.write_output(output_path) != 0) {
-        fprintf(stderr, "Error: Failed to write output file\n");
+    if (w <= 0) {
+        fprintf(stderr, "Error: w must be positive\n");
         return 1;
     }
     
-    fprintf(stderr, "Seeding complete. Processed %d queries.\n", ctx.n_seqs);
+    const char* ref_path = argv[optind];
+    const char* query_path = argv[optind + 1];
+    
+    // Load index
+    mm_idxopt_t iopt;
+    mm_idxopt_init(&iopt);
+    iopt.k = k;
+    iopt.w = w;
+    
+    mm_idx_t* mi = load_index(ref_path, &iopt);
+    if (!mi) return 1;
+    
+    // Initialize mapping options
+    mm_mapopt_t opt;
+    mm_mapopt_init(&opt);
+    opt.sdust_thres = sdust_thres;
+    opt.max_max_occ = max_max_occ;
+    opt.occ_dist = occ_dist;
+    opt.q_occ_frac = DEFAULT_Q_OCC_FRAC;
+    
+    // Compute mid_occ dynamically like mm_mapopt_update() does, unless overridden
+    if (max_occ_override > 0) {
+        opt.mid_occ = max_occ_override;
+    } else {
+        opt.mid_occ = mm_idx_cal_max_occ(mi, 2e-4f);
+        if (opt.mid_occ < 10) opt.mid_occ = 10;
+        if (opt.mid_occ > 1000000) opt.mid_occ = 1000000;
+    }
+    
+    // Load queries
+    int n_seqs = 0;
+    mm_bseq1_t* seqs = load_queries(query_path, &n_seqs);
+    if (!seqs) {
+        mm_idx_destroy(mi);
+        return 1;
+    }
+    
+    // Create output JSON using helper
+    cJSON* output_json = create_output_json("seed_output", "Minimap2 seeding stage output",
+                                            ref_path, query_path, k, w);
+    
+    // Add additional seeding params
+    cJSON* params = cJSON_GetObjectItem(output_json, "index_params");
+    cJSON_AddNumberToObject(params, "sdust_thres", opt.sdust_thres);
+    cJSON_AddNumberToObject(params, "mid_occ", opt.mid_occ);
+    cJSON_AddNumberToObject(params, "max_max_occ", opt.max_max_occ);
+    cJSON_AddNumberToObject(params, "occ_dist", opt.occ_dist);
+    
+    cJSON* queries_arr = cJSON_CreateArray();
+    
+    // Process each query using seed library
+    for (int i = 0; i < n_seqs; i++) {
+        KallocGuard km;
+        
+        // Setup chain_read_t structure
+        chain_read_t read;
+        memset(&read, 0, sizeof(chain_read_t));
+        
+        int qlens[1] = { seqs[i].l_seq };
+        const char* qseqs[1] = { seqs[i].seq };
+        
+        read.n_seg = 1;
+        read.qlens = qlens;
+        read.qseqs = qseqs;
+        strncpy(read.seq.name, seqs[i].name, sizeof(read.seq.name) - 1);
+        read.seq.name[sizeof(read.seq.name) - 1] = '\0';
+        
+        // Call mm_map_seed
+        double t_seed = 0.0;
+        mm_map_seed(mi, &opt, &read, &t_seed, km.get());
+        
+        // Create query JSON
+        cJSON* query_item = cJSON_CreateObject();
+        cJSON_AddStringToObject(query_item, "name", seqs[i].name);
+        cJSON_AddNumberToObject(query_item, "length", seqs[i].l_seq);
+        
+        // Add seeds array
+        cJSON* seeds_arr = cJSON_CreateArray();
+        for (int64_t j = 0; j < read.n; j++) {
+            cJSON_AddItemToArray(seeds_arr, json_anchor(read.a[j].x, read.a[j].y));
+        }
+        cJSON_AddItemToObject(query_item, "seeds", seeds_arr);
+        cJSON_AddNumberToObject(query_item, "n_seeds", (int)read.n);
+        
+        cJSON_AddItemToArray(queries_arr, query_item);
+        
+        // Memory freed when km goes out of scope
+    }
+    
+    cJSON_AddItemToObject(output_json, "queries", queries_arr);
+    
+    if (json_write_file(output_path, output_json) != 0) {
+        fprintf(stderr, "Error: Failed to write output file\n");
+        cJSON_Delete(output_json);
+        free_queries(seqs, n_seqs);
+        mm_idx_destroy(mi);
+        return 1;
+    }
+    
+    fprintf(stderr, "Seeding complete. Processed %d queries.\n", n_seqs);
+    
+    // Cleanup
+    cJSON_Delete(output_json);
+    free_queries(seqs, n_seqs);
+    mm_idx_destroy(mi);
+    
     return 0;
 }

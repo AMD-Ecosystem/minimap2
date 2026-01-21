@@ -1,0 +1,100 @@
+/**
+ * @file mm2_align.h
+ * @brief Public API for the mm2_align library
+ *
+ * This header provides the public interface for the mm2_align library,
+ * which implements the alignment stage of the minimap2 mapping pipeline.
+ * Alignment performs base-level sequence alignment on chains using KSW2
+ * and generates CIGAR strings.
+ *
+ * Main entry point: mm_map_align()
+ *
+ * Usage (with full minimap2 pipeline):
+ * @code
+ *   // After chaining stage has populated read_ structure
+ *   mm_reg1_t *regs = NULL;
+ *   int n_regs = 0;
+ *   mm_map_align(mi, opt, read_, &regs, &n_regs, &t_align, km);
+ *   // Process n_regs alignments in regs[]
+ * @endcode
+ *
+ * Thread safety: mm_map_align() is thread-safe when each thread uses its own
+ * memory pool (km).
+ *
+ * Library dependencies: mm2_chain (for chain_read_t), mm2_core (for kalloc)
+ */
+
+#ifndef MM2_ALIGN_H
+#define MM2_ALIGN_H
+
+#include <stdint.h>
+#include "minimap.h"    /* Provides mm_idx_t, mm_mapopt_t, mm_reg1_t */
+#include "chain_read.h" /* Provides chain_read_t */
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* API export macro */
+#ifndef MM_ALIGN_API
+#define MM_ALIGN_API
+#endif
+
+/**
+ * @brief Main alignment stage entry point - align chains and generate mappings
+ *
+ * Third and final stage of the mapping pipeline. Converts chains into
+ * alignment regions with base-level alignment using KSW2.
+ *
+ * Input through chain_read_t structure:
+ * - read_->a (anchors), read_->u (chain info), read_->n_u (chain count)
+ * - read_->seq (query sequences), read_->qlen (query lengths)
+ *
+ * Output:
+ * - regs: Array of mapping regions with alignment info (CIGAR, scores)
+ * - n_regs: Number of mappings per segment
+ *
+ * Processing steps:
+ * 1. Converts chains into mapping regions with reference coordinates
+ * 2. Filters regions and estimates error rates
+ * 3. Performs sequence alignment if CIGAR strings requested
+ * 4. Computes mapping quality (MAPQ) scores
+ * 5. Handles paired-end pairing if PE mode
+ *
+ * @param mi      minimap2 index (for reference sequence access)
+ * @param opt     mapping options (scoring, flags, thresholds)
+ * @param read_   query read structure (containing chains from Stage 2)
+ * @param regs    output array of mapping regions (one per segment)
+ * @param n_regs  output number of mappings per segment
+ * @param t_align optional pointer to alignment timer (can be NULL)
+ * @param km      memory pool for allocation (NULL uses malloc)
+ *
+ * Thread safety: Thread-safe when each thread uses its own memory pool.
+ *
+ * @note The output regs array is allocated by this function and must be
+ *       freed by the caller using mm_reg_free().
+ */
+MM_ALIGN_API void mm_map_align(const mm_idx_t *mi, const mm_mapopt_t *opt,
+                               chain_read_t *read_, mm_reg1_t **regs, int *n_regs,
+                               double *t_align, void *km);
+
+/* ============================================================================
+ * Alignment result utilities
+ * ============================================================================ */
+
+/**
+ * @brief Calculate event identity from a mapping region
+ *
+ * Computes the alignment identity based on CIGAR operations.
+ * Event identity counts each indel as a single event regardless of length.
+ *
+ * @param r  Mapping region with populated p field
+ * @return   Event identity (0.0-1.0), or NaN if no alignment
+ */
+MM_ALIGN_API double mm_event_identity(const mm_reg1_t *r);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* MM2_ALIGN_H */

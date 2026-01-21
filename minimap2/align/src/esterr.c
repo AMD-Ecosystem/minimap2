@@ -1,8 +1,18 @@
+/**
+ * @file esterr.c
+ * @brief Error rate estimation for sequence alignments
+ *
+ * Estimates sequence divergence between query and reference based on
+ * minimizer positions. Used by the alignment stage to compute div field
+ * in mm_reg1_t which influences MAPQ calculation.
+ */
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <assert.h>
-#include "mmpriv.h"
+#include "minimap.h"
+#include "misc.h"  /* for mm_verbose */
 
 static inline int32_t get_for_qpos(int32_t qlen, const mm128_t *a)
 {

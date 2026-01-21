@@ -6,8 +6,8 @@
 #include "kvec.h"
 #include "kalloc.h"
 #include "sdust.h"
-#include "mmpriv.h"
 #include "map_priv.h"
+#include "mm2_seed.h"
 #include "khash.h"
 
 #ifdef MM_ENABLE_HIP
@@ -291,274 +291,6 @@ static void free_step(step_t* s)
 }
 
 /**
- * mm_dust_minier: Filter out minimizers that overlap with low-complexity regions (DUST)
- * @param km memory pool for allocation
- * @param n number of minimizers
- * @param a array of mm128_t minimizers
- * @param l_seq sequence length
- * @param seq sequence string
- * @param sdust_thres SDUST threshold (<=0 disables filtering)
- * @return: number of minimizers kept after filtering
- *
- * Uses SDUST algorithm to identify low-complexity regions and removes minimizers
- * that have >50% overlap with these regions. This prevents spurious matches in
- * repetitive or low-complexity sequence regions.
- */
-static int mm_dust_minier(void* km, int n, mm128_t* a, int l_seq, const char* seq, int sdust_thres)
-{
-	int n_dreg, j, k, u = 0;
-	const uint64_t* dreg;
-	sdust_buf_t* sdb;
-	if (sdust_thres <= 0)
-		return n;
-	sdb = sdust_buf_init(km);
-	dreg = sdust_core((const uint8_t*)seq, l_seq, sdust_thres, 64, &n_dreg, sdb);
-	for (j = k = 0; j < n; ++j) { // squeeze out minimizers that significantly overlap with LCRs
-		int32_t qpos = (uint32_t)a[j].y >> 1, span = a[j].x & 0xff;
-		int32_t s = qpos - (span - 1), e = s + span;
-		while (u < n_dreg && (int32_t)dreg[u] <= s)
-			++u;
-		if (u < n_dreg && (int32_t)(dreg[u] >> 32) < e) {
-			int v, l = 0;
-			for (v = u; v < n_dreg && (int32_t)(dreg[v] >> 32) < e; ++v) { // iterate over LCRs overlapping this minimizer
-				int ss = s > (int32_t)(dreg[v] >> 32) ? s : dreg[v] >> 32;
-				int ee = e < (int32_t)dreg[v] ? e : (uint32_t)dreg[v];
-				l += ee - ss;
-			}
-			if (l <= span >> 1)
-				a[k++] = a[j]; // keep the minimizer if less than half of it falls in masked region
-		} else
-			a[k++] = a[j];
-	}
-	sdust_buf_destroy(sdb);
-	return k; // the new size
-}
-
-/**
- * Collect all k-mer minimizers from query sequence(s).
- * @param km memory pool for allocation
- * @param opt mapping options
- * @param mi minimap2 index
- * @param n_segs number of segments (query sequences)
- * @param qlens array of query lengths
- * @param seqs array of query sequences
- * @param mv output vector of mm128_t minimizers
- *
- * Sketches each query segment to find canonical k-mer minimizers. Adjusts positions
- * for multi-segment queries and applies SDUST filtering to remove low-complexity minimizers.
- * This is the first stage of seed-based mapping.
- */
-static void collect_minimizers(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi, int n_segs, const int* qlens, const char** seqs, mm128_v* mv)
-{
-	int i, n, sum = 0;
-	mv->n = 0;
-	for (i = n = 0; i < n_segs; ++i) {
-		size_t j;
-		mm_sketch(km, seqs[i], qlens[i], mi->w, mi->k, i, mi->flag & MM_I_HPC, mv);
-		for (j = n; j < mv->n; ++j)
-			mv->a[j].y += sum << 1;
-		if (opt->sdust_thres > 0) // mask low-complexity minimizers
-			mv->n = n + mm_dust_minier(km, mv->n - n, mv->a + n, qlens[i], seqs[i], opt->sdust_thres);
-		sum += qlens[i], n = mv->n;
-	}
-}
-
-#include "ksort.h"
-#define heap_lt(a, b) ((a).x > (b).x)
-KSORT_INIT(heap, mm128_t, heap_lt)
-
-/**
- * skip_seed: Decide whether to skip a seed match based on flags
- * @param flag mapping flags (NO_DIAG, NO_DUAL, FOR_ONLY, REV_ONLY)
- * @param r reference anchor position
- * @param q query seed information
- * @param qname query name
- * @param qlen query length
- * @param mi minimap2 index
- * @param is_self output flag indicating self-chain
- * @return: 1 if seed should be skipped, 0 if should be kept
- *
- * Implements various filtering rules:
- * - MM_F_NO_DIAG: skip self-diagonal matches (same sequence, same position)
- * - MM_F_NO_DUAL: skip one direction in all-vs-all mapping
- * - MM_F_FOR_ONLY/MM_F_REV_ONLY: restrict to specific strand
- * Sets is_self flag for self-chain matches to enable cautious extension.
- */
-static inline int skip_seed(int flag, uint64_t r, const mm_seed_t* q, const char* qname, int qlen, const mm_idx_t* mi, int* is_self)
-{
-	*is_self = 0;
-	if (qname && (flag & (MM_F_NO_DIAG | MM_F_NO_DUAL))) {
-		const mm_idx_seq_t* s = &mi->seq[r >> 32];
-		int cmp;
-		cmp = strcmp(qname, s->name);
-		if ((flag & MM_F_NO_DIAG) && cmp == 0 && (int)s->len == qlen) {
-			if ((uint32_t)r >> 1 == (q->q_pos >> 1))
-				return 1; // avoid the diagnonal anchors
-			if ((r & 1) == (q->q_pos & 1))
-				*is_self = 1; // this flag is used to avoid spurious extension on self chain
-		}
-		if ((flag & MM_F_NO_DUAL) && cmp > 0) // all-vs-all mode: map once
-			return 1;
-	}
-	if (flag & (MM_F_FOR_ONLY | MM_F_REV_ONLY)) {
-		if ((r & 1) == (q->q_pos & 1)) { // forward strand
-			if (flag & MM_F_REV_ONLY)
-				return 1;
-		} else {
-			if (flag & MM_F_FOR_ONLY)
-				return 1;
-		}
-	}
-	return 0;
-}
-
-/**
- * Collect seed hits using heap-based sorting.
- * @param km memory pool for allocation
- * @param opt mapping options
- * @param max_occ maximum seed occurrence threshold
- * @param mi minimap2 index
- * @param qname query name
- * @param mv minimizers vector
- * @param qlen query length
- * @param n_a output number of anchors collected
- * @param rep_len output repetitive length
- * @param n_mini_pos output number of minimizer positions
- * @param mini_pos output minimizer positions
- * @return mm128_t array of seed anchors
- *
- * Collects seed hits using a min-heap for memory-constrained processing.
- * Processes seeds in priority order instead of loading all at once.
- * Handles both forward and reverse strand seeds appropriately.
- */
-mm128_t* collect_seed_hits_heap(void* km, const mm_mapopt_t* opt, int max_occ, const mm_idx_t* mi, const char* qname, const mm128_v* mv, int qlen, int64_t* n_a, int* rep_len,
-    int* n_mini_pos, uint64_t** mini_pos)
-{
-	int i, n_m, heap_size = 0;
-	int64_t j, n_for = 0, n_rev = 0;
-	mm_seed_t* m;
-	mm128_t *a, *heap;
-
-	m = mm_collect_matches(km, &n_m, qlen, max_occ, opt->max_max_occ, opt->occ_dist, mi, mv, n_a, rep_len, n_mini_pos, mini_pos);
-
-	heap = (mm128_t*)kmalloc(km, n_m * sizeof(mm128_t));
-	a = (mm128_t*)kmalloc(km, *n_a * sizeof(mm128_t));
-
-	for (i = 0, heap_size = 0; i < n_m; ++i) {
-		if (m[i].n > 0) {
-			heap[heap_size].x = m[i].cr[0];
-			heap[heap_size].y = (uint64_t)i << 32;
-			++heap_size;
-		}
-	}
-	ks_heapmake_heap(heap_size, heap);
-	while (heap_size > 0) {
-		mm_seed_t* q = &m[heap->y >> 32];
-		mm128_t* p;
-		uint64_t r = heap->x;
-		int32_t is_self, rpos = (uint32_t)r >> 1;
-		if (!skip_seed(opt->flag, r, q, qname, qlen, mi, &is_self)) {
-			if ((r & 1) == (q->q_pos & 1)) { // forward strand
-				p = &a[n_for++];
-				p->x = (r & 0xffffffff00000000ULL) | rpos;
-				p->y = (uint64_t)q->q_span << 32 | q->q_pos >> 1;
-			} else { // reverse strand
-				p = &a[(*n_a) - (++n_rev)];
-				p->x = 1ULL << 63 | (r & 0xffffffff00000000ULL) | rpos;
-				p->y = (uint64_t)q->q_span << 32 | (qlen - ((q->q_pos >> 1) + 1 - q->q_span) - 1);
-			}
-			p->y |= (uint64_t)q->seg_id << MM_SEED_SEG_SHIFT;
-			if (q->is_tandem)
-				p->y |= MM_SEED_TANDEM;
-			if (is_self)
-				p->y |= MM_SEED_SELF;
-		}
-		// update the heap
-		if ((uint32_t)heap->y < q->n - 1) {
-			++heap[0].y;
-			heap[0].x = m[heap[0].y >> 32].cr[(uint32_t)heap[0].y];
-		} else {
-			heap[0] = heap[heap_size - 1];
-			--heap_size;
-		}
-		ks_heapdown_heap(0, heap_size, heap);
-	}
-	kfree(km, m);
-	kfree(km, heap);
-
-	// reverse anchors on the reverse strand, as they are in the descending order
-	for (j = 0; j < n_rev >> 1; ++j) {
-		mm128_t t = a[(*n_a) - 1 - j];
-		a[(*n_a) - 1 - j] = a[(*n_a) - (n_rev - j)];
-		a[(*n_a) - (n_rev - j)] = t;
-	}
-	if (*n_a > n_for + n_rev) {
-		memmove(a + n_for, a + (*n_a) - n_rev, n_rev * sizeof(mm128_t));
-		*n_a = n_for + n_rev;
-	}
-	return a;
-}
-
-/**
- * collect_seed_hits: Collect all seed hits and sort them using radix sort
- * @param km memory pool for allocation
- * @param opt mapping options
- * @param max_occ maximum seed occurrence threshold
- * @param mi minimap2 index
- * @param qname query name
- * @param mv minimizers vector
- * @param qlen query length
- * @param n_a output number of anchors collected
- * @param rep_len output repetitive length
- * @param n_mini_pos output number of minimizer positions
- * @param mini_pos output minimizer positions
- * @return mm128_t array of sorted seed anchors
- *
- * Standard seed collection that loads all matches at once and sorts them
- * with radix_sort_128x. Preferred when memory is not a constraint.
- */
-mm128_t* collect_seed_hits(void* km, const mm_mapopt_t* opt, int max_occ, const mm_idx_t* mi, const char* qname, const mm128_v* mv, int qlen, int64_t* n_a, int* rep_len,
-    int* n_mini_pos, uint64_t** mini_pos)
-{
-	int i, n_m;
-	mm_seed_t* m;
-	mm128_t* a;
-	m = mm_collect_matches(km, &n_m, qlen, max_occ, opt->max_max_occ, opt->occ_dist, mi, mv, n_a, rep_len, n_mini_pos, mini_pos);
-	a = (mm128_t*)kmalloc(km, *n_a * sizeof(mm128_t));
-	for (i = 0, *n_a = 0; i < n_m; ++i) {
-		mm_seed_t* q = &m[i];
-		const uint64_t* r = q->cr;
-		uint32_t k;
-		for (k = 0; k < q->n; ++k) {
-			int32_t is_self, rpos = (uint32_t)r[k] >> 1;
-			mm128_t* p;
-			if (skip_seed(opt->flag, r[k], q, qname, qlen, mi, &is_self))
-				continue;
-			p = &a[(*n_a)++];
-			if ((r[k] & 1) == (q->q_pos & 1)) { // forward strand
-				p->x = (r[k] & 0xffffffff00000000ULL) | rpos;
-				p->y = (uint64_t)q->q_span << 32 | q->q_pos >> 1;
-			} else if (!(opt->flag & MM_F_QSTRAND)) { // reverse strand and not in the query-strand mode
-				p->x = 1ULL << 63 | (r[k] & 0xffffffff00000000ULL) | rpos;
-				p->y = (uint64_t)q->q_span << 32 | (qlen - ((q->q_pos >> 1) + 1 - q->q_span) - 1);
-			} else { // reverse strand; query-strand
-				int32_t len = mi->seq[r[k] >> 32].len;
-				p->x = 1ULL << 63 | (r[k] & 0xffffffff00000000ULL) | (len - (rpos + 1 - q->q_span) - 1); // coordinate only accurate for non-HPC seeds
-				p->y = (uint64_t)q->q_span << 32 | q->q_pos >> 1;
-			}
-			p->y |= (uint64_t)q->seg_id << MM_SEED_SEG_SHIFT;
-			if (q->is_tandem)
-				p->y |= MM_SEED_TANDEM;
-			if (is_self)
-				p->y |= MM_SEED_SELF;
-		}
-	}
-	kfree(km, m);
-	radix_sort_128x(a, a + (*n_a));
-	return a;
-}
-
-/**
  * chain_post: Post-process chains - set parent relationships and select suboptimal chains
  * @param opt mapping options
  * @param max_chain_gap_ref maximum gap on reference sequence
@@ -613,368 +345,6 @@ static mm_reg1_t* align_regs(const mm_mapopt_t* opt, const mm_idx_t* mi, void* k
 		mm_set_sam_pri(*n_regs, regs);
 	}
 	return regs;
-}
-
-/**
- * mm_map_seed: STAGE 1 - Find k-mer matches between query and index
- * @param mi minimap2 index
- * @param opt mapping options
- * @param read_ query read structure (containing sequences)
- * @param b thread buffer for memory management
- * @param km memory pool for allocation
- * 
- * First stage of the mapping pipeline:
- * 1. Collect k-mer minimizers from query using mm_sketch()
- * 2. Filter minimizers by seed quality/occupancy
- * 3. Look up minimizers in the index to find candidate hits
- * 4. Collect and return matched anchors (seed hits)
- * 
- * Output stored in read_->a (anchors) and read_->n (count).
- * This stage is CPU-bound and done before chaining/alignment.
- */
-void mm_map_seed(const mm_idx_t* mi, const mm_mapopt_t* opt,
-    chain_read_t* read_, mm_tbuf_t* b, void* km)
-{
-	int n_segs = read_->n_seg;
-	const int* qlens = read_->qlens;
-	const char** seqs = read_->qseqs;
-	const char* qname = read_->seq.name;
-	int* rep_len = &read_->rep_len;
-	int* qlen_sum = &read_->seq.qlen_sum;
-	int* n_mini_pos = &read_->n_mini_pos;
-	uint64_t** mini_pos = &read_->mini_pos;
-	int64_t* n_a = &read_->n;
-	mm128_t** a = &read_->a;
-
-	int i;
-	mm128_v mv = {0, 0, 0};
-	double* timers = b->timers;
-	double t1 = realtime();
-
-#ifdef MM_DEBUG_SEED_VERBOSE
-	// DEBUG: Print input values
-	fprintf(stderr, "\n=== mm_map_seed INPUT ===\n");
-	fprintf(stderr, "qname: %s\n", qname);
-	fprintf(stderr, "n_segs: %d\n", n_segs);
-	for (i = 0; i < n_segs && i < 3; ++i) {
-		fprintf(stderr, "qlens[%d]: %d\n", i, qlens[i]);
-		if (seqs[i]) {
-			fprintf(stderr, "seq[%d] (first 50bp): %.50s...\n", i, seqs[i]);
-		}
-	}
-	fprintf(stderr, "Initial n_a: %lld\n", (long long)*n_a);
-	fprintf(stderr, "Initial rep_len: %d\n", *rep_len);
-#endif
-
-	for (i = 0, *qlen_sum = 0; i < n_segs; ++i) *qlen_sum += qlens[i];
-
-	if (*qlen_sum == 0 || n_segs <= 0 || n_segs > MM_MAX_SEG) return;
-	if (opt->max_qlen > 0 && *qlen_sum > opt->max_qlen) return;
-
-	collect_minimizers(km, opt, mi, n_segs, qlens, seqs, &mv);
-	if (opt->q_occ_frac > 0.0f) mm_seed_mz_flt(km, &mv, opt->mid_occ, opt->q_occ_frac);
-	if (opt->flag & MM_F_HEAP_SORT)
-		*a = collect_seed_hits_heap(km, opt, opt->mid_occ, mi, qname, &mv, *qlen_sum, n_a, rep_len, n_mini_pos, mini_pos);
-	else
-		*a = collect_seed_hits(km, opt, opt->mid_occ, mi, qname, &mv, *qlen_sum, n_a, rep_len, n_mini_pos, mini_pos);
-
-	if (mm_dbg_flag & MM_DBG_PRINT_SEED) {
-		fprintf(stderr, "RS\t%d\n", *rep_len);
-		for (i = 0; i < *n_a; ++i)
-			fprintf(stderr, "SD\t%s\t%d\t%c\t%d\t%d\t%d\n", mi->seq[(*a)[i].x << 1 >> 33].name, (int32_t)(*a)[i].x, "+-"[(*a)[i].x >> 63], (int32_t)(*a)[i].y, (int32_t)((*a)[i].y >> 32 & 0xff),
-			    i == 0 ? 0 : ((int32_t)(*a)[i].y - (int32_t)(*a)[i - 1].y) - ((int32_t)(*a)[i].x - (int32_t)(*a)[i - 1].x));
-	}
-
-#ifdef MM_DEBUG_SEED_VERBOSE
-	// DEBUG: Print output values
-	fprintf(stderr, "\n=== mm_map_seed OUTPUT ===\n");
-	fprintf(stderr, "qlen_sum: %d\n", *qlen_sum);
-	fprintf(stderr, "n_a (number of anchors): %lld\n", (long long)*n_a);
-	fprintf(stderr, "rep_len: %d\n", *rep_len);
-	fprintf(stderr, "n_mini_pos: %d\n", *n_mini_pos);
-	fprintf(stderr, "mv.n (minimizers): %lld\n", (long long)mv.n);
-	if (*n_a > 0) {
-		fprintf(stderr, "All %lld anchors:\n", (long long)*n_a);
-		for (i = 0; i < *n_a; ++i) {
-			fprintf(stderr, "  a[%d]: x=%llu, y=%u\n",
-			    i, (unsigned long long)(*a)[i].x, (uint32_t)(*a)[i].y);
-		}
-	}
-	fprintf(stderr, "=========================\n\n");
-#endif
-
-	kfree(km, mv.a);
-	timers[MM_TIME_SEED] += realtime() - t1;
-}
-
-/**
- * mm_map_chain: STAGE 2 - Link seed hits into chains
- * @param mi minimap2 index
- * @param opt mapping options
- * @param read_ query read structure (containing seed anchors from Stage 1)
- * @param b thread buffer for memory management
- * @param km memory pool for allocation
- * 
- * Second stage of the mapping pipeline:
- * 1. Calculates chaining gap parameters based on query/reference spans
- * 2. Calls chaining algorithm (mg_lchain_dp or mg_lchain_rmq)
- * 3. May perform re-chaining with higher thresholds if chains incomplete
- * 4. Handles long-range chaining if bw_long mode is enabled
- * 
- * Links individual seed anchors into chains that represent colinear matches.
- * Output stored in read_->u (chain info) and chains point back into read_->a.
- */
-void mm_map_chain(const mm_idx_t* mi, const mm_mapopt_t* opt,
-    chain_read_t* read_, mm_tbuf_t* b, void* km)
-{
-	int n_segs = read_->n_seg;
-	const char* qname = read_->seq.name;
-	int* rep_len = &read_->rep_len;
-	int* frag_gap = &read_->frag_gap;
-	int* qlen_sum = &read_->seq.qlen_sum;
-	int* n_regs0 = &read_->n_u;
-	int* n_mini_pos = &read_->n_mini_pos;
-	uint64_t** mini_pos = &read_->mini_pos;
-	int64_t* n_a = &read_->n;
-	uint64_t** u = &read_->u;
-	mm128_t** a = &read_->a;
-
-#ifdef MM_DEBUG_CHAIN_VERBOSE
-	// Debug: print input anchors before chaining
-	fprintf(stderr, "DEBUG_CHAIN_INPUT: qname=%s n_seg=%d qlen_sum=%d n_anchors=%lld rep_len=%d n_mini_pos=%d\n",
-	    qname ? qname : "(null)", n_segs, *qlen_sum, (long long)*n_a, *rep_len, *n_mini_pos);
-	for (int64_t di = 0; di < *n_a; di++) {
-		fprintf(stderr, "DEBUG_CHAIN_ANCHOR_IN: %lld x=0x%llx y=0x%llx\n",
-		    (long long)di, (unsigned long long)(*a)[di].x, (unsigned long long)(*a)[di].y);
-	}
-#endif
-
-	int i;
-	int max_chain_gap_qry, max_chain_gap_ref, is_splice = !!(opt->flag & MM_F_SPLICE), is_sr = !!(opt->flag & MM_F_SR);
-	mm128_v mv = {0, 0, 0};
-	float chn_pen_gap, chn_pen_skip;
-	double* timers = b->timers;
-
-	// set max chaining gap on the query and the reference sequence
-	if (is_sr)
-		max_chain_gap_qry = *qlen_sum > opt->max_gap ? *qlen_sum : opt->max_gap;
-	else
-		max_chain_gap_qry = opt->max_gap;
-	if (opt->max_gap_ref > 0) {
-		max_chain_gap_ref = opt->max_gap_ref; // always honor mm_mapopt_t::max_gap_ref if set
-	} else if (opt->max_frag_len > 0) {
-		max_chain_gap_ref = opt->max_frag_len - *qlen_sum;
-		if (max_chain_gap_ref < opt->max_gap) max_chain_gap_ref = opt->max_gap;
-	} else
-		max_chain_gap_ref = opt->max_gap;
-
-	chn_pen_gap = opt->chain_gap_scale * 0.01 * mi->k;
-	chn_pen_skip = opt->chain_skip_scale * 0.01 * mi->k;
-	if (opt->flag & MM_F_RMQ) {
-		*a = mg_lchain_rmq(opt->max_gap, opt->rmq_inner_dist, opt->bw, opt->max_chain_skip, opt->rmq_size_cap, opt->min_cnt, opt->min_chain_score,
-		    chn_pen_gap, chn_pen_skip, *n_a, *a, n_regs0, u, km);
-	} else {
-		*a = mg_lchain_dp(max_chain_gap_ref, max_chain_gap_qry, opt->bw, opt->max_chain_skip, opt->max_chain_iter, opt->min_cnt, opt->min_chain_score,
-		    chn_pen_gap, chn_pen_skip, is_splice, n_segs, *n_a, *a, n_regs0, u, km);
-	}
-
-	if (opt->bw_long > opt->bw && (opt->flag & (MM_F_SPLICE | MM_F_SR | MM_F_NO_LJOIN)) == 0 && n_segs == 1 && *n_regs0 > 1) { // re-chain/long-join for long sequences
-		int32_t st = (int32_t)(*a)[0].y, en = (int32_t)(*a)[(int32_t)(*u)[0] - 1].y;
-		if (*qlen_sum - (en - st) > opt->rmq_rescue_size || en - st > *qlen_sum * opt->rmq_rescue_ratio) {
-			int32_t i;
-			for (i = 0, *n_a = 0; i < *n_regs0; ++i) *n_a += (int32_t)(*u)[i];
-			kfree(km, *u);
-			radix_sort_128x(*a, (*a) + *n_a);
-			*a = mg_lchain_rmq(opt->max_gap, opt->rmq_inner_dist, opt->bw_long, opt->max_chain_skip, opt->rmq_size_cap, opt->min_cnt, opt->min_chain_score,
-			    chn_pen_gap, chn_pen_skip, *n_a, *a, n_regs0, u, km);
-		}
-	} else if (opt->max_occ > opt->mid_occ && *rep_len > 0 && !(opt->flag & MM_F_RMQ)) { // re-chain, mostly for short reads
-		int rechain = 0;
-		if (*n_regs0 > 0) { // test if the best chain has all the segments
-			int n_chained_segs = 1, max = 0, max_i = -1, max_off = -1, off = 0;
-			for (i = 0; i < *n_regs0; ++i) { // find the best chain
-				if (max < (int)((*u)[i] >> 32)) max = (*u)[i] >> 32, max_i = i, max_off = off;
-				off += (uint32_t)(*u)[i];
-			}
-			for (i = 1; i < (int32_t)(*u)[max_i]; ++i) // count the number of segments in the best chain
-				if (((*a)[max_off + i].y & MM_SEED_SEG_MASK) != ((*a)[max_off + i - 1].y & MM_SEED_SEG_MASK))
-					++n_chained_segs;
-			if (n_chained_segs < n_segs)
-				rechain = 1;
-		} else
-			rechain = 1;
-		if (rechain) { // redo chaining with a higher max_occ threshold
-			kfree(km, *a);
-			kfree(km, *u);
-			kfree(km, *mini_pos);
-			if (opt->flag & MM_F_HEAP_SORT)
-				*a = collect_seed_hits_heap(km, opt, opt->max_occ, mi, qname, &mv, *qlen_sum, n_a, rep_len, n_mini_pos, mini_pos);
-			else
-				*a = collect_seed_hits(km, opt, opt->max_occ, mi, qname, &mv, *qlen_sum, n_a, rep_len, n_mini_pos, mini_pos);
-			*a = mg_lchain_dp(max_chain_gap_ref, max_chain_gap_qry, opt->bw, opt->max_chain_skip, opt->max_chain_iter, opt->min_cnt, opt->min_chain_score,
-			    chn_pen_gap, chn_pen_skip, is_splice, n_segs, *n_a, *a, n_regs0, u, km);
-			kfree(km, mv.a);
-		}
-	}
-	*frag_gap = max_chain_gap_ref;
-
-#ifdef MM_DEBUG_CHAIN_VERBOSE
-	// Debug: print chains after chaining
-	fprintf(stderr, "\n=== mm_map_chain Results ===\n");
-	fprintf(stderr, "Query: %s (length: %d)\n", qname ? qname : "(null)", *qlen_sum);
-	fprintf(stderr, "Number of chains: %d\n", *n_regs0);
-	fprintf(stderr, "Fragment gap: %d\n", *frag_gap);
-
-	int64_t anchor_offset = 0;
-	for (i = 0; i < *n_regs0; i++) {
-		int32_t chain_len = (int32_t)((*u)[i]);
-		int32_t chain_score = (int32_t)((*u)[i] >> 32);
-		fprintf(stderr, "\nChain %d: score=%d, anchors=%d\n", i, chain_score, chain_len);
-
-		if (chain_len > 0) {
-			uint32_t first_qpos = (uint32_t)((*a)[anchor_offset].y & 0xFFFFFFFF);
-			uint32_t first_tpos = (uint32_t)((*a)[anchor_offset].x);
-			uint32_t last_qpos = (uint32_t)((*a)[anchor_offset + chain_len - 1].y & 0xFFFFFFFF);
-			uint32_t last_tpos = (uint32_t)((*a)[anchor_offset + chain_len - 1].x);
-			fprintf(stderr, "  First anchor: qpos=%u, tpos=%u\n", first_qpos, first_tpos);
-			fprintf(stderr, "  Last anchor:  qpos=%u, tpos=%u\n", last_qpos, last_tpos);
-			fprintf(stderr, "  Span: query=%u, target=%u\n", last_qpos - first_qpos, last_tpos - first_tpos);
-		}
-		anchor_offset += chain_len;
-	}
-	fprintf(stderr, "============================\n\n");
-#endif
-}
-
-/**
- * mm_map_align: STAGE 3 - Align chains and generate final mappings
- * @param mi minimap2 index
- * @param opt mapping options
- * @param read_ query read structure (containing chains from Stage 2)
- * @param regs output array of mapping regions (one per segment)
- * @param n_regs output number of mappings per segment
- * @param b thread buffer for memory management
- * @param km memory pool for allocation
- * 
- * Third and final stage of the mapping pipeline:
- * 1. Converts chains into mapping regions with reference coordinates
- * 2. Filters regions and estimates error rates
- * 3. Performs sequence alignment if CIGAR strings requested
- * 4. Computes mapping quality (MAPQ) scores
- * 5. Handles paired-end pairing if PE mode
- * 
- * Produces final output mappings with all metrics needed for SAM/PAF output.
- */
-void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
-    chain_read_t* read_, mm_reg1_t** regs, int* n_regs, mm_tbuf_t* b, void* km)
-{
-	int n_segs = read_->n_seg;
-	const int* qlens = read_->qlens;
-	const char** seqs = read_->qseqs;
-	const char* qname = read_->seq.name;
-	int rep_len = read_->rep_len;
-	int frag_gap = read_->frag_gap;
-	int qlen_sum = read_->seq.qlen_sum;
-	int* n_regs0 = &read_->n_u;
-	int n_mini_pos = read_->n_mini_pos;
-	uint64_t** mini_pos = &read_->mini_pos;
-	uint64_t* u = read_->u;
-	mm128_t* a = read_->a;
-
-#ifdef MM_DEBUG_ALIGN_VERBOSE
-	fprintf(stderr, "DEBUG_ALIGN_INPUT: qname=%s n_seg=%d qlen_sum=%d n_chains=%d rep_len=%d frag_gap=%d n_mini_pos=%d\n",
-	    qname, n_segs, qlen_sum, *n_regs0, rep_len, frag_gap, n_mini_pos);
-	// Print chain info (u array)
-	int64_t anchor_offset = 0;
-	for (int ci = 0; ci < *n_regs0; ci++) {
-		int32_t chain_len = (int32_t)(u[ci] & 0xFFFFFFFF);
-		int32_t chain_score = (int32_t)(u[ci] >> 32);
-		fprintf(stderr, "DEBUG_ALIGN_CHAIN_IN: %d score=%d len=%d\n", ci, chain_score, chain_len);
-		// Print first and last anchor of each chain
-		if (chain_len > 0) {
-			uint32_t first_qpos = (uint32_t)(a[anchor_offset].y & 0xFFFFFFFF);
-			uint32_t first_tpos = (uint32_t)(a[anchor_offset].x);
-			uint32_t last_qpos = (uint32_t)(a[anchor_offset + chain_len - 1].y & 0xFFFFFFFF);
-			uint32_t last_tpos = (uint32_t)(a[anchor_offset + chain_len - 1].x);
-			fprintf(stderr, "  First anchor: qpos=%u, tpos=%u; Last anchor: qpos=%u, tpos=%u\n",
-			    first_qpos, first_tpos, last_qpos, last_tpos);
-		}
-		anchor_offset += chain_len;
-	}
-#endif
-
-	int i, j;
-	int max_chain_gap_ref = frag_gap;
-	int is_sr = !!(opt->flag & MM_F_SR);
-	uint32_t hash;
-	mm_reg1_t* regs0;
-	double* timers = b->timers;
-	double t1 = realtime();
-
-	for (i = 0; i < n_segs; ++i) n_regs[i] = 0, regs[i] = 0; // initialize regs
-
-	hash = qname && !(opt->flag & MM_F_NO_HASH_NAME) ? __ac_X31_hash_string(qname) : 0;
-	hash ^= __ac_Wang_hash(qlen_sum) + __ac_Wang_hash(opt->seed);
-	hash = __ac_Wang_hash(hash);
-
-	regs0 = mm_gen_regs(km, hash, qlen_sum, *n_regs0, u, a, !!(opt->flag & MM_F_QSTRAND));
-	if (mi->n_alt) {
-		mm_mark_alt(mi, *n_regs0, regs0);
-		mm_hit_sort(km, n_regs0, regs0, opt->alt_drop); // this step can be merged into mm_gen_regs(); will do if this shows up in profile
-	}
-
-	if (mm_dbg_flag & (MM_DBG_PRINT_SEED | MM_DBG_PRINT_CHAIN))
-		for (j = 0; j < *n_regs0; ++j)
-			for (i = regs0[j].as; i < regs0[j].as + regs0[j].cnt; ++i)
-				fprintf(stderr, "CN\t%d\t%s\t%d\t%c\t%d\t%d\t%d\n", j, mi->seq[a[i].x << 1 >> 33].name, (int32_t)a[i].x, "+-"[a[i].x >> 63], (int32_t)a[i].y, (int32_t)(a[i].y >> 32 & 0xff),
-				    i == regs0[j].as ? 0 : ((int32_t)a[i].y - (int32_t)a[i - 1].y) - ((int32_t)a[i].x - (int32_t)a[i - 1].x));
-
-	chain_post(opt, max_chain_gap_ref, mi, km, qlen_sum, n_segs, qlens, n_regs0, regs0, a);
-	if (!is_sr && !(opt->flag & MM_F_QSTRAND)) {
-		mm_est_err(mi, qlen_sum, *n_regs0, regs0, a, n_mini_pos, *mini_pos);
-		*n_regs0 = mm_filter_strand_retained(*n_regs0, regs0);
-	}
-
-	if (n_segs == 1) { // uni-segment
-		regs0 = align_regs(opt, mi, km, qlens[0], seqs[0], n_regs0, regs0, a);
-		regs0 = (mm_reg1_t*)realloc(regs0, sizeof(*regs0) * *n_regs0);
-		mm_set_mapq(km, *n_regs0, regs0, opt->min_chain_score, opt->a, rep_len, is_sr);
-		n_regs[0] = *n_regs0, regs[0] = regs0;
-	} else { // multi-segment
-		mm_seg_t* seg;
-		seg = mm_seg_gen(km, hash, n_segs, qlens, *n_regs0, regs0, n_regs, regs, a); // split fragment chain to separate segment chains
-		free(regs0);
-		for (i = 0; i < n_segs; ++i) {
-			mm_set_parent(km, opt->mask_level, opt->mask_len, n_regs[i], regs[i], opt->a * 2 + opt->b, opt->flag & MM_F_HARD_MLEVEL, opt->alt_drop); // update mm_reg1_t::parent
-			regs[i] = align_regs(opt, mi, km, qlens[i], seqs[i], &n_regs[i], regs[i], seg[i].a);
-			mm_set_mapq(km, n_regs[i], regs[i], opt->min_chain_score, opt->a, rep_len, is_sr);
-		}
-		mm_seg_free(km, n_segs, seg);
-		if (n_segs == 2 && opt->pe_ori >= 0 && (opt->flag & MM_F_CIGAR))
-			mm_pair(km, max_chain_gap_ref, opt->pe_bonus, opt->a * 2 + opt->b, opt->a, qlens, n_regs, regs); // pairing
-	}
-	timers[MM_TIME_ALIGN] += realtime() - t1;
-
-#ifdef MM_DEBUG_ALIGN_VERBOSE
-	fprintf(stderr, "\n=== mm_map_align Results ===\n");
-	fprintf(stderr, "Query: %s (length: %d, n_segs: %d)\n", qname, qlen_sum, n_segs);
-	for (i = 0; i < n_segs; ++i) {
-		fprintf(stderr, "Segment %d: n_regs=%d\n", i, n_regs[i]);
-		for (j = 0; j < n_regs[i]; ++j) {
-			mm_reg1_t* r = &regs[i][j];
-			fprintf(stderr, "  Reg %d: rid=%d, score=%d, qs=%d, qe=%d, rs=%d, re=%d, mapq=%d, rev=%d\n",
-			    j, r->rid, r->score, r->qs, r->qe, r->rs, r->re, r->mapq, r->rev);
-			if (r->p) {
-				fprintf(stderr, "    CIGAR: dp_score=%d, n_cigar=%d\n", r->p->dp_score, r->p->n_cigar);
-			}
-		}
-	}
-	fprintf(stderr, "============================\n\n");
-#endif
-
-	kfree(km, a);
-	kfree(km, u);
-	kfree(km, *mini_pos);
 }
 
 
@@ -1040,16 +410,16 @@ void mm_map_frag(const mm_idx_t* mi, int n_segs, const int* qlens, const char** 
 	}
 
 	// Stage 1: Seed - Find k-mer matches
-	mm_map_seed(mi, opt, &read, b, b->km);
+	mm_map_seed(mi, opt, &read, &b->timers[MM_TIME_SEED], b->km);
 
 	// Stage 2: Chain - Link seeds into chains (if seeds were found)
 	if (read.n > 0) {
-		mm_map_chain(mi, opt, &read, b, b->km);
+		mm_map_chain(mi, opt, &read, &b->timers[MM_TIME_CHAIN], b->km);
 	}
 
 	// Stage 3: Align - Perform sequence alignment (if chains were found)
 	if (read.n_u > 0) {
-		mm_map_align(mi, opt, &read, regs, n_regs, b, b->km);
+		mm_map_align(mi, opt, &read, regs, n_regs, &b->timers[MM_TIME_ALIGN], b->km);
 	}
 
 	// Memory pool management: check and reset if pool grows too large
@@ -1314,7 +684,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 		// Seed finding stage: generate minimizer seeds for each read
 		for (j = 0; j < n_indep_reads; j++) {
 			read_ptr--;
-			mm_map_seed(s->p->mi, s->p->opt, read_ptr, b, km);
+			mm_map_seed(s->p->mi, s->p->opt, read_ptr, &b->timers[MM_TIME_SEED], km);
 			if (tr->is_pending)
 				tr->pending_batch.total_n += read_ptr->n;
 			else
@@ -1352,7 +722,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 					// cpu kernel
 					for (kernel_batch.count; kernel_batch.count < tr->launched_batch.count; kernel_batch.count++) {
 						fprintf(stderr, "[WARNING] Run CPU kernel for read %d\n", kernel_batch.count);
-						mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], b, tr->launched_batch.km);
+						mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], &b->timers[MM_TIME_CHAIN], tr->launched_batch.km);
 					}
 					assert(kernel_batch.count == tr->launched_batch.count);
 					kernel_batch = tr->launched_batch;
@@ -1374,7 +744,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 #endif
 				// cpu kernel
 				for (iread = 0; iread < tr->acc_batch.count; iread++) {
-					mm_map_chain(s->p->mi, s->p->opt, &tr->acc_batch.reads[iread], b, tr->acc_batch.km);
+					mm_map_chain(s->p->mi, s->p->opt, &tr->acc_batch.reads[iread], &b->timers[MM_TIME_CHAIN], tr->acc_batch.km);
 				}
 				mm_batch_trbuf_t kernel_batch = tr->acc_batch;
 				tr->acc_batch = tr->pending_batch;
@@ -1394,7 +764,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 			// cpu kernel
 			for (kernel_batch.count; kernel_batch.count < tr->launched_batch.count; kernel_batch.count++) {
 				fprintf(stderr, "[WARNING] Run CPU kernel for read %d\n", iread);
-				mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], b, kernel_batch.km);
+				mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], &b->timers[MM_TIME_CHAIN], kernel_batch.km);
 			}
 			assert(kernel_batch.count == tr->launched_batch.count);
 			kernel_batch = tr->launched_batch;
@@ -1429,7 +799,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 				i = batch->reads[iread].seq.i;
 				off = s->seg_off[i];
 				j = batch->reads[iread].seq.seg_id;
-				mm_map_align(s->p->mi, s->p->opt, &batch->reads[iread], &s->reg[off + j], &s->n_reg[off + j], b, batch->km);
+				mm_map_align(s->p->mi, s->p->opt, &batch->reads[iread], &s->reg[off + j], &s->n_reg[off + j], &b->timers[MM_TIME_ALIGN], batch->km);
 				if (s->p->opt->flag & MM_F_INDEPEND_SEG) {
 					if (s->n_seg[i] == 2 && ((j == 0 && (pe_ori >> 1 & 1)) || (j == 1 && (pe_ori & 1)))) {
 						int k, t;

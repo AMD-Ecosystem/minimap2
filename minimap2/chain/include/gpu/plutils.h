@@ -11,7 +11,9 @@
 
 #include "kalloc.h"
 #include "minimap.h"
-#include "map_priv.h"
+#include "mm2_seed.h"    /* For collect_seed_hits, collect_seed_hits_heap wrappers */
+#include "misc.h"        /* For radix_sort_128x */
+#include "chain_read.h"
 
 /* Chaining Options */
 

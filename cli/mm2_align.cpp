@@ -1,5 +1,6 @@
 /**
- * mm2_align - Minimap2 Alignment Stage CLI
+ * @file mm2_align.cpp
+ * @brief Minimap2 Alignment Stage CLI
  * 
  * Performs the alignment stage of minimap2's mapping pipeline.
  * Takes reference, query files, and chains JSON as input.
@@ -11,6 +12,57 @@
 
 #include <getopt.h>
 #include "cli_common.h"
+
+extern "C" {
+#include "chain_read.h"
+#include "mm2_align.h"
+}
+
+// ============================================================================
+// chain_read_t helpers (init_chain_read, free_chain_read in cli_common.h)
+// ============================================================================
+
+// ============================================================================
+// mm_reg1_t helpers (from align_priv.h)
+// ============================================================================
+
+/** Create JSON object for a single alignment (mm_reg1_t). */
+static cJSON* alignment_to_json(const mm_reg1_t* r) {
+    cJSON* align = cJSON_CreateObject();
+    if (!r) return align;
+    
+    cJSON_AddNumberToObject(align, "rid", r->rid);
+    cJSON_AddNumberToObject(align, "score", r->score);
+    cJSON_AddNumberToObject(align, "dp_score", r->p ? r->p->dp_score : 0);
+    cJSON_AddNumberToObject(align, "qs", r->qs);
+    cJSON_AddNumberToObject(align, "qe", r->qe);
+    cJSON_AddNumberToObject(align, "rs", r->rs);
+    cJSON_AddNumberToObject(align, "re", r->re);
+    cJSON_AddNumberToObject(align, "mapq", r->mapq);
+    cJSON_AddNumberToObject(align, "rev", r->rev);
+    cJSON_AddNumberToObject(align, "n_cigar_ops", r->p ? r->p->n_cigar : 0);
+    
+    if (r->p && r->p->n_cigar > 0) {
+        size_t cigar_size = r->p->n_cigar * 16;
+        char* cigar_str = (char*)malloc(cigar_size);
+        cigar_str[0] = '\0';
+        
+        static const char ops[] = "MIDNSHP=X";
+        size_t pos = 0;
+        for (uint32_t i = 0; i < r->p->n_cigar; i++) {
+            int op = r->p->cigar[i] & 0xf;
+            int len = r->p->cigar[i] >> 4;
+            pos += snprintf(cigar_str + pos, cigar_size - pos, "%d%c", len, ops[op]);
+        }
+        cJSON_AddStringToObject(align, "cigar", cigar_str);
+        free(cigar_str);
+    }
+    return align;
+}
+
+// ============================================================================
+// Main
+// ============================================================================
 
 static void print_usage(const char* prog) {
     fprintf(stderr, "Usage: %s [options] <reference.fa> <query.fa> -c <chains.json> -o <output.json>\n\n", prog);
@@ -45,6 +97,16 @@ int main(int argc, char* argv[]) {
         return 1;
     }
     
+    // Validate parameters
+    if (k <= 0 || k > 28) {
+        fprintf(stderr, "Error: k must be between 1 and 28\n");
+        return 1;
+    }
+    if (w <= 0) {
+        fprintf(stderr, "Error: w must be positive\n");
+        return 1;
+    }
+    
     const char* ref_path = argv[optind];
     const char* query_path = argv[optind + 1];
     
@@ -67,13 +129,13 @@ int main(int argc, char* argv[]) {
     
     // Process each query
     for (int i = 0; i < ctx.n_seqs; i++) {
-        void* km = km_init();
+        KallocGuard km;
         
         chain_read_t read;
         init_chain_read(&read, &ctx.seqs[i], km);
         
         // Load seeds and chains from input JSON
-        cJSON* chain_query = find_query_in_json(input_queries, ctx.seqs[i].name);
+        cJSON* chain_query = json_find_query(input_queries, ctx.seqs[i].name);
         if (chain_query) {
             read.n = load_seeds_from_json(chain_query, &read.a, km);
             read.n_u = load_chains_from_json(chain_query, &read.u, km);
@@ -81,9 +143,12 @@ int main(int argc, char* argv[]) {
         }
         
         // Create query JSON with seeds and chains
-        cJSON* query_item = create_query_item(ctx.seqs[i].name, ctx.seqs[i].l_seq);
+        cJSON* query_item = cJSON_CreateObject();
+        cJSON_AddStringToObject(query_item, "name", ctx.seqs[i].name);
+        cJSON_AddNumberToObject(query_item, "length", ctx.seqs[i].l_seq);
+        
         add_seeds_to_query(query_item, read.a, read.n);
-        add_chains_to_query(query_item, &read);
+        add_chains_to_query_json(query_item, &read);
         
         // Run alignment if we have chains
         cJSON* alignments_arr = cJSON_CreateArray();
@@ -92,7 +157,7 @@ int main(int argc, char* argv[]) {
             mm_reg1_t* regs = NULL;
             int n_regs = 0;
             
-            mm_map_align(ctx.mi, &ctx.opt, &read, &regs, &n_regs, ctx.tbuf, km);
+            mm_map_align(ctx.mi, &ctx.opt, &read, &regs, &n_regs, NULL, km);
             
             for (int j = 0; j < n_regs; j++) {
                 cJSON_AddItemToArray(alignments_arr, alignment_to_json(&regs[j]));
@@ -104,7 +169,7 @@ int main(int argc, char* argv[]) {
         cJSON_AddItemToObject(query_item, "alignments", alignments_arr);
         cJSON_AddItemToArray(queries_arr, query_item);
         
-        km_destroy(km);
+        free_chain_read(&read);
     }
     
     cJSON_AddItemToObject(ctx.output_json, "queries", queries_arr);

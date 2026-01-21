@@ -5,7 +5,7 @@
 #include <time.h>
 
 
-#include "mmpriv.h"
+#include "chain_priv.h"
 #include "plutils.h"
 #include "plmem.cuh"
 #include "plrange.cuh"

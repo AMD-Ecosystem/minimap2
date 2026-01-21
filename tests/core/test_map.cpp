@@ -222,8 +222,8 @@ TEST_P(MapParamTest, MappingDeterminismAndConsistency) {
     const MappingTestData& tc = getTestData();
     ASSERT_NE(mi, nullptr) << "Index should be loaded";
     
-    std::vector<mm_reg1_t> first_results;
-    int first_count = -1;
+    // Keep first result alive for comparison in subsequent iterations
+    ScopedAlignments first_result;
     
     // Run mapping 3 times and verify full consistency
     for (int iter = 0; iter < 3; iter++) {
@@ -231,35 +231,40 @@ TEST_P(MapParamTest, MappingDeterminismAndConsistency) {
         result.regs() = mm_map(mi, getQueryLen(), getQuerySeq(), &result.count(), tbuf, &opt, getQueryName());
         
         if (iter == 0) {
-            first_count = result.size();
-            if (first_count == 0) {
+            if (result.size() == 0) {
                 GTEST_SKIP() << "No alignments produced";
             }
             
             // Validate alignment properties on first run
-            validateMAPQOrdering(result.regs(), first_count, "First run");
+            validateMAPQOrdering(result.regs(), result.size(), "First run");
             
             // Check secondary alignments don't exceed primary score
-            for (int i = 1; i < first_count; i++) {
+            for (int i = 1; i < result.size(); i++) {
                 EXPECT_LE(result[i].score, result[0].score)
                     << "Secondary alignment " << i << " should have <= score than primary";
             }
             
-            // Store for comparison
-            for (int i = 0; i < first_count; i++) {
-                first_results.push_back(result[i]);
-            }
+            // Transfer ownership to first_result to keep it alive for comparisons
+            first_result.regs() = result.regs();
+            first_result.count() = result.count();
+            result.regs() = nullptr;  // Prevent double-free
+            result.count() = 0;
         } else {
             // Verify complete determinism across all fields
-            EXPECT_EQ(result.size(), first_count) 
+            EXPECT_EQ(result.size(), first_result.size()) 
                 << "Result count deterministic (iter " << iter << ")";
             
-            if (result.size() == first_count && first_count > 0) {
+            if (result.size() == first_result.size() && first_result.size() > 0) {
                 for (int i = 0; i < result.size(); i++) {
-                    AlignmentDifference diff = compareAlignments(&first_results[i], &result[i]);
+                    AlignmentDifference diff = compareAlignments(&first_result[i], &result[i]);
                     EXPECT_FALSE(diff.score_diff || diff.coord_diff || diff.strand_diff || 
                                  diff.mapq_diff || diff.cigar_len_diff)
-                        << "Iter " << iter << " alignment " << i << " differs";
+                        << "Iter " << iter << " alignment " << i << " differs: "
+                        << "score_diff=" << diff.score_diff 
+                        << " coord_diff=" << diff.coord_diff
+                        << " strand_diff=" << diff.strand_diff
+                        << " mapq_diff=" << diff.mapq_diff
+                        << " cigar_len_diff=" << diff.cigar_len_diff;
                 }
             }
         }
