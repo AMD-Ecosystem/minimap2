@@ -3,7 +3,7 @@ Mappy: Minimap2 Python Binding
 ==============================
 
 Mappy provides a convenient interface to `minimap2
-<https://github.com/lh3/minimap2>`_, a fast and accurate C program to align
+<https://github.com/AMD-AIOSS/minimap2>`_, a fast and accurate C program to align
 genomic and transcribe nucleotide sequences.
 
 Installation
@@ -20,9 +20,55 @@ or from the minimap2 github repo (`Cython <http://cython.org>`_ required):
 
 .. code:: shell
 
-	git clone https://github.com/lh3/minimap2
+	git clone https://github.com/AMD-AIOSS/minimap2
 	cd minimap2
-	python setup.py install
+	pip install .
+
+GPU Acceleration
+~~~~~~~~~~~~~~~~
+
+Mappy supports GPU acceleration for alignment on AMD and NVIDIA GPUs. To build
+with GPU support:
+
+.. code:: shell
+
+	# AMD GPU (default)
+	pip install .
+
+	# NVIDIA GPU
+	GPU=NVIDIA pip install .
+
+	# CPU only
+	GPU=NONE pip install .
+
+For development or direct CMake builds:
+
+.. code:: shell
+
+	cmake -B build -DGPU=AMD -DBUILD_PYTHON=ON
+	cmake --build build --target mappy_inplace
+
+Building Wheels for Distribution
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+To build binary wheel packages for distribution:
+
+.. code:: shell
+
+	# Install build tools
+	pip install build twine
+
+	# Build wheel and source distribution
+	python -m build
+
+	# Optionally check distributions
+	twine check dist/*
+
+	# Install the wheel locally
+	pip install dist/*.whl
+
+The built wheel will be in the ``dist/`` directory. You can upload to PyPI using
+``twine upload dist/*`` (requires PyPI account and credentials).
 
 Usage
 -----
