@@ -30,7 +30,7 @@ minimap2-python = "minimap2:main"
 
 [project.urls]
 Homepage = "https://github.com/AMD-AIOSS/minimap2"
-Documentation = "https://lh3.github.io/minimap2/"
+Documentation = "https://github.com/AMD-AIOSS/minimap2/blob/amd-integration-2.24/README.md"
 Repository = "https://github.com/AMD-AIOSS/minimap2"
 
 [tool.scikit-build]
