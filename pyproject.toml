@@ -3,14 +3,14 @@ requires = ["scikit-build-core>=0.8", "cython>=3.0"]
 build-backend = "scikit_build_core.build"
 
 [project]
-name = "mappy"
+name = "amd-mappy"
 version = "2.24"
 description = "Minimap2 python binding"
 readme = "python/README.rst"
 license = {text = "MIT"}
-authors = [{name = "Heng Li", email = "lh3@me.com"}]
+authors = [{ name = "AMD Corporation" }]
 keywords = ["sequence-alignment", "bioinformatics", "genomics"]
-requires-python = ">=3.7"
+requires-python = ">=3.10"
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "License :: OSI Approved :: MIT License",
@@ -18,9 +18,6 @@ classifiers = [
     "Programming Language :: C",
     "Programming Language :: Cython",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.7",
-    "Programming Language :: Python :: 3.8",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -32,9 +29,9 @@ classifiers = [
 minimap2-python = "minimap2:main"
 
 [project.urls]
-Homepage = "https://github.com/lh3/minimap2"
+Homepage = "https://github.com/AMD-AIOSS/minimap2"
 Documentation = "https://lh3.github.io/minimap2/"
-Repository = "https://github.com/lh3/minimap2"
+Repository = "https://github.com/AMD-AIOSS/minimap2"
 
 [tool.scikit-build]
 cmake.args = ["-DBUILD_PYTHON=ON", "-DBUILD_PYTHON_ONLY=ON", "-DBUILD_CLI_TOOLS=OFF", "-DBUILD_TESTING=OFF"]
