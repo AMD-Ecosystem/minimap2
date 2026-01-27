@@ -92,6 +92,7 @@ static ko_longopt_t long_options[] = {
 	{ "sam",            ko_no_argument,       'a' },
 	{ "gpu-chain", 		ko_no_argument, 	  360 }, // use gpu for chaining
 	{ "gpu-cfg", 		ko_required_argument, 361 },
+	{ "gpu-align", 		ko_no_argument, 	  362 }, // use gpu for alignment
 	{ 0, 0, 0 }
 };
 
@@ -310,6 +311,8 @@ int main(int argc, char *argv[])
 			opt.flag |= MM_F_GPU_CHAIN; // use gpu for chaining
         } else if (c == 361) {
             strcpy(opt.gpu_config_file, o.arg);
+        } else if (c == 362) {
+			opt.flag |= MM_F_GPU_ALIGN; // use gpu for alignment
         }
     }
 	if (opt.flag & MM_F_SR) {

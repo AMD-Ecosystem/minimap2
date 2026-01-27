@@ -165,8 +165,8 @@ void ksw_extd2_gpu_wrapper(void *km, int qlen, const uint8_t *query, int tlen, c
         
         if (!ez->zdropped && !(flag & KSW_EZ_EXTZ_ONLY)) {
             // printf("[GPU] Using tlen-1=%d, qlen-1=%d for backtrack\n", tlen-1, qlen-1);
-            ksw_backtrack(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_ * 16,
-                          tlen - 1, qlen - 1, &ez->m_cigar, &ez->n_cigar, &ez->cigar);
+            ksw_backtrack_gpu(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_ * 16,
+                          tlen - 1, qlen - 1, &ez->m_cigar, &ez->n_cigar, &ez->cigar, 1);
             // printf("[GPU extd2 #%d] qlen=%d tlen=%d score=%d flag=0x%x CIGAR(%d ops): ", 
             //        call_count, qlen, tlen, ez->score, flag, ez->n_cigar);
             // for (int i = 0; i < ez->n_cigar; ++i) {
@@ -176,8 +176,8 @@ void ksw_extd2_gpu_wrapper(void *km, int qlen, const uint8_t *query, int tlen, c
         } else if (!ez->zdropped && (flag & KSW_EZ_EXTZ_ONLY) && ez->mqe + end_bonus > (int)ez->max) {
             ez->reach_end = 1;
             // printf("[GPU EXTZ_ONLY reach_end] Using mqe_t=%d, qlen-1=%d for backtrack\n", ez->mqe_t, qlen-1);
-            ksw_backtrack(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_ * 16,
-                          ez->mqe_t, qlen - 1, &ez->m_cigar, &ez->n_cigar, &ez->cigar);
+            ksw_backtrack_gpu(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_ * 16,
+                          ez->mqe_t, qlen - 1, &ez->m_cigar, &ez->n_cigar, &ez->cigar, 1);
             // printf("[GPU extd2 #%d EXTZ_ONLY] qlen=%d tlen=%d score=%d flag=0x%x CIGAR(%d ops): ", 
             //        call_count, qlen, tlen, ez->score, flag, ez->n_cigar);
             // for (int i = 0; i < ez->n_cigar; ++i) {
@@ -186,8 +186,8 @@ void ksw_extd2_gpu_wrapper(void *km, int qlen, const uint8_t *query, int tlen, c
             // printf("\n");
         } else if (ez->max_t >= 0 && ez->max_q >= 0) {
             // printf("[GPU zdrop] Using max_t=%d, max_q=%d for backtrack\n", ez->max_t, ez->max_q);
-            ksw_backtrack(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_ * 16,
-                          ez->max_t, ez->max_q, &ez->m_cigar, &ez->n_cigar, &ez->cigar);
+            ksw_backtrack_gpu(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_ * 16,
+                          ez->max_t, ez->max_q, &ez->m_cigar, &ez->n_cigar, &ez->cigar, 1);
             // printf("[GPU extd2 #%d zdrop] qlen=%d tlen=%d score=%d flag=0x%x CIGAR(%d ops): ", 
             //        call_count, qlen, tlen, ez->score, flag, ez->n_cigar);
             // for (int i = 0; i < ez->n_cigar; ++i) {
@@ -311,15 +311,15 @@ void ksw_extz2_gpu_wrapper(void *km, int qlen, const uint8_t *query, int tlen, c
         int rev_cigar = !!(flag & KSW_EZ_REV_CIGAR);
 
         if (!ez->zdropped && !(flag & KSW_EZ_EXTZ_ONLY)) {
-            ksw_backtrack(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_ * 16,
-                          tlen - 1, qlen - 1, &ez->m_cigar, &ez->n_cigar, &ez->cigar);
+            ksw_backtrack_gpu(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_ * 16,
+                          tlen - 1, qlen - 1, &ez->m_cigar, &ez->n_cigar, &ez->cigar, 1);
         } else if (!ez->zdropped && (flag & KSW_EZ_EXTZ_ONLY) && ez->mqe + end_bonus > (int)ez->max) {
             ez->reach_end = 1;
-            ksw_backtrack(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_ * 16,
-                          ez->mqe_t, qlen - 1, &ez->m_cigar, &ez->n_cigar, &ez->cigar);
+            ksw_backtrack_gpu(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_ * 16,
+                          ez->mqe_t, qlen - 1, &ez->m_cigar, &ez->n_cigar, &ez->cigar, 1);
         } else if (ez->max_t >= 0 && ez->max_q >= 0) {
-            ksw_backtrack(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_ * 16,
-                          ez->max_t, ez->max_q, &ez->m_cigar, &ez->n_cigar, &ez->cigar);
+            ksw_backtrack_gpu(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_ * 16,
+                          ez->max_t, ez->max_q, &ez->m_cigar, &ez->n_cigar, &ez->cigar, 1);
         }
 
         free(p_host);
