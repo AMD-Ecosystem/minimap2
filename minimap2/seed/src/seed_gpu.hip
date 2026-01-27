@@ -42,7 +42,7 @@ extern "C" void mm_copy_mz_gpu(mm128_t* a, const mm128_t* mv_a, size_t n)
     hipMemcpy(d_mv_a, mv_a, n * sizeof(mm128_t), hipMemcpyHostToDevice);
 
     // Launch kernel
-    int blockSize = 256;
+    int blockSize = 1024;
     int gridSize = (n + blockSize - 1) / blockSize;
     copy_mz_kernel<<<gridSize, blockSize>>>(da, d_mv_a, n);
 
