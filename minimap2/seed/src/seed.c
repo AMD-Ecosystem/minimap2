@@ -6,6 +6,10 @@
 #include "sdust.h"
 #include "seed_priv.h"
 
+#ifdef MM_ENABLE_HIP
+#include "seed_gpu.h"
+#endif
+
 #define heap_lt(a, b) ((a).x > (b).x)
 KSORT_INIT(heap, mm128_t, heap_lt)
 
@@ -19,14 +23,20 @@ KSORT_INIT(heap, mm128_t, heap_lt)
  */
 void mm_seed_mz_flt(void* km, mm128_v* mv, int32_t q_occ_max, float q_occ_frac)
 {
+	// fprintf(stderr, "mm_seed_mz_flt called\n");
 	mm128_t* a;
 	size_t i, j, st;
 	if (mv->n <= q_occ_max || q_occ_frac <= 0.0f || q_occ_max <= 0) return;
 	KMALLOC(km, a, mv->n);
+	#ifdef MM_ENABLE_HIP
+	fprintf(stderr, "Using GPU mm_copy_mz_gpu for minimizer copying\n");
+	mm_copy_mz_gpu(a, mv->a, mv->n);
+	#else
 	for (i = 0; i < mv->n; ++i)
 		a[i].x = mv->a[i].x, a[i].y = i;
-	radix_sort_128x(a, a + mv->n);
-	for (st = 0, i = 1; i <= mv->n; ++i) {
+	#endif
+	radix_sort_128x(a, a + mv->n);//sort
+	for (st = 0, i = 1; i <= mv->n; ++i) { //filter minimizers
 		if (i == mv->n || a[i].x != a[st].x) {
 			int32_t cnt = i - st;
 			if (cnt > q_occ_max && cnt > mv->n * q_occ_frac)
@@ -53,6 +63,7 @@ void mm_seed_mz_flt(void* km, mm128_v* mv, int32_t q_occ_max, float q_occ_frac)
  */
 mm_seed_t* mm_seed_collect_all(void* km, const mm_idx_t* mi, const mm128_v* mv, int32_t* n_m_)
 {
+	// fprintf(stderr, "mm_seed_collect_all called\n");
 	mm_seed_t* m;
 	size_t i;
 	int32_t k;
@@ -89,6 +100,7 @@ mm_seed_t* mm_seed_collect_all(void* km, const mm_idx_t* mi, const mm128_v* mv, 
  */
 void mm_seed_select(int32_t n, mm_seed_t* a, int len, int max_occ, int max_max_occ, int dist)
 { // for high-occ minimizers, choose up to max_high_occ in each high-occ streak
+	// fprintf(stderr, "mm_seed_select called\n");
 	extern void ks_heapdown_uint64_t(size_t i, size_t n, uint64_t*);
 	extern void ks_heapmake_uint64_t(size_t n, uint64_t*);
 	int32_t i, last0, m;
@@ -148,6 +160,7 @@ void mm_seed_select(int32_t n, mm_seed_t* a, int len, int max_occ, int max_max_o
  */
 mm_seed_t* mm_collect_matches(void* km, int* _n_m, int qlen, int max_occ, int max_max_occ, int dist, const mm_idx_t* mi, const mm128_v* mv, int64_t* n_a, int* rep_len, int* n_mini_pos, uint64_t** mini_pos)
 {
+	// fprintf(stderr, "mm_collect_matches called\n");
 	int rep_st = 0, rep_en = 0, n_m, n_m0;
 	size_t i;
 	mm_seed_t* m;
@@ -197,6 +210,7 @@ mm_seed_t* mm_collect_matches(void* km, int* _n_m, int qlen, int max_occ, int ma
  */
 int mm_dust_minier(void* km, int n, mm128_t* a, int l_seq, const char* seq, int sdust_thres)
 {
+	// fprintf(stderr, "mm_dust_minier called\n");
 	int n_dreg, j, k, u = 0;
 	const uint64_t* dreg;
 	sdust_buf_t* sdb;
@@ -238,6 +252,7 @@ int mm_dust_minier(void* km, int n, mm128_t* a, int l_seq, const char* seq, int 
 void mm_collect_minimizers(void* km, const mm_idx_t* mi, int n_segs, const int* qlens, 
                            const char** seqs, int sdust_thres, mm128_v* mv)
 {
+	// fprintf(stderr, "mm_collect_minimizers called\n");
 	int i, n, sum = 0;
 	mv->n = 0;
 	for (i = n = 0; i < n_segs; ++i) {
@@ -264,6 +279,7 @@ void mm_collect_minimizers(void* km, const mm_idx_t* mi, int n_segs, const int* 
  */
 static inline int skip_seed(int flag, uint64_t r, const mm_seed_t* q, const char* qname, int qlen, const mm_idx_t* mi, int* is_self)
 {
+	// fprintf(stderr, "skip_seed called\n");
 	*is_self = 0;
 	if (qname && (flag & (MM_F_NO_DIAG | MM_F_NO_DUAL))) {
 		const mm_idx_seq_t* s = &mi->seq[r >> 32];
@@ -310,6 +326,7 @@ mm128_t* collect_seed_hits_heap(void* km, const mm_mapopt_t* opt, int max_occ,
                                    int qlen, int64_t* n_a, int* rep_len,
                                    int* n_mini_pos, uint64_t** mini_pos)
 {
+	// fprintf(stderr, "collect_seed_hits_heap called\n");
 	int i, n_m, heap_size = 0;
 	int64_t j, n_for = 0, n_rev = 0;
 	mm_seed_t* m;
@@ -363,7 +380,7 @@ mm128_t* collect_seed_hits_heap(void* km, const mm_mapopt_t* opt, int max_occ,
 	kfree(km, m);
 	kfree(km, heap);
 
-	// reverse anchors on the reverse strand
+	// fprintf(stderr, "reversal anchor on cpu: n_a=%ld, n_rev=%ld\n", (long)*n_a, (long)n_rev);
 	for (j = 0; j < n_rev >> 1; ++j) {
 		mm128_t t = a[(*n_a) - 1 - j];
 		a[(*n_a) - 1 - j] = a[(*n_a) - (n_rev - j)];
@@ -396,6 +413,7 @@ mm128_t* collect_seed_hits(void* km, const mm_mapopt_t* opt, int max_occ,
                               int qlen, int64_t* n_a, int* rep_len,
                               int* n_mini_pos, uint64_t** mini_pos)
 {
+	// fprintf(stderr, "collect_seed_hits called\n");
 	int i, n_m;
 	int flag = opt->flag;
 	mm_seed_t* m;
