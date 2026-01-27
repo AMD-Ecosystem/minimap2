@@ -70,11 +70,20 @@ target_link_libraries(minimap2
         ${GPU_LIBS}
 )
 
+# Add GPU-specific compile definitions for map.c which uses MM_ENABLE_HIP guards
+if(GPU STREQUAL "AMD")
+    target_compile_definitions(minimap2 PRIVATE MM_ENABLE_HIP)
+endif()
+
 # ============================================================================
 # Main Executable
 # ============================================================================
 
 add_executable(minimap2_tool ${CMAKE_CURRENT_SOURCE_DIR}/src/main.c)
+# Add GPU-specific compile definitions for main.c which uses MM_ENABLE_HIP guards
+if(GPU STREQUAL "AMD")
+    target_compile_definitions(minimap2_tool PRIVATE MM_ENABLE_HIP)
+endif()
 if(SUFFIX)
     set_target_properties(minimap2_tool PROPERTIES OUTPUT_NAME minimap2${SUFFIX})
 else()

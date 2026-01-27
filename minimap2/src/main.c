@@ -316,6 +316,20 @@ int main(int argc, char *argv[])
         opt.max_chain_skip = INT32_MAX;
     }
 
+    // GPU operations require single-threaded mode due to lack of thread-safe state management.
+    // The GPU implementations use global state that assumes single-threaded access.
+    // Multi-threaded access causes race conditions and crashes.
+#if defined(MM_ENABLE_HIP)
+    if ((opt.flag & MM_F_GPU_CHAIN) && n_threads > 1) {
+        fprintf(stderr, "[WARNING] GPU chaining requires single-threaded mode. Setting -t 1.\n");
+        n_threads = 1;
+    }
+    if ((opt.flag & MM_F_GPU_ALIGN) && n_threads > 1) {
+        fprintf(stderr, "[WARNING] GPU alignment requires single-threaded mode. Setting -t 1.\n");
+        n_threads = 1;
+    }
+#endif
+
     if ((opt.flag & MM_F_SPLICE) && (opt.flag & MM_F_FRAG_MODE)) {
 		fprintf(stderr, "[ERROR]\033[1;31m --splice and --frag should not be specified at the same time.\033[0m\n");
 		return 1;
