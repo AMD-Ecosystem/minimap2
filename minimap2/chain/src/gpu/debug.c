@@ -218,7 +218,7 @@ void debug_print_chain(mm128_t *a, uint64_t *u, int32_t n_u, char* qname) {
                 fout_chain_filename);
             exit(1);
         }
-        mm_log_info("Writing chain to file %s",
+        mm_gpu_log_info("Writing chain to file %s",
                 fout_chain_filename);
         fprintf(fout_chain, "[score] anchors\n");
     }

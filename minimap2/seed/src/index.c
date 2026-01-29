@@ -148,7 +148,7 @@ int mm_idx_index_name(mm_idx_t* mi)
 	}
 	mi->h = h;
 	if (has_dup && mm_verbose >= 2)
-		mm_log_warn("[WARNING] some database sequences have identical sequence names");
+		mm_log_warn("some database sequences have identical sequence names");
 	return has_dup;
 }
 
@@ -396,7 +396,7 @@ static void* worker_pipeline(void* shared, int step, void* in)
 			if (t->l_seq > 0)
 				mm_sketch(0, t->seq, t->l_seq, p->mi->w, p->mi->k, t->rid, p->mi->flag & MM_I_HPC, &s->a);
 			else if (mm_verbose >= 2)
-				mm_log_warn("[WARNING] the length database sequence '%s' is 0", t->name);
+				mm_log_warn("the length database sequence '%s' is 0", t->name);
 			free(t->seq);
 			free(t->name);
 		}
