@@ -586,7 +586,7 @@ static void mm_trbuf_is_full(mm_trbuf_t* tr, step_t* s)
  * GPU Chaining Limitations:
  * - Only supports DP algorithm; falls back to CPU when MM_F_RMQ flag is set
  * - Reads exceeding GPU microbatch capacity are processed by CPU kernel with
- *   a warning message "[WARNING] Run CPU kernel for read N"
+ *   a warning message "Run CPU kernel for read N"
  * - For workloads with many large reads, GPU acceleration may be limited
  */
 static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
@@ -725,7 +725,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 					// cpu kernel
 					for (kernel_batch.count; kernel_batch.count < tr->launched_batch.count; kernel_batch.count++) {
 						if (mm_verbose >= 2)
-							mm_log_warn("[WARNING] Run CPU kernel for read %d", kernel_batch.count);
+							mm_log_warn("Run CPU kernel for read %d", kernel_batch.count);
 						mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], &b->timers[MM_TIME_CHAIN], tr->launched_batch.km);
 					}
 					assert(kernel_batch.count == tr->launched_batch.count);
@@ -768,7 +768,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 			// cpu kernel
 			for (kernel_batch.count; kernel_batch.count < tr->launched_batch.count; kernel_batch.count++) {
 				if (mm_verbose >= 2)
-					mm_log_warn("[WARNING] Run CPU kernel for read %d", kernel_batch.count);
+					mm_log_warn("Run CPU kernel for read %d", kernel_batch.count);
 				mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], &b->timers[MM_TIME_CHAIN], kernel_batch.km);
 			}
 			assert(kernel_batch.count == tr->launched_batch.count);

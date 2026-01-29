@@ -459,6 +459,25 @@ Without this flag, debug messages go to stderr. Debug messages are controlled by
 - `MM_DEBUG_CHAIN_VERBOSE`: Enable chaining debug messages
 - `MM_DEBUG_ALIGN_VERBOSE`: Enable alignment debug messages
 
+**Runtime Verbosity Flags**
+
+Some debug output has multiple verbosity levels controlled by runtime flags:
+
+| Output | Verbosity | Condition |
+|--------|-----------|-----------|
+| GPU FINAL CIGAR (full string) | High | `--print-aln-seq` runtime flag |
+| Alignment Results (dp_score + CIGAR count) | Basic | `MM_DEBUG_ALIGN_VERBOSE` compile flag |
+| Seed INPUT/OUTPUT (first/last 10 anchors) | Basic | `MM_DEBUG_SEED_VERBOSE` compile flag |
+
+Example usage:
+```sh
+# Basic alignment summary (compile with -DMM_DEBUG_ALIGN_VERBOSE)
+minimap2 -a ref.fa query.fq > output.sam
+
+# Full CIGAR strings from GPU alignment (requires --print-aln-seq)
+minimap2 -a --gpu-align --print-aln-seq ref.fa query.fq > output.sam
+```
+
 **3. GPU Diagnostic Messages (`mm_gpu_log_info`)**
 
 GPU-specific diagnostic messages are always written to the debug log file (or stderr if no debug log is specified). These include:

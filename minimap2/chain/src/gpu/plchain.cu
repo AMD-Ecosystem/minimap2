@@ -294,7 +294,7 @@ int plchain_post_gpu_helper(streamSetup_t stream_setup, int stream_id, Misc misc
         pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, " %11.2f\n", kernel_throughput[score_kernel_config.micro_batch]);
         pos += snprintf(table_buf + pos, sizeof(table_buf) - pos,
             "----------------------------------------------------------------------------");
-        mm_log_info("\n%s", table_buf);
+        mm_gpu_log_info("\n%s", table_buf);
         if (kernel_mem_usage[score_kernel_config.micro_batch] > 99){
             mm_log_warn("long segment buffer is full. Consider increase "
                     "long_seg_buffer_size to improve performance.");

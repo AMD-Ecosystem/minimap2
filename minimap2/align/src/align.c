@@ -843,9 +843,8 @@ static void mm_align1(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int 
 			r->p->trans_strand ^= 3; // flip to the read strand
 
 #ifdef HAVE_GPU_ALIGNMENT
-		// Print final accumulated CIGAR from GPU alignment
-#ifdef MM_DEBUG_ALIGN_VERBOSE
-		if ((opt->flag & MM_F_GPU_ALIGN) && r->p->n_cigar > 0) {
+		// Print full CIGAR string from GPU alignment (high verbosity: MM_DBG_PRINT_ALN_SEQ)
+		if ((mm_dbg_flag & MM_DBG_PRINT_ALN_SEQ) && (opt->flag & MM_F_GPU_ALIGN) && r->p->n_cigar > 0) {
 			// Build CIGAR string efficiently to avoid multiple mm_log_debug calls
 			char cigar_buf[512];
 			int offset = snprintf(cigar_buf, sizeof(cigar_buf), "[GPU FINAL CIGAR] n_cigar=%d: ", r->p->n_cigar);
@@ -857,7 +856,6 @@ static void mm_align1(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int 
 			}
 			mm_log_debug("%s", cigar_buf);
 		}
-#endif
 #endif
 	}
 
@@ -1206,6 +1204,8 @@ void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	if (t_align) *t_align += realtime() - t1;
 
 #ifdef MM_DEBUG_ALIGN_VERBOSE
+	// Basic alignment summary (compile-time flag only - basic verbosity)
+	// For full CIGAR strings, use --print-aln-seq runtime flag
 	mm_log_debug("=== mm_map_align Results ===");
 	mm_log_debug("Query: %s (length: %d, n_segs: %d)", qname, qlen_sum, n_segs);
 	for (i = 0; i < n_segs; ++i) {

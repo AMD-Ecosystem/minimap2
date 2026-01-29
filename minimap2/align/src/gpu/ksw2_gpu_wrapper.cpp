@@ -10,6 +10,11 @@
 #include <cstdlib>
 #include <cstdio>
 #include <vector>
+
+#ifdef HAVE_KALLOC
+#include "kalloc.h"
+#endif
+
 #include "ksw2.h"
 
 /* Forward declarations of GPU kernels (defined in separate .cpp files) */
@@ -28,10 +33,6 @@ __global__ void ksw_extz2_gpu(
     int qlen, const uint8_t *query, int tlen, const uint8_t *target, 
     int8_t m, const int8_t *mat,
     int8_t q, int8_t e, int w, int zdrop, int end_bonus, int flag, ksw_extz_t *ez);
-
-#ifdef HAVE_KALLOC
-#include "kalloc.h"
-#endif
 
 #define CHECK_HIP(call)                                                         \
 {                                                                               \
