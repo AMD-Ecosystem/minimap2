@@ -135,8 +135,20 @@ void ksw_extd2_gpu_wrapper(void *km, int qlen, const uint8_t *query, int tlen, c
     CHECK_HIP(hipGetLastError());
     CHECK_HIP(hipDeviceSynchronize());
 
-    // Copy result back
-    CHECK_HIP(hipMemcpy(ez, ez_d, sizeof(ksw_extz_t), hipMemcpyDeviceToHost));
+    // Copy only GPU-computed fields (not cigar/m_cigar/n_cigar which are host memory management)
+    ksw_extz_t ez_tmp;
+    CHECK_HIP(hipMemcpy(&ez_tmp, ez_d, sizeof(ksw_extz_t), hipMemcpyDeviceToHost));
+    ez->max = ez_tmp.max;
+    ez->zdropped = ez_tmp.zdropped;
+    ez->max_q = ez_tmp.max_q;
+    ez->max_t = ez_tmp.max_t;
+    ez->mqe = ez_tmp.mqe;
+    ez->mqe_t = ez_tmp.mqe_t;
+    ez->mte = ez_tmp.mte;
+    ez->mte_q = ez_tmp.mte_q;
+    ez->score = ez_tmp.score;
+    ez->reach_end = ez_tmp.reach_end;
+    ez->n_cigar = 0;  // Reset for new backtracking
 
     // backtracking if CIGAR is needed
     if (!(flag & KSW_EZ_SCORE_ONLY)) {
@@ -296,8 +308,20 @@ void ksw_extz2_gpu_wrapper(void *km, int qlen, const uint8_t *query, int tlen, c
     CHECK_HIP(hipGetLastError());
     CHECK_HIP(hipDeviceSynchronize());
 
-    // Copy result back
-    CHECK_HIP(hipMemcpy(ez, ez_d, sizeof(ksw_extz_t), hipMemcpyDeviceToHost));
+    // Copy only GPU-computed fields (not cigar/m_cigar/n_cigar which are host memory management)
+    ksw_extz_t ez_tmp;
+    CHECK_HIP(hipMemcpy(&ez_tmp, ez_d, sizeof(ksw_extz_t), hipMemcpyDeviceToHost));
+    ez->max = ez_tmp.max;
+    ez->zdropped = ez_tmp.zdropped;
+    ez->max_q = ez_tmp.max_q;
+    ez->max_t = ez_tmp.max_t;
+    ez->mqe = ez_tmp.mqe;
+    ez->mqe_t = ez_tmp.mqe_t;
+    ez->mte = ez_tmp.mte;
+    ez->mte_q = ez_tmp.mte_q;
+    ez->score = ez_tmp.score;
+    ez->reach_end = ez_tmp.reach_end;
+    ez->n_cigar = 0;  // Reset for new backtracking
 
     // Handle backtracking if CIGAR is needed
     if (!(flag & KSW_EZ_SCORE_ONLY)) {

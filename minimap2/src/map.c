@@ -22,7 +22,7 @@
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #endif
 
-// Free chain_read_t pointers except a, because it is freed separately.
+// Free chain_read_t pointers except a, u, mini_pos because they are freed in mm_map_align.
 static inline void free_read(chain_read_t* in, void* km)
 {
 	if (in->qseqs) kfree(km, in->qseqs);
