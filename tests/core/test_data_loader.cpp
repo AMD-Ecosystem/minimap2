@@ -107,15 +107,28 @@ uint64_t getRequiredUint64(cJSON* obj, const char* key, const std::string& conte
 }
 
 /**
- * Get uint32_t value from JSON object.
+ * Get uint32_t value from JSON object (supports both number and string formats).
  */
 uint32_t getRequiredUint32(cJSON* obj, const char* key, const std::string& context) {
     cJSON* item = cJSON_GetObjectItemCaseSensitive(obj, key);
-    if (!item || !cJSON_IsNumber(item)) {
-        throw TestDataLoadError("Missing or invalid uint32 field '" + std::string(key) + 
-                               "' in " + context);
+    if (!item) {
+        throw TestDataLoadError("Missing uint32 field '" + std::string(key) + "' in " + context);
     }
-    return static_cast<uint32_t>(item->valuedouble);
+    if (cJSON_IsString(item)) {
+        // Parse string as uint32_t
+        const char* str = item->valuestring;
+        char* endptr = nullptr;
+        unsigned long val = strtoul(str, &endptr, 10);
+        if (!str || !endptr || *endptr != '\0') {
+            throw TestDataLoadError("Invalid uint32 string value for '" + std::string(key) + "' in " + context);
+        }
+        return static_cast<uint32_t>(val);
+    } else if (cJSON_IsNumber(item)) {
+        // Fallback: parse as double (legacy)
+        return static_cast<uint32_t>(item->valuedouble);
+    } else {
+        throw TestDataLoadError("Invalid type for uint32 field '" + std::string(key) + "' in " + context);
+    }
 }
 
 /**

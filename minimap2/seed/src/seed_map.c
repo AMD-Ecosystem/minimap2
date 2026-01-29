@@ -130,20 +130,11 @@ void mm_map_seed(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	mm_log_debug("n_mini_pos: %d", *n_mini_pos);
 	mm_log_debug("mv.n (minimizers): %lld", (long long)mv.n);
 	if (*n_a > 0) {
-		// Print first 10 and last 10 anchors only to reduce log volume
-		int64_t print_limit = *n_a < 20 ? *n_a : 10;
-		mm_log_debug("First %lld anchors (of %lld total):", (long long)print_limit, (long long)*n_a);
-		for (i = 0; i < print_limit; ++i) {
+		// Print all anchors for test data generation
+		mm_log_debug("All %lld anchors:", (long long)*n_a);
+		for (i = 0; i < *n_a; ++i) {
 			mm_log_debug("  a[%d]: x=%llu, y=%u",
 			    i, (unsigned long long)(*a)[i].x, (uint32_t)(*a)[i].y);
-		}
-		if (*n_a > 20) {
-			mm_log_debug("... (%lld anchors omitted) ...", (long long)(*n_a - 20));
-			mm_log_debug("Last 10 anchors:");
-			for (i = *n_a - 10; i < *n_a; ++i) {
-				mm_log_debug("  a[%d]: x=%llu, y=%u",
-				    i, (unsigned long long)(*a)[i].x, (uint32_t)(*a)[i].y);
-			}
 		}
 	}
 	mm_log_debug("=========================");

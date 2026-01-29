@@ -52,19 +52,11 @@ void mm_map_chain(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	mm_log_debug("DEBUG_CHAIN_INPUT: qname=%s n_seg=%d qlen_sum=%d n_anchors=%lld rep_len=%d n_mini_pos=%d",
 	    qname ? qname : "(null)", n_segs, *qlen_sum, (long long)*n_a, *rep_len, *n_mini_pos);
 	if (*n_a > 0) {
-		int64_t print_limit = *n_a < 20 ? *n_a : 10;
-		mm_log_debug("First %lld anchors (of %lld total):", (long long)print_limit, (long long)*n_a);
-		for (int64_t di = 0; di < print_limit; di++) {
+		// Print all anchors for test data generation
+		mm_log_debug("All %lld anchors:", (long long)*n_a);
+		for (int64_t di = 0; di < *n_a; di++) {
 			mm_log_debug("DEBUG_CHAIN_ANCHOR_IN: %lld x=0x%llx y=0x%llx",
 			    (long long)di, (unsigned long long)(*a)[di].x, (unsigned long long)(*a)[di].y);
-		}
-		if (*n_a > 20) {
-			mm_log_debug("... (%lld anchors omitted) ...", (long long)(*n_a - 20));
-			mm_log_debug("Last 10 anchors:");
-			for (int64_t di = *n_a - 10; di < *n_a; di++) {
-				mm_log_debug("DEBUG_CHAIN_ANCHOR_IN: %lld x=0x%llx y=0x%llx",
-				    (long long)di, (unsigned long long)(*a)[di].x, (unsigned long long)(*a)[di].y);
-			}
 		}
 	}
 #endif
