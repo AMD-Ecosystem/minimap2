@@ -10,6 +10,7 @@
 #include "plscore.cuh"
 #include <time.h>
 #include <limits.h>
+#include "mm_log.h"
 
 // Helper function for integer ceiling division with overflow checking
 // Uses formula: ceil(a/b) = 1 + (a-1)/b to avoid overflow
@@ -37,7 +38,7 @@ void plmem_malloc_host_mem(hostMemPtr *host_mem, size_t anchor_per_batch,
     host_mem_size = anchor_per_batch * (sizeof(int32_t) + sizeof(int32_t) + 
                     sizeof(int8_t) + sizeof(int32_t) + sizeof(int32_t) + sizeof(uint16_t));
     host_mem_size += range_grid_size * (sizeof(size_t) + sizeof(size_t) + sizeof(size_t));
-    fprintf(stderr, "[Info] Host Malloc Pinned Memory Size %.2f GB\n", (float)host_mem_size / OneG);
+    mm_gpu_log_info("Host Malloc Pinned Memory Size %.2f GB", (float)host_mem_size / OneG);
 #endif
 
     // data array
@@ -62,7 +63,7 @@ void plmem_malloc_long_mem(longMemPtr *long_mem, size_t buffer_size_long) {
     size_t host_mem_size; 
     host_mem_size =  buffer_size_long / (score_kernel_config.long_seg_cutoff * score_kernel_config.cut_unit) * sizeof(seg_t);
     host_mem_size += buffer_size_long * (sizeof(int32_t) + sizeof(uint16_t));
-    fprintf(stderr, "[Info] Host Malloc Pinned Memory Size %.2f GB (long seg)\n", (float)host_mem_size / OneG);
+    mm_gpu_log_info("Host Malloc Pinned Memory Size %.2f GB (long seg)", (float)host_mem_size / OneG);
 #endif
     // data array
     cudaMallocHost((void**)&long_mem->long_segs_og_idx, buffer_size_long / (score_kernel_config.long_seg_cutoff * score_kernel_config.cut_unit) * sizeof(seg_t));
@@ -122,7 +123,7 @@ void plmem_malloc_device_mem(deviceMemPtr *dev_mem, size_t anchor_per_batch, int
     size_t gpu_free_mem, gpu_total_mem;
     cudaMemGetInfo(&gpu_free_mem, &gpu_total_mem);
 #ifdef DEBUG_PRINT
-        fprintf(stderr, "[Info] GPU free mem: %f GB, total mem: %f GB (before alloc long seg buffer) \n", (float)gpu_free_mem / OneG, (float)gpu_total_mem / OneG);
+        mm_gpu_log_info("GPU free mem: %.2f GB, total mem: %.2f GB (before alloc long seg buffer)", (float)gpu_free_mem / OneG, (float)gpu_total_mem / OneG);
 #endif
 
     // long seg buffer
@@ -659,9 +660,8 @@ void plmem_stream_initialize(size_t *max_total_n_,
 
     stream_setup.streams = new stream_ptr_t[num_stream];
 #ifdef DEBUG_PRINT
-    fprintf(stderr,
-            "[Info] max anchors per stream: %zu, max range grid %zu "
-            "max_num_cut %zu long_seg_buffer_size %zu\n",
+    mm_gpu_log_info("max anchors per stream: %zu, max range grid %zu "
+            "max_num_cut %zu long_seg_buffer_size %zu",
             max_anchors_stream, max_range_grid, max_num_cut,
             long_seg_buffer_size);
 #endif  // DEBUG_PRINT
@@ -693,7 +693,7 @@ void plmem_stream_initialize(size_t *max_total_n_,
 
 cudaMemGetInfo(&gpu_free_mem, &gpu_total_mem);
 #ifdef DEBUG_PRINT
-        fprintf(stderr, "[Info] GPU free mem: %f GB, total mem: %f GB\n", (float)gpu_free_mem / OneG, (float)gpu_total_mem / OneG);
+        mm_gpu_log_info("GPU free mem: %.2f GB, total mem: %.2f GB", (float)gpu_free_mem / OneG, (float)gpu_total_mem / OneG);
 #endif
 
     *max_total_n_ = max_anchors_stream * score_kernel_config.micro_batch;

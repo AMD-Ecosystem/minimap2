@@ -764,7 +764,7 @@ __global__ void ksw_extd2_gpu( // void *km,
 
 		} else if (!(flag&KSW_EZ_RIGHT)) { /* gap left-alignment */
 			// std::cout<<"Gap left-alignment"<<std::endl;
-			printf("Gap left-alignment\n");
+			// printf("Gap left-alignment\n");
 			
 			// int8_t* const pr = p + ((size_t)r * n_col_ - st_)*16; // __m128i *pr = p + (size_t)r * n_col_ - st_;
 			const size_t size = (size_t)r * n_col_ * 16 - st;
@@ -847,7 +847,7 @@ __global__ void ksw_extd2_gpu( // void *km,
 
 		} else { /* gap right-alignment */
 			// std::cout<<"Gap right-alignment"<<std::endl;
-			printf("Gap right-alignment\n");
+			// printf("Gap right-alignment\n");
 			// int8_t* const pr = p + ((size_t)r * n_col_ - st_)*16; // __m128i *pr = p + (size_t)r * n_col_ - st_;
 			const size_t size = (size_t)r * (n_col_*16) - st;
 			off[r] = st, off_end[r] = en;

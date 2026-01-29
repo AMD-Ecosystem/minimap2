@@ -17,6 +17,7 @@
 #include "index.h"
 #include "option.h"
 #include "seed_priv.h"
+#include "mm_log.h"
 #include <string.h>
 
 #define idx_hash(a) ((a) >> 1)
@@ -110,7 +111,7 @@ void mm_idx_stat(const mm_idx_t* mi)
 	uint32_t i;
 	uint64_t sum = 0, len = 0;
 	if (mm_verbose >= 3)
-		fprintf(stderr, "[M::%s] kmer size: %d; skip: %d; is_hpc: %d; #seq: %d\n", __func__, mi->k, mi->w, mi->flag & MM_I_HPC, mi->n_seq);
+		mm_log_info("[M::%s] kmer size: %d; skip: %d; is_hpc: %d; #seq: %d", __func__, mi->k, mi->w, mi->flag & MM_I_HPC, mi->n_seq);
 	for (i = 0; i < mi->n_seq; ++i)
 		len += mi->seq[i].len;
 	for (i = 0; i < 1U << mi->b; ++i)
@@ -126,7 +127,7 @@ void mm_idx_stat(const mm_idx_t* mi)
 			}
 	}
 	if (mm_verbose >= 3)
-		fprintf(stderr, "[M::%s::%.3f*%.2f] distinct minimizers: %d (%.2f%% are singletons); average occurrences: %.3lf; average spacing: %.3lf; total length: %ld\n",
+		mm_log_info("[M::%s::%.3f*%.2f] distinct minimizers: %d (%.2f%% are singletons); average occurrences: %.3lf; average spacing: %.3lf; total length: %ld",
 		    __func__, realtime() - mm_realtime0, cputime() / (realtime() - mm_realtime0), n, 100.0 * n1 / n, (double)sum / n, (double)len / sum, (long)len);
 }
 
@@ -147,7 +148,7 @@ int mm_idx_index_name(mm_idx_t* mi)
 	}
 	mi->h = h;
 	if (has_dup && mm_verbose >= 2)
-		fprintf(stderr, "[WARNING] some database sequences have identical sequence names\n");
+		mm_log_warn("[WARNING] some database sequences have identical sequence names");
 	return has_dup;
 }
 
@@ -232,7 +233,7 @@ void mm_mapopt_update(mm_mapopt_t *opt, const mm_idx_t *mi)
 	}
 	if (opt->bw_long < opt->bw) opt->bw_long = opt->bw;
 	if (mm_verbose >= 3)
-		fprintf(stderr, "[M::%s::%.3f*%.2f] mid_occ = %d\n", __func__, realtime() - mm_realtime0, cputime() / (realtime() - mm_realtime0), opt->mid_occ);
+		mm_log_info("[M::%s::%.3f*%.2f] mid_occ = %d", __func__, realtime() - mm_realtime0, cputime() / (realtime() - mm_realtime0), opt->mid_occ);
 }
 
 /*********************************
@@ -395,7 +396,7 @@ static void* worker_pipeline(void* shared, int step, void* in)
 			if (t->l_seq > 0)
 				mm_sketch(0, t->seq, t->l_seq, p->mi->w, p->mi->k, t->rid, p->mi->flag & MM_I_HPC, &s->a);
 			else if (mm_verbose >= 2)
-				fprintf(stderr, "[WARNING] the length database sequence '%s' is 0\n", t->name);
+				mm_log_warn("[WARNING] the length database sequence '%s' is 0", t->name);
 			free(t->seq);
 			free(t->name);
 		}
@@ -423,11 +424,11 @@ mm_idx_t* mm_idx_gen(mm_bseq_file_t* fp, int w, int k, int b, int flag, int mini
 
 	kt_pipeline(n_threads < 3 ? n_threads : 3, worker_pipeline, &pl, 3);
 	if (mm_verbose >= 3)
-		fprintf(stderr, "[M::%s::%.3f*%.2f] collected minimizers\n", __func__, realtime() - mm_realtime0, cputime() / (realtime() - mm_realtime0));
+		mm_log_info("[M::%s::%.3f*%.2f] collected minimizers", __func__, realtime() - mm_realtime0, cputime() / (realtime() - mm_realtime0));
 
 	mm_idx_post(pl.mi, n_threads);
 	if (mm_verbose >= 3)
-		fprintf(stderr, "[M::%s::%.3f*%.2f] sorted minimizers\n", __func__, realtime() - mm_realtime0, cputime() / (realtime() - mm_realtime0));
+		mm_log_info("[M::%s::%.3f*%.2f] sorted minimizers", __func__, realtime() - mm_realtime0, cputime() / (realtime() - mm_realtime0));
 
 	return pl.mi;
 }
@@ -654,7 +655,7 @@ mm_idx_t* mm_idx_reader_read(mm_idx_reader_t* r, int n_threads)
 	if (r->is_idx) {
 		mi = mm_idx_load(r->fp.idx);
 		if (mi && mm_verbose >= 2 && (mi->k != r->opt.k || mi->w != r->opt.w || (mi->flag & MM_I_HPC) != (r->opt.flag & MM_I_HPC)))
-			fprintf(stderr, "[WARNING]\033[1;31m Indexing parameters (-k, -w or -H) overridden by parameters used in the prebuilt index.\033[0m\n");
+			mm_log_warn("Indexing parameters (-k, -w or -H) overridden by parameters used in the prebuilt index.");
 	} else
 		mi = mm_idx_gen(r->fp.seq, r->opt.w, r->opt.k, r->opt.bucket_bits, r->opt.flag, r->opt.mini_batch_size, n_threads, r->opt.batch_size);
 	if (mi) {
@@ -695,7 +696,7 @@ int mm_idx_alt_read(mm_idx_t* mi, const char* fn)
 	}
 	mi->n_alt = n_alt;
 	if (mm_verbose >= 3)
-		fprintf(stderr, "[M::%s] found %d ALT contigs\n", __func__, n_alt);
+		mm_log_info("[M::%s] found %d ALT contigs", __func__, n_alt);
 	return n_alt;
 }
 

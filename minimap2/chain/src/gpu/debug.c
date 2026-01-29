@@ -3,6 +3,7 @@
 #include <time.h>
 
 #include "plchain.h"
+#include "mm_log.h"
 
 // FILE *f_anchors = NULL;
 // FILE *range_input = NULL;
@@ -22,11 +23,11 @@ void debug_output_anchors(const char debug_folder[], chain_read_t *in) {
         strcpy(anchors_filename, debug_folder);
         strcat(anchors_filename, ".anchor.out");
         if ((f_anchors = fopen(anchors_filename, "w+")) == NULL) {
-            fprintf(stderr, "[Error] Cannot create output file %s\n",
+            mm_log_error("Cannot create output file %s",
                     anchors_filename);
             exit(1);
         }
-        fprintf(stderr, "[Info] Writing anchors to file %s\n",
+        mm_log_info("Writing anchors to file %s",
                 anchors_filename);
         fprintf(f_anchors, "@@@<qname\tqlen\n");
     }
@@ -86,11 +87,11 @@ void debug_output_meta(const char debug_folder[], input_meta_t *meta) {
         strcpy(meta_filename, debug_folder);
         strcat(meta_filename, ".meta.out");
         if ((f_metaout = fopen(meta_filename, "w+")) == NULL) {
-            fprintf(stderr, "[Error] Cannot create input file %s\n",
+            mm_log_error("Cannot create input file %s",
                     meta_filename);
             exit(1);
         }
-        fprintf(stderr, "[Info] Writing meta data to file %s\n", meta_filename);
+        mm_log_info("Writing meta data to file %s", meta_filename);
         fprintf(f_metaout, "@@@>tname\ttlen\n");
     }
 
@@ -111,11 +112,11 @@ void debug_print_successor_range(int32_t *range, int64_t n) {
         strcpy(fout_range_filename, debug_folder);
         strcat(fout_range_filename, ".range.out");
         if ((fout_range = fopen(fout_range_filename, "w+")) == NULL) {
-            fprintf(stderr, "[Error]: Cannot create range output file: %s \n",
+            mm_log_error("Cannot create range output file: %s",
                    fout_range_filename);
             exit(1);
         }
-        fprintf(stderr, "[Info] Writing successor range to file %s\n",
+        mm_log_info("Writing successor range to file %s",
                 fout_range_filename);
     }
     fprintf(fout_range, "> %d, len: %ld ", read_idx, n);
@@ -135,11 +136,11 @@ int debug_print_cut(const size_t *cut, size_t max_cut, size_t n,
         strcpy(fout_cut_filename, debug_folder);
         strcat(fout_cut_filename, ".cut.out");
         if ((fout_cut = fopen(fout_cut_filename, "w+")) == NULL) {
-            fprintf(stderr, "[Error]: Cannot create cut output file: %s \n",
+            mm_log_error("Cannot create cut output file: %s",
                    fout_cut_filename);
             exit(1);
         }
-        fprintf(stderr, "[Info] Writing cut to file %s\n", fout_cut_filename);
+        mm_log_info("Writing cut to file %s", fout_cut_filename);
     }
     fprintf(fout_cut, "> %s, len: %ld offset %ld ", qname == NULL ? "--" : qname, n, offset);
     size_t cid = 0;
@@ -163,11 +164,11 @@ void debug_print_score(const int64_t *p, const int32_t *score, int64_t n) {
         strcpy(fout_score_filename, debug_folder);
         strcat(fout_score_filename, ".score.out");
         if ((fout_score = fopen(fout_score_filename, "w+")) == NULL) {
-            fprintf(stderr, "[Error]: Cannot create score output file: %s \n",
+            mm_log_error("Cannot create score output file: %s",
                    fout_score_filename);
             exit(1);
         }
-        fprintf(stderr, "[Info] Writing score to file %s\n",
+        mm_log_info("Writing score to file %s",
                 fout_score_filename);
         fprintf(fout_score, "@@@<qname\tqlen\n");
     }
@@ -189,11 +190,11 @@ void debug_print_score_rel_p(const uint16_t *p, const int32_t *score, int64_t n)
         strcpy(fout_score_filename, debug_folder);
         strcat(fout_score_filename, ".score.out");
         if ((fout_score = fopen(fout_score_filename, "w+")) == NULL) {
-            fprintf(stderr, "[Error]: Cannot create score output file: %s \n",
+            mm_log_error("Cannot create score output file: %s",
                    fout_score_filename);
             exit(1);
         }
-        fprintf(stderr, "[Info] Writing score to file %s\n",
+        mm_log_info("Writing score to file %s",
                 fout_score_filename);
         fprintf(fout_score, "@@@<qname\tqlen\n");
     }
@@ -213,11 +214,11 @@ void debug_print_chain(mm128_t *a, uint64_t *u, int32_t n_u, char* qname) {
         strcpy(fout_chain_filename, debug_folder);
         strcat(fout_chain_filename, ".chain.out");
         if ((fout_chain = fopen(fout_chain_filename, "w+")) == NULL) {
-            fprintf(stderr, "[Error]: Cannot create chain output file: %s \n",
+            mm_log_error("Cannot create chain output file: %s",
                 fout_chain_filename);
             exit(1);
         }
-        fprintf(stderr, "[Info] Writing chain to file %s\n",
+        mm_log_info("Writing chain to file %s",
                 fout_chain_filename);
         fprintf(fout_chain, "[score] anchors\n");
     }
@@ -232,10 +233,11 @@ void debug_print_chain(mm128_t *a, uint64_t *u, int32_t n_u, char* qname) {
 }
 
 void debug_print_backtrack_params(char* qname, int64_t n, int32_t *f, int64_t *p, int32_t min_cnt, int64_t min_score, float max_drop) {
-    fprintf(stderr, "\n=== GPU Backtracking Parameters ===\n");
-    fprintf(stderr, "Query: %s\n", qname);
-    fprintf(stderr, "Number of anchors (n): %ld\n", n);
-    fprintf(stderr, "min_cnt: %d, min_score: %ld, max_drop: %.2f\n", min_cnt, min_score, max_drop);
+    mm_log_debug("");
+    mm_log_debug("=== GPU Backtracking Parameters ===");
+    mm_log_debug("Query: %s", qname);
+    mm_log_debug("Number of anchors (n): %ld", n);
+    mm_log_debug("min_cnt: %d, min_score: %ld, max_drop: %.2f", min_cnt, min_score, max_drop);
     
     // Print score statistics
     if (n > 0 && f != NULL) {
@@ -247,23 +249,36 @@ void debug_print_backtrack_params(char* qname, int64_t n, int32_t *f, int64_t *p
             if (f[i] < min_score_val) min_score_val = f[i];
             total_score += f[i];
         }
-        fprintf(stderr, "Score range: [%d, %d], avg: %.2f\n", min_score_val, max_score, (double)total_score / n);
+        mm_log_debug("Score range: [%d, %d], avg: %.2f", min_score_val, max_score, (double)total_score / n);
         
-        // Print first 10 and last 10 scores
-        fprintf(stderr, "First 10 scores: ");
-        for (int64_t i = 0; i < n && i < 10; i++) {
-            fprintf(stderr, "%d ", f[i]);
-        }
-        fprintf(stderr, "\n");
-        if (n > 10) {
-            fprintf(stderr, "Last 10 scores: ");
-            for (int64_t i = (n > 10 ? n - 10 : 0); i < n; i++) {
-                fprintf(stderr, "%d ", f[i]);
+        // Print first 10 and last 10 scores with proper bounds checking
+        char buf[512];  // Increased buffer size for safety
+        int offset = snprintf(buf, sizeof(buf), "First 10 scores: ");
+        int64_t print_count = n < 10 ? n : 10;
+        for (int64_t i = 0; i < print_count && offset < (int)sizeof(buf) - 32; i++) {
+            int written = snprintf(buf + offset, sizeof(buf) - offset, "%d ", f[i]);
+            if (written > 0 && offset + written < (int)sizeof(buf)) {
+                offset += written;
+            } else {
+                break;  // Stop if buffer is full
             }
-            fprintf(stderr, "\n");
+        }
+        mm_log_debug("%s", buf);
+        if (n > 10) {
+            offset = snprintf(buf, sizeof(buf), "Last 10 scores: ");
+            for (int64_t i = n - 10; i < n && offset < (int)sizeof(buf) - 32; i++) {
+                int written = snprintf(buf + offset, sizeof(buf) - offset, "%d ", f[i]);
+                if (written > 0 && offset + written < (int)sizeof(buf)) {
+                    offset += written;
+                } else {
+                    break;
+                }
+            }
+            mm_log_debug("%s", buf);
         }
     }
-    fprintf(stderr, "===================================\n\n");
+    mm_log_debug("===================================");
+    mm_log_debug("");
 }
 
 void debug_print_regs(mm_reg1_t* regs, int n_u, char* qname){
@@ -273,11 +288,11 @@ void debug_print_regs(mm_reg1_t* regs, int n_u, char* qname){
         strcpy(fout_regs_filename, debug_folder);
         strcat(fout_regs_filename, ".regs.out");
         if ((fout_regs = fopen(fout_regs_filename, "w+")) == NULL) {
-            fprintf(stderr, "[Error]: Cannot create print output file: %s \n",
+            mm_log_error("Cannot create print output file: %s",
                     fout_regs_filename);
             exit(1);
         }
-        fprintf(stderr, "[Info] Writing regs to file %s\n", fout_regs_filename);
+        mm_log_info("Writing regs to file %s", fout_regs_filename);
         fprintf(fout_regs, "[regs] \n");
     }
     fprintf(fout_regs, "<%s\n", qname);
@@ -299,11 +314,11 @@ void debug_print_segs(seg_t* segs, chain_read_t* reads, int num_segs, int num_re
         strcpy(fout_segs_filename, debug_folder);
         strcat(fout_segs_filename, ".long-segs.out");
         if ((fout_segs = fopen(fout_segs_filename, "w+")) == NULL) {
-            fprintf(stderr, "[Error]: Cannot create print output file: %s \n",
+            mm_log_error("Cannot create print output file: %s",
                     fout_segs_filename);
             exit(1);
         }
-        fprintf(stderr, "[Info] Writing segs to file %s\n", fout_segs_filename);
+        mm_log_info("Writing segs to file %s", fout_segs_filename);
         fprintf(fout_segs, "[segs] \n");
     }
     fprintf(fout_segs, "Num Segs: %d, Num Reads: %d\n", num_segs, num_reads);
@@ -356,19 +371,19 @@ int debug_read_score(const char input_filename[], chain_read_t *in, void *km) {
             in->p = NULL;
             debug_skip_score_check = 1;
             debug_no_score_file = 1;
-            fprintf(stderr, "[Warning] Cannot open score file %s, skip score checking! \n",
+            mm_log_warn("Cannot open score file %s, skip score checking!",
                     score_filename);
             return -1;
         }
-        fprintf(stderr, "[Info] Reading gold score from file %s\n",
+        mm_log_info("Reading gold score from file %s",
                 score_filename);
         if (getline(&buf, &len, f_score) <= 0) {
             // discard header line.
-            fprintf(stderr, "[Error] wrong format: %s %s\n", score_filename, buf);
+            mm_log_error("wrong format: %s %s", score_filename, buf);
             return -1;
         }
         if (strlen(buf) < 3 || strncmp(buf, "@@@", 3)) {
-            fprintf(stderr, "[Error] wrong format %s %s\n", score_filename, buf);
+            mm_log_error("wrong format %s %s", score_filename, buf);
             return -1;
         };
         kfree(km, buf);
@@ -383,7 +398,7 @@ int debug_read_score(const char input_filename[], chain_read_t *in, void *km) {
     }
 
     if (strcmp(buf, in->seq.name) || seqlen != in->seq.len) {
-        fprintf(stderr, "[Error] query sequence mismatch: %s %d\n", buf,
+        mm_log_error("query sequence mismatch: %s %d", buf,
                 seqlen);
         return -1;
     }
@@ -414,8 +429,7 @@ int debug_read_score(const char input_filename[], chain_read_t *in, void *km) {
  */
 int debug_build_score(chain_read_t *in, void *km) {
     if (debug_skip_score_check){
-        fprintf(stderr,
-                "[Info] force score checking against backward_cpu! \n");
+        mm_log_info("force score checking against backward_cpu!");
     }
     debug_skip_score_check = 0;
 
@@ -445,9 +459,7 @@ int debug_check_score(const int64_t *p, const int32_t *f, const int64_t *p_gold,
     for (int64_t i = 0; i < n; ++i) {
         if (f[i] == 0) {
 #ifdef DEBUG_VERBOSE
-            fprintf(stderr,
-                    "[Debug] Score Mismatch: %s Anchor %ld, score: %d (gold "
-                    "x), previous: %ld (gold x)\n",
+            mm_log_debug("Score Mismatch: %s Anchor %ld, score: %d (gold x), previous: %ld (gold x)",
                     qname == 0 ? "--" : qname, i, f[i], p[i]);
 #endif
         }
@@ -459,9 +471,7 @@ int debug_check_score(const int64_t *p, const int32_t *f, const int64_t *p_gold,
     for (int64_t i = 0; i < n; ++i) {
         if (p[i] != p_gold[i] || f[i] != f_gold[i]) {
 // #ifdef DEBUG_VERBOSE
-            fprintf(stderr,
-                    "[Debug] Score Mismatch: %s Anchor %ld, score: %d (gold %d), "
-                    "previous: %ld (gold %ld)\n",
+            mm_log_debug("Score Mismatch: %s Anchor %ld, score: %d (gold %d), previous: %ld (gold %ld)",
                     qname == 0? "--": qname, readid, i, f[i], f_gold[i], p[i], p_gold[i]);
 // #endif
             rt = 1;
@@ -469,7 +479,7 @@ int debug_check_score(const int64_t *p, const int32_t *f, const int64_t *p_gold,
         }
     }
     if (rt == 1)
-        fprintf(stderr, "[Debug] Score Mismatch: %s %d mismatches\n",
+        mm_log_debug("Score Mismatch: %s %d mismatches",
                 qname == 0 ? "--" : qname, score_mismatches);
     readid++;
     return rt;
@@ -481,7 +491,7 @@ void debug_check_range(const int32_t* range, size_t n){
     static int read_idx = 0;
     for (size_t i = 1; i < n; i++){
         if (range[i] < range[i-1] - 1)
-        fprintf(stderr, "[debug]No realistic range sequence read #%d i %ld %d %d\n", read_idx, i, range[i-1], range[i]);
+        mm_log_debug("No realistic range sequence read #%d i %ld %d %d", read_idx, i, range[i-1], range[i]);
     }
     read_idx++;
 }
@@ -495,9 +505,7 @@ int debug_check_cut(const size_t *cut, const int32_t *range, size_t max_cut,
          cid++) {
         if (cut[cid] != SIZE_MAX) {
             if (cut[cid] != 0 && range[cut[cid] - 1] != 0)
-                fprintf(
-                    stderr,
-                    "[debug] Cut Error: > %d Cut at %zu %lu (%d)\n",
+                mm_log_debug("Cut Error: > %d Cut at %zu %lu (%d)",
                     read_idx, cut[cid], offset, range[cut[cid] - 1]);
         }
         if (cid > 0 && cut[cid] != SIZE_MAX){
@@ -505,16 +513,18 @@ int debug_check_cut(const size_t *cut, const int32_t *range, size_t max_cut,
             int cut_issue = 0;
             for (size_t i = prev_cut; i < cut[cid]; i++) {
                 if (range[i] + i >= cut[cid]){
-                    fprintf(stderr, "[debug] Cut Error: > %d cid %ld , Cut %zu - %zu, i %zu, range %u\n", 
+                    mm_log_debug("Cut Error: > %d cid %ld , Cut %zu - %zu, i %zu, range %u", 
                     read_idx, cid, prev_cut, cut[cid], i, range[i]);
                     cut_issue = 1;
                 }
             }
             if (cut_issue){
-                for (int i = prev_cut; i < cut[cid]; i++){
-                    fprintf(stderr, "%u[%d]\t", i, range[i]);
+                char debug_buf[4096];
+                int offset = 0;
+                for (int i = prev_cut; i < cut[cid] && offset < 4000; i++){
+                    offset += snprintf(debug_buf + offset, sizeof(debug_buf) - offset, "%u[%d]\t", i, range[i]);
                 }
-                fprintf(stderr, "\n");
+                mm_log_debug("%s", debug_buf);
             }
 
             prev_cut = cut[cid];
@@ -541,7 +551,7 @@ static uint64_t range_dis[5001] = {0};
     anchors_total += total_n;
     seg_total += num_cut;
     if (!fp) {
-        fprintf(stderr, "[Debug] Writing to long_range_dis.csv\n");
+        mm_log_debug("Writing to long_range_dis.csv");
         fp = fopen("long_range_dis.csv", "w+");
         fprintf(fp, "num_segs,num_anchors");
         for (int i = 0; i < 5001; i++) fprintf(fp, ",%d", i);
@@ -561,7 +571,7 @@ void debug_cal_mid_range_dis(size_t total_n, size_t num_cut, int32_t* range){
     static uint64_t anchors_total = 0;
     static FILE* fp = NULL;
 
-    fprintf(stderr, "[verbose] %lu cuts generated\n", num_cut);
+    mm_log_debug("%lu cuts generated", num_cut);
     for (size_t i = 0; i < total_n; i++){
         assert(range[i] <= 5000);
         range_dis[range[i]]++;
@@ -569,7 +579,7 @@ void debug_cal_mid_range_dis(size_t total_n, size_t num_cut, int32_t* range){
     anchors_total += total_n;
     seg_total += num_cut;
     if (!fp) {
-        fprintf(stderr, "[Debug] Writing to mid_range_dis.csv\n");
+        mm_log_debug("Writing to mid_range_dis.csv");
         fp = fopen("mid_range_dis.csv", "w+");
         fprintf(fp, "num_segs,num_anchors");
         for (int i = 0; i < 5001; i++) fprintf(fp, ",%d", i);
@@ -590,7 +600,7 @@ void debug_cal_range_dis(size_t total_n, size_t num_cut, int32_t* range){
     static uint64_t anchors_total = 0;
     static FILE* fp = NULL;
 
-    fprintf(stderr, "[verbose] %lu cuts generated\n", num_cut);
+    mm_log_debug("%lu cuts generated", num_cut);
     for (size_t i = 0; i < total_n; i++){
         assert(range[i] <= 5000);
         range_dis[range[i]]++;
@@ -598,7 +608,7 @@ void debug_cal_range_dis(size_t total_n, size_t num_cut, int32_t* range){
     anchors_total += total_n;
     seg_total += num_cut;
     if (!fp) {
-        fprintf(stderr, "[Debug] Writing to range_dis.csv\n");
+        mm_log_debug("Writing to range_dis.csv");
         fp = fopen("range_dis.csv", "w+");
         fprintf(fp, "num_segs,num_anchors");
         for (int i = 0; i < 5001; i++) fprintf(fp, ",%d", i);
@@ -650,7 +660,7 @@ void debug_cal_sc_pair_density(size_t total_n, size_t num_cut, size_t* cut, int3
     static FILE* f_sc_pair_dis = NULL;
     if (!f_sc_pair_dis){
         f_sc_pair_dis = fopen("sc_pair_dis.csv", "w+");
-        fprintf(stderr, "[Verbose] writing to sc_pair_dis.csv");
+        mm_log_debug("writing to sc_pair_dis.csv");
         fprintf(f_sc_pair_dis, "seg_len");
         for(int i = 0; i < fine_grind; i++){
             fprintf(f_sc_pair_dis, ",%d", i);

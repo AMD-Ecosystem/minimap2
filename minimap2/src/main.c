@@ -2,9 +2,11 @@
 #include <stdio.h>
 #include <string.h>
 #include <errno.h>
+#include <signal.h>
 #include "minimap.h"
 #include "map_priv.h"
 #include "ketopt.h"
+#include "mm_log.h"
 
 #if defined(MM_ENABLE_HIP)
 
@@ -12,6 +14,22 @@
 #endif  // (MM_ENABLE_HIP)
 
 #define MM_VERSION "2.24-mm2-gb-biosys"
+
+// Signal handler to flush logs before termination
+static void signal_handler(int sig)
+{
+	mm_log_shutdown();
+	// Re-raise the signal with default handler to get proper exit behavior
+	signal(sig, SIG_DFL);
+	raise(sig);
+}
+
+static void setup_signal_handlers(void)
+{
+	signal(SIGTERM, signal_handler);
+	signal(SIGINT, signal_handler);
+	signal(SIGABRT, signal_handler);
+}
 
 #ifdef __linux__
 #include <sys/resource.h>
@@ -82,6 +100,7 @@ static ko_longopt_t long_options[] = {
 	{ "chain-skip-scale",ko_required_argument,351 },
 	{ "print-chains",   ko_no_argument,       352 },
 	{ "no-hash-name",   ko_no_argument,       353 },
+	{ "debug-log",      ko_required_argument, 354 },
 	{ "help",           ko_no_argument,       'h' },
 	{ "max-intron-len", ko_required_argument, 'G' },
 	{ "version",        ko_no_argument,       'V' },
@@ -133,7 +152,7 @@ int main(int argc, char *argv[])
 	mm_mapopt_t opt;
 	mm_idxopt_t ipt;
 	int i, c, n_threads = 3, n_parts, old_best_n = -1;
-	char *fnw = 0, *rg = 0, *junc_bed = 0, *s, *alt_list = 0;
+	char *fnw = 0, *rg = 0, *junc_bed = 0, *s, *alt_list = 0, *debug_log_file = 0;
 	FILE *fp_help = stderr;
 	mm_idx_reader_t *idx_rdr;
 	mm_idx_t *mi;
@@ -142,6 +161,10 @@ int main(int argc, char *argv[])
 	liftrlimit();
 	mm_realtime0 = realtime();
 	mm_set_opt(0, &ipt, &opt);
+	
+	// Initialize async logging system (will be re-initialized if --debug-log is provided)
+	mm_log_init(1, NULL);  // 1 = async mode, NULL = stderr for debug
+	setup_signal_handlers();  // Flush logs on SIGTERM, SIGINT, SIGABRT
 
 	while ((c = ketopt(&o, argc, argv, 1, opt_str, long_options)) >= 0) { // test command line options and apply option -x/preset first
 		if (c == 'x') {
@@ -149,6 +172,9 @@ int main(int argc, char *argv[])
 				fprintf(stderr, "[ERROR] unknown preset '%s'\n", o.arg);
 				return 1;
 			}
+		} else if (c == 354) {
+			// --debug-log: Skip in first pass, will be handled in second pass
+			continue;
 		} else if (c == ':') {
 			fprintf(stderr, "[ERROR] missing option argument\n");
 			return 1;
@@ -244,6 +270,7 @@ int main(int argc, char *argv[])
 		else if (c == 350) opt.q_occ_frac = atof(o.arg); // --q-occ-frac
 		else if (c == 352) mm_dbg_flag |= MM_DBG_PRINT_CHAIN; // --print-chains
 		else if (c == 353) opt.flag |= MM_F_NO_HASH_NAME; // --no-hash-name
+		else if (c == 354) debug_log_file = o.arg; // --debug-log
 		else if (c == 330) {
 			fprintf(stderr, "[WARNING] \033[1;31m --lj-min-ratio has been deprecated.\033[0m\n");
 		} else if (c == 314) { // --frag
@@ -324,17 +351,17 @@ int main(int argc, char *argv[])
     // Multi-threaded access causes race conditions and crashes.
 #if defined(MM_ENABLE_HIP)
     if ((opt.flag & MM_F_GPU_CHAIN) && n_threads > 1) {
-        fprintf(stderr, "[WARNING] GPU chaining requires single-threaded mode. Setting -t 1.\n");
+        mm_log_warn("GPU chaining requires single-threaded mode. Setting -t 1.");
         n_threads = 1;
     }
     if ((opt.flag & MM_F_GPU_ALIGN) && n_threads > 1) {
-        fprintf(stderr, "[WARNING] GPU alignment requires single-threaded mode. Setting -t 1.\n");
+        mm_log_warn("GPU alignment requires single-threaded mode. Setting -t 1.");
         n_threads = 1;
     }
 #endif
 
     if ((opt.flag & MM_F_SPLICE) && (opt.flag & MM_F_FRAG_MODE)) {
-		fprintf(stderr, "[ERROR]\033[1;31m --splice and --frag should not be specified at the same time.\033[0m\n");
+		mm_log_error("--splice and --frag should not be specified at the same time.");
 		return 1;
 	}
 	if (!fnw && !(opt.flag&MM_F_CIGAR))
@@ -342,8 +369,14 @@ int main(int argc, char *argv[])
 	if (mm_check_opt(&ipt, &opt) < 0)
 		return 1;
 	if (opt.best_n == 0) {
-		fprintf(stderr, "[WARNING]\033[1;31m changed '-N 0' to '-N %d --secondary=no'.\033[0m\n", old_best_n);
+		mm_log_warn("changed '-N 0' to '-N %d --secondary=no'.", old_best_n);
 		opt.best_n = old_best_n, opt.flag |= MM_F_NO_PRINT_2ND;
+	}
+
+	// Re-initialize logging if --debug-log was provided
+	if (debug_log_file) {
+		mm_log_shutdown();  // Shutdown existing loggers
+		mm_log_init(1, debug_log_file);  // Re-init with file output
 	}
 
 	if (argc == o.ind || fp_help == stdout) {
@@ -388,6 +421,7 @@ int main(int argc, char *argv[])
 		fprintf(fp_help, "    -t INT       number of threads [%d]\n", n_threads);
 		fprintf(fp_help, "    -K NUM       minibatch size for mapping [500M]\n");
 		fprintf(fp_help, "    -v INT       verbose level [%d]\n", mm_verbose);
+		fprintf(fp_help, "    --debug-log FILE  redirect debug output to FILE instead of stderr []\n");
 		fprintf(fp_help, "    --version    show version number\n");
 		fprintf(fp_help, "  Preset:\n");
 		fprintf(fp_help, "    -x STR       preset (always applied before other options; see minimap2.1 for details) []\n");
@@ -402,25 +436,25 @@ int main(int argc, char *argv[])
 	}
 
 	if ((opt.flag & MM_F_SR) && argc - o.ind > 3) {
-		fprintf(stderr, "[ERROR] incorrect input: in the sr mode, please specify no more than two query files.\n");
+		mm_log_error("incorrect input: in the sr mode, please specify no more than two query files.");
 		return 1;
 	}
 	idx_rdr = mm_idx_reader_open(argv[o.ind], &ipt, fnw);
 	if (idx_rdr == 0) {
-		fprintf(stderr, "[ERROR] failed to open file '%s': %s\n", argv[o.ind], strerror(errno));
+		mm_log_error("failed to open file '%s': %s", argv[o.ind], strerror(errno));
 		return 1;
 	}
 	if (!idx_rdr->is_idx && fnw == 0 && argc - o.ind < 2) {
-		fprintf(stderr, "[ERROR] missing input: please specify a query file to map or option -d to keep the index\n");
+		mm_log_error("missing input: please specify a query file to map or option -d to keep the index");
 		mm_idx_reader_close(idx_rdr);
 		return 1;
 	}
 	if (opt.best_n == 0 && (opt.flag&MM_F_CIGAR) && mm_verbose >= 2)
-		fprintf(stderr, "[WARNING]\033[1;31m `-N 0' reduces alignment accuracy. Please use --secondary=no to suppress secondary alignments.\033[0m\n");
+		mm_log_warn("`-N 0' reduces alignment accuracy. Please use --secondary=no to suppress secondary alignments.");
 	while ((mi = mm_idx_reader_read(idx_rdr, n_threads)) != 0) {
 		int ret;
 		if ((opt.flag & MM_F_CIGAR) && (mi->flag & MM_I_NO_SEQ)) {
-			fprintf(stderr, "[ERROR] the prebuilt index doesn't contain sequences.\n");
+			mm_log_error("the prebuilt index doesn't contain sequences.");
 			mm_idx_destroy(mi);
 			mm_idx_reader_close(idx_rdr);
 			return 1;
@@ -434,7 +468,7 @@ int main(int argc, char *argv[])
 			} else {
 				ret = mm_write_sam_hdr(0, rg, MM_VERSION, argc, argv);
 				if (opt.split_prefix == 0 && mm_verbose >= 2)
-					fprintf(stderr, "[WARNING]\033[1;31m For a multi-part index, no @SQ lines will be outputted. Please use --split-prefix.\033[0m\n");
+					mm_log_warn("For a multi-part index, no @SQ lines will be outputted. Please use --split-prefix.");
 			}
 			if (ret != 0) {
 				mm_idx_destroy(mi);
@@ -443,7 +477,7 @@ int main(int argc, char *argv[])
 			}
 		}
 		if (mm_verbose >= 3)
-			fprintf(stderr, "[M::%s::%.3f*%.2f] loaded/built the index for %d target sequence(s)\n",
+			mm_log_info("[M::%s::%.3f*%.2f] loaded/built the index for %d target sequence(s)",
 					__func__, realtime() - mm_realtime0, cputime() / (realtime() - mm_realtime0), mi->n_seq);
 		if (argc != o.ind + 1) mm_mapopt_update(&opt, mi);
 		if (mm_verbose >= 3) mm_idx_stat(mi);
@@ -474,7 +508,7 @@ int main(int argc, char *argv[])
 		}
 		mm_idx_destroy(mi);
 		if (ret < 0) {
-			fprintf(stderr, "ERROR: failed to map the query file\n");
+			mm_log_error("failed to map the query file");
 			exit(EXIT_FAILURE);
 		}
 #if defined(MM_ENABLE_HIP)
@@ -488,17 +522,20 @@ int main(int argc, char *argv[])
 		mm_split_merge(argc - (o.ind + 1), (const char**)&argv[o.ind + 1], &opt, n_parts);
 
 	if (fflush(stdout) == EOF) {
-		perror("[ERROR] failed to write the results");
+		mm_log_error("failed to write the results: %s", strerror(errno));
 		exit(EXIT_FAILURE);
 	}
 
 	if (mm_verbose >= 3) {
-		fprintf(stderr, "[M::%s] Version: %s\n", __func__, MM_VERSION);
-		fprintf(stderr, "[M::%s] CMD:", __func__);
-		for (i = 0; i < argc; ++i)
-			fprintf(stderr, " %s", argv[i]);
+		mm_log_info("[M::%s] Version: %s", __func__, MM_VERSION);
+		// Log CMD with all arguments
+		char cmd_buf[4096];
+		int pos = 0;
+		for (i = 0; i < argc && pos < (int)sizeof(cmd_buf) - 1; ++i)
+			pos += snprintf(cmd_buf + pos, sizeof(cmd_buf) - pos, "%s%s", i ? " " : "", argv[i]);
+		mm_log_info("[M::%s] CMD: %s", __func__, cmd_buf);
 		// TODO: disabled because timer is not updated. 
-		// fprintf(stderr, "\n[M::%s] Real time: %.3f sec; CPU: %.3f sec; Peak RSS: %.3f GB\n", __func__, realtime() - mm_realtime0, cputime(), peakrss() / 1024.0 / 1024.0 / 1024.0);
+		// mm_log_info("[M::%s] Real time: %.3f sec; CPU: %.3f sec; Peak RSS: %.3f GB", __func__, realtime() - mm_realtime0, cputime(), peakrss() / 1024.0 / 1024.0 / 1024.0);
 		// fprintf(stderr, "----------------------------------------------------\n");
 		// fprintf(stderr, "              Sum (sec)  Avg (sec)  \n");
 		// fprintf(stderr, "----------------------------------------------------\n");
@@ -513,5 +550,9 @@ int main(int argc, char *argv[])
         // // fprintf(stderr, "Avg (seed + chain + align) per thread = %.3f secs\n", (mm_time_seed_sum + mm_time_chain_sum + mm_time_align_sum)/(double)n_threads);
 		// fprintf(stderr, "Total (seed + chain + align) for %d thread(s) = %.3f secs\n", n_threads, (mm_time_seed_sum + mm_time_chain_sum + mm_time_align_sum));
 	}
+	
+	// Shutdown logging system and flush buffers
+	mm_log_shutdown();
+	
 	return 0;
 }

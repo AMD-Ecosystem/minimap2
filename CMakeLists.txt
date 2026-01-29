@@ -64,6 +64,7 @@ if(MAX_MICRO_BATCH)
 endif()
 
 # Debug mode configuration
+# DEBUG_PRINT, DEBUG_CHECK, DEBUG_VERBOSE: Conditional compilation flags for GPU debug code
 if(DEBUG_MODE STREQUAL "info")
     set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${CFLAGS_NDEBUG} -DDEBUG_PRINT")
 elseif(DEBUG_MODE STREQUAL "analyze")
@@ -178,14 +179,14 @@ set(MM2_INTERNAL_INCLUDES
     ${CMAKE_SOURCE_DIR}/minimap2/seed/include
     ${CMAKE_SOURCE_DIR}/minimap2/chain/include
     ${CMAKE_SOURCE_DIR}/minimap2/align/include
-    ${CMAKE_SOURCE_DIR}/cJSON
+    ${CMAKE_SOURCE_DIR}/external/cJSON
 )
 
 # cJSON library (third-party dependency)
-add_library(cjson STATIC cJSON/cJSON.c)
+add_library(cjson STATIC external/cJSON/cJSON.c)
 target_include_directories(cjson 
     PUBLIC 
-        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/cJSON>
+        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/external/cJSON>
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/minimap2>
 )
 set_target_properties(cjson PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -286,18 +287,10 @@ message(STATUS "Build Python: ${BUILD_PYTHON}")
 if(BUILD_TESTING)
     enable_testing()
     
-    # Fetch Google Test
-    include(FetchContent)
-    FetchContent_Declare(
-        googletest
-        GIT_REPOSITORY https://github.com/google/googletest.git
-        GIT_TAG v1.15.2
-    )
-    # For Windows: Prevent overriding the parent project's compiler/linker settings
+    # Use Google Test from submodule
     set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
-    # Disable installation of gtest/gmock
     set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
-    FetchContent_MakeAvailable(googletest)
+    add_subdirectory(external/googletest ${CMAKE_BINARY_DIR}/external/googletest)
     
     # Add test subdirectory
     add_subdirectory(tests)

@@ -8,6 +8,7 @@
 #include "ksw2.h"
 #include "kalloc.h"
 #include "khash.h"
+#include "mm_log.h"
 
 static void ksw_gen_simple_mat(int m, int8_t *mat, int8_t a, int8_t b, int8_t sc_ambi)
 {
@@ -320,7 +321,7 @@ static void mm_align_pair(void *km, const mm_mapopt_t *opt, int qlen, const uint
 {
 	if (mm_dbg_flag & MM_DBG_PRINT_ALN_SEQ) {
 		int i;
-		fprintf(stderr, "===> q=(%d,%d), e=(%d,%d), bw=%d, flag=%d, zdrop=%d <===\n", opt->q, opt->q2, opt->e, opt->e2, w, flag, opt->zdrop);
+		mm_log_debug("===> q=(%d,%d), e=(%d,%d), bw=%d, flag=%d, zdrop=%d <===\n", opt->q, opt->q2, opt->e, opt->e2, w, flag, opt->zdrop);
 		for (i = 0; i < tlen; ++i) fputc("ACGTN"[tseq[i]], stderr);
 		fputc('\n', stderr);
 		for (i = 0; i < qlen; ++i) fputc("ACGTN"[qseq[i]], stderr);
@@ -845,11 +846,16 @@ static void mm_align1(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int 
 		// Print final accumulated CIGAR from GPU alignment
 #ifdef MM_DEBUG_ALIGN_VERBOSE
 		if ((opt->flag & MM_F_GPU_ALIGN) && r->p->n_cigar > 0) {
-			printf("[GPU FINAL CIGAR] n_cigar=%d: ", r->p->n_cigar);
-			for (uint32_t k = 0; k < r->p->n_cigar; ++k) {
-				printf("%u%c", r->p->cigar[k] >> 4, "MIDNSHP=XB"[r->p->cigar[k] & 0xf]);
+			// Build CIGAR string efficiently to avoid multiple mm_log_debug calls
+			char cigar_buf[512];
+			int offset = snprintf(cigar_buf, sizeof(cigar_buf), "[GPU FINAL CIGAR] n_cigar=%d: ", r->p->n_cigar);
+			for (uint32_t k = 0; k < r->p->n_cigar && offset < (int)sizeof(cigar_buf) - 16; ++k) {
+				int written = snprintf(cigar_buf + offset, sizeof(cigar_buf) - offset, 
+				                       "%u%c", r->p->cigar[k] >> 4, "MIDNSHP=XB"[r->p->cigar[k] & 0xf]);
+				if (written > 0) offset += written;
+				else break;
 			}
-			printf("\n");
+			mm_log_debug("%s", cigar_buf);
 		}
 #endif
 #endif
@@ -1127,21 +1133,21 @@ void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	mm128_t* a = read_->a;
 
 #ifdef MM_DEBUG_ALIGN_VERBOSE
-	fprintf(stderr, "DEBUG_ALIGN_INPUT: qname=%s n_seg=%d qlen_sum=%d n_chains=%d rep_len=%d frag_gap=%d n_mini_pos=%d\n",
+	mm_log_debug("DEBUG_ALIGN_INPUT: qname=%s n_seg=%d qlen_sum=%d n_chains=%d rep_len=%d frag_gap=%d n_mini_pos=%d",
 	    qname, n_segs, qlen_sum, *n_regs0, rep_len, frag_gap, n_mini_pos);
 	// Print chain info (u array)
 	int64_t anchor_offset = 0;
 	for (int ci = 0; ci < *n_regs0; ci++) {
 		int32_t chain_len = (int32_t)(u[ci] & 0xFFFFFFFF);
 		int32_t chain_score = (int32_t)(u[ci] >> 32);
-		fprintf(stderr, "DEBUG_ALIGN_CHAIN_IN: %d score=%d len=%d\n", ci, chain_score, chain_len);
+		mm_log_debug("DEBUG_ALIGN_CHAIN_IN: %d score=%d len=%d", ci, chain_score, chain_len);
 		// Print first and last anchor of each chain
 		if (chain_len > 0) {
 			uint32_t first_qpos = (uint32_t)(a[anchor_offset].y & 0xFFFFFFFF);
 			uint32_t first_tpos = (uint32_t)(a[anchor_offset].x);
 			uint32_t last_qpos = (uint32_t)(a[anchor_offset + chain_len - 1].y & 0xFFFFFFFF);
 			uint32_t last_tpos = (uint32_t)(a[anchor_offset + chain_len - 1].x);
-			fprintf(stderr, "  First anchor: qpos=%u, tpos=%u; Last anchor: qpos=%u, tpos=%u\n",
+			mm_log_debug("  First anchor: qpos=%u, tpos=%u; Last anchor: qpos=%u, tpos=%u",
 			    first_qpos, first_tpos, last_qpos, last_tpos);
 		}
 		anchor_offset += chain_len;
@@ -1170,7 +1176,7 @@ void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	if (mm_dbg_flag & (MM_DBG_PRINT_SEED | MM_DBG_PRINT_CHAIN))
 		for (j = 0; j < *n_regs0; ++j)
 			for (i = regs0[j].as; i < regs0[j].as + regs0[j].cnt; ++i)
-				fprintf(stderr, "CN\t%d\t%s\t%d\t%c\t%d\t%d\t%d\n", j, mi->seq[a[i].x << 1 >> 33].name, (int32_t)a[i].x, "+-"[a[i].x >> 63], (int32_t)a[i].y, (int32_t)(a[i].y >> 32 & 0xff),
+				mm_log_debug("CN\t%d\t%s\t%d\t%c\t%d\t%d\t%d", j, mi->seq[a[i].x << 1 >> 33].name, (int32_t)a[i].x, "+-"[a[i].x >> 63], (int32_t)a[i].y, (int32_t)(a[i].y >> 32 & 0xff),
 				    i == regs0[j].as ? 0 : ((int32_t)a[i].y - (int32_t)a[i - 1].y) - ((int32_t)a[i].x - (int32_t)a[i - 1].x));
 
 	chain_post(opt, max_chain_gap_ref, mi, km, qlen_sum, n_segs, qlens, n_regs0, regs0, a);
@@ -1200,20 +1206,20 @@ void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	if (t_align) *t_align += realtime() - t1;
 
 #ifdef MM_DEBUG_ALIGN_VERBOSE
-	fprintf(stderr, "\n=== mm_map_align Results ===\n");
-	fprintf(stderr, "Query: %s (length: %d, n_segs: %d)\n", qname, qlen_sum, n_segs);
+	mm_log_debug("=== mm_map_align Results ===");
+	mm_log_debug("Query: %s (length: %d, n_segs: %d)", qname, qlen_sum, n_segs);
 	for (i = 0; i < n_segs; ++i) {
-		fprintf(stderr, "Segment %d: n_regs=%d\n", i, n_regs[i]);
+		mm_log_debug("Segment %d: n_regs=%d", i, n_regs[i]);
 		for (j = 0; j < n_regs[i]; ++j) {
 			mm_reg1_t* r = &regs[i][j];
-			fprintf(stderr, "  Reg %d: rid=%d, score=%d, qs=%d, qe=%d, rs=%d, re=%d, mapq=%d, rev=%d\n",
+			mm_log_debug("  Reg %d: rid=%d, score=%d, qs=%d, qe=%d, rs=%d, re=%d, mapq=%d, rev=%d",
 			    j, r->rid, r->score, r->qs, r->qe, r->rs, r->re, r->mapq, r->rev);
 			if (r->p) {
-				fprintf(stderr, "    CIGAR: dp_score=%d, n_cigar=%d\n", r->p->dp_score, r->p->n_cigar);
+				mm_log_debug("    CIGAR: dp_score=%d, n_cigar=%d", r->p->dp_score, r->p->n_cigar);
 			}
 		}
 	}
-	fprintf(stderr, "============================\n\n");
+	mm_log_debug("============================");
 #endif
 
 	kfree(km, a);

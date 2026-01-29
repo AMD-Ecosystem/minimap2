@@ -13,6 +13,7 @@
 #include "chain_priv.h"
 #include "kalloc.h"
 #include "misc.h"  /* For radix_sort_128x, realtime() */
+#include "mm_log.h"
 
 /**
  * mm_map_chain: STAGE 2 - Link seed hits into chains
@@ -47,12 +48,24 @@ void mm_map_chain(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	mm128_t** a = &read_->a;
 
 #ifdef MM_DEBUG_CHAIN_VERBOSE
-	// Debug: print input anchors before chaining
-	fprintf(stderr, "DEBUG_CHAIN_INPUT: qname=%s n_seg=%d qlen_sum=%d n_anchors=%lld rep_len=%d n_mini_pos=%d\n",
+	// Debug: print input anchors before chaining (limit to first/last 10 for large sets)
+	mm_log_debug("DEBUG_CHAIN_INPUT: qname=%s n_seg=%d qlen_sum=%d n_anchors=%lld rep_len=%d n_mini_pos=%d",
 	    qname ? qname : "(null)", n_segs, *qlen_sum, (long long)*n_a, *rep_len, *n_mini_pos);
-	for (int64_t di = 0; di < *n_a; di++) {
-		fprintf(stderr, "DEBUG_CHAIN_ANCHOR_IN: %lld x=0x%llx y=0x%llx\n",
-		    (long long)di, (unsigned long long)(*a)[di].x, (unsigned long long)(*a)[di].y);
+	if (*n_a > 0) {
+		int64_t print_limit = *n_a < 20 ? *n_a : 10;
+		mm_log_debug("First %lld anchors (of %lld total):", (long long)print_limit, (long long)*n_a);
+		for (int64_t di = 0; di < print_limit; di++) {
+			mm_log_debug("DEBUG_CHAIN_ANCHOR_IN: %lld x=0x%llx y=0x%llx",
+			    (long long)di, (unsigned long long)(*a)[di].x, (unsigned long long)(*a)[di].y);
+		}
+		if (*n_a > 20) {
+			mm_log_debug("... (%lld anchors omitted) ...", (long long)(*n_a - 20));
+			mm_log_debug("Last 10 anchors:");
+			for (int64_t di = *n_a - 10; di < *n_a; di++) {
+				mm_log_debug("DEBUG_CHAIN_ANCHOR_IN: %lld x=0x%llx y=0x%llx",
+				    (long long)di, (unsigned long long)(*a)[di].x, (unsigned long long)(*a)[di].y);
+			}
+		}
 	}
 #endif
 
@@ -133,28 +146,28 @@ void mm_map_chain(const mm_idx_t* mi, const mm_mapopt_t* opt,
 
 #ifdef MM_DEBUG_CHAIN_VERBOSE
 	// Debug: print chains after chaining
-	fprintf(stderr, "\n=== mm_map_chain Results ===\n");
-	fprintf(stderr, "Query: %s (length: %d)\n", qname ? qname : "(null)", *qlen_sum);
-	fprintf(stderr, "Number of chains: %d\n", *n_regs0);
-	fprintf(stderr, "Fragment gap: %d\n", *frag_gap);
+	mm_log_debug("=== mm_map_chain Results ===");
+	mm_log_debug("Query: %s (length: %d)", qname ? qname : "(null)", *qlen_sum);
+	mm_log_debug("Number of chains: %d", *n_regs0);
+	mm_log_debug("Fragment gap: %d", *frag_gap);
 
 	int64_t anchor_offset = 0;
 	for (i = 0; i < *n_regs0; i++) {
 		int32_t chain_len = (int32_t)((*u)[i]);
 		int32_t chain_score = (int32_t)((*u)[i] >> 32);
-		fprintf(stderr, "\nChain %d: score=%d, anchors=%d\n", i, chain_score, chain_len);
+		mm_log_debug("Chain %d: score=%d, anchors=%d", i, chain_score, chain_len);
 
 		if (chain_len > 0) {
 			uint32_t first_qpos = (uint32_t)((*a)[anchor_offset].y & 0xFFFFFFFF);
 			uint32_t first_tpos = (uint32_t)((*a)[anchor_offset].x);
 			uint32_t last_qpos = (uint32_t)((*a)[anchor_offset + chain_len - 1].y & 0xFFFFFFFF);
 			uint32_t last_tpos = (uint32_t)((*a)[anchor_offset + chain_len - 1].x);
-			fprintf(stderr, "  First anchor: qpos=%u, tpos=%u\n", first_qpos, first_tpos);
-			fprintf(stderr, "  Last anchor:  qpos=%u, tpos=%u\n", last_qpos, last_tpos);
-			fprintf(stderr, "  Span: query=%u, target=%u\n", last_qpos - first_qpos, last_tpos - first_tpos);
+			mm_log_debug("  First anchor: qpos=%u, tpos=%u", first_qpos, first_tpos);
+			mm_log_debug("  Last anchor:  qpos=%u, tpos=%u", last_qpos, last_tpos);
+			mm_log_debug("  Span: query=%u, target=%u", last_qpos - first_qpos, last_tpos - first_tpos);
 		}
 		anchor_offset += chain_len;
 	}
-	fprintf(stderr, "============================\n\n");
+	mm_log_debug("============================");
 #endif
 }

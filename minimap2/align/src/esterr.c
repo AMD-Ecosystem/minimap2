@@ -13,6 +13,7 @@
 #include <assert.h>
 #include "minimap.h"
 #include "misc.h"  /* for mm_verbose */
+#include "mm_log.h"
 
 static inline int32_t get_for_qpos(int32_t qlen, const mm128_t *a)
 {
@@ -56,7 +57,7 @@ void mm_est_err(const mm_idx_t *mi, int qlen, int n_regs, mm_reg1_t *regs, const
 		st = en = get_mini_idx(qlen, r->rev? &a[r->as + r->cnt - 1] : &a[r->as], n, mini_pos);
 		if (st < 0) {
 			if (mm_verbose >= 2)
-				fprintf(stderr, "[WARNING] logic inconsistency in mm_est_err(). Please contact the developer.\n");
+				mm_log_warn("logic inconsistency in mm_est_err(). Please contact the developer.");
 			continue;
 		}
 		l_ref = mi->seq[r->rid].len;

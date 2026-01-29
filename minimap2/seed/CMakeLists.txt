@@ -24,6 +24,7 @@ target_include_directories(mm2_seed
 target_link_libraries(mm2_seed
     PUBLIC
         mm2_core
+        mm_log
 )
 
 set_target_properties(mm2_seed PROPERTIES

@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <assert.h>
 #include "ksw2.h"
+#include "mm_log.h"
 
 #ifdef __SSE2__
 #ifdef USE_SIMDE
@@ -393,10 +394,10 @@ void ksw_extd2_sse(void *km, int qlen, const uint8_t *query, int tlen, const uin
 		// Debug: print values for comparison with GPU
 		static int cpu_call_count = 0;
 		cpu_call_count++;
-		printf("[CPU extd2 #%d] qlen=%d tlen=%d score=%d zdropped=%d mqe=%d mqe_t=%d max=%d max_t=%d max_q=%d end_bonus=%d flag=0x%x\n",
+		mm_log_debug("[CPU extd2 #%d] qlen=%d tlen=%d score=%d zdropped=%d mqe=%d mqe_t=%d max=%d max_t=%d max_q=%d end_bonus=%d flag=0x%x",
 		       cpu_call_count, qlen, tlen, ez->score, ez->zdropped, ez->mqe, ez->mqe_t, (int)ez->max, ez->max_t, ez->max_q, end_bonus, flag);
 		if (flag & KSW_EZ_EXTZ_ONLY) {
-			printf("[CPU] EXTZ_ONLY check: mqe(%d) + end_bonus(%d) = %d vs max(%d) => %s\n",
+			mm_log_debug("[CPU] EXTZ_ONLY check: mqe(%d) + end_bonus(%d) = %d vs max(%d) => %s",
 			       ez->mqe, end_bonus, ez->mqe + end_bonus, (int)ez->max,
 			       (ez->mqe + end_bonus > (int)ez->max) ? "REACH_END" : "ZDROP");
 		}

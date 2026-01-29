@@ -9,6 +9,7 @@
 #include "map_priv.h"
 #include "mm2_seed.h"
 #include "khash.h"
+#include "mm_log.h"
 
 #ifdef MM_ENABLE_HIP
 #include "gpu/plutils.h"
@@ -124,13 +125,13 @@ static void mm_trbuf_batch_reset(mm_batch_trbuf_t* batch_, int batch_max_reads, 
 		chain_read_t* last_read = batch_->reads + batch_->count;
 		km_stat(batch_->km, &kmst);
 		if (mm_dbg_flag & MM_DBG_PRINT_QNAME)
-			fprintf(stderr, "QM\t%s\t%d\tBid=%d\tcap=%ld,avail=%ld,nCore=%ld,largest=%ld\n",
+			mm_log_debug("QM\t%s\t%d\tBid=%d\tcap=%ld,avail=%ld,nCore=%ld,largest=%ld",
 			    last_read->seq.name, last_read->seq.qlen_sum, batch_->batchid, kmst.capacity, kmst.available, kmst.n_cores, kmst.largest);
-		assert(kmst.n_blocks == kmst.n_cores); // otherwise, there is a memory leak
-		assert(kmst.capacity == kmst.meta_size + kmst.available);
+		assert(kmst.n_blocks == kmst.n_cores); // memory leak if not equal
+		assert(kmst.capacity == kmst.meta_size + kmst.available); // memory accounting error
 		if (kmst.largest > 1U << 28 || (opt->cap_kalloc > 0 && kmst.capacity > opt->cap_kalloc)) {
 			if (mm_dbg_flag & MM_DBG_PRINT_QNAME)
-				fprintf(stderr, "[W::%s] reset thread-local memory after read %s\n", __func__, last_read->seq.name);
+				mm_log_warn("reset thread-local memory after read %s", last_read->seq.name);
 			km_destroy(batch_->km);
 			batch_->km = km_init();
 		}
@@ -162,10 +163,10 @@ static void mm_trbuf_batch_destroy(mm_batch_trbuf_t* batch_)
 	if (batch_->km) {
 		km_stat(batch_->km, &kmst);
 		if (mm_dbg_flag & MM_DBG_PRINT_QNAME)
-			fprintf(stderr, "Destroy memory pool cap=%ld,avail=%ld,nCore=%ld,largest=%ld\n",
+			mm_log_debug("Destroy memory pool cap=%ld,avail=%ld,nCore=%ld,largest=%ld",
 			    kmst.capacity, kmst.available, kmst.n_cores, kmst.largest);
-		assert(kmst.n_blocks == kmst.n_cores); // otherwise, there is a memory leak
-		assert(kmst.capacity == kmst.meta_size + kmst.available);
+		assert(kmst.n_blocks == kmst.n_cores); // memory leak if not equal
+		assert(kmst.capacity == kmst.meta_size + kmst.available); // memory accounting error
 		km_destroy(batch_->km);
 		batch_->km = 0;
 	}
@@ -286,7 +287,7 @@ static void free_step(step_t* s)
 	free(s->n_reg);
 	free(s->seq); // seg_off, n_seg, rep_len and frag_gap were allocated with reg; no memory leak here
 	if (mm_verbose >= 3)
-		fprintf(stderr, "[M::%s::%.3f*%.2f] mapped %d sequences\n", __func__, realtime() - mm_realtime0, cputime() / (realtime() - mm_realtime0), s->n_seq);
+		mm_log_info("[M::%s::%.3f*%.2f] mapped %d sequences", __func__, realtime() - mm_realtime0, cputime() / (realtime() - mm_realtime0), s->n_seq);
 	free(s);
 }
 
@@ -427,11 +428,11 @@ void mm_map_frag(const mm_idx_t* mi, int n_segs, const int* qlens, const char** 
 		km_stat_t kmst;
 		km_stat(b->km, &kmst);
 		if (mm_dbg_flag & MM_DBG_PRINT_QNAME)
-			fprintf(stderr, "QM\t%s\t%d\tcap=%ld,nCore=%ld,largest=%ld\n", qname, read.seq.qlen_sum, kmst.capacity, kmst.n_cores, kmst.largest);
-		assert(kmst.n_blocks == kmst.n_cores); // otherwise, there is a memory leak
+			mm_log_debug("QM\t%s\t%d\tcap=%ld,nCore=%ld,largest=%ld", qname, read.seq.qlen_sum, kmst.capacity, kmst.n_cores, kmst.largest);
+		assert(kmst.n_blocks == kmst.n_cores); // memory leak if not equal
 		if (kmst.largest > 1U << 28 || (opt->cap_kalloc > 0 && kmst.capacity > opt->cap_kalloc)) {
 			if (mm_dbg_flag & MM_DBG_PRINT_QNAME)
-				fprintf(stderr, "[W::%s] reset thread-local memory after read %s\n", __func__, qname);
+				mm_log_warn("reset thread-local memory after read %s", qname);
 			km_destroy(b->km);
 			b->km = km_init();
 		}
@@ -502,18 +503,18 @@ static void mm_consolidate_timers(step_t* s, pipeline_t* p)
 	mm_time_align_avg /= p->n_threads;
 
 	if (mm_dbg_flag & MM_DBG_PRINT_QNAME) {
-		fprintf(stderr, "----------------------------------------------------\n");
-		fprintf(stderr, "              Min (sec)  Max (sec)  Avg (sec)  \n");
-		fprintf(stderr, "----------------------------------------------------\n");
-		fprintf(stderr, "Seed    = %11.3f %11.3f %11.3f\n",
+		mm_log_debug("----------------------------------------------------");
+		mm_log_debug("              Min (sec)  Max (sec)  Avg (sec)  ");
+		mm_log_debug("----------------------------------------------------");
+		mm_log_debug("Seed    = %11.3f %11.3f %11.3f",
 		    mm_time_seed_min, mm_time_seed_max, mm_time_seed_avg);
-		fprintf(stderr, "Chain   = %11.3f %11.3f %11.3f\n",
+		mm_log_debug("Chain   = %11.3f %11.3f %11.3f",
 		    mm_time_chain_min, mm_time_chain_max, mm_time_chain_avg);
-		fprintf(stderr, "Align   = %11.3f %11.3f %11.3f\n",
+		mm_log_debug("Align   = %11.3f %11.3f %11.3f",
 		    mm_time_align_min, mm_time_align_max, mm_time_align_avg);
-		fprintf(stderr, "----------------------------------------------------\n");
-		fprintf(stderr, "Avg (seed + chain + align) per thread = %.3f secs\n", (mm_time_seed_avg + mm_time_chain_avg + mm_time_align_avg));
-		fprintf(stderr, "Total (seed + chain + align) (all batches) for %d thread(s) = %.3f secs\n", p->n_threads, (mm_time_seed_sum + mm_time_chain_sum + mm_time_align_sum));
+		mm_log_debug("----------------------------------------------------");
+		mm_log_debug("Avg (seed + chain + align) per thread = %.3f secs", (mm_time_seed_avg + mm_time_chain_avg + mm_time_align_avg));
+		mm_log_debug("Total (seed + chain + align) (all batches) for %d thread(s) = %.3f secs", p->n_threads, (mm_time_seed_sum + mm_time_chain_sum + mm_time_align_sum));
 	}
 }
 
@@ -603,7 +604,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 
 		assert(s->n_seg[i] <= MM_MAX_SEG);
 		if (mm_dbg_flag & MM_DBG_PRINT_QNAME) {
-			fprintf(stderr, "QR\t%s\t%d\t%d\n", s->seq[off].name, tid, s->seq[off].l_seq);
+			mm_log_debug("QR\t%s\t%d\t%d", s->seq[off].name, tid, s->seq[off].l_seq);
 			t = realtime();
 		}
 
@@ -724,7 +725,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 					// cpu kernel
 					for (kernel_batch.count; kernel_batch.count < tr->launched_batch.count; kernel_batch.count++) {
 						if (mm_verbose >= 2)
-							fprintf(stderr, "[WARNING] Run CPU kernel for read %d\n", kernel_batch.count);
+							mm_log_warn("[WARNING] Run CPU kernel for read %d", kernel_batch.count);
 						mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], &b->timers[MM_TIME_CHAIN], tr->launched_batch.km);
 					}
 					assert(kernel_batch.count == tr->launched_batch.count);
@@ -767,7 +768,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 			// cpu kernel
 			for (kernel_batch.count; kernel_batch.count < tr->launched_batch.count; kernel_batch.count++) {
 				if (mm_verbose >= 2)
-					fprintf(stderr, "[WARNING] Run CPU kernel for read %d\n", kernel_batch.count);
+					mm_log_warn("[WARNING] Run CPU kernel for read %d", kernel_batch.count);
 				mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], &b->timers[MM_TIME_CHAIN], kernel_batch.km);
 			}
 			assert(kernel_batch.count == tr->launched_batch.count);
@@ -836,7 +837,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 					}
 				}
 				if (mm_dbg_flag & MM_DBG_PRINT_QNAME)
-					fprintf(stderr, "QT\t%s\t%d\t%.6f\n", s->seq[off].name, tid, realtime() - t);
+					mm_log_debug("QT\t%s\t%d\t%.6f", s->seq[off].name, tid, realtime() - t);
 			}
 
 			// reset pending batch
@@ -1007,7 +1008,7 @@ static void* worker_pipeline(void* shared, int step, void* in)
 		}
 		km_destroy(km);
 		if (mm_verbose >= 3)
-			fprintf(stderr, "[M::%s::%.3f*%.2f] mapped %d sequences\n", __func__, realtime() - mm_realtime0, cputime() / (realtime() - mm_realtime0), s->n_seq);
+			mm_log_info("[M::%s::%.3f*%.2f] mapped %d sequences", __func__, realtime() - mm_realtime0, cputime() / (realtime() - mm_realtime0), s->n_seq);
 		free_step(s);
 	}
 	return 0;
@@ -1030,7 +1031,7 @@ static mm_bseq_file_t** open_bseqs(int n, const char** fn)
 	for (i = 0; i < n; ++i) {
 		if ((fp[i] = mm_bseq_open(fn[i])) == 0) {
 			if (mm_verbose >= 1)
-				fprintf(stderr, "ERROR: failed to open file '%s': %s\n", fn[i], strerror(errno));
+				mm_log_error("ERROR: failed to open file '%s': %s", fn[i], strerror(errno));
 			for (j = 0; j < i; ++j)
 				mm_bseq_close(fp[j]);
 			free(fp);
@@ -1155,7 +1156,7 @@ int mm_split_merge(int n_segs, const char** fn, const mm_mapopt_t* opt, int n_sp
 		pl.rid_shift[i] += pl.rid_shift[i - 1];
 	if (opt->flag & MM_F_OUT_SAM)
 		for (i = 0; i < (int32_t)pl.mi->n_seq; ++i)
-			printf("@SQ\tSN:%s\tLN:%d\n", pl.mi->seq[i].name, pl.mi->seq[i].len);
+			mm_log_info("@SQ\tSN:%s\tLN:%d", pl.mi->seq[i].name, pl.mi->seq[i].len);
 
 	kt_pipeline(2, worker_pipeline, &pl, 3);
 

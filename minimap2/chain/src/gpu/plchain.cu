@@ -13,6 +13,7 @@
 #include "plchain.h"
 #include <utility>
 #include <algorithm>
+#include "mm_log.h"
 
 #ifdef DEBUG_CHECK
 #include "planalyze.cuh"
@@ -480,15 +481,15 @@ void init_stream_gpu(size_t* total_n, int* max_reads, int *min_n, char gpu_confi
     plrange_upload_misc(misc);
     plscore_upload_misc(misc);
 #ifdef DEBUG_PRINT
-    fprintf(stderr, "[Info::%s] gpu initialized for chaining with config %s\n", __func__, gpu_config_file);
-    fprintf(stderr, "[Info::%s] Compile time config: \n", __func__);
+    mm_gpu_log_info("gpu initialized for chaining with config %s", gpu_config_file);
+    mm_gpu_log_info("Compile time config:");
 #ifdef USEHIP
-    fprintf(stderr, "\t\t USE HIP\n");
+    mm_gpu_log_info("  USE HIP");
 #else
-    fprintf(stderr, "\t\t USE CUDA\n");
+    mm_gpu_log_info("  USE CUDA");
 #endif // USEHIP
 #ifdef MAX_MICRO_BATCH
-    fprintf(stderr, "\t\t MAX MICRO BATCH       \t%d\n", MAX_MICRO_BATCH);
+    mm_gpu_log_info("  MAX MICRO BATCH: %d", MAX_MICRO_BATCH);
 #endif // MAX_MICRO_BATCH
 #endif  // DEBUG_PRINT
 }
@@ -638,7 +639,7 @@ void free_stream_gpu(int n_threads){
     size_t gpu_free_mem, gpu_total_mem;
     cudaMemGetInfo(&gpu_free_mem, &gpu_total_mem);
 #ifdef DEBUG_PRINT
-        fprintf(stderr, "[Info] GPU free mem: %f GB, total mem: %f GB (after cleanup) \n", (float)gpu_free_mem / OneG, (float)gpu_total_mem / OneG);
+        mm_gpu_log_info("GPU free mem: %.2f GB, total mem: %.2f GB (after cleanup)", (float)gpu_free_mem / OneG, (float)gpu_total_mem / OneG);
 #endif
 }
 
