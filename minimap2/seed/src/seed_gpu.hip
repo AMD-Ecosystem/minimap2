@@ -17,12 +17,12 @@ __global__ void copy_mz_kernel(mm128_t* da, const mm128_t* d_mv_a, size_t n)
 /**
  * Host wrapper: copy minimizers with GPU acceleration
  */
-extern "C" void mm_copy_mz_gpu(mm128_t* a, const mm128_t* mv_a, size_t n)
+void mm_copy_mz_gpu(mm128_t* a, const mm128_t* mv_a, size_t n)
 {
     //printf("in seed copy gpu kernel");
     mm128_t *da = nullptr;
     mm128_t *d_mv_a = nullptr;
-    hipError_t err;
+    hipError_t err = hipSuccess;
 
     // Allocate device memory
     err = hipMalloc(&da, n * sizeof(mm128_t));

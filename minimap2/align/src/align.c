@@ -836,7 +836,7 @@ static void mm_align1(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int 
 			r->p->trans_strand ^= 3; // flip to the read strand
 
 		// Print final accumulated CIGAR from GPU alignment
-#ifdef USE_GPU_ALIGNMENT
+#ifdef DEBUG_GPU_ALIGNMENT
 		if (r->p->n_cigar > 0) {
 			printf("[GPU FINAL CIGAR] n_cigar=%d: ", r->p->n_cigar);
 			for (uint32_t k = 0; k < r->p->n_cigar; ++k) {
