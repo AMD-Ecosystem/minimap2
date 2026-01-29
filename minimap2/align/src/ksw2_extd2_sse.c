@@ -389,6 +389,7 @@ void ksw_extd2_sse(void *km, int qlen, const uint8_t *query, int tlen, const uin
 	if (with_cigar) { // backtrack
 		int rev_cigar = !!(flag & KSW_EZ_REV_CIGAR);
 		
+#ifdef MM_DEBUG_ALIGN_VERBOSE
 		// Debug: print values for comparison with GPU
 		static int cpu_call_count = 0;
 		cpu_call_count++;
@@ -399,6 +400,7 @@ void ksw_extd2_sse(void *km, int qlen, const uint8_t *query, int tlen, const uin
 			       ez->mqe, end_bonus, ez->mqe + end_bonus, (int)ez->max,
 			       (ez->mqe + end_bonus > (int)ez->max) ? "REACH_END" : "ZDROP");
 		}
+#endif
 		
 		if (!ez->zdropped && !(flag&KSW_EZ_EXTZ_ONLY)) {
 			ksw_backtrack(km, 1, rev_cigar, 0, (uint8_t*)p, off, off_end, n_col_*16, tlen-1, qlen-1, &ez->m_cigar, &ez->n_cigar, &ez->cigar);

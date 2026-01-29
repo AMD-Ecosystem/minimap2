@@ -501,18 +501,20 @@ static void mm_consolidate_timers(step_t* s, pipeline_t* p)
 	mm_time_chain_avg /= p->n_threads;
 	mm_time_align_avg /= p->n_threads;
 
-	fprintf(stderr, "----------------------------------------------------\n");
-	fprintf(stderr, "              Min (sec)  Max (sec)  Avg (sec)  \n");
-	fprintf(stderr, "----------------------------------------------------\n");
-	fprintf(stderr, "Seed    = %11.3f %11.3f %11.3f\n",
-	    mm_time_seed_min, mm_time_seed_max, mm_time_seed_avg);
-	fprintf(stderr, "Chain   = %11.3f %11.3f %11.3f\n",
-	    mm_time_chain_min, mm_time_chain_max, mm_time_chain_avg);
-	fprintf(stderr, "Align   = %11.3f %11.3f %11.3f\n",
-	    mm_time_align_min, mm_time_align_max, mm_time_align_avg);
-	fprintf(stderr, "----------------------------------------------------\n");
-	fprintf(stderr, "Avg (seed + chain + align) per thread = %.3f secs\n", (mm_time_seed_avg + mm_time_chain_avg + mm_time_align_avg));
-	fprintf(stderr, "Total (seed + chain + align) (all batches) for %d thread(s) = %.3f secs\n", p->n_threads, (mm_time_seed_sum + mm_time_chain_sum + mm_time_align_sum));
+	if (mm_dbg_flag & MM_DBG_PRINT_QNAME) {
+		fprintf(stderr, "----------------------------------------------------\n");
+		fprintf(stderr, "              Min (sec)  Max (sec)  Avg (sec)  \n");
+		fprintf(stderr, "----------------------------------------------------\n");
+		fprintf(stderr, "Seed    = %11.3f %11.3f %11.3f\n",
+		    mm_time_seed_min, mm_time_seed_max, mm_time_seed_avg);
+		fprintf(stderr, "Chain   = %11.3f %11.3f %11.3f\n",
+		    mm_time_chain_min, mm_time_chain_max, mm_time_chain_avg);
+		fprintf(stderr, "Align   = %11.3f %11.3f %11.3f\n",
+		    mm_time_align_min, mm_time_align_max, mm_time_align_avg);
+		fprintf(stderr, "----------------------------------------------------\n");
+		fprintf(stderr, "Avg (seed + chain + align) per thread = %.3f secs\n", (mm_time_seed_avg + mm_time_chain_avg + mm_time_align_avg));
+		fprintf(stderr, "Total (seed + chain + align) (all batches) for %d thread(s) = %.3f secs\n", p->n_threads, (mm_time_seed_sum + mm_time_chain_sum + mm_time_align_sum));
+	}
 }
 
 /**
@@ -721,7 +723,8 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 					// TODO: Consider increasing GPU microbatch capacity or optimizing read distribution
 					// cpu kernel
 					for (kernel_batch.count; kernel_batch.count < tr->launched_batch.count; kernel_batch.count++) {
-						fprintf(stderr, "[WARNING] Run CPU kernel for read %d\n", kernel_batch.count);
+						if (mm_verbose >= 2)
+							fprintf(stderr, "[WARNING] Run CPU kernel for read %d\n", kernel_batch.count);
 						mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], &b->timers[MM_TIME_CHAIN], tr->launched_batch.km);
 					}
 					assert(kernel_batch.count == tr->launched_batch.count);
@@ -763,7 +766,8 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 			// FIXME: temporary solution for reads fail to fit in microbatch
 			// cpu kernel
 			for (kernel_batch.count; kernel_batch.count < tr->launched_batch.count; kernel_batch.count++) {
-				fprintf(stderr, "[WARNING] Run CPU kernel for read %d\n", iread);
+				if (mm_verbose >= 2)
+					fprintf(stderr, "[WARNING] Run CPU kernel for read %d\n", kernel_batch.count);
 				mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], &b->timers[MM_TIME_CHAIN], kernel_batch.km);
 			}
 			assert(kernel_batch.count == tr->launched_batch.count);

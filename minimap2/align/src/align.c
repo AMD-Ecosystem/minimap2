@@ -843,6 +843,7 @@ static void mm_align1(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int 
 
 #ifdef HAVE_GPU_ALIGNMENT
 		// Print final accumulated CIGAR from GPU alignment
+#ifdef MM_DEBUG_ALIGN_VERBOSE
 		if ((opt->flag & MM_F_GPU_ALIGN) && r->p->n_cigar > 0) {
 			printf("[GPU FINAL CIGAR] n_cigar=%d: ", r->p->n_cigar);
 			for (uint32_t k = 0; k < r->p->n_cigar; ++k) {
@@ -850,6 +851,7 @@ static void mm_align1(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int 
 			}
 			printf("\n");
 		}
+#endif
 #endif
 	}
 
