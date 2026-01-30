@@ -421,7 +421,7 @@ int main(int argc, char *argv[])
 		fprintf(fp_help, "    -t INT       number of threads [%d]\n", n_threads);
 		fprintf(fp_help, "    -K NUM       minibatch size for mapping [500M]\n");
 		fprintf(fp_help, "    -v INT       verbose level [%d]\n", mm_verbose);
-		fprintf(fp_help, "    --debug-log FILE  redirect debug output to FILE instead of stderr []\n");
+		fprintf(fp_help, "    --debug-log FILE  redirect debug output to FILE [stderr]\n");
 		fprintf(fp_help, "    --version    show version number\n");
 		fprintf(fp_help, "  Preset:\n");
 		fprintf(fp_help, "    -x STR       preset (always applied before other options; see minimap2.1 for details) []\n");
