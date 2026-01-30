@@ -164,9 +164,9 @@ static inline uint32_t *ksw_push_cigar(void *km, int *n_cigar, int *m_cigar, uin
 //   bit 0-2: which type gets the max - 0 for H, 1 for E, 2 for F, 3 for \tilde{E} and 4 for \tilde{F}
 //   bit 3/0x08: 1 if a continuation on the E state (bit 5/0x20 for a continuation on \tilde{E})
 //   bit 4/0x10: 1 if a continuation on the F state (bit 6/0x40 for a continuation on \tilde{F})
-// ksw_backtrack_gpu: Backtrack function with GPU support. When use_gpu=1, the CIGAR reversal
+// Internal implementation of backtrack. When use_gpu=1, the CIGAR reversal
 // is performed on the GPU via reverse_cigar_gpu() for better performance.
-static inline void ksw_backtrack_gpu(void *km, int is_rot, int is_rev, int min_intron_len, const uint8_t *p, const int *off, const int *off_end, int n_col, int i0, int j0,
+static inline void ksw_backtrack_impl(void *km, int is_rot, int is_rev, int min_intron_len, const uint8_t *p, const int *off, const int *off_end, int n_col, int i0, int j0,
 								 int *m_cigar_, int *n_cigar_, uint32_t **cigar_, int use_gpu)
 { // p[] - lower 3 bits: which type gets the max; bit
 	int n_cigar = 0, m_cigar = *m_cigar_, i = i0, j = j0, r, state = 0;
@@ -211,10 +211,19 @@ static inline void ksw_backtrack_gpu(void *km, int is_rot, int is_rev, int min_i
 	}
 	*m_cigar_ = m_cigar, *n_cigar_ = n_cigar, *cigar_ = cigar;
 }
+
+// CPU-only backtrack
 static inline void ksw_backtrack(void *km, int is_rot, int is_rev, int min_intron_len, const uint8_t *p, const int *off, const int *off_end, int n_col, int i0, int j0,
 								 int *m_cigar_, int *n_cigar_, uint32_t **cigar_)
 {
-	ksw_backtrack_gpu(km, is_rot, is_rev, min_intron_len, p, off, off_end, n_col, i0, j0, m_cigar_, n_cigar_, cigar_, 0);
+	ksw_backtrack_impl(km, is_rot, is_rev, min_intron_len, p, off, off_end, n_col, i0, j0, m_cigar_, n_cigar_, cigar_, 0);
+}
+
+// GPU-accelerated backtrack - uses GPU for CIGAR reversal
+static inline void ksw_backtrack_with_gpu(void *km, int is_rot, int is_rev, int min_intron_len, const uint8_t *p, const int *off, const int *off_end, int n_col, int i0, int j0,
+								 int *m_cigar_, int *n_cigar_, uint32_t **cigar_)
+{
+	ksw_backtrack_impl(km, is_rot, is_rev, min_intron_len, p, off, off_end, n_col, i0, j0, m_cigar_, n_cigar_, cigar_, 1);
 }
 
 static inline void ksw_cigar2eqx(void *km, const uint8_t *query, const uint8_t *target, int nc0, const uint32_t *ci0, int *mc1, int *nc1, uint32_t **ci1)
