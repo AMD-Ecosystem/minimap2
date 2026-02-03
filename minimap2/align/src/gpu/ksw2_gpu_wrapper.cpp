@@ -10,6 +10,11 @@
 #include <cstdlib>
 #include <cstdio>
 #include <vector>
+
+#ifdef HAVE_KALLOC
+#include "kalloc.h"
+#endif
+
 #include "ksw2.h"
 
 /* Forward declarations of GPU kernels (defined in separate .cpp files) */
@@ -28,10 +33,6 @@ __global__ void ksw_extz2_gpu(
     int qlen, const uint8_t *query, int tlen, const uint8_t *target, 
     int8_t m, const int8_t *mat,
     int8_t q, int8_t e, int w, int zdrop, int end_bonus, int flag, ksw_extz_t *ez);
-
-#ifdef HAVE_KALLOC
-#include "kalloc.h"
-#endif
 
 #define CHECK_HIP(call)                                                         \
 {                                                                               \
@@ -134,8 +135,20 @@ void ksw_extd2_gpu_wrapper(void *km, int qlen, const uint8_t *query, int tlen, c
     CHECK_HIP(hipGetLastError());
     CHECK_HIP(hipDeviceSynchronize());
 
-    // Copy result back
-    CHECK_HIP(hipMemcpy(ez, ez_d, sizeof(ksw_extz_t), hipMemcpyDeviceToHost));
+    // Copy only GPU-computed fields (not cigar/m_cigar/n_cigar which are host memory management)
+    ksw_extz_t ez_tmp;
+    CHECK_HIP(hipMemcpy(&ez_tmp, ez_d, sizeof(ksw_extz_t), hipMemcpyDeviceToHost));
+    ez->max = ez_tmp.max;
+    ez->zdropped = ez_tmp.zdropped;
+    ez->max_q = ez_tmp.max_q;
+    ez->max_t = ez_tmp.max_t;
+    ez->mqe = ez_tmp.mqe;
+    ez->mqe_t = ez_tmp.mqe_t;
+    ez->mte = ez_tmp.mte;
+    ez->mte_q = ez_tmp.mte_q;
+    ez->score = ez_tmp.score;
+    ez->reach_end = ez_tmp.reach_end;
+    ez->n_cigar = 0;  // Reset for new backtracking
 
     // backtracking if CIGAR is needed
     if (!(flag & KSW_EZ_SCORE_ONLY)) {
@@ -165,7 +178,7 @@ void ksw_extd2_gpu_wrapper(void *km, int qlen, const uint8_t *query, int tlen, c
         
         if (!ez->zdropped && !(flag & KSW_EZ_EXTZ_ONLY)) {
             // printf("[GPU] Using tlen-1=%d, qlen-1=%d for backtrack\n", tlen-1, qlen-1);
-            ksw_backtrack(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_ * 16,
+            ksw_backtrack_with_gpu(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_ * 16,
                           tlen - 1, qlen - 1, &ez->m_cigar, &ez->n_cigar, &ez->cigar);
             // printf("[GPU extd2 #%d] qlen=%d tlen=%d score=%d flag=0x%x CIGAR(%d ops): ", 
             //        call_count, qlen, tlen, ez->score, flag, ez->n_cigar);
@@ -176,7 +189,7 @@ void ksw_extd2_gpu_wrapper(void *km, int qlen, const uint8_t *query, int tlen, c
         } else if (!ez->zdropped && (flag & KSW_EZ_EXTZ_ONLY) && ez->mqe + end_bonus > (int)ez->max) {
             ez->reach_end = 1;
             // printf("[GPU EXTZ_ONLY reach_end] Using mqe_t=%d, qlen-1=%d for backtrack\n", ez->mqe_t, qlen-1);
-            ksw_backtrack(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_ * 16,
+            ksw_backtrack_with_gpu(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_ * 16,
                           ez->mqe_t, qlen - 1, &ez->m_cigar, &ez->n_cigar, &ez->cigar);
             // printf("[GPU extd2 #%d EXTZ_ONLY] qlen=%d tlen=%d score=%d flag=0x%x CIGAR(%d ops): ", 
             //        call_count, qlen, tlen, ez->score, flag, ez->n_cigar);
@@ -186,7 +199,7 @@ void ksw_extd2_gpu_wrapper(void *km, int qlen, const uint8_t *query, int tlen, c
             // printf("\n");
         } else if (ez->max_t >= 0 && ez->max_q >= 0) {
             // printf("[GPU zdrop] Using max_t=%d, max_q=%d for backtrack\n", ez->max_t, ez->max_q);
-            ksw_backtrack(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_ * 16,
+            ksw_backtrack_with_gpu(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_ * 16,
                           ez->max_t, ez->max_q, &ez->m_cigar, &ez->n_cigar, &ez->cigar);
             // printf("[GPU extd2 #%d zdrop] qlen=%d tlen=%d score=%d flag=0x%x CIGAR(%d ops): ", 
             //        call_count, qlen, tlen, ez->score, flag, ez->n_cigar);
@@ -295,8 +308,20 @@ void ksw_extz2_gpu_wrapper(void *km, int qlen, const uint8_t *query, int tlen, c
     CHECK_HIP(hipGetLastError());
     CHECK_HIP(hipDeviceSynchronize());
 
-    // Copy result back
-    CHECK_HIP(hipMemcpy(ez, ez_d, sizeof(ksw_extz_t), hipMemcpyDeviceToHost));
+    // Copy only GPU-computed fields (not cigar/m_cigar/n_cigar which are host memory management)
+    ksw_extz_t ez_tmp;
+    CHECK_HIP(hipMemcpy(&ez_tmp, ez_d, sizeof(ksw_extz_t), hipMemcpyDeviceToHost));
+    ez->max = ez_tmp.max;
+    ez->zdropped = ez_tmp.zdropped;
+    ez->max_q = ez_tmp.max_q;
+    ez->max_t = ez_tmp.max_t;
+    ez->mqe = ez_tmp.mqe;
+    ez->mqe_t = ez_tmp.mqe_t;
+    ez->mte = ez_tmp.mte;
+    ez->mte_q = ez_tmp.mte_q;
+    ez->score = ez_tmp.score;
+    ez->reach_end = ez_tmp.reach_end;
+    ez->n_cigar = 0;  // Reset for new backtracking
 
     // Handle backtracking if CIGAR is needed
     if (!(flag & KSW_EZ_SCORE_ONLY)) {
@@ -311,14 +336,14 @@ void ksw_extz2_gpu_wrapper(void *km, int qlen, const uint8_t *query, int tlen, c
         int rev_cigar = !!(flag & KSW_EZ_REV_CIGAR);
 
         if (!ez->zdropped && !(flag & KSW_EZ_EXTZ_ONLY)) {
-            ksw_backtrack(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_ * 16,
+            ksw_backtrack_with_gpu(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_ * 16,
                           tlen - 1, qlen - 1, &ez->m_cigar, &ez->n_cigar, &ez->cigar);
         } else if (!ez->zdropped && (flag & KSW_EZ_EXTZ_ONLY) && ez->mqe + end_bonus > (int)ez->max) {
             ez->reach_end = 1;
-            ksw_backtrack(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_ * 16,
+            ksw_backtrack_with_gpu(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_ * 16,
                           ez->mqe_t, qlen - 1, &ez->m_cigar, &ez->n_cigar, &ez->cigar);
         } else if (ez->max_t >= 0 && ez->max_q >= 0) {
-            ksw_backtrack(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_ * 16,
+            ksw_backtrack_with_gpu(km, 1, rev_cigar, 0, (uint8_t*)p_host, off, off_end, n_col_ * 16,
                           ez->max_t, ez->max_q, &ez->m_cigar, &ez->n_cigar, &ez->cigar);
         }
 

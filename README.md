@@ -180,6 +180,7 @@ man ./minimap2.1
     - [Working with >65535 CIGAR operations](#long-cigar)
     - [The cs optional tag](#cs)
     - [Working with the PAF format](#paftools)
+    - [Debug and Diagnostic Output](#debug-output)
   - [Algorithm overview](#algo)
   - [Getting help](#help)
   - [Citing minimap2](#cite)
@@ -426,6 +427,86 @@ processes alignments in the PAF format. It calls variants from
 assembly-to-reference alignment, lifts over BED files based on alignment,
 converts between formats and provides utilities for various evaluations. For
 details, please see [misc/README.md](misc/README.md).
+
+#### <a name="debug-output"></a>Debug and Diagnostic Output
+
+Minimap2 has three separate message systems for controlling output verbosity and diagnostics:
+
+**1. Standard Output Messages (`mm_log_info`)**
+
+Controlled by the `-v` flag (default: 3):
+```sh
+minimap2 -v 0 ...  # Suppress all non-essential messages (quiet mode)
+minimap2 -v 1 ...  # Minimal messages
+minimap2 -v 2 ...  # Normal messages
+minimap2 -v 3 ...  # Verbose messages (default)
+```
+
+User-facing diagnostic flags output via this system:
+- `--print-chains`: Print chaining information to stdout
+- `--print-seeds`: Print seeding information to stdout  
+- `--print-qname`: Print query name information to stdout
+
+**2. Debug Log Output (`mm_log_debug`)**
+
+Internal debugging messages can be redirected to a file using `--debug-log`:
+```sh
+minimap2 --debug-log debug.txt ...  # Write debug messages to debug.txt
+```
+
+Without this flag, debug messages go to stderr. Debug messages are controlled by compile-time flags:
+- `MM_DEBUG_SEED_VERBOSE`: Enable seed mapping debug messages
+- `MM_DEBUG_CHAIN_VERBOSE`: Enable chaining debug messages
+- `MM_DEBUG_ALIGN_VERBOSE`: Enable alignment debug messages
+
+**Runtime Verbosity Flags**
+
+Some debug output has multiple verbosity levels controlled by runtime flags:
+
+| Output | Verbosity | Condition |
+|--------|-----------|-----------|
+| GPU FINAL CIGAR (full string) | High | `--print-aln-seq` runtime flag |
+| Alignment Results (dp_score + CIGAR count) | Basic | `MM_DEBUG_ALIGN_VERBOSE` compile flag |
+| Seed INPUT/OUTPUT (first/last 10 anchors) | Basic | `MM_DEBUG_SEED_VERBOSE` compile flag |
+
+Example usage:
+```sh
+# Basic alignment summary (compile with -DMM_DEBUG_ALIGN_VERBOSE)
+minimap2 -a ref.fa query.fq > output.sam
+
+# Full CIGAR strings from GPU alignment (requires --print-aln-seq)
+minimap2 -a --gpu-align --print-aln-seq ref.fa query.fq > output.sam
+```
+
+**3. GPU Diagnostic Messages (`mm_gpu_log_info`)**
+
+GPU-specific diagnostic messages are always written to the debug log file (or stderr if no debug log is specified). These include:
+- GPU memory allocations and deallocations
+- Kernel launch information
+- GPU processing statistics
+- Device synchronization events
+
+**Output Stream Separation**
+
+For clean output separation:
+```sh
+# Redirect stdout to SAM file, stderr to error log
+minimap2 -v 0 -a ref.fa query.fq > output.sam 2> errors.log
+
+# Also capture debug messages to a separate file
+minimap2 -v 0 -a --debug-log debug.txt ref.fa query.fq > output.sam 2> errors.log
+
+# Use --print-chains with clean separation
+minimap2 -v 0 -c --print-chains ref.fa query.fq > chains.paf 2> errors.log
+```
+
+**Build-time Debug Levels**
+
+The makefile `DEBUG` variable controls GPU kernel debug output:
+- `DEBUG=` (empty): Minimal output (production use)
+- `DEBUG=info`: Print GPU chaining kernel statistics
+- `DEBUG=analyze`: Calculate kernel throughput (adds device synchronization overhead)
+- `DEBUG=verbose`: Print detailed kernel launch and debug information
 
 ### <a name="algo"></a>Algorithm overview
 

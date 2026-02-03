@@ -13,6 +13,7 @@
 #include "plchain.h"
 #include <utility>
 #include <algorithm>
+#include "mm_log.h"
 
 #ifdef DEBUG_CHECK
 #include "planalyze.cuh"
@@ -231,10 +232,6 @@ int plchain_post_gpu_helper(streamSetup_t stream_setup, int stream_id, Misc misc
         // regorg long to each host mem ptr
         // NOTE: this is the number of long segs till this microbatch
         unsigned int long_segs_num = stream_setup.streams[stream_id].host_mems[uid].long_segs_num[0];
-#ifdef DEBUG_VERBOSE
-    fprintf(stderr, "[Debug] %s (%s:%d) MICROBATCH$%d FINISHED: long seg %lu - %u", 
-                __func__, __FILE__, __LINE__, uid, long_seg_idx, long_segs_num);
-#endif // DEBUG_VERBOSE
         size_t total_n_long_segs = 0;
         for (; long_seg_idx < long_segs_num; long_seg_idx++) {
             for (size_t i = long_segs[long_seg_idx].start_idx;
@@ -258,33 +255,50 @@ int plchain_post_gpu_helper(streamSetup_t stream_setup, int stream_id, Misc misc
             (stream_setup.streams[stream_id].host_mems[uid].total_n - total_n_long_segs) /
             kernel_runtime_ms[uid] / (float)1000;
 #ifdef DEBUG_VERBOSE
-        fprintf(stderr, ", %.2f%% anchors are in long segs. \n", (float)total_n_long_segs /  stream_setup.streams[stream_id].host_mems[uid].total_n * 100);
+    mm_log_debug("%s (%s:%d) MICROBATCH$%d FINISHED: long seg %lu - %u, %.2f%% anchors are in long segs.", 
+                __func__, __FILE__, __LINE__, uid, long_seg_idx, long_segs_num,
+                stream_setup.streams[stream_id].host_mems[uid].total_n > 0 ? 
+                (float)total_n_long_segs / stream_setup.streams[stream_id].host_mems[uid].total_n * 100 : 0.0f);
 #endif // DEBUG_VERBOSE
 #endif // DEBUG_PRINT
     }
 
 #ifdef DEBUG_PRINT
-    fprintf(stderr, "----------------------------------------------------------------------------\n                  ");
-    for (int uid = 0; uid < score_kernel_config.micro_batch; uid++) fprintf(stderr, "Short%d     ", uid);
-    fprintf(stderr, "Long\n");
-    fprintf(stderr, "----------------------------------------------------------------------------\n");
-    fprintf(stderr, "Mem Usage  = ");
-    for (int uid = 0; uid < score_kernel_config.micro_batch; uid++) fprintf(stderr, " %9.2f%%", kernel_mem_usage[uid]);
-    fprintf(stderr, " %9.2f %%\n", kernel_mem_usage[score_kernel_config.micro_batch]);
-    fprintf(stderr, "Runtime(s) = ");
-    for (int uid = 0; uid < score_kernel_config.micro_batch; uid++) fprintf(stderr, "%11.2f", kernel_runtime_ms[uid] / 1000);
-    fprintf(stderr, " %11.2f\n", kernel_runtime_ms[score_kernel_config.micro_batch] / 1000);
-    fprintf(stderr, "BW (Ma/s)  = ");
-    for (int uid = 0; uid < score_kernel_config.micro_batch; uid++) fprintf(stderr, "%11.2f", kernel_throughput_anchors[uid]);
-    fprintf(stderr, " %11.2f\n", kernel_throughput_anchors[score_kernel_config.micro_batch]);
-    fprintf(stderr, "BW(Mpair/s)= ");
-        for (int uid = 0; uid < score_kernel_config.micro_batch; uid++) fprintf(stderr, "%11.2f", kernel_throughput[uid]);
-    fprintf(stderr, " %11.2f\n", kernel_throughput[score_kernel_config.micro_batch]);
-    fprintf(stderr, "----------------------------------------------------------------------------\n");
-    if (kernel_mem_usage[score_kernel_config.micro_batch] > 99){
-        fprintf(stderr,
-                "[WARNING] long segment buffer is full. Consider increase "
-                "long_seg_buffer_size to improve performance.\n");
+    // Only print performance table if there was actual work done (n_reads > 0)
+    if (n_reads > 0) {
+        // Build performance table as a single string to avoid interleaving with other log messages
+        char table_buf[2048];
+        int pos = 0;
+        pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, 
+            "----------------------------------------------------------------------------\n                  ");
+        for (int uid = 0; uid < score_kernel_config.micro_batch; uid++) 
+            pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, "Short%d     ", uid);
+        pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, "Long\n");
+        pos += snprintf(table_buf + pos, sizeof(table_buf) - pos,
+            "----------------------------------------------------------------------------\n");
+        pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, "Mem Usage  = ");
+        for (int uid = 0; uid < score_kernel_config.micro_batch; uid++) 
+            pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, " %9.2f%%", kernel_mem_usage[uid]);
+        pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, " %9.2f %%\n", kernel_mem_usage[score_kernel_config.micro_batch]);
+        pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, "Runtime(s) = ");
+        for (int uid = 0; uid < score_kernel_config.micro_batch; uid++) 
+            pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, "%11.2f", kernel_runtime_ms[uid] / 1000);
+        pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, " %11.2f\n", kernel_runtime_ms[score_kernel_config.micro_batch] / 1000);
+        pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, "BW (Ma/s)  = ");
+        for (int uid = 0; uid < score_kernel_config.micro_batch; uid++) 
+            pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, "%11.2f", kernel_throughput_anchors[uid]);
+        pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, " %11.2f\n", kernel_throughput_anchors[score_kernel_config.micro_batch]);
+        pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, "BW(Mpair/s)= ");
+        for (int uid = 0; uid < score_kernel_config.micro_batch; uid++) 
+            pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, "%11.2f", kernel_throughput[uid]);
+        pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, " %11.2f\n", kernel_throughput[score_kernel_config.micro_batch]);
+        pos += snprintf(table_buf + pos, sizeof(table_buf) - pos,
+            "----------------------------------------------------------------------------");
+        mm_gpu_log_info("\n%s", table_buf);
+        if (kernel_mem_usage[score_kernel_config.micro_batch] > 99){
+            mm_log_warn("long segment buffer is full. Consider increase "
+                    "long_seg_buffer_size to improve performance.");
+        }
     }
 #endif 
 
@@ -327,7 +341,7 @@ void plchain_cal_score_async(chain_read_t **reads_, int *n_read_, Misc misc, str
         total_n += reads[i].n;
     } // compute total_n first
 #ifdef DEBUG_PRINT
-    fprintf(stderr, "[Info] %s (%s:%d) Launching Batch: n_read %d, total anchors %lu (mem usage: %.2f%%)\n", __func__, __FILE__, __LINE__, n_read, total_n, (float)total_n/stream_setup.max_anchors_stream*100);
+    mm_log_debug("%s (%s:%d) Launching Batch: n_read %d, total anchors %lu (mem usage: %.2f%%)", __func__, __FILE__, __LINE__, n_read, total_n, (float)total_n/stream_setup.max_anchors_stream*100);
 #endif // DEBUG_PRINT
 
     // reset long seg counters
@@ -373,7 +387,7 @@ void plchain_cal_score_async(chain_read_t **reads_, int *n_read_, Misc misc, str
             cut_num += (reads[read_end].n - 1) / an_p_cut + 1;
         }
 #ifdef DEBUG_VERBOSE
-        fprintf(stderr, "[Debug] %s (%s:%d) MICROBATCH#%d batch_n %lu, read_start %d, read_end %d usage %.2f %%\n", __func__, __FILE__, __LINE__, uid, batch_n, read_start, read_end, (float)batch_n/stream_setup.max_anchors_stream*100);
+        mm_log_debug("%s (%s:%d) MICROBATCH#%d batch_n %lu, read_start %d, read_end %d usage %.2f %%", __func__, __FILE__, __LINE__, uid, batch_n, read_start, read_end, (float)batch_n/stream_setup.max_anchors_stream*100);
 #endif // DEBUG_VERBOS 
 
 #ifdef DEBUG_PRINT
@@ -427,7 +441,7 @@ void plchain_cal_score_async(chain_read_t **reads_, int *n_read_, Misc misc, str
 
 // FIXME: temporary solution for microbatching
     if (read_start < n_read) {
-        fprintf(stderr, "[WARNING] Unable to fit reads %d - %d into a microbatch. Fall back to cpu chaining\n", read_start, n_read-1);
+        mm_log_warn("Unable to fit reads %d - %d into a microbatch. Fall back to cpu chaining", read_start, n_read-1);
     }
 
     // step6: copy back long_segs_og
@@ -480,15 +494,15 @@ void init_stream_gpu(size_t* total_n, int* max_reads, int *min_n, char gpu_confi
     plrange_upload_misc(misc);
     plscore_upload_misc(misc);
 #ifdef DEBUG_PRINT
-    fprintf(stderr, "[Info::%s] gpu initialized for chaining with config %s\n", __func__, gpu_config_file);
-    fprintf(stderr, "[Info::%s] Compile time config: \n", __func__);
+    mm_gpu_log_info("gpu initialized for chaining with config %s", gpu_config_file);
+    mm_gpu_log_info("Compile time config:");
 #ifdef USEHIP
-    fprintf(stderr, "\t\t USE HIP\n");
+    mm_gpu_log_info("  USE HIP");
 #else
-    fprintf(stderr, "\t\t USE CUDA\n");
+    mm_gpu_log_info("  USE CUDA");
 #endif // USEHIP
 #ifdef MAX_MICRO_BATCH
-    fprintf(stderr, "\t\t MAX MICRO BATCH       \t%d\n", MAX_MICRO_BATCH);
+    mm_gpu_log_info("  MAX MICRO BATCH: %d", MAX_MICRO_BATCH);
 #endif // MAX_MICRO_BATCH
 #endif  // DEBUG_PRINT
 }
@@ -638,7 +652,7 @@ void free_stream_gpu(int n_threads){
     size_t gpu_free_mem, gpu_total_mem;
     cudaMemGetInfo(&gpu_free_mem, &gpu_total_mem);
 #ifdef DEBUG_PRINT
-        fprintf(stderr, "[Info] GPU free mem: %f GB, total mem: %f GB (after cleanup) \n", (float)gpu_free_mem / OneG, (float)gpu_total_mem / OneG);
+        mm_gpu_log_info("GPU free mem: %.2f GB, total mem: %.2f GB (after cleanup)", (float)gpu_free_mem / OneG, (float)gpu_total_mem / OneG);
 #endif
 }
 

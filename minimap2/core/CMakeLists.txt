@@ -20,7 +20,7 @@ target_include_directories(mm2_core
     PRIVATE
         # Implementation includes needed to compile core sources
         $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/minimap2/include>
-        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/cJSON>
+        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/external/cJSON>
 )
 
 target_link_libraries(mm2_core
@@ -28,6 +28,7 @@ target_link_libraries(mm2_core
         ZLIB::ZLIB
         Threads::Threads
         m
+        mm_log
 )
 
 set_target_properties(mm2_core PROPERTIES

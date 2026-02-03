@@ -3,6 +3,23 @@
 # Dependency chain: core -> seed -> chain -> align -> libminimap2
 
 # ============================================================================
+# Logging Library (C++ wrapper around spdlog for C code)
+# ============================================================================
+# Use spdlog from submodule - MUST be built before component libraries
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(SPDLOG_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+add_subdirectory(${CMAKE_SOURCE_DIR}/external/spdlog ${CMAKE_BINARY_DIR}/external/spdlog)
+
+add_library(mm_log ${CMAKE_CURRENT_SOURCE_DIR}/src/mm_log.cpp)
+target_include_directories(mm_log 
+    PUBLIC 
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+target_link_libraries(mm_log PUBLIC spdlog::spdlog)
+target_compile_features(mm_log PRIVATE cxx_std_11)
+set_target_properties(mm_log PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# ============================================================================
 # Component Libraries (Static Libraries)
 # ============================================================================
 # Each component is built as a separate static library in its own subdirectory.
@@ -57,7 +74,7 @@ target_include_directories(minimap2
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/chain/include>
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/chain/include/gpu>
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/align/include>
-        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/cJSON>
+        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/external/cJSON>
 )
 
 # Link component libraries (chain of dependencies: align->chain->seed->core)
@@ -66,15 +83,25 @@ target_include_directories(minimap2
 target_link_libraries(minimap2 
     PRIVATE 
         mm2_align
+        mm_log
     PUBLIC
         ${GPU_LIBS}
 )
+
+# Add GPU-specific compile definitions for map.c which uses MM_ENABLE_HIP guards
+if(GPU STREQUAL "AMD")
+    target_compile_definitions(minimap2 PRIVATE MM_ENABLE_HIP)
+endif()
 
 # ============================================================================
 # Main Executable
 # ============================================================================
 
 add_executable(minimap2_tool ${CMAKE_CURRENT_SOURCE_DIR}/src/main.c)
+# Add GPU-specific compile definitions for main.c which uses MM_ENABLE_HIP guards
+if(GPU STREQUAL "AMD")
+    target_compile_definitions(minimap2_tool PRIVATE MM_ENABLE_HIP)
+endif()
 if(SUFFIX)
     set_target_properties(minimap2_tool PROPERTIES OUTPUT_NAME minimap2${SUFFIX})
 else()

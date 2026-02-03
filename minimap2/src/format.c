@@ -9,6 +9,7 @@
 #include "align_priv.h"
 #include "kseq.h"
 #include "bseq.h"
+#include "mm_log.h"
 
 static char mm_rg_id[256];
 
@@ -89,24 +90,24 @@ static int sam_write_rg_line(kstring_t *str, const char *s)
 	memset(mm_rg_id, 0, 256);
 	if (s == 0) return 0;
 	if (strstr(s, "@RG") != s) {
-		if (mm_verbose >= 1) fprintf(stderr, "[ERROR] the read group line is not started with @RG\n");
+		if (mm_verbose >= 1) mm_log_error("the read group line is not started with @RG");
 		goto err_set_rg;
 	}
 	if (strstr(s, "\t") != NULL) {
-		if (mm_verbose >= 1) fprintf(stderr, "[ERROR] the read group line contained literal <tab> characters -- replace with escaped tabs: \\t\n");
+		if (mm_verbose >= 1) mm_log_error("the read group line contained literal <tab> characters -- replace with escaped tabs: \\t");
 		goto err_set_rg;
 	}
 	rg_line = (char*)malloc(strlen(s) + 1);
 	strcpy(rg_line, s);
 	mm_escape(rg_line);
 	if ((p = strstr(rg_line, "\tID:")) == 0) {
-		if (mm_verbose >= 1) fprintf(stderr, "[ERROR] no ID within the read group line\n");
+		if (mm_verbose >= 1) mm_log_error("no ID within the read group line");
 		goto err_set_rg;
 	}
 	p += 4;
 	for (q = p; *q && *q != '\t' && *q != '\n'; ++q);
 	if (q - p + 1 > 256) {
-		if (mm_verbose >= 1) fprintf(stderr, "[ERROR] @RG:ID is longer than 255 characters\n");
+		if (mm_verbose >= 1) mm_log_error("@RG:ID is longer than 255 characters");
 		goto err_set_rg;
 	}
 	for (q = p, r = mm_rg_id; *q && *q != '\t' && *q != '\n'; ++q)
