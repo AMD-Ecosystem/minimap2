@@ -5,6 +5,7 @@
 #include "kalloc.h"
 #include "khash.h"
 #include "hit_priv.h"
+#include "mm_profiler.h"
 
 static inline void mm_cal_fuzzy_len(mm_reg1_t *r, const mm128_t *a)
 {
@@ -52,11 +53,15 @@ static inline uint64_t hash64(uint64_t key)
 
 mm_reg1_t *mm_gen_regs(void *km, uint32_t hash, int qlen, int n_u, uint64_t *u, mm128_t *a, int is_qstrand) // convert chains to hits
 {
+	MM_PROFILE_ALIGN("gen_regs");
 	mm128_t *z, tmp;
 	mm_reg1_t *r;
 	int i, k;
 
-	if (n_u == 0) return 0;
+	if (n_u == 0) {
+		MM_PROFILE_RANGE_POP();
+		return 0;
+	}
 
 	// sort by score
 	z = (mm128_t*)kmalloc(km, n_u * 16);
@@ -85,6 +90,7 @@ mm_reg1_t *mm_gen_regs(void *km, uint32_t hash, int qlen, int n_u, uint64_t *u, 
 		mm_reg_set_coor(ri, qlen, a, is_qstrand);
 	}
 	kfree(km, z);
+	MM_PROFILE_RANGE_POP();
 	return r;
 }
 
@@ -125,9 +131,13 @@ void mm_split_reg(mm_reg1_t *r, mm_reg1_t *r2, int n, int qlen, mm128_t *a, int 
 
 void mm_set_parent(void *km, float mask_level, int mask_len, int n, mm_reg1_t *r, int sub_diff, int hard_mask_level, float alt_diff_frac) // and compute mm_reg1_t::subsc
 {
+	MM_PROFILE_ALIGN("set_parent");
 	int i, j, k, *w;
 	uint64_t *cov;
-	if (n <= 0) return;
+	if (n <= 0) {
+		MM_PROFILE_RANGE_POP();
+		return;
+	}
 	for (i = 0; i < n; ++i) r[i].id = i;
 	cov = (uint64_t*)kmalloc(km, n * sizeof(uint64_t));
 	w = (int*)kmalloc(km, n * sizeof(int));
@@ -184,15 +194,20 @@ set_parent_test:
 	}
 	kfree(km, cov);
 	kfree(km, w);
+	MM_PROFILE_RANGE_POP();
 }
 
 void mm_hit_sort(void *km, int *n_regs, mm_reg1_t *r, float alt_diff_frac)
 {
+	MM_PROFILE_ALIGN("hit_sort");
 	int32_t i, n_aux, n = *n_regs, has_cigar = 0, no_cigar = 0;
 	mm128_t *aux;
 	mm_reg1_t *t;
 
-	if (n <= 1) return;
+	if (n <= 1) {
+		MM_PROFILE_RANGE_POP();
+		return;
+	}
 	aux = (mm128_t*)kmalloc(km, n * 16);
 	t = (mm_reg1_t*)kmalloc(km, n * sizeof(mm_reg1_t));
 	for (i = n_aux = 0; i < n; ++i) {
@@ -216,6 +231,7 @@ void mm_hit_sort(void *km, int *n_regs, mm_reg1_t *r, float alt_diff_frac)
 	*n_regs = n_aux;
 	kfree(km, aux);
 	kfree(km, t);
+	MM_PROFILE_RANGE_POP();
 }
 
 int mm_set_sam_pri(int n, mm_reg1_t *r)
@@ -290,6 +306,7 @@ int mm_filter_strand_retained(int n_regs, mm_reg1_t *r)
 
 void mm_filter_regs(const mm_mapopt_t *opt, int qlen, int *n_regs, mm_reg1_t *regs)
 { // NB: after this call, mm_reg1_t::parent can be -1 if its parent filtered out
+	MM_PROFILE_ALIGN("filter_regs");
 	int i, k;
 	for (i = k = 0; i < *n_regs; ++i) {
 		mm_reg1_t *r = &regs[i];
@@ -307,6 +324,7 @@ void mm_filter_regs(const mm_mapopt_t *opt, int qlen, int *n_regs, mm_reg1_t *re
 		}
 	}
 	*n_regs = k;
+	MM_PROFILE_RANGE_POP();
 }
 
 int mm_squeeze_a(void *km, int n_regs, mm_reg1_t *regs, mm128_t *a)
@@ -421,11 +439,12 @@ static void mm_set_inv_mapq(void *km, int n_regs, mm_reg1_t *regs)
 
 void mm_set_mapq(void *km, int n_regs, mm_reg1_t *regs, int min_chain_sc, int match_sc, int rep_len, int is_sr)
 {
+	MM_PROFILE_ALIGN("set_mapq");
 	static const float q_coef = 40.0f;
 	int64_t sum_sc = 0;
 	float uniq_ratio;
 	int i;
-	if (n_regs == 0) return;
+	if (n_regs == 0) { MM_PROFILE_RANGE_POP(); return; }
 	for (i = 0; i < n_regs; ++i)
 		if (regs[i].parent == regs[i].id)
 			sum_sc += regs[i].score;
@@ -464,4 +483,5 @@ void mm_set_mapq(void *km, int n_regs, mm_reg1_t *regs, int min_chain_sc, int ma
 		} else r->mapq = 0;
 	}
 	mm_set_inv_mapq(km, n_regs, regs);
+	MM_PROFILE_RANGE_POP();
 }

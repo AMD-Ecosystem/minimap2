@@ -10,6 +10,7 @@
 #include "mm2_seed.h"
 #include "khash.h"
 #include "mm_log.h"
+#include "mm_profiler.h"
 
 #ifdef MM_ENABLE_HIP
 #include "gpu/plutils.h"
@@ -371,37 +372,38 @@ static mm_reg1_t* align_regs(const mm_mapopt_t* opt, const mm_idx_t* mi, void* k
  */
 void mm_map_frag(const mm_idx_t* mi, int n_segs, const int* qlens, const char** seqs, int* n_regs, mm_reg1_t** regs, mm_tbuf_t* b, const mm_mapopt_t* opt, const char* qname)
 {
-	int i;
+	int i, qlen_sum = 0;
 	chain_read_t read;
 
-	// Initialize output
+	// Initialize output (must be done even on early return)
 	for (i = 0; i < n_segs; ++i) {
 		n_regs[i] = 0;
 		regs[i] = NULL;
 	}
 
-	// Validate inputs
-	if (!mi || !qlens || !seqs || !n_regs || !regs || !b || !opt) {
+	// Early validation - return before profiling starts
+	if (!mi || !qlens || !seqs || !n_regs || !regs || !b || !opt)
 		return;
-	}
+	if (n_segs <= 0 || n_segs > MM_MAX_SEG)
+		return;
 
-	if (n_segs <= 0 || n_segs > MM_MAX_SEG) return;
+	// Calculate total query length for validation
+	for (i = 0; i < n_segs; ++i)
+		qlen_sum += qlens[i];
+	if (qlen_sum == 0)
+		return;
+	if (opt->max_qlen > 0 && qlen_sum > opt->max_qlen)
+		return;
+
+	// All validation passed - start profiling
+	MM_PROFILE_FUNCTION();
 
 	// Initialize chain_read_t structure
 	memset(&read, 0, sizeof(chain_read_t));
-
-	// Set up sequence metadata
 	read.n_seg = n_segs;
 	read.qlens = (int*)qlens;
 	read.qseqs = seqs;
-
-	// Calculate total query length
-	for (i = 0; i < n_segs; ++i) {
-		read.seq.qlen_sum += qlens[i];
-	}
-
-	if (read.seq.qlen_sum == 0) return;
-	if (opt->max_qlen > 0 && read.seq.qlen_sum > opt->max_qlen) return;
+	read.seq.qlen_sum = qlen_sum;
 
 	if (qname) {
 		strncpy(read.seq.name, qname, sizeof(read.seq.name) - 1);
@@ -411,16 +413,22 @@ void mm_map_frag(const mm_idx_t* mi, int n_segs, const int* qlens, const char** 
 	}
 
 	// Stage 1: Seed - Find k-mer matches
+	MM_PROFILE_SEED("mm_map_seed");
 	mm_map_seed(mi, opt, &read, &b->timers[MM_TIME_SEED], b->km);
+	MM_PROFILE_RANGE_POP();
 
 	// Stage 2: Chain - Link seeds into chains (if seeds were found)
 	if (read.n > 0) {
+		MM_PROFILE_CHAIN("mm_map_chain");
 		mm_map_chain(mi, opt, &read, &b->timers[MM_TIME_CHAIN], b->km);
+		MM_PROFILE_RANGE_POP();
 	}
 
 	// Stage 3: Align - Perform sequence alignment (if chains were found)
 	if (read.n_u > 0) {
+		MM_PROFILE_ALIGN("mm_map_align");
 		mm_map_align(mi, opt, &read, regs, n_regs, &b->timers[MM_TIME_ALIGN], b->km);
+		MM_PROFILE_RANGE_POP();
 	}
 
 	// Memory pool management: check and reset if pool grows too large
@@ -437,6 +445,8 @@ void mm_map_frag(const mm_idx_t* mi, int n_segs, const int* qlens, const char** 
 			b->km = km_init();
 		}
 	}
+
+	MM_PROFILE_FUNCTION_END();
 }
 
 /**
@@ -567,6 +577,266 @@ static void mm_trbuf_is_full(mm_trbuf_t* tr, step_t* s)
 	}
 }
 
+// ============================================================================
+// Stage Wrapper Functions for Profiling and Modularity
+// ============================================================================
+
+/**
+ * prepare_read_for_batch: Prepare a single read/fragment for batch processing
+ * @param s step_t structure with sequence data
+ * @param i fragment index
+ * @param read_ptr pointer to chain_read_t to populate
+ * @param km memory pool for allocations
+ * @param pe_ori paired-end orientation settings
+ * @return number of independent reads created (1 for paired, n_seg for independent)
+ *
+ * Prepares chain_read_t structures for a fragment. In independent mode (--no-pairing),
+ * creates separate structures for each segment. In paired mode, creates a single
+ * structure containing both segments.
+ */
+static int prepare_read_for_batch(step_t* s, long i, chain_read_t* read_ptr, void* km, int pe_ori)
+{
+	int j, off = s->seg_off[i];
+	int n_indep_reads = (s->p->opt->flag & MM_F_INDEPEND_SEG) ? s->n_seg[i] : 1;
+
+	if (s->p->opt->flag & MM_F_INDEPEND_SEG) {
+		// Independent mode: each segment gets its own chain_read_t structure
+		for (j = 0; j < s->n_seg[i]; ++j) {
+			read_ptr->qlens = (int*)kmalloc(km, sizeof(int));
+			read_ptr->qseqs = (const char**)kmalloc(km, sizeof(const char*));
+
+			// Apply reverse complement if needed
+			if (s->n_seg[i] == 2 && ((j == 0 && (pe_ori >> 1 & 1)) || (j == 1 && (pe_ori & 1))))
+				mm_revcomp_bseq(&s->seq[off + j]);
+
+			read_ptr->qlens[0] = s->seq[off + j].l_seq;
+			read_ptr->qseqs[0] = s->seq[off + j].seq;
+			read_ptr->n_seg = 1;
+			read_ptr->seq.i = i;
+			read_ptr->seq.seg_id = j;
+			strcpy(read_ptr->seq.name, s->seq[off + j].name);
+			read_ptr->seq.n_alt = s->p->mi->n_alt;
+			read_ptr->seq.is_alt = 0;
+			read_ptr++;
+		}
+	} else {
+		// Paired mode: both segments in single chain_read_t
+		read_ptr->qlens = (int*)kmalloc(km, s->n_seg[i] * sizeof(int));
+		read_ptr->qseqs = (const char**)kmalloc(km, s->n_seg[i] * sizeof(const char*));
+		read_ptr->n_seg = s->n_seg[i];
+
+		for (j = 0; j < s->n_seg[i]; ++j) {
+			if (s->n_seg[i] == 2 && ((j == 0 && (pe_ori >> 1 & 1)) || (j == 1 && (pe_ori & 1))))
+				mm_revcomp_bseq(&s->seq[off + j]);
+			read_ptr->qlens[j] = s->seq[off + j].l_seq;
+			read_ptr->qseqs[j] = s->seq[off + j].seq;
+		}
+
+		read_ptr->seq.i = i;
+		read_ptr->seq.seg_id = 0;
+		strcpy(read_ptr->seq.name, s->seq[off].name);
+		read_ptr->seq.n_alt = s->p->mi->n_alt;
+		read_ptr->seq.is_alt = 0;
+	}
+
+	return n_indep_reads;
+}
+
+/**
+ * process_seeding_batch: Run seeding stage on prepared reads
+ * @param s step_t structure
+ * @param read_ptr pointer to first read (will be decremented)
+ * @param n_reads number of reads to process
+ * @param timer pointer to seed timer accumulator
+ * @param km memory pool
+ * @param batch batch structure to update anchor counts
+ *
+ * Runs mm_map_seed() on each read and updates batch anchor counts.
+ * Note: read_ptr is expected to point one past the last read (will decrement).
+ */
+static void process_seeding_batch(step_t* s, chain_read_t* read_ptr, int n_reads,
+                                   double* timer, void* km, mm_batch_trbuf_t* batch)
+{
+	for (int j = 0; j < n_reads; j++) {
+		read_ptr--;
+		mm_map_seed(s->p->mi, s->p->opt, read_ptr, timer, km);
+		batch->total_n += read_ptr->n;
+		assert(read_ptr->n_mini_pos >= 0);
+	}
+}
+
+/**
+ * process_chaining_batch_cpu: Run CPU chaining on a batch of reads
+ * @param s step_t structure
+ * @param batch batch containing reads to chain
+ * @param timer pointer to chain timer accumulator
+ *
+ * Processes all reads in the batch through CPU chaining (mg_lchain_dp).
+ */
+static void process_chaining_batch_cpu(step_t* s, mm_batch_trbuf_t* batch, double* timer)
+{
+	for (int iread = 0; iread < batch->count; iread++) {
+		mm_map_chain(s->p->mi, s->p->opt, &batch->reads[iread], timer, batch->km);
+	}
+}
+
+#ifdef MM_ENABLE_HIP
+/**
+ * process_chaining_batch_gpu: Run GPU chaining with CPU fallback
+ * @param s step_t structure
+ * @param tr thread read buffer with batch pipeline
+ * @param timer pointer to chain timer accumulator
+ * @param tid thread ID
+ * @return 1 if GPU processed batch, 0 if batch was queued
+ *
+ * Submits batch to GPU for chaining. Handles the 3-batch pipeline:
+ * - Submits acc_batch to GPU
+ * - Retrieves results for launched_batch
+ * - Rotates batches through pipeline
+ * Falls back to CPU for reads that don't fit in GPU microbatch.
+ */
+static int process_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, double* timer, int tid)
+{
+	mm_batch_trbuf_t kernel_batch = tr->acc_batch;
+	chain_stream_gpu(s->p->mi, s->p->opt, &kernel_batch.reads, &kernel_batch.count, tid, tr->launched_batch.km);
+
+	if (kernel_batch.reads) {
+		// GPU returned results - process any CPU fallback reads
+		assert(tr->has_launched);
+		for (; kernel_batch.count < tr->launched_batch.count; kernel_batch.count++) {
+			if (mm_verbose >= 2)
+				mm_log_warn("Run CPU kernel for read %d", kernel_batch.count);
+			mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], timer, tr->launched_batch.km);
+		}
+		assert(kernel_batch.count == tr->launched_batch.count);
+
+		// Rotate batches: launched->pending, acc->launched, pending->acc
+		kernel_batch = tr->launched_batch;
+		tr->launched_batch = tr->acc_batch;
+		tr->acc_batch = tr->pending_batch;
+		tr->pending_batch = kernel_batch;
+		tr->is_pending = 1;
+	} else {
+		// No results yet - just rotate
+		assert(!tr->has_launched);
+		kernel_batch = tr->launched_batch;
+		tr->launched_batch = tr->acc_batch;
+		tr->acc_batch = tr->pending_batch;
+		tr->pending_batch = kernel_batch;
+		tr->is_pending = 0;
+	}
+
+	tr->is_full = 0;
+	tr->has_launched = 1;
+	return kernel_batch.reads ? 1 : 0;
+}
+
+/**
+ * finish_chaining_batch_gpu: Finish remaining GPU chaining work
+ * @param s step_t structure
+ * @param tr thread read buffer
+ * @param timer pointer to chain timer accumulator
+ * @param tid thread ID
+ *
+ * Called at end of input to flush any remaining GPU work.
+ * Retrieves final batch from GPU and processes CPU fallback reads.
+ */
+static void finish_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, double* timer, int tid)
+{
+	mm_batch_trbuf_t kernel_batch;
+	finish_stream_gpu(s->p->mi, s->p->opt, &kernel_batch.reads, &kernel_batch.count, tid, tr->launched_batch.km);
+
+	// CPU fallback for reads that didn't fit in microbatch
+	for (; kernel_batch.count < tr->launched_batch.count; kernel_batch.count++) {
+		if (mm_verbose >= 2)
+			mm_log_warn("Run CPU kernel for read %d", kernel_batch.count);
+		mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], timer, kernel_batch.km);
+	}
+	assert(kernel_batch.count == tr->launched_batch.count);
+
+	// Final rotation
+	kernel_batch = tr->launched_batch;
+	tr->is_full = 0;
+	tr->is_pending = 1;
+	tr->has_launched = 0;
+	tr->launched_batch = tr->acc_batch;
+	tr->acc_batch = tr->pending_batch;
+	tr->pending_batch = kernel_batch;
+}
+#endif // MM_ENABLE_HIP
+
+/**
+ * process_alignment_batch: Run alignment stage on chained reads
+ * @param s step_t structure
+ * @param batch batch containing chained reads
+ * @param timer pointer to align timer accumulator
+ * @param pe_ori paired-end orientation settings
+ * @param debug_start_time start time for debug logging (0 to disable)
+ *
+ * Runs mm_map_align() on each read and performs coordinate conversion
+ * for paired-end reads that were reverse-complemented during preparation.
+ */
+static void process_alignment_batch(step_t* s, mm_batch_trbuf_t* batch, double* timer,
+                                     int pe_ori, double debug_start_time)
+{
+	int iread, i, j, off;
+
+	// Copy rep_len & frag_gap to step_t
+	for (iread = 0; iread < batch->count; iread++) {
+		i = batch->reads[iread].seq.i;
+		j = batch->reads[iread].seq.seg_id;
+		off = s->seg_off[i] + j;
+		for (int k = 0; k < batch->reads[iread].n_seg; k++) {
+			s->rep_len[off + k] = batch->reads[iread].rep_len;
+			s->frag_gap[off + k] = batch->reads[iread].frag_gap;
+		}
+	}
+
+	// Run alignment and coordinate conversion
+	for (iread = 0; iread < batch->count; iread++) {
+		i = batch->reads[iread].seq.i;
+		off = s->seg_off[i];
+		j = batch->reads[iread].seq.seg_id;
+
+		mm_map_align(s->p->mi, s->p->opt, &batch->reads[iread],
+		             &s->reg[off + j], &s->n_reg[off + j], timer, batch->km);
+
+		// Coordinate conversion for reverse-complemented segments
+		if (s->p->opt->flag & MM_F_INDEPEND_SEG) {
+			if (s->n_seg[i] == 2 && ((j == 0 && (pe_ori >> 1 & 1)) || (j == 1 && (pe_ori & 1)))) {
+				mm_revcomp_bseq(&s->seq[off + j]);
+				for (int k = 0; k < s->n_reg[off + j]; ++k) {
+					mm_reg1_t* r = &s->reg[off + j][k];
+					int t = r->qs;
+					r->qs = batch->reads[iread].qlens[j] - r->qe;
+					r->qe = batch->reads[iread].qlens[j] - t;
+					r->rev = !r->rev;
+				}
+			}
+		} else {
+			for (j = 0; j < batch->reads[iread].n_seg; ++j) {
+				if (s->n_seg[i] == 2 && ((j == 0 && (pe_ori >> 1 & 1)) || (j == 1 && (pe_ori & 1)))) {
+					mm_revcomp_bseq(&s->seq[off + j]);
+					for (int k = 0; k < s->n_reg[off + j]; ++k) {
+						mm_reg1_t* r = &s->reg[off + j][k];
+						int t = r->qs;
+						r->qs = batch->reads[iread].qlens[j] - r->qe;
+						r->qe = batch->reads[iread].qlens[j] - t;
+						r->rev = !r->rev;
+					}
+				}
+			}
+		}
+
+		if ((mm_dbg_flag & MM_DBG_PRINT_QNAME) && debug_start_time > 0)
+			mm_log_debug("QT\t%s\t%d\t%.6f", s->seq[off].name, 0, realtime() - debug_start_time);
+	}
+}
+
+// ============================================================================
+// Main Worker Function
+// ============================================================================
+
 /**
  * worker_for: Worker thread callback for kt_for() parallelization
  * @param _data step_t structure passed to worker
@@ -576,46 +846,52 @@ static void mm_trbuf_is_full(mm_trbuf_t* tr, step_t* s)
  * Main worker function for multi-threaded mapping. Processes one read through
  * all three stages (seed->chain->align). When GPU support is enabled, uses
  * pipelined batching to accumulate reads for GPU-accelerated chaining.
- * Manages:
- * - Seed finding (always CPU)
- * - Chaining (GPU batched or CPU direct)
- * - Alignment (CPU)
- * - Coordinate conversion for paired-end reads
+ *
+ * Pipeline Stages (via wrapper functions):
+ * - prepare_read_for_batch(): Prepare chain_read_t structures
+ * - process_seeding_batch(): Find k-mer seeds (always CPU)
+ * - process_chaining_batch_cpu/gpu(): Link seeds into chains
+ * - process_alignment_batch(): DP alignment and coordinate conversion
+ *
  * i_in=-1 signals final flush of pending work
  * 
  * GPU Chaining Limitations:
  * - Only supports DP algorithm; falls back to CPU when MM_F_RMQ flag is set
- * - Reads exceeding GPU microbatch capacity are processed by CPU kernel with
- *   a warning message "Run CPU kernel for read N"
- * - For workloads with many large reads, GPU acceleration may be limited
+ * - Reads exceeding GPU microbatch capacity are processed by CPU kernel
  */
 static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 {
 	step_t* s = (step_t*)_data;
 	long i = i_in;
-	int j, iread, off, pe_ori = s->p->opt->pe_ori;
+	int pe_ori = s->p->opt->pe_ori;
 	double t = 0.0;
 	mm_tbuf_t* b = s->buf[tid];
 	mm_trbuf_t* tr = s->trbuf[tid];
 
-	// Check if this is a valid read
+	// ========== Phase 1: Read Preparation and Seeding ==========
 	if (i != -1) {
-		off = s->seg_off[i];
-
+		MM_PROFILE_SEED("worker_seed");
+		int off = s->seg_off[i];
 		assert(s->n_seg[i] <= MM_MAX_SEG);
+
 		if (mm_dbg_flag & MM_DBG_PRINT_QNAME) {
 			mm_log_debug("QR\t%s\t%d\t%d", s->seq[off].name, tid, s->seq[off].l_seq);
 			t = realtime();
 		}
 
+		// Determine batch and memory pool
 		int n_indep_reads = (s->p->opt->flag & MM_F_INDEPEND_SEG) ? s->n_seg[i] : 1;
 		void* km;
-		chain_read_t* read_ptr = 0;
+		chain_read_t* read_ptr;
+		mm_batch_trbuf_t* target_batch;
+
 		if (n_indep_reads + tr->acc_batch.count <= s->batch_max_reads) {
+			target_batch = &tr->acc_batch;
 			read_ptr = tr->acc_batch.reads + tr->acc_batch.count;
 			tr->acc_batch.count += n_indep_reads;
 			km = tr->acc_batch.km;
 		} else {
+			target_batch = &tr->pending_batch;
 			read_ptr = tr->pending_batch.reads + tr->pending_batch.count;
 			tr->pending_batch.count += n_indep_reads;
 			tr->is_full = 1;
@@ -623,230 +899,72 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 			km = tr->pending_batch.km;
 		}
 
-		// Prepare read structures based on whether segments should be processed independently
-		// or together as a pair (for paired-end reads)
-		if (s->p->opt->flag & MM_F_INDEPEND_SEG) {
-			// Independent mode (--no-pairing): each segment gets its own chain_read_t structure
-			// Used when paired-end constraints should not be applied during mapping
-			for (j = 0; j < s->n_seg[i]; ++j) {
-				// Allocate arrays for single segment
-				read_ptr->qlens = (int*)kmalloc(km, sizeof(int));
-				read_ptr->qseqs = (const char**)kmalloc(km, sizeof(const char*));
+		// Prepare read structures
+		prepare_read_for_batch(s, i, read_ptr, km, pe_ori);
+		read_ptr += n_indep_reads; // Move past prepared reads
 
-				// Apply reverse complement if needed based on paired-end orientation settings
-				// pe_ori bit 1: RC read 1 if set, bit 0: RC read 2 if set
-				if (s->n_seg[i] == 2 && ((j == 0 && (pe_ori >> 1 & 1)) || (j == 1 && (pe_ori & 1))))
-					mm_revcomp_bseq(&s->seq[off + j]);
+		// Run seeding
+		process_seeding_batch(s, read_ptr, n_indep_reads, &b->timers[MM_TIME_SEED], km, target_batch);
 
-				// Store single segment data
-				read_ptr->qlens[0] = s->seq[off + j].l_seq;
-				read_ptr->qseqs[0] = s->seq[off + j].seq;
-				read_ptr->n_seg = 1; // Mark as single segment
-
-				// Set read metadata
-				read_ptr->seq.i = i; // Original read index
-				read_ptr->seq.seg_id = j; // Segment ID (0 or 1 for paired-end)
-				strcpy(read_ptr->seq.name, s->seq[off + j].name);
-				read_ptr->seq.n_alt = s->p->mi->n_alt;
-				read_ptr->seq.is_alt = 0;
-
-				read_ptr++; // Move to next independent read structure
-			}
-
-		} else {
-			// Paired mode (default): both segments stored in single chain_read_t structure
-			// Enables mate-aware mapping for better accuracy in paired-end data
-
-			// Allocate arrays to hold all segments (typically 2 for paired-end)
-			read_ptr->qlens = (int*)kmalloc(km, s->n_seg[i] * sizeof(int));
-			read_ptr->qseqs = (const char**)kmalloc(km, s->n_seg[i] * sizeof(const char*));
-			read_ptr->n_seg = s->n_seg[i]; // Store number of segments (usually 2)
-
-			// Process each segment and store in the same structure
-			for (j = 0; j < s->n_seg[i]; ++j) {
-				// Apply reverse complement based on orientation settings
-				if (s->n_seg[i] == 2 && ((j == 0 && (pe_ori >> 1 & 1)) || (j == 1 && (pe_ori & 1))))
-					mm_revcomp_bseq(&s->seq[off + j]);
-
-				// Store segment data at index j
-				read_ptr->qlens[j] = s->seq[off + j].l_seq;
-				read_ptr->qseqs[j] = s->seq[off + j].seq;
-			}
-
-			// Set read metadata (uses first segment's name for the pair)
-			read_ptr->seq.i = i;
-			read_ptr->seq.seg_id = 0; // Primary segment ID
-			strcpy(read_ptr->seq.name, s->seq[off].name);
-			read_ptr->seq.n_alt = s->p->mi->n_alt;
-			read_ptr->seq.is_alt = 0;
-
-			read_ptr++; // Move past this paired read structure
-		}
-
-
-		// Seed finding stage: generate minimizer seeds for each read
-		for (j = 0; j < n_indep_reads; j++) {
-			read_ptr--;
-			mm_map_seed(s->p->mi, s->p->opt, read_ptr, &b->timers[MM_TIME_SEED], km);
-			if (tr->is_pending)
-				tr->pending_batch.total_n += read_ptr->n;
-			else
-				tr->acc_batch.total_n += read_ptr->n;
-			assert(read_ptr->n_mini_pos >= 0);
-		}
-
-
-		// move reads from acc_batch to pending_batch if neccessary
+		// Check if batch is full
 		mm_trbuf_is_full(tr, s);
+		MM_PROFILE_RANGE_POP();
 	} else {
-		tr->is_full = 1; // set acc_batch to ready to launch if this is the last read
+		tr->is_full = 1; // Signal end of input
 	}
 
-	// Did we accumulate enough reads or get to the last batch of reads?
+	// ========== Phase 2: Chaining ==========
 	while (tr->is_full || (i_in == -1 && tr->has_launched)) {
-		// Chain
+		MM_PROFILE_CHAIN("worker_chain");
 		double t1 = realtime();
-		/* perform chaining on acc_batch and move to launched_batch. move current pending batch to acc_batch. Store results in pending batch. */
+
 		if (tr->is_full) {
 #ifdef MM_ENABLE_HIP
-			// GPU chaining only supports DP algorithm; fall back to CPU when MM_F_RMQ is set
-			// (RMQ = Range Maximum Query, used by alternative chaining algorithms)
 			if ((s->p->opt->flag & MM_F_GPU_CHAIN) && !(s->p->opt->flag & MM_F_RMQ)) {
-				// chaining on GPU
-				mm_batch_trbuf_t kernel_batch = tr->acc_batch;
-				chain_stream_gpu(s->p->mi, s->p->opt, &kernel_batch.reads, &kernel_batch.count, tid, tr->launched_batch.km);
-				// check if the returned batch exits, and/or is the launched_batch.
-				if (kernel_batch.reads) { // if chain_stream_gpu return non NULL reads
-					assert(tr->has_launched);
-					// NOTE: Temporary limitation for reads that fail to fit in GPU microbatch.
-					// GPU memory or kernel constraints may prevent some reads from being processed
-					// on GPU, so they are processed with CPU kernel as fallback.
-					// TODO: Consider increasing GPU microbatch capacity or optimizing read distribution
-					// cpu kernel
-					for (kernel_batch.count; kernel_batch.count < tr->launched_batch.count; kernel_batch.count++) {
-						if (mm_verbose >= 2)
-							mm_log_warn("Run CPU kernel for read %d", kernel_batch.count);
-						mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], &b->timers[MM_TIME_CHAIN], tr->launched_batch.km);
-					}
-					assert(kernel_batch.count == tr->launched_batch.count);
-					kernel_batch = tr->launched_batch;
-					tr->launched_batch = tr->acc_batch;
-					tr->acc_batch = tr->pending_batch;
-					tr->pending_batch = kernel_batch;
-					tr->is_pending = 1;
-				} else {
-					assert(!tr->has_launched); // no launched batch
-					kernel_batch = tr->launched_batch;
-					tr->launched_batch = tr->acc_batch;
-					tr->acc_batch = tr->pending_batch;
-					tr->pending_batch = kernel_batch;
-					tr->is_pending = 0;
-				}
-				tr->is_full = 0;
-				tr->has_launched = 1;
+				// GPU chaining path
+				MM_PROFILE_CHAIN("gpu_chain_batch");
+				process_chaining_batch_gpu(s, tr, &b->timers[MM_TIME_CHAIN], tid);
+				MM_PROFILE_RANGE_POP();
 			} else {
 #endif
-				// cpu kernel
-				for (iread = 0; iread < tr->acc_batch.count; iread++) {
-					mm_map_chain(s->p->mi, s->p->opt, &tr->acc_batch.reads[iread], &b->timers[MM_TIME_CHAIN], tr->acc_batch.km);
-				}
+				// CPU chaining path
+				process_chaining_batch_cpu(s, &tr->acc_batch, &b->timers[MM_TIME_CHAIN]);
+
+				// Rotate batches
 				mm_batch_trbuf_t kernel_batch = tr->acc_batch;
 				tr->acc_batch = tr->pending_batch;
 				tr->pending_batch = kernel_batch;
 				tr->has_launched = 0;
 				tr->is_full = 0;
 				tr->is_pending = 1;
-				// end of cpu kernel
 #ifdef MM_ENABLE_HIP
 			}
-			// GPU chaining only supports DP algorithm; fall back to CPU when MM_F_RMQ is set
-		} else if ((s->p->opt->flag & MM_F_GPU_CHAIN) && !(s->p->opt->flag & MM_F_RMQ)) { // clean up if all the pending kernels have been launched
+		} else if ((s->p->opt->flag & MM_F_GPU_CHAIN) && !(s->p->opt->flag & MM_F_RMQ)) {
+			// Finish GPU chaining at end of input
 			assert(i_in == -1 && tr->has_launched);
-			mm_batch_trbuf_t kernel_batch;
-			finish_stream_gpu(s->p->mi, s->p->opt, &kernel_batch.reads, &kernel_batch.count, tid, tr->launched_batch.km);
-			// FIXME: temporary solution for reads fail to fit in microbatch
-			// cpu kernel
-			for (kernel_batch.count; kernel_batch.count < tr->launched_batch.count; kernel_batch.count++) {
-				if (mm_verbose >= 2)
-					mm_log_warn("Run CPU kernel for read %d", kernel_batch.count);
-				mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], &b->timers[MM_TIME_CHAIN], kernel_batch.km);
-			}
-			assert(kernel_batch.count == tr->launched_batch.count);
-			kernel_batch = tr->launched_batch;
-			tr->is_full = 0;
-			tr->is_pending = 1;
-			tr->has_launched = 0;
-			tr->launched_batch = tr->acc_batch;
-			tr->acc_batch = tr->pending_batch;
-			tr->pending_batch = kernel_batch;
+			MM_PROFILE_CHAIN("gpu_chain_finish");
+			finish_chaining_batch_gpu(s, tr, &b->timers[MM_TIME_CHAIN], tid);
+			MM_PROFILE_RANGE_POP();
 #endif
 		}
 
-		// NOTE: Because it just submit the GPU task, this timer doesn't make sense for GPU
 		b->timers[MM_TIME_CHAIN] += realtime() - t1;
+		MM_PROFILE_RANGE_POP();
 
-		mm_batch_trbuf_t* batch = &tr->pending_batch;
-
+		// ========== Phase 3: Alignment ==========
 		if (tr->is_pending) {
+			MM_PROFILE_ALIGN("worker_align");
+			mm_batch_trbuf_t* batch = &tr->pending_batch;
 
-			/* Copy rep_len & frag_gap to step_t */
-			for (iread = 0; iread < batch->count; iread++) {
-				i = batch->reads[iread].seq.i;
-				j = batch->reads[iread].seq.seg_id;
-				off = s->seg_off[i] + j;
-				for (int k = 0; k < batch->reads[iread].n_seg; k++) {
-					s->rep_len[off + k] = batch->reads[iread].rep_len;
-					s->frag_gap[off + k] = batch->reads[iread].frag_gap;
-				}
-			}
-			// Align
-			for (iread = 0; iread < batch->count; iread++) {
-				i = batch->reads[iread].seq.i;
-				off = s->seg_off[i];
-				j = batch->reads[iread].seq.seg_id;
-				mm_map_align(s->p->mi, s->p->opt, &batch->reads[iread], &s->reg[off + j], &s->n_reg[off + j], &b->timers[MM_TIME_ALIGN], batch->km);
-				if (s->p->opt->flag & MM_F_INDEPEND_SEG) {
-					if (s->n_seg[i] == 2 && ((j == 0 && (pe_ori >> 1 & 1)) || (j == 1 && (pe_ori & 1)))) {
-						int k, t;
-						mm_revcomp_bseq(&s->seq[off + j]);
-						for (k = 0; k < s->n_reg[off + j]; ++k) {
-							mm_reg1_t* r = &s->reg[off + j][k];
-							t = r->qs;
-							r->qs = batch->reads[iread].qlens[j] - r->qe;
-							r->qe = batch->reads[iread].qlens[j] - t;
-							r->rev = !r->rev;
-						}
-					}
-				} else {
-					for (j = 0; j < batch->reads[iread].n_seg;
-					    ++j) { // flip the query strand and coordinate to the
-						// original read strand
-						if (s->n_seg[i] == 2 &&
-						    ((j == 0 && (pe_ori >> 1 & 1)) ||
-							(j == 1 && (pe_ori & 1)))) {
-							int k, t;
-							mm_revcomp_bseq(&s->seq[off + j]);
-							for (k = 0; k < s->n_reg[off + j]; ++k) {
-								mm_reg1_t* r = &s->reg[off + j][k];
-								t = r->qs;
-								r->qs = batch->reads[iread].qlens[j] - r->qe;
-								r->qe = batch->reads[iread].qlens[j] - t;
-								r->rev = !r->rev;
-							}
-						}
-					}
-				}
-				if (mm_dbg_flag & MM_DBG_PRINT_QNAME)
-					mm_log_debug("QT\t%s\t%d\t%.6f", s->seq[off].name, tid, realtime() - t);
-			}
+			process_alignment_batch(s, batch, &b->timers[MM_TIME_ALIGN], pe_ori, t);
 
-			// reset pending batch
+			// Reset batch for reuse
 			mm_trbuf_batch_reset(batch, s->batch_max_reads, s->p->opt);
 			tr->pending_batch = *batch;
 			tr->is_pending = 0;
 			tr->pending_batch.batchid = tr->acc_batch.batchid + 1;
-
-		} // if tr->is_pending;
+			MM_PROFILE_RANGE_POP();
+		}
 	}
 }
 

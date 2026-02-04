@@ -114,6 +114,8 @@ endif()
 set(MM2_ALIGN_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/align.c
     ${CMAKE_CURRENT_SOURCE_DIR}/src/esterr.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/hit.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/pe.c
 )
 
 add_library(mm2_align STATIC 
@@ -132,7 +134,6 @@ target_include_directories(mm2_align
 target_link_libraries(mm2_align
     PUBLIC
         mm2_chain
-        mm_log
         ${GPU_LIBS}
 )
 

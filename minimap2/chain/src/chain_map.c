@@ -14,6 +14,7 @@
 #include "kalloc.h"
 #include "misc.h"  /* For radix_sort_128x, realtime() */
 #include "mm_log.h"
+#include "mm_profiler.h"
 
 /**
  * mm_map_chain: STAGE 2 - Link seed hits into chains
@@ -35,6 +36,8 @@
 void mm_map_chain(const mm_idx_t* mi, const mm_mapopt_t* opt,
     chain_read_t* read_, double* t_chain, void* km)
 {
+	MM_PROFILE_CHAIN("mm_map_chain");
+	
 	int n_segs = read_->n_seg;
 	const char* qname = read_->seq.name;
 	int* rep_len = &read_->rep_len;
@@ -162,4 +165,6 @@ void mm_map_chain(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	}
 	mm_log_debug("============================");
 #endif
+	
+	MM_PROFILE_RANGE_POP();
 }

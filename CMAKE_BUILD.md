@@ -56,6 +56,34 @@ Example:
 cmake -DGPU=AMD -DGPUARCH=gfx942 ..
 ```
 
+### Profiling Options
+
+| Option | Values | Default | Description |
+|--------|--------|---------|-------------|
+| `ENABLE_PROFILING` | ON/OFF | OFF | Enable profiler instrumentation (ITT/NVTX/ROCTX) |
+| `ENABLE_TRACE` | ON/OFF | OFF | Enable trace logging with timing to console |
+
+See [docs/PROFILING_GUIDE.md](docs/PROFILING_GUIDE.md) for detailed profiling documentation.
+
+**Using Presets:**
+```bash
+# Build with profiling and trace logging
+cmake --preset profile
+cmake --build --preset profile
+```
+
+**Manual Configuration:**
+```bash
+# Enable profiling for VTune/rocprof
+cmake -DENABLE_PROFILING=ON ..
+
+# Enable trace logging (console output)
+cmake -DENABLE_TRACE=ON ..
+
+# Enable both
+cmake -DENABLE_PROFILING=ON -DENABLE_TRACE=ON ..
+```
+
 ### Debug Options
 
 | Option | Values | Default | Description |
@@ -181,6 +209,9 @@ CMakePresets.json provides pre-configured build configurations for common scenar
 
 **Architecture Presets:**
 - `sse2-only` - x86 with SSE2 only (no SSE4.1)
+
+**Profiling Presets:**
+- `profile` - Build with profiling (ITT/ROCTX) and trace logging enabled
 
 **Other Presets:**
 - `with-extras` - Build with sdust and minimap2-lite
@@ -384,6 +415,7 @@ cd .. && rm -rf build
 | `make asan=1` | `cmake --preset asan && cmake --build --preset asan` | `cmake -DENABLE_ASAN=ON ..` |
 | `make tsan=1` | `cmake --preset tsan && cmake --build --preset tsan` | `cmake -DENABLE_TSAN=ON ..` |
 | `make extra` | `cmake --preset with-extras && cmake --build --preset with-extras` | `cmake -DBUILD_EXTRA=ON ..` |
+| (profiling) | `cmake --preset profile && cmake --build --preset profile` | `cmake -DENABLE_PROFILING=ON -DENABLE_TRACE=ON ..` |
 | `make clean` | `rm -rf out/${presetName}` | `cmake --build . --target clean` |
 
 ## Troubleshooting

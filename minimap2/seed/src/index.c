@@ -18,6 +18,7 @@
 #include "option.h"
 #include "seed_priv.h"
 #include "mm_log.h"
+#include "mm_profiler.h"
 #include <string.h>
 
 #define idx_hash(a) ((a) >> 1)
@@ -414,8 +415,12 @@ static void* worker_pipeline(void* shared, int step, void* in)
 
 mm_idx_t* mm_idx_gen(mm_bseq_file_t* fp, int w, int k, int b, int flag, int mini_batch_size, int n_threads, uint64_t batch_size)
 {
+	MM_PROFILE_SEED("idx_gen");
 	pipeline_t pl;
-	if (fp == 0 || mm_bseq_eof(fp)) return 0;
+	if (fp == 0 || mm_bseq_eof(fp)) {
+		MM_PROFILE_RANGE_POP();
+		return 0;
+	}
 	memset(&pl, 0, sizeof(pipeline_t));
 	pl.mini_batch_size = (uint64_t)mini_batch_size < batch_size ? mini_batch_size : batch_size;
 	pl.batch_size = batch_size;
@@ -430,6 +435,7 @@ mm_idx_t* mm_idx_gen(mm_bseq_file_t* fp, int w, int k, int b, int flag, int mini
 	if (mm_verbose >= 3)
 		mm_log_info("[M::%s::%.3f*%.2f] sorted minimizers", __func__, realtime() - mm_realtime0, cputime() / (realtime() - mm_realtime0));
 
+	MM_PROFILE_RANGE_POP();
 	return pl.mi;
 }
 
@@ -541,12 +547,16 @@ void mm_idx_dump(FILE* fp, const mm_idx_t* mi)
 
 mm_idx_t* mm_idx_load(FILE* fp)
 {
+	MM_PROFILE_SEED("idx_load");
 	char magic[4];
 	uint32_t x[5], i;
 	uint64_t sum_len = 0;
 	mm_idx_t* mi;
 
-	if (fread(magic, 1, 4, fp) != 4) return 0;
+	if (fread(magic, 1, 4, fp) != 4) {
+		MM_PROFILE_RANGE_POP();
+		return 0;
+	}
 	if (strncmp(magic, MM_IDX_MAGIC, 4) != 0) return 0;
 	if (fread(x, 4, 5, fp) != 5) return 0;
 	mi = mm_idx_init(x[0], x[1], x[2], x[4]);
@@ -591,6 +601,7 @@ mm_idx_t* mm_idx_load(FILE* fp)
 		mi->S = (uint32_t*)malloc((sum_len + 7) / 8 * 4);
 		mm_err_fread(mi->S, 4, (sum_len + 7) / 8, fp);
 	}
+	MM_PROFILE_RANGE_POP();
 	return mi;
 }
 

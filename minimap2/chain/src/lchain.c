@@ -6,6 +6,7 @@
 #include "krmq.h"
 #include "misc.h"
 #include "chain_priv.h"
+#include "mm_profiler.h"
 
 static int64_t mg_chain_bk_end(int32_t max_drop, const mm128_t *z, const int32_t *f, const int64_t *p, int32_t *t, int64_t k)
 {
@@ -27,6 +28,7 @@ static int64_t mg_chain_bk_end(int32_t max_drop, const mm128_t *z, const int32_t
 
 uint64_t *mg_chain_backtrack(void *km, int64_t n, const int32_t *f, const int64_t *p, int32_t *v, int32_t *t, int32_t min_cnt, int32_t min_sc, int32_t max_drop, int32_t *n_u_, int32_t *n_v_)
 {
+	MM_PROFILE_CHAIN("chain_backtrack");
 	mm128_t *z;
 	uint64_t *u;
 	int64_t i, k, n_z, n_v;
@@ -73,6 +75,7 @@ uint64_t *mg_chain_backtrack(void *km, int64_t n, const int32_t *f, const int64_
 	kfree(km, z);
 	assert(n_v < INT32_MAX);
 	*n_u_ = n_u, *n_v_ = n_v;
+	MM_PROFILE_RANGE_POP();
 	return u;
 }
 
@@ -149,6 +152,7 @@ static inline int32_t comput_sc(const mm128_t *ai, const mm128_t *aj, int32_t ma
 mm128_t *mg_lchain_dp(int max_dist_x, int max_dist_y, int bw, int max_skip, int max_iter, int min_cnt, int min_sc, float chn_pen_gap, float chn_pen_skip,
 					  int is_cdna, int n_seg, int64_t n, mm128_t *a, int *n_u_, uint64_t **_u, void *km)
 { // TODO: make sure this works when n has more than 32 bits
+	MM_PROFILE_CHAIN("lchain_dp");
 	int32_t *f, *t, *v, n_u, n_v, mmax_f = 0, max_drop = bw;
 	int64_t *p, i, j, max_ii, st = 0, n_iter = 0;
 	uint64_t *u;
@@ -212,9 +216,12 @@ mm128_t *mg_lchain_dp(int max_dist_x, int max_dist_y, int bw, int max_skip, int 
 	kfree(km, p); kfree(km, f); kfree(km, t);
 	if (n_u == 0) {
 		kfree(km, a); kfree(km, v);
+		MM_PROFILE_RANGE_POP();
 		return 0;
 	}
-	return compact_a(km, n_u, u, n_v, v, a);
+	mm128_t *result = compact_a(km, n_u, u, n_v, v, a);
+	MM_PROFILE_RANGE_POP();
+	return result;
 }
 
 typedef struct lc_elem_s {
@@ -251,6 +258,7 @@ static inline int32_t comput_sc_simple(const mm128_t *ai, const mm128_t *aj, flo
 mm128_t *mg_lchain_rmq(int max_dist, int max_dist_inner, int bw, int max_chn_skip, int cap_rmq_size, int min_cnt, int min_sc, float chn_pen_gap, float chn_pen_skip,
 					   int64_t n, mm128_t *a, int *n_u_, uint64_t **_u, void *km)
 {
+	MM_PROFILE_CHAIN("lchain_rmq");
 	int32_t *f,*t, *v, n_u, n_v, mmax_f = 0, max_rmq_size = 0, max_drop = bw;
 	int64_t *p, i, i0, st = 0, st_inner = 0, n_iter = 0;
 	uint64_t *u;
@@ -364,7 +372,10 @@ mm128_t *mg_lchain_rmq(int max_dist, int max_dist_inner, int bw, int max_chn_ski
 	kfree(km, p); kfree(km, f); kfree(km, t);
 	if (n_u == 0) {
 		kfree(km, a); kfree(km, v);
+		MM_PROFILE_RANGE_POP();
 		return 0;
 	}
-	return compact_a(km, n_u, u, n_v, v, a);
+	mm128_t *result = compact_a(km, n_u, u, n_v, v, a);
+	MM_PROFILE_RANGE_POP();
+	return result;
 }

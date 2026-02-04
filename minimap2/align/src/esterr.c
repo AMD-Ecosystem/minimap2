@@ -14,6 +14,7 @@
 #include "minimap.h"
 #include "misc.h"  /* for mm_verbose */
 #include "mm_log.h"
+#include "mm_profiler.h"
 
 static inline int32_t get_for_qpos(int32_t qlen, const mm128_t *a)
 {
@@ -40,11 +41,15 @@ static int get_mini_idx(int qlen, const mm128_t *a, int32_t n, const uint64_t *m
 
 void mm_est_err(const mm_idx_t *mi, int qlen, int n_regs, mm_reg1_t *regs, const mm128_t *a, int32_t n, const uint64_t *mini_pos)
 {
+	MM_PROFILE_ALIGN("est_err");
 	int i;
 	uint64_t sum_k = 0;
 	float avg_k;
 
-	if (n == 0) return;
+	if (n == 0) {
+		MM_PROFILE_RANGE_POP();
+		return;
+	}
 	for (i = 0; i < n; ++i)
 		sum_k += mini_pos[i] >> 32 & 0xff;
 	avg_k = (float)sum_k / n;
@@ -72,4 +77,5 @@ void mm_est_err(const mm_idx_t *mi, int qlen, int n_regs, mm_reg1_t *regs, const
 		if (qlen - r->qs > avg_k && l_ref - r->re > avg_k) ++n_tot;
 		r->div = n_match >= n_tot? 0.0f : (float)(1.0 - pow((double)n_match / n_tot, 1.0 / avg_k));
 	}
+	MM_PROFILE_RANGE_POP();
 }

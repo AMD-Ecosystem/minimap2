@@ -1,16 +1,24 @@
 # minimap2 Core Library
-# Contains: memory management, threading, sequence I/O, misc utilities, option init/presets
+# Contains: memory management, threading, sequence I/O, logging, profiling, options
 # This is the base library - all other mm2 components depend on this
 
+# ============================================================================
+# Source Files
+# ============================================================================
 set(MM2_CORE_SOURCES
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/kalloc.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/kthread.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/bseq.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/misc.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/options.c
+    src/kalloc.c
+    src/kthread.c
+    src/bseq.c
+    src/misc.c
+    src/options.c
+    src/mm_log.cpp
 )
 
-# Build as STATIC library
+# Only include profiler backend when profiling is enabled (avoids dead code)
+if(ENABLE_PROFILING)
+    list(APPEND MM2_CORE_SOURCES src/mm_profiler.cpp)
+endif()
+
 add_library(mm2_core STATIC ${MM2_CORE_SOURCES})
 
 target_include_directories(mm2_core
@@ -18,9 +26,8 @@ target_include_directories(mm2_core
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/minimap2>
     PRIVATE
-        # Implementation includes needed to compile core sources
-        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/minimap2/include>
-        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/external/cJSON>
+        ${CMAKE_SOURCE_DIR}/minimap2/include
+        ${CMAKE_SOURCE_DIR}/external/cJSON
 )
 
 target_link_libraries(mm2_core
@@ -28,11 +35,66 @@ target_link_libraries(mm2_core
         ZLIB::ZLIB
         Threads::Threads
         m
-        mm_log
+        spdlog::spdlog
 )
 
-set_target_properties(mm2_core PROPERTIES
-    POSITION_INDEPENDENT_CODE ON
-)
-
+target_compile_features(mm2_core PRIVATE cxx_std_11)
 target_compile_definitions(mm2_core PUBLIC HAVE_KALLOC)
+set_target_properties(mm2_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# ============================================================================
+# Profiling Support (ITT, ROCTX)
+# ============================================================================
+if(ENABLE_PROFILING)
+    target_compile_definitions(mm2_core PUBLIC MM_PROFILE)
+    
+    # Intel ITT - prefer submodule, fallback to system
+    if(EXISTS ${CMAKE_SOURCE_DIR}/external/ittapi/CMakeLists.txt)
+        set(ITT_API_IPT_SUPPORT OFF CACHE BOOL "" FORCE)
+        set(ITT_API_FORTRAN_SUPPORT OFF CACHE BOOL "" FORCE)
+        add_subdirectory(${CMAKE_SOURCE_DIR}/external/ittapi ${CMAKE_BINARY_DIR}/external/ittapi)
+        target_link_libraries(mm2_core PUBLIC ittnotify)
+        target_include_directories(mm2_core PUBLIC ${CMAKE_SOURCE_DIR}/external/ittapi/include)
+        target_compile_definitions(mm2_core PUBLIC MM_USE_ITT)
+        set(HAVE_ITT TRUE CACHE BOOL "" FORCE)
+        message(STATUS "ITT: using submodule")
+    else()
+        find_path(ITT_INCLUDE_DIR ittnotify.h
+            HINTS $ENV{VTUNE_PROFILER_DIR}/include $ENV{ONEAPI_ROOT}/vtune/latest/include
+                  /opt/intel/oneapi/vtune/latest/include /opt/intel/vtune_profiler/include)
+        find_library(ITT_LIBRARY ittnotify
+            HINTS $ENV{VTUNE_PROFILER_DIR}/lib64 $ENV{ONEAPI_ROOT}/vtune/latest/lib64
+                  /opt/intel/oneapi/vtune/latest/lib64 /opt/intel/vtune_profiler/lib64)
+        if(ITT_INCLUDE_DIR AND ITT_LIBRARY)
+            target_link_libraries(mm2_core PUBLIC ${ITT_LIBRARY})
+            target_include_directories(mm2_core PUBLIC ${ITT_INCLUDE_DIR})
+            target_compile_definitions(mm2_core PUBLIC MM_USE_ITT)
+            set(HAVE_ITT TRUE CACHE BOOL "" FORCE)
+            message(STATUS "ITT: using system (${ITT_LIBRARY})")
+        else()
+            set(HAVE_ITT FALSE CACHE BOOL "" FORCE)
+        endif()
+    endif()
+    
+    # AMD ROCTX - HAVE_ROCTX set by top-level CMakeLists.txt
+    # ROCTX is a general user-annotation API that works from any C/C++ code
+    if(HAVE_ROCTX)
+        target_compile_definitions(mm2_core PUBLIC MM_USE_ROCTX)
+        target_link_libraries(mm2_core PUBLIC ${ROCTX_LIB})
+        target_include_directories(mm2_core PRIVATE /opt/rocm/include)
+        message(STATUS "ROCTX: enabled (linked)")
+    endif()
+    
+    message(STATUS "Profiling: ITT=${HAVE_ITT} ROCTX=${HAVE_ROCTX}")
+endif()
+
+# ============================================================================
+# Trace Logging Support
+# ============================================================================
+if(ENABLE_TRACE)
+    target_compile_definitions(mm2_core PUBLIC MM_TRACE)
+    if(NOT ENABLE_PROFILING)
+        target_compile_definitions(mm2_core PUBLIC MM_PROFILE)
+    endif()
+    message(STATUS "Trace logging: enabled")
+endif()

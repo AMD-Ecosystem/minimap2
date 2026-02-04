@@ -5,6 +5,7 @@
 #include "kdq.h"
 #include "kvec.h"
 #include "sdust.h"
+#include "mm_profiler.h"
 
 #define SD_WLEN 3
 #define SD_WTOT (1 << (SD_WLEN << 1))
@@ -165,6 +166,7 @@ static void find_perfect(void* km, perf_intv_v* P, const kdq_t(int) * w, int T, 
 
 const uint64_t* sdust_core(const uint8_t* seq, int l_seq, int T, int W, int* n, sdust_buf_t* buf)
 {
+	MM_PROFILE_SEED("sdust_core");
 	int rv = 0, rw = 0, L = 0, cv[SD_WTOT], cw[SD_WTOT];
 	int i, start, l; // _start_: start of the current window; _l_: length of a contiguous A/C/G/T (sub)sequence
 	unsigned t; // current word
@@ -192,6 +194,7 @@ const uint64_t* sdust_core(const uint8_t* seq, int l_seq, int T, int W, int* n, 
 		}
 	}
 	*n = buf->res.n;
+	MM_PROFILE_RANGE_POP();
 	return buf->res.a;
 }
 

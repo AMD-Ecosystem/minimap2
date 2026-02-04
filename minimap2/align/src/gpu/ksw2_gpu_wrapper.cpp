@@ -16,6 +16,7 @@
 #endif
 
 #include "ksw2.h"
+#include "mm_profiler.h"
 
 /* Forward declarations of GPU kernels (defined in separate .cpp files) */
 __global__ void ksw_extd2_gpu(
@@ -66,6 +67,8 @@ void ksw_extd2_gpu_wrapper(void *km, int qlen, const uint8_t *query, int tlen, c
                            int8_t m, const int8_t *mat, int8_t gapo, int8_t gape, int8_t gapo2, int8_t gape2,
                            int w, int zdrop, int end_bonus, int flag, ksw_extz_t *ez)
 {
+    MM_PROFILE_SCOPE_ALIGN("ksw_extd2_gpu");
+    
     if (m <= 1 || qlen <= 0 || tlen <= 0) return;
     
     // Initialize output structure

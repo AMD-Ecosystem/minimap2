@@ -7,8 +7,6 @@
 set(MM2_CHAIN_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/chain_map.c
     ${CMAKE_CURRENT_SOURCE_DIR}/src/lchain.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/hit.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/pe.c
 )
 
 # Build as STATIC library

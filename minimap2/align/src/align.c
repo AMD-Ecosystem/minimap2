@@ -9,6 +9,7 @@
 #include "kalloc.h"
 #include "khash.h"
 #include "mm_log.h"
+#include "mm_profiler.h"
 
 static void ksw_gen_simple_mat(int m, int8_t *mat, int8_t a, int8_t b, int8_t sc_ambi)
 {
@@ -594,6 +595,7 @@ static void mm_fix_bad_ends_splice(void *km, const mm_mapopt_t *opt, const mm_id
 
 static void mm_align1(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int qlen, uint8_t *qseq0[2], mm_reg1_t *r, mm_reg1_t *r2, int n_a, mm128_t *a, ksw_extz_t *ez, int splice_flag)
 {
+	MM_PROFILE_ALIGN("align1");
 	int is_sr = !!(opt->flag & MM_F_SR), is_splice = !!(opt->flag & MM_F_SPLICE);
 	int32_t rid = a[r->as].x<<1>>33, rev = a[r->as].x>>63, as1, cnt1;
 	uint8_t *tseq, *qseq, *junc;
@@ -605,7 +607,10 @@ static void mm_align1(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int 
 	if (is_sr) assert(!(mi->flag & MM_I_HPC)); // HPC won't work with SR because with HPC we can't easily tell if there is a gap
 
 	r2->cnt = 0;
-	if (r->cnt == 0) return;
+	if (r->cnt == 0) {
+		MM_PROFILE_RANGE_POP();
+		return;
+	}
 	ksw_gen_simple_mat(5, mat, opt->a, opt->b, opt->sc_ambi);
 	bw = (int)(opt->bw * 1.5 + 1.);
 	bw_long = (int)(opt->bw_long * 1.5 + 1.);
@@ -861,6 +866,7 @@ static void mm_align1(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int 
 
 	kfree(km, tseq);
 	kfree(km, junc);
+	MM_PROFILE_RANGE_POP();
 }
 
 static int mm_align1_inv(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int qlen, uint8_t *qseq0[2], const mm_reg1_t *r1, const mm_reg1_t *r2, mm_reg1_t *r_inv, ksw_extz_t *ez)
@@ -997,6 +1003,7 @@ void mm_update_dp_max(int qlen, int n_regs, mm_reg1_t *regs, float frac, int a, 
 
 mm_reg1_t *mm_align_skeleton(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int qlen, const char *qstr, int *n_regs_, mm_reg1_t *regs, mm128_t *a)
 {
+	MM_PROFILE_ALIGN("align_skeleton");
 	extern unsigned char seq_nt4_table[256];
 	int32_t i, n_regs = *n_regs_, n_a;
 	uint8_t *qseq0[2];
@@ -1054,6 +1061,7 @@ mm_reg1_t *mm_align_skeleton(void *km, const mm_mapopt_t *opt, const mm_idx_t *m
 		mm_filter_regs(opt, qlen, n_regs_, regs);
 	}
 	mm_hit_sort(km, n_regs_, regs, opt->alt_drop);
+	MM_PROFILE_RANGE_POP();
 	return regs;
 }
 
@@ -1068,6 +1076,7 @@ static void chain_post(const mm_mapopt_t* opt, int max_chain_gap_ref, const mm_i
                        void* km, int qlen, int n_segs, const int* qlens,
                        int* n_regs, mm_reg1_t* regs, mm128_t* a)
 {
+	MM_PROFILE_ALIGN("chain_post");
 	if (!(opt->flag & MM_F_ALL_CHAINS)) { // don't choose primary mapping(s)
 		mm_set_parent(km, opt->mask_level, opt->mask_len, *n_regs, regs, opt->a * 2 + opt->b, opt->flag & MM_F_HARD_MLEVEL, opt->alt_drop);
 		if (n_segs <= 1)
@@ -1075,6 +1084,7 @@ static void chain_post(const mm_mapopt_t* opt, int max_chain_gap_ref, const mm_i
 		else
 			mm_select_sub_multi(km, opt->pri_ratio, 0.2f, 0.7f, max_chain_gap_ref, mi->k * 2, opt->best_n, n_segs, qlens, n_regs, regs);
 	}
+	MM_PROFILE_RANGE_POP();
 }
 
 /**
@@ -1084,14 +1094,18 @@ static mm_reg1_t* align_regs(const mm_mapopt_t* opt, const mm_idx_t* mi, void* k
                              int qlen, const char* seq, int* n_regs,
                              mm_reg1_t* regs, mm128_t* a)
 {
-	if (!(opt->flag & MM_F_CIGAR))
+	MM_PROFILE_ALIGN("align_regs");
+	if (!(opt->flag & MM_F_CIGAR)) {
+		MM_PROFILE_RANGE_POP();
 		return regs;
+	}
 	regs = mm_align_skeleton(km, opt, mi, qlen, seq, n_regs, regs, a); // this calls mm_filter_regs()
 	if (!(opt->flag & MM_F_ALL_CHAINS)) { // don't choose primary mapping(s)
 		mm_set_parent(km, opt->mask_level, opt->mask_len, *n_regs, regs, opt->a * 2 + opt->b, opt->flag & MM_F_HARD_MLEVEL, opt->alt_drop);
 		mm_select_sub(km, opt->pri_ratio, mi->k * 2, opt->best_n, 0, opt->max_gap * 0.8, n_regs, regs);
 		mm_set_sam_pri(*n_regs, regs);
 	}
+	MM_PROFILE_RANGE_POP();
 	return regs;
 }
 
@@ -1117,6 +1131,8 @@ static mm_reg1_t* align_regs(const mm_mapopt_t* opt, const mm_idx_t* mi, void* k
 void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
     chain_read_t* read_, mm_reg1_t** regs, int* n_regs, double* t_align, void* km)
 {
+	MM_PROFILE_ALIGN("mm_map_align");
+	
 	int n_segs = read_->n_seg;
 	const int* qlens = read_->qlens;
 	const char** seqs = read_->qseqs;
@@ -1225,4 +1241,6 @@ void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	kfree(km, a);
 	kfree(km, u);
 	kfree(km, *mini_pos);
+	
+	MM_PROFILE_RANGE_POP();
 }

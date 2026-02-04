@@ -5,6 +5,7 @@
 #define __STDC_LIMIT_MACROS
 #include "kvec.h"
 #include "mm2_seed.h"
+#include "mm_profiler.h"
 
 unsigned char seq_nt4_table[256] = {
     0, 1, 2, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
@@ -75,6 +76,7 @@ static inline int tq_shift(tiny_queue_t* q)
  */
 void mm_sketch(void* km, const char* str, int len, int w, int k, uint32_t rid, int is_hpc, mm128_v* p)
 {
+	MM_PROFILE_SEED("mm_sketch");
 	uint64_t shift1 = 2 * (k - 1), mask = (1ULL << 2 * k) - 1, kmer[2] = {0, 0};
 	int i, j, l, buf_pos, min_pos, kmer_span = 0;
 	mm128_t buf[256], min = {UINT64_MAX, UINT64_MAX};
@@ -141,4 +143,5 @@ void mm_sketch(void* km, const char* str, int len, int w, int k, uint32_t rid, i
 	}
 	if (min.x != UINT64_MAX)
 		kv_push(mm128_t, km, *p, min);
+	MM_PROFILE_RANGE_POP();
 }
