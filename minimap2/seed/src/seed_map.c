@@ -14,6 +14,7 @@
 #include "kalloc.h"
 #include "misc.h"
 #include "mm_log.h"
+#include "mm_profiler.h"
 
 /**
  * mm_map_seed: STAGE 1 - Find k-mer matches between query and index
@@ -47,6 +48,8 @@
 void mm_map_seed(const mm_idx_t* mi, const mm_mapopt_t* opt,
                  chain_read_t* read_, double* t_seed, void* km)
 {
+	MM_PROFILE_SEED("mm_map_seed");
+	
 	int n_segs = read_->n_seg;
 	const int* qlens = read_->qlens;
 	const char** seqs = read_->qseqs;
@@ -87,6 +90,7 @@ void mm_map_seed(const mm_idx_t* mi, const mm_mapopt_t* opt,
 		*n_mini_pos = 0;
 		*mini_pos = NULL;
 		*a = NULL;
+		MM_PROFILE_RANGE_POP();
 		return;
 	}
 	if (opt->max_qlen > 0 && *qlen_sum > opt->max_qlen) {
@@ -95,6 +99,7 @@ void mm_map_seed(const mm_idx_t* mi, const mm_mapopt_t* opt,
 		*n_mini_pos = 0;
 		*mini_pos = NULL;
 		*a = NULL;
+		MM_PROFILE_RANGE_POP();
 		return;
 	}
 
@@ -144,4 +149,6 @@ void mm_map_seed(const mm_idx_t* mi, const mm_mapopt_t* opt,
 
 	/* Update timer */
 	if (t_seed) *t_seed += realtime() - t1;
+	
+	MM_PROFILE_RANGE_POP();
 }

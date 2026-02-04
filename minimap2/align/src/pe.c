@@ -4,6 +4,7 @@
 #include "misc.h"
 #include "hit_priv.h"
 #include "kvec.h"
+#include "mm_profiler.h"
 
 void mm_select_sub_multi(void *km, float pri_ratio, float pri1, float pri2, int max_gap_ref, int min_diff, int best_n, int n_segs, const int *qlens, int *n_, mm_reg1_t *r)
 {
@@ -77,6 +78,7 @@ KRADIX_SORT_INIT(pair, pair_arr_t, sort_key_pair, 8)
 
 void mm_pair(void *km, int max_gap_ref, int pe_bonus, int sub_diff, int match_sc, const int *qlens, int *n_regs, mm_reg1_t **regs)
 {
+	MM_PROFILE_ALIGN("mm_pair");
 	int i, j, s, n, last[2], dp_thres, segs = 0, max_idx[2];
 	int64_t max;
 	pair_arr_t *a;
@@ -176,4 +178,5 @@ void mm_pair(void *km, int max_gap_ref, int pe_bonus, int sub_diff, int match_sc
 	kfree(km, sc.a);
 
 	mm_set_pe_thru(qlens, n_regs, regs);
+	MM_PROFILE_RANGE_POP();
 }

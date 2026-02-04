@@ -10,15 +10,6 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(SPDLOG_BUILD_SHARED OFF CACHE BOOL "" FORCE)
 add_subdirectory(${CMAKE_SOURCE_DIR}/external/spdlog ${CMAKE_BINARY_DIR}/external/spdlog)
 
-add_library(mm_log ${CMAKE_CURRENT_SOURCE_DIR}/src/mm_log.cpp)
-target_include_directories(mm_log 
-    PUBLIC 
-        ${CMAKE_CURRENT_SOURCE_DIR}/include
-)
-target_link_libraries(mm_log PUBLIC spdlog::spdlog)
-target_compile_features(mm_log PRIVATE cxx_std_11)
-set_target_properties(mm_log PROPERTIES POSITION_INDEPENDENT_CODE ON)
-
 # ============================================================================
 # Component Libraries (Static Libraries)
 # ============================================================================
@@ -83,7 +74,6 @@ target_include_directories(minimap2
 target_link_libraries(minimap2 
     PRIVATE 
         mm2_align
-        mm_log
     PUBLIC
         ${GPU_LIBS}
 )

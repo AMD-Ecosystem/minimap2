@@ -14,6 +14,7 @@
 #include <utility>
 #include <algorithm>
 #include "mm_log.h"
+#include "mm_profiler.h"
 
 #ifdef DEBUG_CHECK
 #include "planalyze.cuh"
@@ -367,9 +368,7 @@ void plchain_cal_score_async(chain_read_t **reads_, int *n_read_, Misc misc, str
 
     for (int uid = 0; uid < score_kernel_config.micro_batch; uid++) {
         if (read_start == n_read) continue;
-#ifdef USEHIP
-        roctxRangePushA("microbatch");
-#endif
+        MM_PROFILE_CHAIN("microbatch");
         // decide the size of micro batch
         size_t batch_n = 0;
         int read_end = 0;
@@ -399,17 +398,13 @@ void plchain_cal_score_async(chain_read_t **reads_, int *n_read_, Misc misc, str
         assert(stream_setup.max_range_grid >= griddim);
         assert(stream_setup.max_num_cut >= cut_num);
         // work on micro batch
-#ifdef USEHIP
-        roctxRangePushA("reorg");
-#endif
+        MM_PROFILE_CHAIN("reorg");
         // step1: reorg input
         plmem_reorg_input_arr(reads + read_start, read_end - read_start,
                           &stream_setup.streams[stream_id].host_mems[uid],
                           range_kernel_config);
         // step2: copy to device
-#ifdef USEHIP
-        roctxRangePop();
-#endif
+        MM_PROFILE_RANGE_POP(); // reorg
         plmem_async_h2d_short_memcpy(&stream_setup.streams[stream_id], uid);
         // step3: range selection
 #ifdef DEBUG_PRINT
@@ -430,9 +425,7 @@ void plchain_cal_score_async(chain_read_t **reads_, int *n_read_, Misc misc, str
         // update index
         read_start = read_end;
 
-#ifdef USEHIP
-        roctxRangePop();
-#endif
+        MM_PROFILE_RANGE_POP(); // microbatch
 
 #ifdef DEBUG_CHECK
         planalyze_short_kernel(stream_setup.streams[stream_id], uid, kernel_throughput);

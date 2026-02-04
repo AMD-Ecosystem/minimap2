@@ -7,7 +7,7 @@
  * parent-child relationships between overlapping hits, filter and select
  * alignments, and compute mapping quality scores.
  *
- * Implementation: chain/src/hit.c
+ * Implementation: align/src/hit.c, align/src/pe.c
  */
 
 #ifndef HIT_PRIV_H
