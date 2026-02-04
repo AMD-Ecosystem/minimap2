@@ -15,6 +15,7 @@
 #include "misc.h"  /* For radix_sort_128x, realtime() */
 #include "mm_log.h"
 #include "mm_profiler.h"
+#include "mm_json_dump.h"
 
 /**
  * mm_map_chain: STAGE 2 - Link seed hits into chains
@@ -165,6 +166,9 @@ void mm_map_chain(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	}
 	mm_log_debug("============================");
 #endif
+
+	/* JSON dump for test data generation */
+	mm_json_dump_chains(qname, read_, mi);
 	
 	MM_PROFILE_RANGE_POP();
 }

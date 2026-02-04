@@ -12,6 +12,7 @@ set(MM2_CORE_SOURCES
     src/misc.c
     src/options.c
     src/mm_log.cpp
+    src/mm_json_dump.cpp
 )
 
 # Only include profiler backend when profiling is enabled (avoids dead code)
@@ -36,6 +37,7 @@ target_link_libraries(mm2_core
         Threads::Threads
         m
         spdlog::spdlog
+        cjson
 )
 
 target_compile_features(mm2_core PRIVATE cxx_std_11)
