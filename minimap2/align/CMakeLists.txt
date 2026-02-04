@@ -114,6 +114,8 @@ endif()
 set(MM2_ALIGN_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/align.c
     ${CMAKE_CURRENT_SOURCE_DIR}/src/esterr.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/hit.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/pe.c
 )
 
 add_library(mm2_align STATIC 
@@ -181,6 +183,8 @@ if(GPU STREQUAL "AMD")
     # Add GPU objects to mm2_align and ensure they're built first
     add_dependencies(mm2_align mm2_align_gpu_objects)
     target_sources(mm2_align PRIVATE ${ALIGN_GPU_OBJECTS})
-    target_compile_definitions(mm2_align PUBLIC USE_GPU_ALIGNMENT)
+    # HAVE_GPU_ALIGNMENT means GPU code is compiled and available
+    # Runtime flag MM_F_GPU_ALIGN controls whether to use it
+    target_compile_definitions(mm2_align PUBLIC HAVE_GPU_ALIGNMENT)
 endif()
 

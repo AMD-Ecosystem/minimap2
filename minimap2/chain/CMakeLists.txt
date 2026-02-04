@@ -7,8 +7,6 @@
 set(MM2_CHAIN_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/chain_map.c
     ${CMAKE_CURRENT_SOURCE_DIR}/src/lchain.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/hit.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/pe.c
 )
 
 # Build as STATIC library
@@ -20,7 +18,7 @@ target_include_directories(mm2_chain
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/gpu>
     PRIVATE
         $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/minimap2/include>
-        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/cJSON>
+        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/external/cJSON>
 )
 
 # Link to seed (inherits seed's and core's public includes and dependencies)
@@ -62,7 +60,7 @@ if(GPU STREQUAL "AMD")
                     -I${CMAKE_SOURCE_DIR}/minimap2/seed/include
                     -I${CMAKE_SOURCE_DIR}/minimap2/chain/include
                     -I${CMAKE_SOURCE_DIR}/minimap2/chain/include/gpu
-                    -I${CMAKE_SOURCE_DIR}/cJSON
+                    -I${CMAKE_SOURCE_DIR}/external/cJSON
                     ${GPU_SRC} -o ${GPU_OBJ}
             DEPENDS ${GPU_SRC}
             COMMENT "Compiling Chain GPU source ${GPU_SRC}"

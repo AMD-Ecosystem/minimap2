@@ -19,6 +19,8 @@ option(BUILD_CLI_TOOLS "Build CLI tools for staged mapping (mm2_seed, mm2_chain,
 option(ENABLE_COVERAGE "Enable code coverage" OFF)
 option(ENABLE_ASAN "Enable AddressSanitizer" OFF)
 option(ENABLE_TSAN "Enable ThreadSanitizer" OFF)
+option(ENABLE_PROFILING "Enable profiling instrumentation (ITT/NVTX/ROCTX)" OFF)
+option(ENABLE_TRACE "Enable trace logging with timing" OFF)
 option(MM_DEBUG_SEED_VERBOSE "Enable verbose debug output for mm_map_seed" OFF)
 option(MM_DEBUG_CHAIN_VERBOSE "Enable verbose debug output for mm_map_chain" OFF)
 option(MM_DEBUG_ALIGN_VERBOSE "Enable verbose debug output for mm_map_align" OFF)
@@ -34,10 +36,6 @@ option(SSE2_ONLY "Build for SSE2 only (no SSE4.1)" OFF)
 # Set C standard
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
-
-# Compiler flags
-set(CFLAGS_NDEBUG "-DNDEBUG -O3")
-set(CDEBUG_FLAGS "-g -O2")
 
 # Base definitions
 add_compile_definitions(HAVE_KALLOC)
@@ -62,15 +60,35 @@ if(MAX_MICRO_BATCH)
     set(CONFIG_DEFS "-DMICRO_BATCH=${MAX_MICRO_BATCH}")
 endif()
 
-# Debug mode configuration
+# =============================================================================
+# Build Configuration
+# =============================================================================
+# CMAKE_BUILD_TYPE controls optimization and debug symbols (standard CMake):
+#   - Release: -O3 -DNDEBUG (default, optimized, no debug symbols)
+#   - RelWithDebInfo: -O2 -g -DNDEBUG (optimized with debug symbols for profiling/VTune)
+#   - Debug: -O0 -g (debug symbols, no optimization)
+#
+# DEBUG_MODE controls minimap2-specific debug defines (independent of build type):
+#   - info: DEBUG_PRINT (enables debug print statements)
+#   - analyze: DEBUG_PRINT + DEBUG_CHECK (adds runtime checks)
+#   - verbose: DEBUG_PRINT + DEBUG_CHECK + DEBUG_VERBOSE (full debug output)
+# =============================================================================
+
+# Set default build type if not specified
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Build type" FORCE)
+endif()
+
+# DEBUG_MODE: Only adds debug defines, does NOT affect optimization/symbols
 if(DEBUG_MODE STREQUAL "info")
-    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${CFLAGS_NDEBUG} -DDEBUG_PRINT")
+    add_compile_definitions(DEBUG_PRINT)
+    message(STATUS "Debug mode: info (DEBUG_PRINT enabled)")
 elseif(DEBUG_MODE STREQUAL "analyze")
-    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${CFLAGS_NDEBUG} -DDEBUG_CHECK -DDEBUG_PRINT")
+    add_compile_definitions(DEBUG_PRINT DEBUG_CHECK)
+    message(STATUS "Debug mode: analyze (DEBUG_PRINT + DEBUG_CHECK enabled)")
 elseif(DEBUG_MODE STREQUAL "verbose")
-    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${CDEBUG_FLAGS} -DDEBUG_CHECK -DDEBUG_PRINT -DDEBUG_VERBOSE")
-else()
-    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${CFLAGS_NDEBUG}")
+    add_compile_definitions(DEBUG_PRINT DEBUG_CHECK DEBUG_VERBOSE)
+    message(STATUS "Debug mode: verbose (DEBUG_PRINT + DEBUG_CHECK + DEBUG_VERBOSE enabled)")
 endif()
 
 # Code Coverage
@@ -150,8 +168,10 @@ if(GPU STREQUAL "AMD")
     find_library(ROCTRACER_LIB roctracer64 HINTS ${ROCM_PATH}/lib /opt/rocm/lib)
     if(ROCTX_LIB AND ROCTRACER_LIB)
         list(APPEND GPU_LIBS ${ROCTX_LIB} ${ROCTRACER_LIB})
+        set(HAVE_ROCTX TRUE CACHE BOOL "ROCm profiling libraries found")
         message(STATUS "Found ROCm profiling libraries")
     else()
+        set(HAVE_ROCTX FALSE CACHE BOOL "ROCm profiling libraries not found")
         message(STATUS "ROCm profiling libraries not found (optional)")
     endif()
 elseif(GPU STREQUAL "NONE")
@@ -186,14 +206,14 @@ set(MM2_INTERNAL_INCLUDES
     ${CMAKE_SOURCE_DIR}/minimap2/seed/include
     ${CMAKE_SOURCE_DIR}/minimap2/chain/include
     ${CMAKE_SOURCE_DIR}/minimap2/align/include
-    ${CMAKE_SOURCE_DIR}/cJSON
+    ${CMAKE_SOURCE_DIR}/external/cJSON
 )
 
 # cJSON library (third-party dependency)
-add_library(cjson STATIC cJSON/cJSON.c)
+add_library(cjson STATIC external/cJSON/cJSON.c)
 target_include_directories(cjson 
     PUBLIC 
-        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/cJSON>
+        $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/external/cJSON>
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/minimap2>
 )
 set_target_properties(cjson PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -290,18 +310,10 @@ message(STATUS "Build CLI Tools: ${BUILD_CLI_TOOLS}")
 if(BUILD_TESTING)
     enable_testing()
     
-    # Fetch Google Test
-    include(FetchContent)
-    FetchContent_Declare(
-        googletest
-        GIT_REPOSITORY https://github.com/google/googletest.git
-        GIT_TAG v1.15.2
-    )
-    # For Windows: Prevent overriding the parent project's compiler/linker settings
+    # Use Google Test from submodule
     set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
-    # Disable installation of gtest/gmock
     set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
-    FetchContent_MakeAvailable(googletest)
+    add_subdirectory(external/googletest ${CMAKE_BINARY_DIR}/external/googletest)
     
     # Add test subdirectory
     add_subdirectory(tests)

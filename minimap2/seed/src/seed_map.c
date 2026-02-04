@@ -13,6 +13,8 @@
 #include "chain_read.h"
 #include "kalloc.h"
 #include "misc.h"
+#include "mm_log.h"
+#include "mm_profiler.h"
 
 /**
  * mm_map_seed: STAGE 1 - Find k-mer matches between query and index
@@ -46,6 +48,8 @@
 void mm_map_seed(const mm_idx_t* mi, const mm_mapopt_t* opt,
                  chain_read_t* read_, double* t_seed, void* km)
 {
+	MM_PROFILE_SEED("mm_map_seed");
+	
 	int n_segs = read_->n_seg;
 	const int* qlens = read_->qlens;
 	const char** seqs = read_->qseqs;
@@ -63,17 +67,17 @@ void mm_map_seed(const mm_idx_t* mi, const mm_mapopt_t* opt,
 
 #ifdef MM_DEBUG_SEED_VERBOSE
 	// DEBUG: Print input values
-	fprintf(stderr, "\n=== mm_map_seed INPUT ===\n");
-	fprintf(stderr, "qname: %s\n", qname);
-	fprintf(stderr, "n_segs: %d\n", n_segs);
+	mm_log_debug("=== mm_map_seed INPUT ===");
+	mm_log_debug("qname: %s", qname);
+	mm_log_debug("n_segs: %d", n_segs);
 	for (i = 0; i < n_segs && i < 3; ++i) {
-		fprintf(stderr, "qlens[%d]: %d\n", i, qlens[i]);
+		mm_log_debug("qlens[%d]: %d", i, qlens[i]);
 		if (seqs[i]) {
-			fprintf(stderr, "seq[%d] (first 50bp): %.50s...\n", i, seqs[i]);
+			mm_log_debug("seq[%d] (first 50bp): %.50s...", i, seqs[i]);
 		}
 	}
-	fprintf(stderr, "Initial n_a: %lld\n", (long long)*n_a);
-	fprintf(stderr, "Initial rep_len: %d\n", *rep_len);
+	mm_log_debug("Initial n_a: %lld", (long long)*n_a);
+	mm_log_debug("Initial rep_len: %d", *rep_len);
 #endif
 
 	/* Compute qlen_sum */
@@ -86,6 +90,7 @@ void mm_map_seed(const mm_idx_t* mi, const mm_mapopt_t* opt,
 		*n_mini_pos = 0;
 		*mini_pos = NULL;
 		*a = NULL;
+		MM_PROFILE_RANGE_POP();
 		return;
 	}
 	if (opt->max_qlen > 0 && *qlen_sum > opt->max_qlen) {
@@ -94,6 +99,7 @@ void mm_map_seed(const mm_idx_t* mi, const mm_mapopt_t* opt,
 		*n_mini_pos = 0;
 		*mini_pos = NULL;
 		*a = NULL;
+		MM_PROFILE_RANGE_POP();
 		return;
 	}
 
@@ -114,32 +120,35 @@ void mm_map_seed(const mm_idx_t* mi, const mm_mapopt_t* opt,
 
 	/* Debug output: print seeds when --print-seed is used */
 	if (mm_dbg_flag & MM_DBG_PRINT_SEED) {
-		fprintf(stderr, "RS\t%d\n", *rep_len);
+		mm_log_debug("RS\t%d", *rep_len);
 		for (i = 0; i < *n_a; ++i)
-			fprintf(stderr, "SD\t%s\t%d\t%c\t%d\t%d\t%d\n", mi->seq[(*a)[i].x<<1>>33].name, (int32_t)(*a)[i].x, "+-"[(*a)[i].x>>63], (int32_t)(*a)[i].y, (int32_t)((*a)[i].y>>32&0xff),
+			mm_log_debug("SD\t%s\t%d\t%c\t%d\t%d\t%d", mi->seq[(*a)[i].x<<1>>33].name, (int32_t)(*a)[i].x, "+-"[(*a)[i].x>>63], (int32_t)(*a)[i].y, (int32_t)((*a)[i].y>>32&0xff),
 			    i == 0 ? 0 : ((int32_t)(*a)[i].y - (int32_t)(*a)[i-1].y) - ((int32_t)(*a)[i].x - (int32_t)(*a)[i-1].x));
 	}
 
 #ifdef MM_DEBUG_SEED_VERBOSE
 	// DEBUG: Print output values
-	fprintf(stderr, "\n=== mm_map_seed OUTPUT ===\n");
-	fprintf(stderr, "qlen_sum: %d\n", *qlen_sum);
-	fprintf(stderr, "n_a (number of anchors): %lld\n", (long long)*n_a);
-	fprintf(stderr, "rep_len: %d\n", *rep_len);
-	fprintf(stderr, "n_mini_pos: %d\n", *n_mini_pos);
-	fprintf(stderr, "mv.n (minimizers): %lld\n", (long long)mv.n);
+	mm_log_debug("=== mm_map_seed OUTPUT ===");
+	mm_log_debug("qlen_sum: %d", *qlen_sum);
+	mm_log_debug("n_a (number of anchors): %lld", (long long)*n_a);
+	mm_log_debug("rep_len: %d", *rep_len);
+	mm_log_debug("n_mini_pos: %d", *n_mini_pos);
+	mm_log_debug("mv.n (minimizers): %lld", (long long)mv.n);
 	if (*n_a > 0) {
-		fprintf(stderr, "All %lld anchors:\n", (long long)*n_a);
+		// Print all anchors for test data generation
+		mm_log_debug("All %lld anchors:", (long long)*n_a);
 		for (i = 0; i < *n_a; ++i) {
-			fprintf(stderr, "  a[%d]: x=%llu, y=%u\n",
+			mm_log_debug("  a[%d]: x=%llu, y=%u",
 			    i, (unsigned long long)(*a)[i].x, (uint32_t)(*a)[i].y);
 		}
 	}
-	fprintf(stderr, "=========================\n\n");
+	mm_log_debug("=========================");
 #endif
 
 	kfree(km, mv.a);
 
 	/* Update timer */
 	if (t_seed) *t_seed += realtime() - t1;
+	
+	MM_PROFILE_RANGE_POP();
 }

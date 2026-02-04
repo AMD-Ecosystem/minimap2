@@ -5,6 +5,16 @@ Generate JSON test data files from minimap2 debug output.
 This script runs minimap2 with debug flags enabled and parses the output
 to extract expected values (anchors, chains, alignments) for unit tests.
 
+Prerequisites:
+    minimap2 must be compiled with debug verbose flags enabled:
+    
+    cmake -B build -S . -DMM_DEBUG_SEED_VERBOSE=ON \\
+                        -DMM_DEBUG_CHAIN_VERBOSE=ON \\
+                        -DMM_DEBUG_ALIGN_VERBOSE=ON
+    
+    The debug output uses spdlog format:
+    [YYYY-MM-DD HH:MM:SS.mmm] [level] [file:line] message
+
 Usage:
     ./generate_test_data.py --ref reference.fa --query query.fa --output test_data.json
     
@@ -24,7 +34,14 @@ from typing import Dict, List, Optional, Tuple
 
 
 class DebugOutputParser:
-    """Parse minimap2 debug output to extract test data per query sequence."""
+    """Parse minimap2 debug output to extract test data per query sequence.
+    
+    The debug output format includes spdlog timestamp and level prefix:
+    [YYYY-MM-DD HH:MM:SS.mmm] [level] [file:line] message
+    
+    Example:
+    [2026-01-29 19:16:19.824] [debug] [seed_map.c:126] === mm_map_seed OUTPUT ===
+    """
     
     def __init__(self):
         self.queries = []  # List of per-query data
@@ -42,8 +59,14 @@ class DebugOutputParser:
         self.queries.append(self.current_query)
     
     def parse_seed_output(self, lines: List[str]) -> None:
-        """Parse mm_map_seed debug output to extract anchors per query."""
-        # Pattern: "  a[0]: x=40, y=16065"
+        """Parse mm_map_seed debug output to extract anchors per query.
+        
+        Expected format (with spdlog prefix):
+        [timestamp] [debug] [seed_map.c:XX] qname: query_name
+        [timestamp] [debug] [seed_map.c:XX] === mm_map_seed OUTPUT ===
+        [timestamp] [debug] [seed_map.c:XX]   a[0]: x=12345678901234, y=16065
+        """
+        # Pattern: "  a[0]: x=12345678901234, y=16065" (x can be very large uint64)
         anchor_pattern = re.compile(r'\s*a\[\d+\]:\s+x=(\d+),\s+y=(\d+)')
         seed_output_pattern = re.compile(r'=== mm_map_seed OUTPUT ===')
         qname_pattern = re.compile(r'qname:\s+(\S+)')
@@ -70,17 +93,26 @@ class DebugOutputParser:
                 match = anchor_pattern.search(line)
                 if match:
                     self.current_query["expected_anchors"].append({
-                        "x": str(match.group(1)),
-                        "y": int(match.group(2))
+                        "x": str(match.group(1)),  # Keep as string for large uint64 values
+                        "y": str(match.group(2))   # Keep as string for consistency
                     })
     
     def parse_chain_output(self, lines: List[str]) -> None:
-        """Parse mm_map_chain debug output to extract chains per query."""
+        """Parse mm_map_chain debug output to extract chains per query.
+        
+        Expected format (with spdlog prefix):
+        [timestamp] [debug] [chain_map.c:XX] === mm_map_chain Results ===
+        [timestamp] [debug] [chain_map.c:XX] Query: query_name (length: 1234)
+        [timestamp] [debug] [chain_map.c:XX] Chain 0: score=100, anchors=10
+        [timestamp] [debug] [chain_map.c:XX]   First anchor: qpos=100, tpos=200
+        [timestamp] [debug] [chain_map.c:XX]   Last anchor:  qpos=500, tpos=600
+        """
         chain_header_pattern = re.compile(r'Chain\s+\d+:\s+score=(\d+),\s+anchors=(\d+)')
         first_anchor_pattern = re.compile(r'First anchor:\s+qpos=(\d+),\s+tpos=(\d+)')
         last_anchor_pattern = re.compile(r'Last anchor:\s+qpos=(\d+),\s+tpos=(\d+)')
         chain_results_pattern = re.compile(r'=== mm_map_chain Results ===')
-        qname_pattern = re.compile(r'Query:\s+(\S+)')
+        # Query name with length: "Query: query_name (length: 1234)"
+        qname_pattern = re.compile(r'Query:\s+(\S+)\s+\(length:')
         
         current_chain = None
         current_query_name = None
@@ -137,14 +169,23 @@ class DebugOutputParser:
                     continue
     
     def parse_align_output(self, lines: List[str]) -> None:
-        """Parse mm_map_align debug output to extract alignments per query."""
+        """Parse mm_map_align debug output to extract alignments per query.
+        
+        Expected format (with spdlog prefix):
+        [timestamp] [debug] [align.c:XX] === mm_map_align Results ===
+        [timestamp] [debug] [align.c:XX] Query: query_name (length: 1234, n_segs: 1)
+        [timestamp] [debug] [align.c:XX] Segment 0: n_regs=2
+        [timestamp] [debug] [align.c:XX]   Reg 0: rid=0, score=100, qs=0, qe=1000, rs=5000, re=6000, mapq=60, rev=0
+        [timestamp] [debug] [align.c:XX]     CIGAR: dp_score=95, n_cigar=5
+        """
         align_pattern = re.compile(
             r'Reg\s+\d+:\s+rid=(\d+),\s+score=(\d+),\s+qs=(\d+),\s+qe=(\d+),\s+'
             r'rs=(\d+),\s+re=(\d+),\s+mapq=(\d+),\s+rev=(\d+)'
         )
         cigar_pattern = re.compile(r'CIGAR:\s+dp_score=(\d+),\s+n_cigar=(\d+)')
         align_results_pattern = re.compile(r'=== mm_map_align Results ===')
-        qname_pattern = re.compile(r'Query:\s+(\S+)')
+        # Query name with length and n_segs: "Query: query_name (length: 1234, n_segs: 1)"
+        qname_pattern = re.compile(r'Query:\s+(\S+)\s+\(length:')
         
         current_align = None
         current_query_name = None
@@ -200,8 +241,13 @@ class DebugOutputParser:
 def run_minimap2_debug(minimap2_bin: str, ref_path: str, query_path: str) -> str:
     """Run minimap2 with debug flags and capture output.
     
-    Note: minimap2 must be compiled with -DMM_DEBUG_SEED_VERBOSE,
-    -DMM_DEBUG_CHAIN_VERBOSE, and -DMM_DEBUG_ALIGN_VERBOSE flags.
+    The minimap2 binary must be compiled with verbose debug flags:
+      -DMM_DEBUG_SEED_VERBOSE
+      -DMM_DEBUG_CHAIN_VERBOSE  
+      -DMM_DEBUG_ALIGN_VERBOSE
+    
+    Debug output is sent to stderr via spdlog in format:
+    [timestamp] [level] [file:line] message
     
     Uses NO preset (default parameters) to match unit test behavior.
     Unit tests use mm_idxopt_init() and mm_mapopt_init() which set defaults.
@@ -216,7 +262,14 @@ def run_minimap2_debug(minimap2_bin: str, ref_path: str, query_path: str) -> str
             text=True,
             check=True
         )
-        return result.stderr  # Debug output typically goes to stderr
+        # Debug output goes to stderr (via spdlog)
+        # Check if we got any debug output
+        if "mm_map_seed" not in result.stderr and "mm_map_chain" not in result.stderr:
+            print("Warning: No debug output detected. Make sure minimap2 was compiled with:", file=sys.stderr)
+            print("  -DMM_DEBUG_SEED_VERBOSE", file=sys.stderr)
+            print("  -DMM_DEBUG_CHAIN_VERBOSE", file=sys.stderr)
+            print("  -DMM_DEBUG_ALIGN_VERBOSE", file=sys.stderr)
+        return result.stderr
     except subprocess.CalledProcessError as e:
         print(f"Error running minimap2: {e}", file=sys.stderr)
         print(f"stdout: {e.stdout}", file=sys.stderr)
@@ -319,13 +372,23 @@ def generate_json(
 
 
 def find_minimap2_binary() -> Optional[str]:
-    """Try to find minimap2 binary."""
-    # Try common locations
+    """Try to find minimap2 binary.
+    
+    Searches common build output locations. The binary must be compiled
+    with MM_DEBUG_*_VERBOSE flags to generate the debug output needed
+    for test data generation.
+    """
+    # Try common locations in order of preference
     candidates = [
-        "./minimap2",
+        # CMake preset builds (new structure)
+        "./out/amd-default/build/bin/minimap2",
+        "./out/coverage/build/bin/minimap2",
+        "./out/test-cpu/build/bin/minimap2",
+        # Legacy locations
         "./out/coverage/build/minimap2",
         "./out/test-cpu/build/minimap2",
         "./build/minimap2",
+        "./minimap2",
         "minimap2"  # In PATH
     ]
     

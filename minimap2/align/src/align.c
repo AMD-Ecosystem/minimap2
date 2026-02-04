@@ -8,6 +8,8 @@
 #include "ksw2.h"
 #include "kalloc.h"
 #include "khash.h"
+#include "mm_log.h"
+#include "mm_profiler.h"
 
 static void ksw_gen_simple_mat(int m, int8_t *mat, int8_t a, int8_t b, int8_t sc_ambi)
 {
@@ -320,7 +322,7 @@ static void mm_align_pair(void *km, const mm_mapopt_t *opt, int qlen, const uint
 {
 	if (mm_dbg_flag & MM_DBG_PRINT_ALN_SEQ) {
 		int i;
-		fprintf(stderr, "===> q=(%d,%d), e=(%d,%d), bw=%d, flag=%d, zdrop=%d <===\n", opt->q, opt->q2, opt->e, opt->e2, w, flag, opt->zdrop);
+		mm_log_debug("===> q=(%d,%d), e=(%d,%d), bw=%d, flag=%d, zdrop=%d <===\n", opt->q, opt->q2, opt->e, opt->e2, w, flag, opt->zdrop);
 		for (i = 0; i < tlen; ++i) fputc("ACGTN"[tseq[i]], stderr);
 		fputc('\n', stderr);
 		for (i = 0; i < qlen; ++i) fputc("ACGTN"[qseq[i]], stderr);
@@ -332,21 +334,27 @@ static void mm_align_pair(void *km, const mm_mapopt_t *opt, int qlen, const uint
 	} else if (opt->flag & MM_F_SPLICE)
 		ksw_exts2_sse(km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, opt->q2, opt->noncan, zdrop, opt->junc_bonus, flag, junc, ez);
 	else if (opt->q == opt->q2 && opt->e == opt->e2)
-#ifdef USE_GPU_ALIGNMENT
-		// printf("calling extz2_gpu kernel\n");
-		ksw_extz2_gpu_wrapper(km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, w, zdrop, end_bonus, flag, ez);
-#else
-		// printf("calling extz2_sse\n");
-		ksw_extz2_sse(km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, w, zdrop, end_bonus, flag, ez);
+#ifdef HAVE_GPU_ALIGNMENT
+		if (opt->flag & MM_F_GPU_ALIGN) {
+			// printf("calling extz2_gpu kernel\n");
+			ksw_extz2_gpu_wrapper(km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, w, zdrop, end_bonus, flag, ez);
+		} else
 #endif
+		{
+			// printf("calling extz2_sse\n");
+			ksw_extz2_sse(km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, w, zdrop, end_bonus, flag, ez);
+		}
 	else
-#ifdef USE_GPU_ALIGNMENT
-		// printf("calling extd2_gpu kernel\n");
-		ksw_extd2_gpu_wrapper(km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, opt->q2, opt->e2, w, zdrop, end_bonus, flag, ez);
-#else
-		// printf("calling extd2_sse\n");
-		ksw_extd2_sse(km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, opt->q2, opt->e2, w, zdrop, end_bonus, flag, ez);
+#ifdef HAVE_GPU_ALIGNMENT
+		if (opt->flag & MM_F_GPU_ALIGN) {
+			// printf("calling extd2_gpu kernel\n");
+			ksw_extd2_gpu_wrapper(km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, opt->q2, opt->e2, w, zdrop, end_bonus, flag, ez);
+		} else
 #endif
+		{
+			// printf("calling extd2_sse\n");
+			ksw_extd2_sse(km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, opt->q2, opt->e2, w, zdrop, end_bonus, flag, ez);
+		}
 	// if (mm_dbg_flag & MM_DBG_PRINT_ALN_SEQ) {
 	// 	int i;
 	// 	fprintf(stderr, "score=%d, cigar=", ez->score);
@@ -587,6 +595,7 @@ static void mm_fix_bad_ends_splice(void *km, const mm_mapopt_t *opt, const mm_id
 
 static void mm_align1(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int qlen, uint8_t *qseq0[2], mm_reg1_t *r, mm_reg1_t *r2, int n_a, mm128_t *a, ksw_extz_t *ez, int splice_flag)
 {
+	MM_PROFILE_ALIGN("align1");
 	int is_sr = !!(opt->flag & MM_F_SR), is_splice = !!(opt->flag & MM_F_SPLICE);
 	int32_t rid = a[r->as].x<<1>>33, rev = a[r->as].x>>63, as1, cnt1;
 	uint8_t *tseq, *qseq, *junc;
@@ -598,7 +607,10 @@ static void mm_align1(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int 
 	if (is_sr) assert(!(mi->flag & MM_I_HPC)); // HPC won't work with SR because with HPC we can't easily tell if there is a gap
 
 	r2->cnt = 0;
-	if (r->cnt == 0) return;
+	if (r->cnt == 0) {
+		MM_PROFILE_RANGE_POP();
+		return;
+	}
 	ksw_gen_simple_mat(5, mat, opt->a, opt->b, opt->sc_ambi);
 	bw = (int)(opt->bw * 1.5 + 1.);
 	bw_long = (int)(opt->bw_long * 1.5 + 1.);
@@ -841,14 +853,31 @@ static void mm_align1(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int 
 			printf("[GPU FINAL CIGAR] n_cigar=%d: ", r->p->n_cigar);
 			for (uint32_t k = 0; k < r->p->n_cigar; ++k) {
 				printf("%u%c", r->p->cigar[k] >> 4, "MIDNSHP=XB"[r->p->cigar[k] & 0xf]);
+        }
+            printf("\n");
+     }
+#endif
+
+#ifdef HAVE_GPU_ALIGNMENT
+		// Print full CIGAR string from GPU alignment (high verbosity: MM_DBG_PRINT_ALN_SEQ)
+		if ((mm_dbg_flag & MM_DBG_PRINT_ALN_SEQ) && (opt->flag & MM_F_GPU_ALIGN) && r->p->n_cigar > 0) {
+			// Build CIGAR string efficiently to avoid multiple mm_log_debug calls
+			char cigar_buf[512];
+			int offset = snprintf(cigar_buf, sizeof(cigar_buf), "[GPU FINAL CIGAR] n_cigar=%d: ", r->p->n_cigar);
+			for (uint32_t k = 0; k < r->p->n_cigar && offset < (int)sizeof(cigar_buf) - 16; ++k) {
+				int written = snprintf(cigar_buf + offset, sizeof(cigar_buf) - offset, 
+				                       "%u%c", r->p->cigar[k] >> 4, "MIDNSHP=XB"[r->p->cigar[k] & 0xf]);
+				if (written > 0) offset += written;
+				else break;
 			}
-			printf("\n");
+			mm_log_debug("%s", cigar_buf);
 		}
 #endif
 	}
 
 	kfree(km, tseq);
 	kfree(km, junc);
+	MM_PROFILE_RANGE_POP();
 }
 
 static int mm_align1_inv(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int qlen, uint8_t *qseq0[2], const mm_reg1_t *r1, const mm_reg1_t *r2, mm_reg1_t *r_inv, ksw_extz_t *ez)
@@ -985,6 +1014,7 @@ void mm_update_dp_max(int qlen, int n_regs, mm_reg1_t *regs, float frac, int a, 
 
 mm_reg1_t *mm_align_skeleton(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int qlen, const char *qstr, int *n_regs_, mm_reg1_t *regs, mm128_t *a)
 {
+	MM_PROFILE_ALIGN("align_skeleton");
 	extern unsigned char seq_nt4_table[256];
 	int32_t i, n_regs = *n_regs_, n_a;
 	uint8_t *qseq0[2];
@@ -1042,6 +1072,7 @@ mm_reg1_t *mm_align_skeleton(void *km, const mm_mapopt_t *opt, const mm_idx_t *m
 		mm_filter_regs(opt, qlen, n_regs_, regs);
 	}
 	mm_hit_sort(km, n_regs_, regs, opt->alt_drop);
+	MM_PROFILE_RANGE_POP();
 	return regs;
 }
 
@@ -1056,6 +1087,7 @@ static void chain_post(const mm_mapopt_t* opt, int max_chain_gap_ref, const mm_i
                        void* km, int qlen, int n_segs, const int* qlens,
                        int* n_regs, mm_reg1_t* regs, mm128_t* a)
 {
+	MM_PROFILE_ALIGN("chain_post");
 	if (!(opt->flag & MM_F_ALL_CHAINS)) { // don't choose primary mapping(s)
 		mm_set_parent(km, opt->mask_level, opt->mask_len, *n_regs, regs, opt->a * 2 + opt->b, opt->flag & MM_F_HARD_MLEVEL, opt->alt_drop);
 		if (n_segs <= 1)
@@ -1063,6 +1095,7 @@ static void chain_post(const mm_mapopt_t* opt, int max_chain_gap_ref, const mm_i
 		else
 			mm_select_sub_multi(km, opt->pri_ratio, 0.2f, 0.7f, max_chain_gap_ref, mi->k * 2, opt->best_n, n_segs, qlens, n_regs, regs);
 	}
+	MM_PROFILE_RANGE_POP();
 }
 
 /**
@@ -1072,14 +1105,18 @@ static mm_reg1_t* align_regs(const mm_mapopt_t* opt, const mm_idx_t* mi, void* k
                              int qlen, const char* seq, int* n_regs,
                              mm_reg1_t* regs, mm128_t* a)
 {
-	if (!(opt->flag & MM_F_CIGAR))
+	MM_PROFILE_ALIGN("align_regs");
+	if (!(opt->flag & MM_F_CIGAR)) {
+		MM_PROFILE_RANGE_POP();
 		return regs;
+	}
 	regs = mm_align_skeleton(km, opt, mi, qlen, seq, n_regs, regs, a); // this calls mm_filter_regs()
 	if (!(opt->flag & MM_F_ALL_CHAINS)) { // don't choose primary mapping(s)
 		mm_set_parent(km, opt->mask_level, opt->mask_len, *n_regs, regs, opt->a * 2 + opt->b, opt->flag & MM_F_HARD_MLEVEL, opt->alt_drop);
 		mm_select_sub(km, opt->pri_ratio, mi->k * 2, opt->best_n, 0, opt->max_gap * 0.8, n_regs, regs);
 		mm_set_sam_pri(*n_regs, regs);
 	}
+	MM_PROFILE_RANGE_POP();
 	return regs;
 }
 
@@ -1105,6 +1142,8 @@ static mm_reg1_t* align_regs(const mm_mapopt_t* opt, const mm_idx_t* mi, void* k
 void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
     chain_read_t* read_, mm_reg1_t** regs, int* n_regs, double* t_align, void* km)
 {
+	MM_PROFILE_ALIGN("mm_map_align");
+	
 	int n_segs = read_->n_seg;
 	const int* qlens = read_->qlens;
 	const char** seqs = read_->qseqs;
@@ -1119,21 +1158,21 @@ void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	mm128_t* a = read_->a;
 
 #ifdef MM_DEBUG_ALIGN_VERBOSE
-	fprintf(stderr, "DEBUG_ALIGN_INPUT: qname=%s n_seg=%d qlen_sum=%d n_chains=%d rep_len=%d frag_gap=%d n_mini_pos=%d\n",
+	mm_log_debug("DEBUG_ALIGN_INPUT: qname=%s n_seg=%d qlen_sum=%d n_chains=%d rep_len=%d frag_gap=%d n_mini_pos=%d",
 	    qname, n_segs, qlen_sum, *n_regs0, rep_len, frag_gap, n_mini_pos);
 	// Print chain info (u array)
 	int64_t anchor_offset = 0;
 	for (int ci = 0; ci < *n_regs0; ci++) {
 		int32_t chain_len = (int32_t)(u[ci] & 0xFFFFFFFF);
 		int32_t chain_score = (int32_t)(u[ci] >> 32);
-		fprintf(stderr, "DEBUG_ALIGN_CHAIN_IN: %d score=%d len=%d\n", ci, chain_score, chain_len);
+		mm_log_debug("DEBUG_ALIGN_CHAIN_IN: %d score=%d len=%d", ci, chain_score, chain_len);
 		// Print first and last anchor of each chain
 		if (chain_len > 0) {
 			uint32_t first_qpos = (uint32_t)(a[anchor_offset].y & 0xFFFFFFFF);
 			uint32_t first_tpos = (uint32_t)(a[anchor_offset].x);
 			uint32_t last_qpos = (uint32_t)(a[anchor_offset + chain_len - 1].y & 0xFFFFFFFF);
 			uint32_t last_tpos = (uint32_t)(a[anchor_offset + chain_len - 1].x);
-			fprintf(stderr, "  First anchor: qpos=%u, tpos=%u; Last anchor: qpos=%u, tpos=%u\n",
+			mm_log_debug("  First anchor: qpos=%u, tpos=%u; Last anchor: qpos=%u, tpos=%u",
 			    first_qpos, first_tpos, last_qpos, last_tpos);
 		}
 		anchor_offset += chain_len;
@@ -1162,7 +1201,7 @@ void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	if (mm_dbg_flag & (MM_DBG_PRINT_SEED | MM_DBG_PRINT_CHAIN))
 		for (j = 0; j < *n_regs0; ++j)
 			for (i = regs0[j].as; i < regs0[j].as + regs0[j].cnt; ++i)
-				fprintf(stderr, "CN\t%d\t%s\t%d\t%c\t%d\t%d\t%d\n", j, mi->seq[a[i].x << 1 >> 33].name, (int32_t)a[i].x, "+-"[a[i].x >> 63], (int32_t)a[i].y, (int32_t)(a[i].y >> 32 & 0xff),
+				mm_log_debug("CN\t%d\t%s\t%d\t%c\t%d\t%d\t%d", j, mi->seq[a[i].x << 1 >> 33].name, (int32_t)a[i].x, "+-"[a[i].x >> 63], (int32_t)a[i].y, (int32_t)(a[i].y >> 32 & 0xff),
 				    i == regs0[j].as ? 0 : ((int32_t)a[i].y - (int32_t)a[i - 1].y) - ((int32_t)a[i].x - (int32_t)a[i - 1].x));
 
 	chain_post(opt, max_chain_gap_ref, mi, km, qlen_sum, n_segs, qlens, n_regs0, regs0, a);
@@ -1192,23 +1231,27 @@ void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	if (t_align) *t_align += realtime() - t1;
 
 #ifdef MM_DEBUG_ALIGN_VERBOSE
-	fprintf(stderr, "\n=== mm_map_align Results ===\n");
-	fprintf(stderr, "Query: %s (length: %d, n_segs: %d)\n", qname, qlen_sum, n_segs);
+	// Basic alignment summary (compile-time flag only - basic verbosity)
+	// For full CIGAR strings, use --print-aln-seq runtime flag
+	mm_log_debug("=== mm_map_align Results ===");
+	mm_log_debug("Query: %s (length: %d, n_segs: %d)", qname, qlen_sum, n_segs);
 	for (i = 0; i < n_segs; ++i) {
-		fprintf(stderr, "Segment %d: n_regs=%d\n", i, n_regs[i]);
+		mm_log_debug("Segment %d: n_regs=%d", i, n_regs[i]);
 		for (j = 0; j < n_regs[i]; ++j) {
 			mm_reg1_t* r = &regs[i][j];
-			fprintf(stderr, "  Reg %d: rid=%d, score=%d, qs=%d, qe=%d, rs=%d, re=%d, mapq=%d, rev=%d\n",
+			mm_log_debug("  Reg %d: rid=%d, score=%d, qs=%d, qe=%d, rs=%d, re=%d, mapq=%d, rev=%d",
 			    j, r->rid, r->score, r->qs, r->qe, r->rs, r->re, r->mapq, r->rev);
 			if (r->p) {
-				fprintf(stderr, "    CIGAR: dp_score=%d, n_cigar=%d\n", r->p->dp_score, r->p->n_cigar);
+				mm_log_debug("    CIGAR: dp_score=%d, n_cigar=%d", r->p->dp_score, r->p->n_cigar);
 			}
 		}
 	}
-	fprintf(stderr, "============================\n\n");
+	mm_log_debug("============================");
 #endif
 
 	kfree(km, a);
 	kfree(km, u);
 	kfree(km, *mini_pos);
+	
+	MM_PROFILE_RANGE_POP();
 }

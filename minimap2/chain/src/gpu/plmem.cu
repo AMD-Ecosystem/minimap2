@@ -10,19 +10,20 @@
 #include "plscore.cuh"
 #include <time.h>
 #include <limits.h>
+#include "mm_log.h"
 
 // Helper function for integer ceiling division with overflow checking
 // Uses formula: ceil(a/b) = 1 + (a-1)/b to avoid overflow
 inline int ceil_div(int numerator, int denominator) {
     // Check for division by zero
     if (denominator == 0) {
-        fprintf(stderr, "[Error] ceil_div: division by zero (denominator=0)\n");
+        mm_log_error("ceil_div: division by zero (denominator=0)");
         exit(1);
     }
     
     // Handle negative values
     if (numerator <= 0 || denominator < 0) {
-        fprintf(stderr, "[Error] ceil_div: expected positive values, got numerator=%d, denominator=%d\n",
+        mm_log_error("ceil_div: expected positive values, got numerator=%d, denominator=%d",
                 numerator, denominator);
         exit(1);
     }
@@ -37,7 +38,7 @@ void plmem_malloc_host_mem(hostMemPtr *host_mem, size_t anchor_per_batch,
     host_mem_size = anchor_per_batch * (sizeof(int32_t) + sizeof(int32_t) + 
                     sizeof(int8_t) + sizeof(int32_t) + sizeof(int32_t) + sizeof(uint16_t));
     host_mem_size += range_grid_size * (sizeof(size_t) + sizeof(size_t) + sizeof(size_t));
-    fprintf(stderr, "[Info] Host Malloc Pinned Memory Size %.2f GB\n", (float)host_mem_size / OneG);
+    mm_gpu_log_info("Host Malloc Pinned Memory Size %.2f GB", (float)host_mem_size / OneG);
 #endif
 
     // data array
@@ -62,7 +63,7 @@ void plmem_malloc_long_mem(longMemPtr *long_mem, size_t buffer_size_long) {
     size_t host_mem_size; 
     host_mem_size =  buffer_size_long / (score_kernel_config.long_seg_cutoff * score_kernel_config.cut_unit) * sizeof(seg_t);
     host_mem_size += buffer_size_long * (sizeof(int32_t) + sizeof(uint16_t));
-    fprintf(stderr, "[Info] Host Malloc Pinned Memory Size %.2f GB (long seg)\n", (float)host_mem_size / OneG);
+    mm_gpu_log_info("Host Malloc Pinned Memory Size %.2f GB (long seg)", (float)host_mem_size / OneG);
 #endif
     // data array
     cudaMallocHost((void**)&long_mem->long_segs_og_idx, buffer_size_long / (score_kernel_config.long_seg_cutoff * score_kernel_config.cut_unit) * sizeof(seg_t));
@@ -122,7 +123,7 @@ void plmem_malloc_device_mem(deviceMemPtr *dev_mem, size_t anchor_per_batch, int
     size_t gpu_free_mem, gpu_total_mem;
     cudaMemGetInfo(&gpu_free_mem, &gpu_total_mem);
 #ifdef DEBUG_PRINT
-        fprintf(stderr, "[Info] GPU free mem: %f GB, total mem: %f GB (before alloc long seg buffer) \n", (float)gpu_free_mem / OneG, (float)gpu_total_mem / OneG);
+        mm_gpu_log_info("GPU free mem: %.2f GB, total mem: %.2f GB (before alloc long seg buffer)", (float)gpu_free_mem / OneG, (float)gpu_total_mem / OneG);
 #endif
 
     // long seg buffer
@@ -178,7 +179,7 @@ void plmem_reorg_input_arr(chain_read_t *reads, int n_read,
     size_t griddim = 0;
 
 #ifdef DEBUG_VERBOSE
-    fprintf(stderr, "[Debug] plmem_reorg_input_arr: n_read=%d, config.anchor_per_block=%d, config.blockdim=%d\n",
+    mm_log_debug("plmem_reorg_input_arr: n_read=%d, config.anchor_per_block=%d, config.blockdim=%d",
             n_read, config.anchor_per_block, config.blockdim);
 #endif
 
@@ -189,7 +190,7 @@ void plmem_reorg_input_arr(chain_read_t *reads, int n_read,
     host_mem->total_n = total_n;
 
 #ifdef DEBUG_VERBOSE
-    fprintf(stderr, "[Debug] plmem_reorg_input_arr: total_n=%lu\n", total_n);
+    mm_log_debug("plmem_reorg_input_arr: total_n=%lu", total_n);
 #endif
 
     size_t idx = 0;
@@ -221,7 +222,7 @@ void plmem_reorg_input_arr(chain_read_t *reads, int n_read,
         cut_num += last_block_cuts;
 
 #ifdef DEBUG_VERBOSE
-        fprintf(stderr, "[Debug] plmem_reorg_input_arr: read %d: n=%d, block_num=%d, remaining=%d, cuts_added=%d, griddim=%lu, cut_num=%lu\n",
+        mm_log_debug("plmem_reorg_input_arr: read %d: n=%d, block_num=%d, remaining=%d, cuts_added=%d, griddim=%lu, cut_num=%lu",
                 i, n, block_num, remaining_anchors, last_block_cuts, griddim, cut_num);
 #endif
 
@@ -239,7 +240,7 @@ void plmem_reorg_input_arr(chain_read_t *reads, int n_read,
     host_mem->griddim = griddim;
 
 #ifdef DEBUG_VERBOSE
-    fprintf(stderr, "[Debug] plmem_reorg_input_arr: FINAL cut_num=%lu, griddim=%lu\n", cut_num, griddim);
+    mm_log_debug("plmem_reorg_input_arr: FINAL cut_num=%lu, griddim=%lu", cut_num, griddim);
 #endif
 }
 
@@ -386,18 +387,20 @@ void plmem_async_d2h_short_memcpy(stream_ptr_t *stream_ptrs, size_t uid) {
     // Sync and check scores after copy
     cudaStreamSynchronize(*stream);
     if (host_mem->total_n > 0) {
-        fprintf(stderr, "[Debug] GPU Scores after D2H copy (uid=%lu, total_n=%lu):\n", uid, host_mem->total_n);
-        fprintf(stderr, "  First 10 scores: ");
+        mm_log_debug("GPU Scores after D2H copy (uid=%lu, total_n=%lu):", uid, host_mem->total_n);
+        char score_buf[256];
+        int pos = 0;
+        pos = snprintf(score_buf, sizeof(score_buf), "  First 10 scores:");
         for (size_t i = 0; i < host_mem->total_n && i < 10; i++) {
-            fprintf(stderr, "%d ", host_mem->f[i]);
+            pos += snprintf(score_buf + pos, sizeof(score_buf) - pos, " %d", host_mem->f[i]);
         }
-        fprintf(stderr, "\n");
+        mm_log_debug("%s", score_buf);
         if (host_mem->total_n > 10) {
-            fprintf(stderr, "  Last 10 scores: ");
+            pos = snprintf(score_buf, sizeof(score_buf), "  Last 10 scores:");
             for (size_t i = (host_mem->total_n > 10 ? host_mem->total_n - 10 : 0); i < host_mem->total_n; i++) {
-                fprintf(stderr, "%d ", host_mem->f[i]);
+                pos += snprintf(score_buf + pos, sizeof(score_buf) - pos, " %d", host_mem->f[i]);
             }
-            fprintf(stderr, "\n");
+            mm_log_debug("%s", score_buf);
         }
     }
 #endif
@@ -454,7 +457,7 @@ cJSON *plmem_parse_gpu_config(const char filename[]){
     }
 
     if (!buffer) {
-        fprintf(stderr, "[Error] fail to open gpu config file %s\n", filename);
+        mm_log_error("fail to open gpu config file %s", filename);
         exit(1);
     }
 
@@ -462,7 +465,7 @@ cJSON *plmem_parse_gpu_config(const char filename[]){
     if (!json) {
         const char *error_ptr = cJSON_GetErrorPtr();
         if (error_ptr != NULL) {
-            fprintf(stderr, "[Error] cJSON error before %s\n", error_ptr);
+            mm_log_error("cJSON error before %s", error_ptr);
         }
         exit(1);
     }
@@ -473,7 +476,7 @@ cJSON *plmem_parse_gpu_config(const char filename[]){
 int get_json_int(cJSON *json, const char name[]) {
     cJSON *elt = cJSON_GetObjectItem(json, name);
     if (!cJSON_IsNumber(elt)) {
-        fprintf(stderr, "[Error] cJSON error failed to get field %s\n", name);
+        mm_log_error("cJSON error failed to get field %s", name);
         exit(1);
     }
     return elt->valueint;
@@ -659,9 +662,8 @@ void plmem_stream_initialize(size_t *max_total_n_,
 
     stream_setup.streams = new stream_ptr_t[num_stream];
 #ifdef DEBUG_PRINT
-    fprintf(stderr,
-            "[Info] max anchors per stream: %zu, max range grid %zu "
-            "max_num_cut %zu long_seg_buffer_size %zu\n",
+    mm_gpu_log_info("max anchors per stream: %zu, max range grid %zu "
+            "max_num_cut %zu long_seg_buffer_size %zu",
             max_anchors_stream, max_range_grid, max_num_cut,
             long_seg_buffer_size);
 #endif  // DEBUG_PRINT
@@ -693,7 +695,7 @@ void plmem_stream_initialize(size_t *max_total_n_,
 
 cudaMemGetInfo(&gpu_free_mem, &gpu_total_mem);
 #ifdef DEBUG_PRINT
-        fprintf(stderr, "[Info] GPU free mem: %f GB, total mem: %f GB\n", (float)gpu_free_mem / OneG, (float)gpu_total_mem / OneG);
+        mm_gpu_log_info("GPU free mem: %.2f GB, total mem: %.2f GB", (float)gpu_free_mem / OneG, (float)gpu_total_mem / OneG);
 #endif
 
     *max_total_n_ = max_anchors_stream * score_kernel_config.micro_batch;

@@ -5,6 +5,7 @@
 #include "index.h"
 #include "sdust.h"
 #include "seed_priv.h"
+#include "mm_profiler.h"
 
 #ifdef MM_ENABLE_HIP
 #include "seed_gpu.h"
@@ -23,9 +24,13 @@ KSORT_INIT(heap, mm128_t, heap_lt)
  */
 void mm_seed_mz_flt(void* km, mm128_v* mv, int32_t q_occ_max, float q_occ_frac)
 {
+	MM_PROFILE_SEED("seed_mz_flt");
 	mm128_t* a;
 	size_t i, j, st;
-	if (mv->n <= q_occ_max || q_occ_frac <= 0.0f || q_occ_max <= 0) return;
+	if (mv->n <= q_occ_max || q_occ_frac <= 0.0f || q_occ_max <= 0) {
+		MM_PROFILE_RANGE_POP();
+		return;
+	}
 	KMALLOC(km, a, mv->n);
 	#ifdef MM_ENABLE_HIP
 	mm_copy_mz_gpu(a, mv->a, mv->n);
@@ -48,6 +53,7 @@ void mm_seed_mz_flt(void* km, mm128_v* mv, int32_t q_occ_max, float q_occ_frac)
 		if (mv->a[i].x != 0)
 			mv->a[j++] = mv->a[i];
 	mv->n = j;
+	MM_PROFILE_RANGE_POP();
 }
 
 /**
@@ -204,11 +210,14 @@ mm_seed_t* mm_collect_matches(void* km, int* _n_m, int qlen, int max_occ, int ma
  */
 int mm_dust_minier(void* km, int n, mm128_t* a, int l_seq, const char* seq, int sdust_thres)
 {
+	MM_PROFILE_SEED("dust_minier");
 	int n_dreg, j, k, u = 0;
 	const uint64_t* dreg;
 	sdust_buf_t* sdb;
-	if (sdust_thres <= 0)
+	if (sdust_thres <= 0) {
+		MM_PROFILE_RANGE_POP();
 		return n;
+	}
 	sdb = sdust_buf_init(km);
 	dreg = sdust_core((const uint8_t*)seq, l_seq, sdust_thres, 64, &n_dreg, sdb);
 	for (j = k = 0; j < n; ++j) { // squeeze out minimizers that significantly overlap with LCRs
@@ -229,6 +238,7 @@ int mm_dust_minier(void* km, int n, mm128_t* a, int l_seq, const char* seq, int 
 			a[k++] = a[j];
 	}
 	sdust_buf_destroy(sdb);
+	MM_PROFILE_RANGE_POP();
 	return k;
 }
 
@@ -245,6 +255,7 @@ int mm_dust_minier(void* km, int n, mm128_t* a, int l_seq, const char* seq, int 
 void mm_collect_minimizers(void* km, const mm_idx_t* mi, int n_segs, const int* qlens, 
                            const char** seqs, int sdust_thres, mm128_v* mv)
 {
+	MM_PROFILE_SEED("collect_minimizers");
 	int i, n, sum = 0;
 	mv->n = 0;
 	for (i = n = 0; i < n_segs; ++i) {
@@ -256,6 +267,7 @@ void mm_collect_minimizers(void* km, const mm_idx_t* mi, int n_segs, const int* 
 			mv->n = n + mm_dust_minier(km, mv->n - n, mv->a + n, qlens[i], seqs[i], sdust_thres);
 		sum += qlens[i], n = mv->n;
 	}
+	MM_PROFILE_RANGE_POP();
 }
 
 /**
@@ -317,6 +329,7 @@ mm128_t* collect_seed_hits_heap(void* km, const mm_mapopt_t* opt, int max_occ,
                                    int qlen, int64_t* n_a, int* rep_len,
                                    int* n_mini_pos, uint64_t** mini_pos)
 {
+	MM_PROFILE_SEED("collect_hits_heap");
 	int i, n_m, heap_size = 0;
 	int64_t j, n_for = 0, n_rev = 0;
 	mm_seed_t* m;
@@ -379,6 +392,7 @@ mm128_t* collect_seed_hits_heap(void* km, const mm_mapopt_t* opt, int max_occ,
 		memmove(a + n_for, a + (*n_a) - n_rev, n_rev * sizeof(mm128_t));
 		*n_a = n_for + n_rev;
 	}
+	MM_PROFILE_RANGE_POP();
 	return a;
 }
 
@@ -402,6 +416,7 @@ mm128_t* collect_seed_hits(void* km, const mm_mapopt_t* opt, int max_occ,
                               int qlen, int64_t* n_a, int* rep_len,
                               int* n_mini_pos, uint64_t** mini_pos)
 {
+	MM_PROFILE_SEED("collect_hits_radix");
 	int i, n_m;
 	int flag = opt->flag;
 	mm_seed_t* m;
@@ -438,5 +453,6 @@ mm128_t* collect_seed_hits(void* km, const mm_mapopt_t* opt, int max_occ,
 	}
 	kfree(km, m);
 	radix_sort_128x(a, a + (*n_a));
+	MM_PROFILE_RANGE_POP();
 	return a;
 }

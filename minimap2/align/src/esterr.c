@@ -13,6 +13,8 @@
 #include <assert.h>
 #include "minimap.h"
 #include "misc.h"  /* for mm_verbose */
+#include "mm_log.h"
+#include "mm_profiler.h"
 
 static inline int32_t get_for_qpos(int32_t qlen, const mm128_t *a)
 {
@@ -39,11 +41,15 @@ static int get_mini_idx(int qlen, const mm128_t *a, int32_t n, const uint64_t *m
 
 void mm_est_err(const mm_idx_t *mi, int qlen, int n_regs, mm_reg1_t *regs, const mm128_t *a, int32_t n, const uint64_t *mini_pos)
 {
+	MM_PROFILE_ALIGN("est_err");
 	int i;
 	uint64_t sum_k = 0;
 	float avg_k;
 
-	if (n == 0) return;
+	if (n == 0) {
+		MM_PROFILE_RANGE_POP();
+		return;
+	}
 	for (i = 0; i < n; ++i)
 		sum_k += mini_pos[i] >> 32 & 0xff;
 	avg_k = (float)sum_k / n;
@@ -56,7 +62,7 @@ void mm_est_err(const mm_idx_t *mi, int qlen, int n_regs, mm_reg1_t *regs, const
 		st = en = get_mini_idx(qlen, r->rev? &a[r->as + r->cnt - 1] : &a[r->as], n, mini_pos);
 		if (st < 0) {
 			if (mm_verbose >= 2)
-				fprintf(stderr, "[WARNING] logic inconsistency in mm_est_err(). Please contact the developer.\n");
+				mm_log_warn("logic inconsistency in mm_est_err(). Please contact the developer.");
 			continue;
 		}
 		l_ref = mi->seq[r->rid].len;
@@ -71,4 +77,5 @@ void mm_est_err(const mm_idx_t *mi, int qlen, int n_regs, mm_reg1_t *regs, const
 		if (qlen - r->qs > avg_k && l_ref - r->re > avg_k) ++n_tot;
 		r->div = n_match >= n_tot? 0.0f : (float)(1.0 - pow((double)n_match / n_tot, 1.0 / avg_k));
 	}
+	MM_PROFILE_RANGE_POP();
 }

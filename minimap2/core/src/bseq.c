@@ -6,6 +6,7 @@
 #include "bseq.h"
 #include "kvec.h"
 #include "kseq.h"
+#include "mm_log.h"
 KSEQ_INIT2(, gzFile, gzread)
 
 unsigned char seq_comp_table[256] = {
@@ -66,7 +67,7 @@ static inline void kseq2bseq(kseq_t *ks, mm_bseq1_t *s, int with_qual, int with_
 {
 	int i;
 	if (ks->name.l == 0)
-		fprintf(stderr, "[WARNING]\033[1;31m empty sequence name in the input.\033[0m\n");
+		mm_log_warn("empty sequence name in the input.");
 	s->name = kstrdup(&ks->name);
 	s->seq = kstrdup(&ks->seq);
 	for (i = 0; i < (int)ks->seq.l; ++i) // convert U to T
@@ -111,8 +112,8 @@ mm_bseq1_t *mm_bseq_read3(mm_bseq_file_t *fp, int64_t chunk_size, int with_qual,
 		}
 	}
 	if (ret < -1) {
-		if (a.n) fprintf(stderr, "[WARNING]\033[1;31m failed to parse the FASTA/FASTQ record next to '%s'. Continue anyway.\033[0m\n", a.a[a.n-1].name);
-		else fprintf(stderr, "[WARNING]\033[1;31m failed to parse the first FASTA/FASTQ record. Continue anyway.\033[0m\n");
+		if (a.n) mm_log_warn("failed to parse the FASTA/FASTQ record next to '%s'. Continue anyway.", a.a[a.n-1].name);
+		else mm_log_warn("failed to parse the first FASTA/FASTQ record. Continue anyway.");
 	}
 	*n_ = a.n;
 	return a.a;
@@ -142,7 +143,7 @@ mm_bseq1_t *mm_bseq_read_frag2(int n_fp, mm_bseq_file_t **fp, int64_t chunk_size
 				++n_read;
 		if (n_read < n_fp) {
 			if (n_read > 0)
-				fprintf(stderr, "[W::%s]\033[1;31m query files have different number of records; extra records skipped.\033[0m\n", __func__);
+				mm_log_warn("query files have different number of records; extra records skipped.");
 			break; // some file reaches the end
 		}
 		if (a.m == 0) kv_resize(mm_bseq1_t, 0, a, 256);
