@@ -10,6 +10,13 @@ set(MM2_SEED_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/index.c
 )
 
+# GPU sources (HIP)
+if(GPU STREQUAL "AMD")
+    set(MM2_SEED_GPU_SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/seed_gpu.hip
+    )
+endif()
+
 # Build as STATIC library
 add_library(mm2_seed STATIC ${MM2_SEED_SOURCES})
 
@@ -29,3 +36,45 @@ target_link_libraries(mm2_seed
 set_target_properties(mm2_seed PROPERTIES
     POSITION_INDEPENDENT_CODE ON
 )
+
+# ============================================================================
+# GPU Support (AMD HIP)
+# ============================================================================
+if(GPU STREQUAL "AMD")
+    # Build GPU object library
+    add_library(mm2_seed_gpu OBJECT ${MM2_SEED_GPU_SOURCES})
+    
+    target_include_directories(mm2_seed_gpu
+        PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/include
+            ${CMAKE_SOURCE_DIR}/minimap2/include
+            ${ROCM_PATH}/include
+    )
+    
+    # Use native HIP language if available (CMake 3.21+), otherwise use CXX with hipcc flags
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.21")
+        set_source_files_properties(${MM2_SEED_GPU_SOURCES} PROPERTIES
+            LANGUAGE HIP
+        )
+    else()
+        set_source_files_properties(${MM2_SEED_GPU_SOURCES} PROPERTIES
+            LANGUAGE CXX
+        )
+        target_compile_options(mm2_seed_gpu PRIVATE ${GPU_FLAGS})
+    endif()
+    
+    set_target_properties(mm2_seed_gpu PROPERTIES
+        POSITION_INDEPENDENT_CODE ON
+        LINKER_LANGUAGE CXX
+    )
+    target_compile_definitions(mm2_seed_gpu PRIVATE MM_ENABLE_HIP)
+    
+    # Add GPU objects to main seed library
+    target_sources(mm2_seed PRIVATE $<TARGET_OBJECTS:mm2_seed_gpu>)
+    
+    # Add MM_ENABLE_HIP to seed.c compilation
+    target_compile_definitions(mm2_seed PRIVATE MM_ENABLE_HIP)
+    
+    # Link HIP runtime
+    target_link_libraries(mm2_seed PUBLIC ${GPU_LIBS})
+endif()

@@ -847,6 +847,17 @@ static void mm_align1(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int 
 		if (rev && r->p->trans_strand)
 			r->p->trans_strand ^= 3; // flip to the read strand
 
+		// Print final accumulated CIGAR from GPU alignment
+#ifdef DEBUG_GPU_ALIGNMENT
+		if (r->p->n_cigar > 0) {
+			printf("[GPU FINAL CIGAR] n_cigar=%d: ", r->p->n_cigar);
+			for (uint32_t k = 0; k < r->p->n_cigar; ++k) {
+				printf("%u%c", r->p->cigar[k] >> 4, "MIDNSHP=XB"[r->p->cigar[k] & 0xf]);
+        }
+            printf("\n");
+     }
+#endif
+
 #ifdef HAVE_GPU_ALIGNMENT
 		// Print full CIGAR string from GPU alignment (high verbosity: MM_DBG_PRINT_ALN_SEQ)
 		if ((mm_dbg_flag & MM_DBG_PRINT_ALN_SEQ) && (opt->flag & MM_F_GPU_ALIGN) && r->p->n_cigar > 0) {

@@ -7,6 +7,10 @@
 #include "seed_priv.h"
 #include "mm_profiler.h"
 
+#ifdef MM_ENABLE_HIP
+#include "seed_gpu.h"
+#endif
+
 #define heap_lt(a, b) ((a).x > (b).x)
 KSORT_INIT(heap, mm128_t, heap_lt)
 
@@ -28,10 +32,14 @@ void mm_seed_mz_flt(void* km, mm128_v* mv, int32_t q_occ_max, float q_occ_frac)
 		return;
 	}
 	KMALLOC(km, a, mv->n);
+	#ifdef MM_ENABLE_HIP
+	mm_copy_mz_gpu(a, mv->a, mv->n);
+	#else
 	for (i = 0; i < mv->n; ++i)
 		a[i].x = mv->a[i].x, a[i].y = i;
-	radix_sort_128x(a, a + mv->n);
-	for (st = 0, i = 1; i <= mv->n; ++i) {
+	#endif
+	radix_sort_128x(a, a + mv->n);//sort
+	for (st = 0, i = 1; i <= mv->n; ++i) { //filter minimizers
 		if (i == mv->n || a[i].x != a[st].x) {
 			int32_t cnt = i - st;
 			if (cnt > q_occ_max && cnt > mv->n * q_occ_frac)
@@ -169,7 +177,6 @@ mm_seed_t* mm_collect_matches(void* km, int* _n_m, int qlen, int max_occ, int ma
 	}
 	for (i = 0, n_m = 0, *rep_len = 0, *n_a = 0; i < n_m0; ++i) {
 		mm_seed_t* q = &m[i];
-		//fprintf(stderr, "X\t%d\t%d\t%d\n", q->q_pos>>1, q->n, q->flt);
 		if (q->flt) {
 			int en = (q->q_pos >> 1) + 1, st = en - q->q_span;
 			if (st > rep_en) {
@@ -376,7 +383,6 @@ mm128_t* collect_seed_hits_heap(void* km, const mm_mapopt_t* opt, int max_occ,
 	kfree(km, m);
 	kfree(km, heap);
 
-	// reverse anchors on the reverse strand
 	for (j = 0; j < n_rev >> 1; ++j) {
 		mm128_t t = a[(*n_a) - 1 - j];
 		a[(*n_a) - 1 - j] = a[(*n_a) - (n_rev - j)];
