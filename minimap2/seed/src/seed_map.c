@@ -15,6 +15,7 @@
 #include "misc.h"
 #include "mm_log.h"
 #include "mm_profiler.h"
+#include "mm_json_dump.h"
 
 /**
  * mm_map_seed: STAGE 1 - Find k-mer matches between query and index
@@ -144,6 +145,9 @@ void mm_map_seed(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	}
 	mm_log_debug("=========================");
 #endif
+
+	/* JSON dump for test data generation */
+	mm_json_dump_seeds(qname, read_, mi);
 
 	kfree(km, mv.a);
 

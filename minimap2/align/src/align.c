@@ -10,6 +10,7 @@
 #include "khash.h"
 #include "mm_log.h"
 #include "mm_profiler.h"
+#include "mm_json_dump.h"
 
 static void ksw_gen_simple_mat(int m, int8_t *mat, int8_t a, int8_t b, int8_t sc_ambi)
 {
@@ -1248,6 +1249,9 @@ void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	}
 	mm_log_debug("============================");
 #endif
+
+	/* JSON dump for test data generation */
+	mm_json_dump_alignments(qname, n_segs, n_regs, regs, mi);
 
 	kfree(km, a);
 	kfree(km, u);

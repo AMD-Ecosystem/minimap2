@@ -7,6 +7,7 @@
 #include "map_priv.h"
 #include "ketopt.h"
 #include "mm_log.h"
+#include "mm_json_dump.h"
 
 #if defined(MM_ENABLE_HIP)
 
@@ -112,6 +113,7 @@ static ko_longopt_t long_options[] = {
 	{ "gpu-chain", 		ko_no_argument, 	  360 }, // use gpu for chaining
 	{ "gpu-cfg", 		ko_required_argument, 361 },
 	{ "gpu-align", 		ko_no_argument, 	  362 }, // use gpu for alignment
+	{ "json-dump-dir",  ko_required_argument, 363 }, // dump intermediate data to JSON files
 	{ 0, 0, 0 }
 };
 
@@ -340,11 +342,19 @@ int main(int argc, char *argv[])
             strcpy(opt.gpu_config_file, o.arg);
         } else if (c == 362) {
 			opt.flag |= MM_F_GPU_ALIGN; // use gpu for alignment
+        } else if (c == 363) {
+            // --json-dump-dir: enable JSON dump and set output directory
+            mm_json_set_output_dir(o.arg);
+            mm_json_set_enabled(1);
         }
     }
 	if (opt.flag & MM_F_SR) {
         opt.max_chain_skip = INT32_MAX;
     }
+
+	// Initialize JSON dump system (after command-line options are parsed)
+	// This reads MM_JSON_DUMP_ENABLE and MM_JSON_DUMP_DIR env vars if not set via --json-dump-dir
+	mm_json_dump_init();
 
     // GPU operations require single-threaded mode due to lack of thread-safe state management.
     // The GPU implementations use global state that assumes single-threaded access.
@@ -422,6 +432,7 @@ int main(int argc, char *argv[])
 		fprintf(fp_help, "    -K NUM       minibatch size for mapping [500M]\n");
 		fprintf(fp_help, "    -v INT       verbose level [%d]\n", mm_verbose);
 		fprintf(fp_help, "    --debug-log FILE  redirect debug output to FILE [stderr]\n");
+		fprintf(fp_help, "    --json-dump-dir DIR  dump intermediate data (seeds/chains/alignments) to JSON\n");
 		fprintf(fp_help, "    --version    show version number\n");
 		fprintf(fp_help, "  Preset:\n");
 		fprintf(fp_help, "    -x STR       preset (always applied before other options; see minimap2.1 for details) []\n");

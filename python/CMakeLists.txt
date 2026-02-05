@@ -54,49 +54,26 @@ Python3_add_library(mappy MODULE
 # Include directories
 target_include_directories(mappy PRIVATE
     ${CMAKE_SOURCE_DIR}/minimap2/include
-    ${CMAKE_SOURCE_DIR}/minimap2/core/include
     ${CMAKE_SOURCE_DIR}/minimap2/src
-    ${CMAKE_SOURCE_DIR}/minimap2/seed/include
-    ${CMAKE_SOURCE_DIR}/minimap2/chain/include
-    ${CMAKE_SOURCE_DIR}/minimap2/align/include
-    ${CMAKE_SOURCE_DIR}/cJSON
+    ${CMAKE_SOURCE_DIR}/external/cJSON
     ${CMAKE_CURRENT_SOURCE_DIR}
 )
+# Note: Other includes (core, seed, chain, align) inherited via mm2_align
 
-# Compile definitions
-target_compile_definitions(mappy PRIVATE HAVE_KALLOC)
-
-# Link against component static libraries (order matters for static linking)
+# Link against mm2_align (transitively pulls in chain -> seed -> core)
 target_link_libraries(mappy PRIVATE
     mm2_align
-    mm2_chain
-    mm2_seed
-    mm2_core
     cjson
-    ZLIB::ZLIB
-    Threads::Threads
-    m
 )
 
 # GPU-specific linking
 if(GPU STREQUAL "AMD")
-    target_link_libraries(mappy PRIVATE ${GPU_LIBS})
+    target_link_libraries(mappy PRIVATE ${GPU_LIBS} stdc++)
     # Set rpath for HIP runtime
     set_target_properties(mappy PROPERTIES
         BUILD_RPATH "${ROCM_PATH}/lib"
         INSTALL_RPATH "${ROCM_PATH}/lib"
     )
-elseif(GPU STREQUAL "NVIDIA")
-    target_link_libraries(mappy PRIVATE ${GPU_LIBS})
-    set_target_properties(mappy PROPERTIES
-        BUILD_RPATH "${CUDA_PATH}/lib64"
-        INSTALL_RPATH "${CUDA_PATH}/lib64"
-    )
-endif()
-
-# C++ standard library (needed for GPU code)
-if(NOT GPU STREQUAL "NONE")
-    target_link_libraries(mappy PRIVATE stdc++)
 endif()
 
 # Set output name (without 'lib' prefix)

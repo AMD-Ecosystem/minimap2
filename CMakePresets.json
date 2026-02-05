@@ -22,6 +22,7 @@
       "description": "Build for AMD GPU with auto-detected architecture",
       "inherits": "default",
       "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
         "BUILD_TESTING": "ON",
         "BUILD_EXTRA": "ON",
         "GPU": "AMD"
@@ -152,6 +153,19 @@
       }
     },
     {
+      "name": "profile",
+      "displayName": "Profile Build",
+      "description": "Optimized build with debug symbols and profiling instrumentation (ITT/ROCTX)",
+      "inherits": "default",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "BUILD_TESTING": "ON",
+        "ENABLE_PROFILING": "ON",
+        "ENABLE_TRACE": "ON",
+        "GPU": "AMD"
+      }
+    },
+    {
       "name": "release-gfx942",
       "displayName": "Release Build (gfx942)",
       "description": "Optimized release build for gfx942 architecture",
@@ -242,6 +256,11 @@
     {
       "name": "release",
       "configurePreset": "release",
+      "jobs": 0
+    },
+    {
+      "name": "profile",
+      "configurePreset": "profile",
       "jobs": 0
     },
     {

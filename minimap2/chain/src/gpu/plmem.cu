@@ -45,6 +45,7 @@ void plmem_malloc_host_mem(hostMemPtr *host_mem, size_t anchor_per_batch,
     cudaMallocHost((void**)&host_mem->ax, anchor_per_batch * sizeof(int32_t));
     cudaMallocHost((void**)&host_mem->ay, anchor_per_batch * sizeof(int32_t));
     cudaMallocHost((void**)&host_mem->sid, anchor_per_batch * sizeof(int8_t));
+    cudaMallocHost((void**)&host_mem->qspan, anchor_per_batch * sizeof(uint8_t));
     cudaMallocHost((void**)&host_mem->xrev, anchor_per_batch * sizeof(int32_t));
     cudaMallocHost((void**)&host_mem->f, anchor_per_batch * sizeof(int32_t));
     cudaMallocHost((void**)&host_mem->p, anchor_per_batch * sizeof(uint16_t));
@@ -78,6 +79,7 @@ void plmem_free_host_mem(hostMemPtr *host_mem) {
     cudaFreeHost(host_mem->ax);
     cudaFreeHost(host_mem->ay);
     cudaFreeHost(host_mem->sid);
+    cudaFreeHost(host_mem->qspan);
     cudaFreeHost(host_mem->xrev);
     cudaFreeHost(host_mem->f);
     cudaFreeHost(host_mem->p);
@@ -102,6 +104,7 @@ void plmem_malloc_device_mem(deviceMemPtr *dev_mem, size_t anchor_per_batch, int
     cudaMalloc(&dev_mem->d_ax, anchor_per_batch * sizeof(int32_t));
     cudaMalloc(&dev_mem->d_ay, anchor_per_batch * sizeof(int32_t));
     cudaMalloc(&dev_mem->d_sid, anchor_per_batch * sizeof(int8_t));
+    cudaMalloc(&dev_mem->d_qspan, anchor_per_batch * sizeof(uint8_t));
     cudaMalloc(&dev_mem->d_xrev, anchor_per_batch * sizeof(int32_t));
     cudaMalloc(&dev_mem->d_range, anchor_per_batch * sizeof(int32_t));
     cudaMalloc(&dev_mem->d_f, anchor_per_batch * sizeof(int32_t));
@@ -130,6 +133,7 @@ void plmem_malloc_device_mem(deviceMemPtr *dev_mem, size_t anchor_per_batch, int
     cudaMalloc(&dev_mem->d_ax_long, dev_mem->buffer_size_long * sizeof(int32_t));
     cudaMalloc(&dev_mem->d_ay_long, dev_mem->buffer_size_long  * sizeof(int32_t));
     cudaMalloc(&dev_mem->d_sid_long, dev_mem->buffer_size_long  * sizeof(int8_t));
+    cudaMalloc(&dev_mem->d_qspan_long, dev_mem->buffer_size_long * sizeof(uint8_t));
     cudaMalloc(&dev_mem->d_range_long, dev_mem->buffer_size_long * sizeof(int32_t));
     cudaMalloc(&dev_mem->d_total_n_long, sizeof(size_t));
     cudaMalloc(&dev_mem->d_f_long, sizeof(int32_t) * dev_mem->buffer_size_long);
@@ -141,6 +145,7 @@ void plmem_free_device_mem(deviceMemPtr *dev_mem) {
     cudaFree(dev_mem->d_ax);
     cudaFree(dev_mem->d_ay);
     cudaFree(dev_mem->d_sid);
+    cudaFree(dev_mem->d_qspan);
     cudaFree(dev_mem->d_xrev);
     cudaFree(dev_mem->d_range);
     cudaFree(dev_mem->d_f);
@@ -159,6 +164,7 @@ void plmem_free_device_mem(deviceMemPtr *dev_mem) {
     cudaFree(dev_mem->d_ax_long);
     cudaFree(dev_mem->d_ay_long);
     cudaFree(dev_mem->d_sid_long);
+    cudaFree(dev_mem->d_qspan_long);
     cudaFree(dev_mem->d_range_long);
     cudaFree(dev_mem->d_total_n_long);
     cudaCheck();
@@ -232,6 +238,7 @@ void plmem_reorg_input_arr(chain_read_t *reads, int n_read,
             host_mem->ax[idx] = (int32_t)reads[i].a[j].x;
             host_mem->ay[idx] = (int32_t)reads[i].a[j].y;
             host_mem->sid[idx] = (reads[i].a[j].y & MM_SEED_SEG_MASK) >> MM_SEED_SEG_SHIFT;
+            host_mem->qspan[idx] = (reads[i].a[j].y >> 32) & 0xff;  // q_span for scoring
             host_mem->xrev[idx] = reads[i].a[j].x >> 32;
             ++idx;
         }
@@ -256,6 +263,9 @@ void plmem_async_h2d_short_memcpy(stream_ptr_t* stream_ptrs, size_t uid) {
                     *stream);
     cudaMemcpyAsync(dev_mem->d_sid, host_mem->sid,
                     sizeof(int8_t) * host_mem->total_n, cudaMemcpyHostToDevice,
+                    *stream);
+    cudaMemcpyAsync(dev_mem->d_qspan, host_mem->qspan,
+                    sizeof(uint8_t) * host_mem->total_n, cudaMemcpyHostToDevice,
                     *stream);
     cudaMemcpyAsync(dev_mem->d_xrev, host_mem->xrev,
                     sizeof(int32_t) * host_mem->total_n, cudaMemcpyHostToDevice,
@@ -296,6 +306,9 @@ void plmem_async_h2d_memcpy(stream_ptr_t* stream_ptrs) {
     cudaMemcpyAsync(dev_mem->d_sid, host_mem->sid,
                     sizeof(int8_t) * host_mem->total_n, cudaMemcpyHostToDevice,
                     *stream);
+    cudaMemcpyAsync(dev_mem->d_qspan, host_mem->qspan,
+                    sizeof(uint8_t) * host_mem->total_n, cudaMemcpyHostToDevice,
+                    *stream);
     cudaMemcpyAsync(dev_mem->d_xrev, host_mem->xrev,
                     sizeof(int32_t) * host_mem->total_n, cudaMemcpyHostToDevice,
                     *stream);
@@ -327,6 +340,8 @@ void plmem_sync_h2d_memcpy(hostMemPtr *host_mem, deviceMemPtr *dev_mem) {
     cudaMemcpy(dev_mem->d_ay, host_mem->ay, sizeof(int32_t) * host_mem->total_n,
                cudaMemcpyHostToDevice);
     cudaMemcpy(dev_mem->d_sid, host_mem->sid, sizeof(int8_t) * host_mem->total_n,
+               cudaMemcpyHostToDevice);
+    cudaMemcpy(dev_mem->d_qspan, host_mem->qspan, sizeof(uint8_t) * host_mem->total_n,
                cudaMemcpyHostToDevice);
     cudaMemcpy(dev_mem->d_xrev, host_mem->xrev,
                sizeof(int32_t) * host_mem->total_n, cudaMemcpyHostToDevice);

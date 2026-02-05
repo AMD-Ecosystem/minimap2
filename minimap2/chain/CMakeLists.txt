@@ -31,9 +31,11 @@ set_target_properties(mm2_chain PROPERTIES
     POSITION_INDEPENDENT_CODE ON
 )
 
-# GPU chaining support (conditional)
+# ============================================================================
+# GPU Chaining Support (AMD HIP)
+# ============================================================================
 if(GPU STREQUAL "AMD")
-    # GPU source files for chaining
+    # Collect GPU source files
     file(GLOB MM2_CHAIN_GPU_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/*.cu")
     
     # Add debug.c if debug mode is analyze or verbose
@@ -42,37 +44,49 @@ if(GPU STREQUAL "AMD")
         message(STATUS "Chain GPU debug support enabled (including debug.c)")
     endif()
     
-    # Compile GPU sources into object files
-    set(CHAIN_GPU_OBJECTS "")
-    foreach(GPU_SRC ${MM2_CHAIN_GPU_SOURCES})
-        get_filename_component(GPU_OBJ_NAME ${GPU_SRC} NAME_WE)
-        set(GPU_OBJ ${CMAKE_CURRENT_BINARY_DIR}/${GPU_OBJ_NAME}.o)
-        
-        # Separate CMAKE_C_FLAGS into a list to avoid space issues
-        separate_arguments(C_FLAGS_LIST UNIX_COMMAND "${CMAKE_C_FLAGS}")
-        
-        add_custom_command(
-            OUTPUT ${GPU_OBJ}
-            COMMAND ${GPU_COMPILER} -c ${GPU_FLAGS} ${C_FLAGS_LIST} -fPIC 
-                    -DHAVE_KALLOC -DMM_ENABLE_HIP ${CONFIG_DEFS}
-                    -I${CMAKE_SOURCE_DIR}/minimap2/include
-                    -I${CMAKE_SOURCE_DIR}/minimap2/core/include
-                    -I${CMAKE_SOURCE_DIR}/minimap2/seed/include
-                    -I${CMAKE_SOURCE_DIR}/minimap2/chain/include
-                    -I${CMAKE_SOURCE_DIR}/minimap2/chain/include/gpu
-                    -I${CMAKE_SOURCE_DIR}/external/cJSON
-                    ${GPU_SRC} -o ${GPU_OBJ}
-            DEPENDS ${GPU_SRC}
-            COMMENT "Compiling Chain GPU source ${GPU_SRC}"
-            VERBATIM
+    # Build GPU object library using modern CMake HIP support
+    add_library(mm2_chain_gpu_objects OBJECT ${MM2_CHAIN_GPU_SOURCES})
+    
+    # Use native HIP language (CMake 3.21+) or CXX with hipcc flags
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.21")
+        set_source_files_properties(${MM2_CHAIN_GPU_SOURCES} PROPERTIES LANGUAGE HIP)
+        set_target_properties(mm2_chain_gpu_objects PROPERTIES
+            HIP_ARCHITECTURES ${GPUARCH}
         )
-        list(APPEND CHAIN_GPU_OBJECTS ${GPU_OBJ})
-    endforeach()
+    else()
+        set_target_properties(mm2_chain_gpu_objects PROPERTIES
+            LINKER_LANGUAGE CXX
+        )
+        target_compile_options(mm2_chain_gpu_objects PRIVATE ${GPU_FLAGS})
+    endif()
     
-    # Create a custom target for GPU objects
-    add_custom_target(mm2_chain_gpu_objects DEPENDS ${CHAIN_GPU_OBJECTS})
+    # Inherit includes from dependencies (seed -> core, cjson)
+    target_link_libraries(mm2_chain_gpu_objects PRIVATE mm2_seed cjson)
     
-    # Add GPU objects to mm2_chain and ensure they're built first
-    add_dependencies(mm2_chain mm2_chain_gpu_objects)
-    target_sources(mm2_chain PRIVATE ${CHAIN_GPU_OBJECTS})
+    target_include_directories(mm2_chain_gpu_objects
+        PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/include
+            ${CMAKE_CURRENT_SOURCE_DIR}/include/gpu
+            ${CMAKE_SOURCE_DIR}/minimap2/include  # Common headers (not PUBLIC anywhere)
+            ${ROCM_PATH}/include                   # HIP runtime headers
+    )
+    
+    target_compile_definitions(mm2_chain_gpu_objects PRIVATE
+        MM_ENABLE_HIP
+        USEHIP
+    )
+    # Note: HAVE_KALLOC and DEBUG_* definitions are inherited from root CMakeLists.txt
+    
+    set_target_properties(mm2_chain_gpu_objects PROPERTIES
+        POSITION_INDEPENDENT_CODE ON
+    )
+    
+    # Add GPU objects to main chain library
+    target_sources(mm2_chain PRIVATE $<TARGET_OBJECTS:mm2_chain_gpu_objects>)
+    
+    # Set HIP_ARCHITECTURES on main target (required when linking HIP runtime)
+    set_target_properties(mm2_chain PROPERTIES HIP_ARCHITECTURES ${GPUARCH})
+    
+    # Link GPU runtime libraries
+    target_link_libraries(mm2_chain PUBLIC ${GPU_LIBS})
 endif()

@@ -1,21 +1,12 @@
 cmake_minimum_required(VERSION 3.18)
 project(minimap2 VERSION 2.0 LANGUAGES C CXX)
 
-# Set ROCm path - can be overridden via -DROCM_PATH=...
-if(NOT DEFINED ROCM_PATH)
-    if(DEFINED ENV{ROCM_PATH})
-        set(ROCM_PATH $ENV{ROCM_PATH})
-    elseif(EXISTS "/opt/rocm")
-        set(ROCM_PATH "/opt/rocm")
-    else()
-        message(FATAL_ERROR "ROCM_PATH not found. Please set ROCM_PATH or install ROCm.")
-    endif()
-endif()
-
 # Options
 option(BUILD_EXTRA "Build extra programs (sdust, minimap2-lite)" OFF)
 option(BUILD_TESTING "Build unit tests" OFF)
 option(BUILD_CLI_TOOLS "Build CLI tools for staged mapping (mm2_seed, mm2_chain, mm2_align)" ON)
+option(BUILD_PYTHON "Build Python bindings (mappy module)" OFF)
+option(BUILD_PYTHON_ONLY "Build only Python module (skip shared lib and executables)" OFF)
 option(ENABLE_COVERAGE "Enable code coverage" OFF)
 option(ENABLE_ASAN "Enable AddressSanitizer" OFF)
 option(ENABLE_TSAN "Enable ThreadSanitizer" OFF)
@@ -24,6 +15,7 @@ option(ENABLE_TRACE "Enable trace logging with timing" OFF)
 option(MM_DEBUG_SEED_VERBOSE "Enable verbose debug output for mm_map_seed" OFF)
 option(MM_DEBUG_CHAIN_VERBOSE "Enable verbose debug output for mm_map_chain" OFF)
 option(MM_DEBUG_ALIGN_VERBOSE "Enable verbose debug output for mm_map_align" OFF)
+option(MM_ENABLE_SEED_GPU "Enable GPU support for mm_map_seed" OFF)
 set(GPU "AMD" CACHE STRING "GPU backend: AMD or NONE for CPU-only")
 set(GPUARCH "" CACHE STRING "GPU architecture (e.g., gfx942, gfx90a)")
 set(MAX_MICRO_BATCH "" CACHE STRING "Maximum micro batch size")
@@ -124,6 +116,17 @@ find_package(Threads REQUIRED)
 
 # GPU compiler setup
 if(GPU STREQUAL "AMD")
+    # Set ROCm path - can be overridden via -DROCM_PATH=...
+    if(NOT DEFINED ROCM_PATH)
+        if(DEFINED ENV{ROCM_PATH})
+            set(ROCM_PATH $ENV{ROCM_PATH})
+        elseif(EXISTS "/opt/rocm")
+            set(ROCM_PATH "/opt/rocm")
+        else()
+            message(FATAL_ERROR "ROCM_PATH not found. Please set ROCM_PATH or install ROCm.")
+        endif()
+    endif()
+    
     # Detect GPU architecture if not specified
     if(NOT GPUARCH)
         execute_process(
@@ -142,14 +145,16 @@ if(GPU STREQUAL "AMD")
     message(STATUS "GPU Architecture: ${GPUARCH}")
     
     # Enable HIP language support (CMake 3.21+)
+    # Note: CMAKE_HIP_ARCHITECTURES must be set BEFORE enable_language(HIP)
     if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.21")
-        enable_language(HIP)
         set(CMAKE_HIP_ARCHITECTURES ${GPUARCH})
+        enable_language(HIP)
         message(STATUS "HIP language enabled (CMake ${CMAKE_VERSION})")
     else()
         message(STATUS "CMake < 3.21: Using hipcc via CXX compiler path")
     endif()
     
+    # Fallback compiler and flags (for CMake < 3.21)
     find_program(HIPCC hipcc REQUIRED)
     set(GPU_COMPILER ${HIPCC})
     set(GPU_FLAGS -DUSEHIP --offload-arch=${GPUARCH})
@@ -224,73 +229,76 @@ add_subdirectory(minimap2)
 # Install targets
 include(GNUInstallDirs)
 
-# Documentation (man page)
-install(FILES minimap2.1
-    DESTINATION ${CMAKE_INSTALL_MANDIR}/man1
-)
+# Skip installing C/C++ artifacts if only building Python module
+if(NOT BUILD_PYTHON_ONLY)
+    # Documentation (man page)
+    install(FILES minimap2.1
+        DESTINATION ${CMAKE_INSTALL_MANDIR}/man1
+    )
 
-# Install documentation
-install(FILES README.md LICENSE.txt NEWS.md
-    DESTINATION ${CMAKE_INSTALL_DOCDIR}
-    COMPONENT Documentation
-)
+    # Install documentation
+    install(FILES README.md LICENSE.txt NEWS.md
+        DESTINATION ${CMAKE_INSTALL_DOCDIR}
+        COMPONENT Documentation
+    )
 
-# Install CMake build documentation
-install(FILES CMAKE_BUILD.md
-    DESTINATION ${CMAKE_INSTALL_DOCDIR}
-    COMPONENT Documentation
-)
+    # Install CMake build documentation
+    install(FILES CMAKE_BUILD.md
+        DESTINATION ${CMAKE_INSTALL_DOCDIR}
+        COMPONENT Documentation
+    )
 
-# ============================================================================
-# CMake Package Configuration (for find_package support)
-# ============================================================================
-include(CMakePackageConfigHelpers)
+    # ============================================================================
+    # CMake Package Configuration (for find_package support)
+    # ============================================================================
+    include(CMakePackageConfigHelpers)
 
-# Export targets - shared library
-install(TARGETS minimap2
-    EXPORT minimap2Targets
-    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    PUBLIC_HEADER DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/minimap2
-)
+    # Export targets - shared library
+    install(TARGETS minimap2
+        EXPORT minimap2Targets
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        PUBLIC_HEADER DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/minimap2
+    )
 
-# Export targets - main executable
-install(TARGETS minimap2_tool
-    EXPORT minimap2Targets
-    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-)
-
-# Export targets - extra programs (if built)
-if(BUILD_EXTRA)
-    install(TARGETS minimap2-lite sdust
+    # Export targets - main executable
+    install(TARGETS minimap2_tool
         EXPORT minimap2Targets
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
     )
-endif()
 
-# Generate and install package config files
-configure_package_config_file(
-    "${CMAKE_SOURCE_DIR}/cmake/minimap2Config.cmake.in"
-    "${CMAKE_BINARY_DIR}/minimap2Config.cmake"
-    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/minimap2
-)
+    # Export targets - extra programs (if built)
+    if(BUILD_EXTRA)
+        install(TARGETS minimap2-lite sdust
+            EXPORT minimap2Targets
+            RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+        )
+    endif()
 
-write_basic_package_version_file(
-    "${CMAKE_BINARY_DIR}/minimap2ConfigVersion.cmake"
-    VERSION ${PROJECT_VERSION}
-    COMPATIBILITY SameMajorVersion
-)
+    # Generate and install package config files
+    configure_package_config_file(
+        "${CMAKE_SOURCE_DIR}/cmake/minimap2Config.cmake.in"
+        "${CMAKE_BINARY_DIR}/minimap2Config.cmake"
+        INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/minimap2
+    )
 
-install(EXPORT minimap2Targets
-    FILE minimap2Targets.cmake
-    NAMESPACE minimap2::
-    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/minimap2
-)
+    write_basic_package_version_file(
+        "${CMAKE_BINARY_DIR}/minimap2ConfigVersion.cmake"
+        VERSION ${PROJECT_VERSION}
+        COMPATIBILITY SameMajorVersion
+    )
 
-install(FILES
-    "${CMAKE_BINARY_DIR}/minimap2Config.cmake"
-    "${CMAKE_BINARY_DIR}/minimap2ConfigVersion.cmake"
-    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/minimap2
-)
+    install(EXPORT minimap2Targets
+        FILE minimap2Targets.cmake
+        NAMESPACE minimap2::
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/minimap2
+    )
+
+    install(FILES
+        "${CMAKE_BINARY_DIR}/minimap2Config.cmake"
+        "${CMAKE_BINARY_DIR}/minimap2ConfigVersion.cmake"
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/minimap2
+    )
+endif() # NOT BUILD_PYTHON_ONLY
 
 # Print configuration summary
 message(STATUS "=== minimap2 Build Configuration ===")
@@ -305,6 +313,7 @@ message(STATUS "ThreadSanitizer: ${ENABLE_TSAN}")
 message(STATUS "Build Extra: ${BUILD_EXTRA}")
 message(STATUS "Build Testing: ${BUILD_TESTING}")
 message(STATUS "Build CLI Tools: ${BUILD_CLI_TOOLS}")
+message(STATUS "Build Python: ${BUILD_PYTHON}")
 
 # Testing support
 if(BUILD_TESTING)
@@ -322,4 +331,9 @@ endif()
 # CLI tools for staged mapping (independent of testing)
 if(BUILD_CLI_TOOLS)
     add_subdirectory(cli)
+endif()
+
+# Python bindings
+if(BUILD_PYTHON)
+    add_subdirectory(python)
 endif()

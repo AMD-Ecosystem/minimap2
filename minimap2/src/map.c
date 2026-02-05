@@ -11,6 +11,7 @@
 #include "khash.h"
 #include "mm_log.h"
 #include "mm_profiler.h"
+#include "mm_json_dump.h"
 
 #ifdef MM_ENABLE_HIP
 #include "gpu/plutils.h"
@@ -710,6 +711,14 @@ static int process_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, double* timer, 
 		}
 		assert(kernel_batch.count == tr->launched_batch.count);
 
+		// Dump GPU chain results for comparison with CPU
+		if (mm_json_is_enabled()) {
+			for (int i = 0; i < tr->launched_batch.count; i++) {
+				mm_json_dump_chains(tr->launched_batch.reads[i].seq.name, 
+				                    &tr->launched_batch.reads[i], s->p->mi);
+			}
+		}
+
 		// Rotate batches: launched->pending, acc->launched, pending->acc
 		kernel_batch = tr->launched_batch;
 		tr->launched_batch = tr->acc_batch;
@@ -753,6 +762,14 @@ static void finish_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, double* timer, 
 		mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], timer, kernel_batch.km);
 	}
 	assert(kernel_batch.count == tr->launched_batch.count);
+
+	// Dump GPU chain results for comparison with CPU
+	if (mm_json_is_enabled()) {
+		for (int i = 0; i < tr->launched_batch.count; i++) {
+			mm_json_dump_chains(tr->launched_batch.reads[i].seq.name,
+			                    &tr->launched_batch.reads[i], s->p->mi);
+		}
+	}
 
 	// Final rotation
 	kernel_batch = tr->launched_batch;

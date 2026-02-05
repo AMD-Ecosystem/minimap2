@@ -18,10 +18,18 @@
         "--group-add=109",
         "--ipc=host",
         "--cap-add=SYS_PTRACE",
+        "--cap-add=SYS_ADMIN",
         "--security-opt",
         "seccomp=unconfined",
+        "--security-opt",
+        "apparmor=unconfined",
+        "--privileged",
         "--shm-size=128G"
     ],
+    "containerEnv": {
+        "ROCM_PATH": "/opt/rocm",
+        "PATH": "/opt/rocm/bin:${containerEnv:PATH}"
+    },
     "remoteUser": "${localEnv:USER}",
     "postCreateCommand": ".devcontainer/postCreateCommand.sh",
     "mounts": [
@@ -34,9 +42,18 @@
             "source": "${localEnv:HOME}/.ssh",
             "target": "/home/${localEnv:USER}/.ssh",
             "type": "bind"
+        },
+        {
+            "source": "/scratch/users/${localEnv:USER}/",
+            "target": "/data/${localEnv:USER}/",
+            "type": "bind"
+        },
+        {
+            "source": "/scratch/users/rocm-ls/",
+            "target": "/data/rocm-ls/",
+            "type": "bind"
         }
     ],
-    "containerEnv": {},
     "customizations": {
         "vscode": {
             "extensions": [
