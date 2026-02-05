@@ -7,7 +7,7 @@
 #include "seed_priv.h"
 #include "mm_profiler.h"
 
-#ifdef MM_ENABLE_HIP
+#ifdef MM_ENABLE_SEED_GPU
 #include "seed_gpu.h"
 #endif
 
@@ -32,7 +32,7 @@ void mm_seed_mz_flt(void* km, mm128_v* mv, int32_t q_occ_max, float q_occ_frac)
 		return;
 	}
 	KMALLOC(km, a, mv->n);
-	#ifdef MM_ENABLE_HIP
+	#ifdef MM_ENABLE_SEED_GPU
 	mm_copy_mz_gpu(a, mv->a, mv->n);
 	#else
 	for (i = 0; i < mv->n; ++i)

@@ -39,7 +39,7 @@ target_link_libraries(mm2_core
 )
 
 target_compile_features(mm2_core PRIVATE cxx_std_11)
-target_compile_definitions(mm2_core PUBLIC HAVE_KALLOC)
+# Note: HAVE_KALLOC is defined globally in root CMakeLists.txt
 set_target_properties(mm2_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # ============================================================================
@@ -81,7 +81,7 @@ if(ENABLE_PROFILING)
     if(HAVE_ROCTX)
         target_compile_definitions(mm2_core PUBLIC MM_USE_ROCTX)
         target_link_libraries(mm2_core PUBLIC ${ROCTX_LIB})
-        target_include_directories(mm2_core PRIVATE /opt/rocm/include)
+        target_include_directories(mm2_core PRIVATE ${ROCM_PATH}/include)
         message(STATUS "ROCTX: enabled (linked)")
     endif()
     
