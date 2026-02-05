@@ -23,7 +23,8 @@ typedef struct {
     // array size: number of anchors in the batch
     int32_t *ax;  // (int32_t) a[].x
     int32_t *ay;  // (int32_t) a[].y
-    int8_t* sid;  // a[].y >> 40 & 0xff
+    int8_t* sid;  // a[].y >> 40 & 0xff (segment ID)
+    uint8_t* qspan; // a[].y >> 32 & 0xff (q_span for scoring)
     int32_t *xrev; // a[].x >> 32
     // outputs
     int32_t *f;   // score
@@ -66,7 +67,8 @@ typedef struct {
     // data array
     int32_t *d_ax;
     int32_t *d_ay;
-    int8_t *d_sid;  // a[].y >> 40 & 0xff
+    int8_t *d_sid;  // a[].y >> 40 & 0xff (segment ID)
+    uint8_t *d_qspan; // a[].y >> 32 & 0xff (q_span for scoring)
     int32_t *d_xrev; // a[].x >> 32
     int32_t *d_range;
     int32_t *d_f;   // score
@@ -89,6 +91,7 @@ typedef struct {
     unsigned *d_map;
     int32_t *d_ax_long, *d_ay_long;
     int8_t *d_sid_long;
+    uint8_t *d_qspan_long;
     int32_t *d_range_long;
     size_t *d_total_n_long;
     size_t buffer_size_long;
