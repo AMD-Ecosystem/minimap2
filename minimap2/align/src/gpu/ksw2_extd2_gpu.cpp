@@ -381,14 +381,14 @@ __global__ void ksw_extd2_gpu(// void *km,
 					a2 = a2 - (z - q2);   						
 					b2 = b2 - (z - q2);   						
 
-					x[tid] = (a > 0 ? a : 0)  - qe;
-					d |= a > 0 ? 0x08 : 0; // set the bitmask for CIGAR
-					y[tid] = (b > 0 ? b : 0) - qe;
-					d |= b > 0 ? 0x10 : 0; // set the bitmask for CIGAR
-					x2[tid] = (a2 > 0 ? a2 : 0) - qe2;
-					d |= a2 > 0 ? 0x20 : 0; // set the bitmask for CIGAR
-					y2[tid] = (b2 > 0 ? b2 : 0) - qe2;
-					d |= b2 > 0 ? 0x40 : 0; // set the bitmask for CIGAR
+					x[tid] = (a >= 0 ? a : 0)  - qe;
+					d |= a >= 0 ? 0x08 : 0; // set the bitmask for CIGAR (gap-right: >= 0)
+					y[tid] = (b >= 0 ? b : 0) - qe;
+					d |= b >= 0 ? 0x10 : 0; // set the bitmask for CIGAR (gap-right: >= 0)
+					x2[tid] = (a2 >= 0 ? a2 : 0) - qe2;
+					d |= a2 >= 0 ? 0x20 : 0; // set the bitmask for CIGAR (gap-right: >= 0)
+					y2[tid] = (b2 >= 0 ? b2 : 0) - qe2;
+					d |= b2 >= 0 ? 0x40 : 0; // set the bitmask for CIGAR (gap-right: >= 0)
 
 					p[size + tid] = d; 
 				}
@@ -914,14 +914,14 @@ __global__ void ksw_extd2_gpu( // void *km,
 					a2 = a2 - (z - q2);   						
 					b2 = b2 - (z - q2);   						
 
-					x[tid] = (a > 0 ? a : 0)  - qe;
-					d |= a > 0 ? 0x08 : 0;
-					y[tid] = (b > 0 ? b : 0) - qe;
-					d |= b > 0 ? 0x10 : 0;
-					x2[tid] = (a2 > 0 ? a2 : 0) - qe2;
-					d |= a2 > 0 ? 0x20 : 0;
-					y2[tid] = (b2 > 0 ? b2 : 0) - qe2;
-					d |= b2 > 0 ? 0x40 : 0;
+					x[tid] = (a >= 0 ? a : 0)  - qe;
+					d |= a >= 0 ? 0x08 : 0; // gap-right: >= 0
+					y[tid] = (b >= 0 ? b : 0) - qe;
+					d |= b >= 0 ? 0x10 : 0; // gap-right: >= 0
+					x2[tid] = (a2 >= 0 ? a2 : 0) - qe2;
+					d |= a2 >= 0 ? 0x20 : 0; // gap-right: >= 0
+					y2[tid] = (b2 >= 0 ? b2 : 0) - qe2;
+					d |= b2 >= 0 ? 0x40 : 0; // gap-right: >= 0
 
 					p[size + tid] = d; 
 				}
