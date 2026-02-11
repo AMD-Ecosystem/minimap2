@@ -5,7 +5,7 @@
         "context": "..",
         "dockerfile": "Dockerfile",
         "args": {
-            "BASE_IMAGE": "rocm/dev-ubuntu-24.04:7.0.2-complete",
+            "BASE_IMAGE": "rocm/dev-ubuntu-24.04:7.2-complete",
             "USERNAME": "${localEnv:USER}",
             "USER_UID": "${localEnv:HOST_UID}",
             "USER_GID": "${localEnv:HOST_GID}"
@@ -27,8 +27,7 @@
         "--shm-size=128G"
     ],
     "containerEnv": {
-        "ROCM_PATH": "/opt/rocm",
-        "PATH": "/opt/rocm/bin:${containerEnv:PATH}"
+        "ROCM_PATH": "/opt/rocm"
     },
     "remoteUser": "${localEnv:USER}",
     "postCreateCommand": ".devcontainer/postCreateCommand.sh",

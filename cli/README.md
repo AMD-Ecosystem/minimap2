@@ -67,6 +67,7 @@ mm2_seed [options] <reference.fa> <query.fa> -o <output.json>
 **Options:**
 | Option | Description | Default |
 |--------|-------------|---------|
+| `-x STR` | Preset configuration (see below) | - |
 | `-k INT` | K-mer size | 15 |
 | `-w INT` | Minimizer window size | 10 |
 | `-d INT` | SDUST threshold for masking low-complexity | 0 (disabled) |
@@ -76,10 +77,20 @@ mm2_seed [options] <reference.fa> <query.fa> -o <output.json>
 | `-o FILE` | Output JSON file | (required) |
 | `-h` | Show help | |
 
+**Presets:**
+- `map-ont`: Oxford Nanopore reads (k=15, w=10)
+- `map-pb`: PacBio CLR reads (k=19, w=10)
+- `map-hifi`: PacBio HiFi/CCS reads (k=19, w=19)
+- `asm5/asm10/asm20`: Assembly alignment (k=19, w=19/10)
+- `sr`: Short reads (k=21, w=11)
+- `splice`: Spliced alignment (k=15, w=5)
+- `ava-ont/ava-pb`: Read overlap (k=15/19, w=5)
+
 **Example:**
 ```bash
 ./mm2_seed ref.fa query.fa -o seeds.json
-./mm2_seed -k 19 -w 10 -d 12 ref.fa query.fa -o seeds.json  # with SDUST masking
+./mm2_seed -x map-ont ref.fa query.fa -o seeds.json  # use preset
+./mm2_seed -k 19 -w 10 -d 12 ref.fa query.fa -o seeds.json  # custom parameters
 ```
 
 ---
@@ -95,6 +106,7 @@ mm2_chain [options] <reference.fa> -s <seeds.json> -o <output.json>
 **Options:**
 | Option | Description | Default |
 |--------|-------------|---------|
+| `-x STR` | Preset configuration (see below) | - |
 | `-k INT` | K-mer size | from input JSON or 15 |
 | `-w INT` | Minimizer window size | from input JSON or 10 |
 | `-g INT` | Maximum gap in reference/query | 5000 |
@@ -107,12 +119,36 @@ mm2_chain [options] <reference.fa> -s <seeds.json> -o <output.json>
 | `-s FILE` | Input seeds JSON (from mm2_seed) | (required) |
 | `-o FILE` | Output JSON file | (required) |
 | `-h` | Show help | |
+**Advanced Chaining Options:**
+| Option | Description | Default |
+|--------|-------------|---------||
+| `--max-chain-skip INT` | Max anchors to skip in chaining | 25 |
+| `--max-chain-iter INT` | Max chaining DP iterations | 5000 |
+| `--chain-gap-scale FLOAT` | Gap cost scaling factor | 1.0 |
+| `--chain-skip-scale FLOAT` | Skip cost scaling factor | 1.0 |
+
+**Presets:**
+- `map-ont/map-pb/map-hifi`: Long read mapping (default parameters)
+- `asm5/asm10/asm20`: Assembly alignment (bw=1000, max_gap=10000)
+- `sr`: Short reads (max_gap=100, bw=100, min_cnt=2)
+- `splice`: Spliced alignment (max_gap=2000, bw=200000)
+- `ava-ont/ava-pb`: Read overlap (bw=2000)
 
 **Example:**
 ```bash
 ./mm2_chain ref.fa -s seeds.json -o chains.json
+./mm2_chain -x map-ont ref.fa -s seeds.json -o chains.json  # use preset
 ./mm2_chain -g 10000 -r ref.fa -s seeds.json -o chains.json  # RMQ for long reads
+./mm2_chain --use-gpu ref.fa -s seeds.json -o chains.json    # GPU acceleration
 ```
+
+**GPU Options:**
+| Option | Description | Default |
+|--------|-------------|---------|
+| `--use-gpu` | Enable GPU acceleration for chaining | disabled |
+| `--gpu-config FILE` | GPU configuration file | gpu_config.json |
+
+*Note: GPU chaining requires compilation with `-DMM_ENABLE_HIP=ON` and is incompatible with RMQ (`-r`).*
 
 ---
 
@@ -127,16 +163,47 @@ mm2_align [options] <reference.fa> <query.fa> -c <chains.json> -o <output.json>
 **Options:**
 | Option | Description | Default |
 |--------|-------------|---------|
+| `-x STR` | Preset configuration (see below) | - |
 | `-k INT` | K-mer size | 15 |
 | `-w INT` | Minimizer window size | 10 |
 | `-c FILE` | Input chains JSON (from mm2_chain) | (required) |
 | `-o FILE` | Output JSON file | (required) |
 | `-h` | Show help | |
 
+**Presets:**
+- `map-ont/map-pb`: Long read mapping (A=2, B=4, O=4,24, E=2,1)
+- `map-hifi`: PacBio HiFi reads (A=1, B=4, O=6,26, E=2,1)
+- `asm5`: Assembly ~0.1% divergence (A=1, B=19, O=39,81, E=3,1)
+- `asm10`: Assembly ~1% divergence (A=1, B=9, O=16,41, E=2,1)
+- `asm20`: Assembly ~5% divergence (A=1, B=4, O=6,26, E=2,1)
+- `sr`: Short reads (A=2, B=8, O=12,24, E=2,1, zdrop=100)
+- `splice`: Spliced alignment (A=1, B=2, O=2,32, E=1,0)
+- `splice:hq`: High-quality spliced (A=1, B=4, O=6,24, E=1,0)
+
+**Alignment Scoring:**
+| Option | Description | Default |
+|--------|-------------|---------|
+| `-A INT` | Matching score | 2 |
+| `-B INT` | Mismatch penalty | 4 |
+| `-O INT[,INT]` | Gap open penalty | 4,24 |
+| `-E INT[,INT]` | Gap extension penalty | 2,1 |
+| `-z INT[,INT]` | Z-drop score | 400,200 |
+| `-s INT` | Minimum DP alignment score | 40 |
+
 **Example:**
 ```bash
 ./mm2_align ref.fa query.fa -c chains.json -o alignments.json
+./mm2_align -x map-ont ref.fa query.fa -c chains.json -o alignments.json  # use preset
+./mm2_align --use-gpu ref.fa query.fa -c chains.json -o alignments.json  # GPU acceleration
+./mm2_align -A 1 -B 2 -O 2,10 -E 1,1 ref.fa query.fa -c chains.json -o alignments.json  # Custom scoring
 ```
+
+**GPU Options:**
+| Option | Description | Default |
+|--------|-------------|---------|
+| `--use-gpu` | Enable GPU acceleration for alignment | disabled |
+
+*Note: GPU alignment requires compilation with `-DHAVE_GPU_ALIGNMENT=ON`. Unlike GPU chaining, GPU alignment does not use a configuration file.*
 
 ---
 
@@ -152,7 +219,60 @@ mm2_align [options] <reference.fa> <query.fa> -c <chains.json> -o <output.json>
 ./mm2_seed ref.fa query.fa -o /tmp/s.json && \
 ./mm2_chain ref.fa -s /tmp/s.json -o /tmp/c.json && \
 ./mm2_align ref.fa query.fa -c /tmp/c.json -o alignments.json
+
+# With GPU acceleration (chaining only needs config, alignment doesn't)
+./mm2_seed ref.fa query.fa -o /tmp/s.json && \
+./mm2_chain --use-gpu --gpu-config configs/gpu_config.json ref.fa -s /tmp/s.json -o /tmp/c.json && \
+./mm2_align --use-gpu ref.fa query.fa -c /tmp/c.json -o alignments.json
 ```
+
+## GPU Acceleration
+
+The `mm2_chain` and `mm2_align` tools support GPU acceleration for improved performance on large datasets.
+
+### Quick Start
+
+```bash
+# Enable GPU chaining (with config file)
+mm2_chain --use-gpu ref.fa -s seeds.json -o chains.json
+mm2_chain --use-gpu --gpu-config configs/gpu_config.json ref.fa -s seeds.json -o chains.json
+
+# Enable GPU alignment (no config file needed)
+mm2_align --use-gpu ref.fa query.fa -c chains.json -o alignments.json
+```
+
+### Requirements
+
+1. **Compilation flags:**
+   - GPU chaining: `-DMM_ENABLE_HIP=ON`
+   - GPU alignment: `-DHAVE_GPU_ALIGNMENT=ON`
+
+2. **GPU configuration file** (for chaining only)
+   - Required only for `mm2_chain --use-gpu`
+   - Default: `gpu_config.json`
+   - Example configs in `configs/` directory
+   - Different configs for different GPU models (A6000, MI210, etc.)
+
+3. **Compatible hardware:**
+   - AMD GPUs with ROCm support
+   - NVIDIA GPUs with CUDA support
+
+### GPU Configuration
+
+GPU configuration files are **only used for chaining** (`mm2_chain --use-gpu`). They control batch sizes, kernel parameters, and memory usage. Key parameters:
+
+- `min_n`: Minimum anchors to use GPU (smaller batches fall back to CPU)
+- `max_total_n`: Maximum anchors per microbatch
+- `max_read`: Maximum reads per microbatch
+- Kernel-specific tuning parameters
+
+### Important Notes
+
+- **GPU chaining** is incompatible with RMQ algorithm (`-r` flag)
+- GPU provides benefit mainly for large anchor counts (>500 anchors)
+- Smaller batches automatically fall back to CPU
+
+---
 
 ## JSON Format
 
