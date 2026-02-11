@@ -31,8 +31,8 @@ RUN cd /tmp && \
     sh ./intel-vtune.sh -a --silent --eula accept && \
     rm -f intel-vtune.sh
 
-# Add VTune to PATH
-ENV PATH="/opt/intel/oneapi/vtune/latest/bin64:${PATH}"
+# Add VTune and ROCm to PATH
+ENV PATH="/opt/rocm/bin:/opt/intel/oneapi/vtune/latest/bin64:${PATH}"
 
 ARG USER_UID=1001
 ARG USER_GID=1001
