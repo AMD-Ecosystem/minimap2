@@ -1,4 +1,4 @@
-.TH minimap2 1 "18 December 2021" "minimap2-2.24 (r1122)" "Bioinformatics tools"
+.TH minimap2 1 "18 February 2026" "minimap2-2.24" "Bioinformatics tools"
 .SH NAME
 .PP
 minimap2 - mapping and alignment between collections of DNA sequences
@@ -536,6 +536,50 @@ In SAM, don't output unmapped reads.
 .TP
 .B --version
 Print version number to stdout
+.TP
+.BI --debug-log \ FILE
+Redirect debug output to
+.I FILE
+instead of stderr. Useful for separating debug messages from SAM/PAF output.
+.TP
+.BI --json-dump-dir \ DIR
+Dump intermediate data (seeds, chains, alignments) to JSON files in
+.IR DIR .
+Useful for debugging and algorithm analysis.
+.SS GPU acceleration options
+.TP 10
+.B --gpu-chain
+Use GPU for the chaining stage. This forces single-threaded mode
+.RB ( -t\ 1 )
+due to thread safety constraints. Requires a GPU configuration file
+via
+.BR --gpu-cfg .
+GPU chaining is not compatible with RMQ algorithm
+.RB ( --rmq ).
+.TP
+.B --gpu-align
+Use GPU for the alignment (DP extension) stage. This forces single-threaded
+mode
+.RB ( -t\ 1 ).
+No configuration file is required for GPU alignment.
+.TP
+.BI --gpu-cfg \ FILE
+GPU configuration JSON file. Required when
+.B --gpu-chain
+is used. The JSON file specifies batch sizes, kernel parameters, and memory
+limits. Key parameters include:
+.RS
+.TP 4
+.B min_n
+Minimum anchors for GPU processing (default: 512). Queries with fewer
+anchors fall back to CPU.
+.TP
+.B max_total_n
+Maximum anchors per batch (default: 500000000). Adjust based on GPU memory.
+.TP
+.B max_read
+Maximum reads per batch (default: 500000).
+.RE
 .SS Preset options
 .TP 10
 .BI -x \ STR
@@ -722,4 +766,4 @@ Minimap2 requires SSE2 or NEON instructions to compile. It is possible to add
 non-SSE2/NEON support, but it would make minimap2 slower by several times.
 .SH SEE ALSO
 .PP
-miniasm(1), minimap(1), bwa(1).
+mm2_seed(1), mm2_chain(1), mm2_align(1), miniasm(1), minimap(1), bwa(1).

@@ -1,3 +1,25 @@
+# MIT License
+#
+# Copyright (c) 2023-2025 Advanced Micro Devices, Inc. All rights reserved.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
 # minimap2 Library CMakeLists.txt
 # This file builds libminimap2 and the main executable
 # Dependency chain: core -> seed -> chain -> align -> libminimap2
@@ -52,6 +74,15 @@ set_target_properties(minimap2 PROPERTIES
     PUBLIC_HEADER ${CMAKE_CURRENT_SOURCE_DIR}/include/minimap.h
 )
 
+# Set RPATH so installed binaries can find ROCm libraries under /opt/rocm/lib
+# without requiring LD_LIBRARY_PATH or an ldconfig entry.
+if(GPU STREQUAL "AMD")
+    set_target_properties(minimap2 PROPERTIES
+        INSTALL_RPATH "${ROCM_PATH}/lib"
+        BUILD_RPATH   "${ROCM_PATH}/lib"
+    )
+endif()
+
 # Include directories for libminimap2
 target_include_directories(minimap2 
     PUBLIC 
@@ -101,6 +132,18 @@ endif()
 set_target_properties(minimap2_tool PROPERTIES 
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin
 )
+# Set RPATH so the installed executable can find libminimap2.so and ROCm libs
+if(GPU STREQUAL "AMD")
+    set_target_properties(minimap2_tool PROPERTIES
+        INSTALL_RPATH "${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR};${ROCM_PATH}/lib"
+        BUILD_RPATH   "${CMAKE_BINARY_DIR}/minimap2;${ROCM_PATH}/lib"
+    )
+else()
+    set_target_properties(minimap2_tool PROPERTIES
+        INSTALL_RPATH "${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}"
+        BUILD_RPATH   "${CMAKE_BINARY_DIR}/minimap2"
+    )
+endif()
 # Need internal headers not exposed by libminimap2
 target_include_directories(minimap2_tool PRIVATE ${MM2_INTERNAL_INCLUDES})
 target_link_libraries(minimap2_tool PRIVATE minimap2)

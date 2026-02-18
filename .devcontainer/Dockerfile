@@ -24,15 +24,8 @@ RUN pipx install gcovr && \
 COPY certs/* /usr/local/share/ca-certificates/
 RUN update-ca-certificates
 
-# Install Intel VTune Profiler (offline installer)
-RUN cd /tmp && \
-    curl -L -o intel-vtune.sh \
-      https://registrationcenter-download.intel.com/akdlm/IRC_NAS/8ab935f9-98cd-46b2-8e3f-df29ef73af84/intel-vtune-2025.8.1.8_offline.sh && \
-    sh ./intel-vtune.sh -a --silent --eula accept && \
-    rm -f intel-vtune.sh
-
-# Add VTune and ROCm to PATH
-ENV PATH="/opt/rocm/bin:/opt/intel/oneapi/vtune/latest/bin64:${PATH}"
+# Add ROCm to PATH
+ENV PATH="/opt/rocm/bin"
 
 ARG USER_UID=1001
 ARG USER_GID=1001
