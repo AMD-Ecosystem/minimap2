@@ -402,7 +402,10 @@ reference genome optionally with GPU acceleration.")
     # Architecture is auto-detected by CPack; override only if cross-compiling
     # set(CPACK_DEBIAN_PACKAGE_ARCHITECTURE "amd64")
 
-    # Put the .deb in the build directory root
+    # Install prefix inside the .deb (where files are placed on the target system)
+    set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
+
+    # Put the .deb in a 'packages' subdirectory under the build directory
     set(CPACK_PACKAGE_DIRECTORY "${CMAKE_BINARY_DIR}/packages")
 
     # Strip binaries to reduce package size
