@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.18)
-project(minimap2 VERSION 2.0 LANGUAGES C CXX)
+project(minimap2 VERSION 2.24 LANGUAGES C CXX)
 
 # Options
 option(BUILD_EXTRA "Build extra programs (sdust, minimap2-lite)" OFF)
@@ -238,12 +238,6 @@ if(NOT BUILD_PYTHON_ONLY)
 
     # Install documentation
     install(FILES README.md LICENSE.txt NEWS.md
-        DESTINATION ${CMAKE_INSTALL_DOCDIR}
-        COMPONENT Documentation
-    )
-
-    # Install CMake build documentation
-    install(FILES CMAKE_BUILD.md
         DESTINATION ${CMAKE_INSTALL_DOCDIR}
         COMPONENT Documentation
     )

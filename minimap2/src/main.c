@@ -434,6 +434,10 @@ int main(int argc, char *argv[])
 		fprintf(fp_help, "    --debug-log FILE  redirect debug output to FILE [stderr]\n");
 		fprintf(fp_help, "    --json-dump-dir DIR  dump intermediate data (seeds/chains/alignments) to JSON\n");
 		fprintf(fp_help, "    --version    show version number\n");
+		fprintf(fp_help, "  GPU Acceleration:\n");
+		fprintf(fp_help, "    --gpu-chain        use GPU for chaining (forces -t 1)\n");
+		fprintf(fp_help, "    --gpu-align        use GPU for alignment (forces -t 1)\n");
+		fprintf(fp_help, "    --gpu-cfg FILE     GPU configuration JSON file (required for --gpu-chain) []\n");
 		fprintf(fp_help, "  Preset:\n");
 		fprintf(fp_help, "    -x STR       preset (always applied before other options; see minimap2.1 for details) []\n");
 		fprintf(fp_help, "                 - map-pb/map-ont - PacBio CLR/Nanopore vs reference mapping\n");
@@ -442,7 +446,7 @@ int main(int argc, char *argv[])
 		fprintf(fp_help, "                 - asm5/asm10/asm20 - asm-to-ref mapping, for ~0.1/1/5%% sequence divergence\n");
 		fprintf(fp_help, "                 - splice/splice:hq - long-read/Pacbio-CCS spliced alignment\n");
 		fprintf(fp_help, "                 - sr - genomic short-read mapping\n");
-		fprintf(fp_help, "\nSee `man ./minimap2.1' for detailed description of these and other advanced command-line options.\n");
+		fprintf(fp_help, "\nSee `man minimap2' for detailed description of these and other advanced command-line options.\n");
 		return fp_help == stdout? 0 : 1;
 	}
 
