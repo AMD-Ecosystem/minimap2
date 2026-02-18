@@ -185,6 +185,32 @@
         "GPU": "NONE",
         "BUILD_TESTING": "ON"
       }
+    },
+    {
+      "name": "deb-package",
+      "displayName": "Debian Package (CPU)",
+      "description": "Release build configured for .deb package creation (CPU-only)",
+      "inherits": "default",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "GPU": "NONE",
+        "BUILD_DEB_PACKAGE": "ON",
+        "BUILD_EXTRA": "OFF",
+        "BUILD_TESTING": "OFF"
+      }
+    },
+    {
+      "name": "deb-package-amd",
+      "displayName": "Debian Package (AMD GPU)",
+      "description": "Release build configured for .deb package creation with AMD GPU support",
+      "inherits": "default",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "GPU": "AMD",
+        "BUILD_DEB_PACKAGE": "ON",
+        "BUILD_EXTRA": "OFF",
+        "BUILD_TESTING": "OFF"
+      }
     }
   ],
   "buildPresets": [
@@ -271,6 +297,16 @@
     {
       "name": "test-cpu",
       "configurePreset": "test-cpu",
+      "jobs": 0
+    },
+    {
+      "name": "deb-package",
+      "configurePreset": "deb-package",
+      "jobs": 0
+    },
+    {
+      "name": "deb-package-amd",
+      "configurePreset": "deb-package-amd",
       "jobs": 0
     }
   ],

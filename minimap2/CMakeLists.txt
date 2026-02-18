@@ -52,6 +52,15 @@ set_target_properties(minimap2 PROPERTIES
     PUBLIC_HEADER ${CMAKE_CURRENT_SOURCE_DIR}/include/minimap.h
 )
 
+# Set RPATH so installed binaries can find ROCm libraries under /opt/rocm/lib
+# without requiring LD_LIBRARY_PATH or an ldconfig entry.
+if(GPU STREQUAL "AMD")
+    set_target_properties(minimap2 PROPERTIES
+        INSTALL_RPATH "${ROCM_PATH}/lib"
+        BUILD_RPATH   "${ROCM_PATH}/lib"
+    )
+endif()
+
 # Include directories for libminimap2
 target_include_directories(minimap2 
     PUBLIC 
@@ -101,6 +110,18 @@ endif()
 set_target_properties(minimap2_tool PROPERTIES 
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin
 )
+# Set RPATH so the installed executable can find libminimap2.so and ROCm libs
+if(GPU STREQUAL "AMD")
+    set_target_properties(minimap2_tool PROPERTIES
+        INSTALL_RPATH "${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR};${ROCM_PATH}/lib"
+        BUILD_RPATH   "${CMAKE_BINARY_DIR}/minimap2;${ROCM_PATH}/lib"
+    )
+else()
+    set_target_properties(minimap2_tool PROPERTIES
+        INSTALL_RPATH "${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}"
+        BUILD_RPATH   "${CMAKE_BINARY_DIR}/minimap2"
+    )
+endif()
 # Need internal headers not exposed by libminimap2
 target_include_directories(minimap2_tool PRIVATE ${MM2_INTERNAL_INCLUDES})
 target_link_libraries(minimap2_tool PRIVATE minimap2)

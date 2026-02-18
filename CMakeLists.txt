@@ -168,16 +168,20 @@ if(GPU STREQUAL "AMD")
     find_library(HIP_RT_LIB amdhip64 HINTS ${ROCM_PATH}/lib /opt/rocm/lib REQUIRED)
     set(GPU_LIBS ${HIP_RT_LIB})
     
-    # Find ROCm profiling libraries (optional)
-    find_library(ROCTX_LIB roctx64 HINTS ${ROCM_PATH}/lib /opt/rocm/lib)
-    find_library(ROCTRACER_LIB roctracer64 HINTS ${ROCM_PATH}/lib /opt/rocm/lib)
-    if(ROCTX_LIB AND ROCTRACER_LIB)
-        list(APPEND GPU_LIBS ${ROCTX_LIB} ${ROCTRACER_LIB})
-        set(HAVE_ROCTX TRUE CACHE BOOL "ROCm profiling libraries found")
-        message(STATUS "Found ROCm profiling libraries")
+    # Find ROCm profiling libraries (optional – only needed when profiling is enabled)
+    if(ENABLE_PROFILING)
+        find_library(ROCTX_LIB roctx64 HINTS ${ROCM_PATH}/lib /opt/rocm/lib)
+        find_library(ROCTRACER_LIB roctracer64 HINTS ${ROCM_PATH}/lib /opt/rocm/lib)
+        if(ROCTX_LIB AND ROCTRACER_LIB)
+            list(APPEND GPU_LIBS ${ROCTX_LIB} ${ROCTRACER_LIB})
+            set(HAVE_ROCTX TRUE CACHE BOOL "ROCm profiling libraries found")
+            message(STATUS "Found ROCm profiling libraries")
+        else()
+            set(HAVE_ROCTX FALSE CACHE BOOL "ROCm profiling libraries not found")
+            message(STATUS "ROCm profiling libraries not found (optional)")
+        endif()
     else()
-        set(HAVE_ROCTX FALSE CACHE BOOL "ROCm profiling libraries not found")
-        message(STATUS "ROCm profiling libraries not found (optional)")
+        set(HAVE_ROCTX FALSE CACHE BOOL "Profiling disabled – ROCm profiling libraries not linked")
     endif()
 elseif(GPU STREQUAL "NONE")
     message(STATUS "Building CPU-only version (no GPU support)")
@@ -231,8 +235,18 @@ include(GNUInstallDirs)
 
 # Skip installing C/C++ artifacts if only building Python module
 if(NOT BUILD_PYTHON_ONLY)
-    # Documentation (man page)
-    install(FILES minimap2.1
+    # Documentation (man page) - gzip for Debian policy compliance
+    add_custom_command(
+        OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/minimap2.1.gz
+        COMMAND gzip -9 -c ${CMAKE_CURRENT_SOURCE_DIR}/man/minimap2.1
+                > ${CMAKE_CURRENT_BINARY_DIR}/minimap2.1.gz
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/man/minimap2.1
+        COMMENT "Compressing man page"
+    )
+    add_custom_target(man_page ALL
+        DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/minimap2.1.gz
+    )
+    install(FILES ${CMAKE_CURRENT_BINARY_DIR}/minimap2.1.gz
         DESTINATION ${CMAKE_INSTALL_MANDIR}/man1
     )
 
@@ -330,4 +344,69 @@ endif()
 # Python bindings
 if(BUILD_PYTHON)
     add_subdirectory(python)
+endif()
+
+# =============================================================================
+# CPack — Debian Package (.deb) Generation
+# =============================================================================
+# Build a .deb with:
+#   cmake --build <build-dir> --target package
+# or:
+#   cd <build-dir> && cpack -G DEB
+# =============================================================================
+option(BUILD_DEB_PACKAGE "Enable CPack DEB package generation" OFF)
+
+if(BUILD_DEB_PACKAGE)
+    set(CPACK_GENERATOR "DEB")
+
+    # ---- Package metadata ----
+    set(CPACK_PACKAGE_NAME "minimap2")
+    set(CPACK_PACKAGE_VERSION_MAJOR ${PROJECT_VERSION_MAJOR})
+    set(CPACK_PACKAGE_VERSION_MINOR ${PROJECT_VERSION_MINOR})
+    set(CPACK_PACKAGE_VERSION_PATCH "0")
+    set(CPACK_PACKAGE_VERSION "${CPACK_PACKAGE_VERSION_MAJOR}.${CPACK_PACKAGE_VERSION_MINOR}.${CPACK_PACKAGE_VERSION_PATCH}")
+    set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
+        "A versatile pairwise aligner for genomic and spliced nucleotide sequences")
+    set(CPACK_PACKAGE_DESCRIPTION
+        "minimap2 is a fast sequence mapping and alignment program that can find \
+overlaps between long noisy reads, or map long reads or their assemblies to a \
+reference genome optionally with GPU acceleration.")
+    set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/AMD-AIOSS/minimap2")
+    set(CPACK_PACKAGE_CONTACT "AMD Corporation")
+    set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_SOURCE_DIR}/LICENSE.txt")
+    set(CPACK_RESOURCE_FILE_README  "${CMAKE_SOURCE_DIR}/README.md")
+
+    # ---- Debian-specific settings ----
+    set(CPACK_DEBIAN_PACKAGE_MAINTAINER "AMD Corporation")
+    set(CPACK_DEBIAN_PACKAGE_SECTION "science")
+    set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
+
+    # Runtime dependencies – shlibdeps will auto-detect linked shared libs,
+    # but we also declare the obvious ones explicitly as a safety net.
+    # shlibdeps cannot resolve ROCm libs under /opt/rocm, so those must be
+    # listed manually.
+    set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+    set(CPACK_DEBIAN_PACKAGE_DEPENDS "zlib1g (>= 1:1.2.11)")
+
+    if(GPU STREQUAL "AMD")
+        # hip-runtime-amd provides libamdhip64.so and transitively pulls in
+        # hsa-rocr, rocprofiler-register, libnuma1, etc.
+        # NOTE: The ROCm apt repo must be configured on the target system.
+        string(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS ", hip-runtime-amd")
+        if(HAVE_ROCTX)
+            # roctracer provides libroctx64 and libroctracer64 (only linked when profiling is enabled)
+            string(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS ", roctracer")
+        endif()
+    endif()
+
+    # Architecture is auto-detected by CPack; override only if cross-compiling
+    # set(CPACK_DEBIAN_PACKAGE_ARCHITECTURE "amd64")
+
+    # Put the .deb in the build directory root
+    set(CPACK_PACKAGE_DIRECTORY "${CMAKE_BINARY_DIR}/packages")
+
+    # Strip binaries to reduce package size
+    set(CPACK_STRIP_FILES TRUE)
+
+    include(CPack)
 endif()

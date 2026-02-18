@@ -218,6 +218,10 @@ CMakePresets.json provides pre-configured build configurations for common scenar
 - `release` - Optimized release build (AMD auto-detect)
 - `release-gfx942` - Optimized release build for gfx942
 
+**Packaging Presets:**
+- `deb-package` - Build a Debian package (CPU-only)
+- `deb-package-amd` - Build a Debian package with AMD GPU support
+
 ### Using Presets
 
 ```bash
@@ -287,6 +291,63 @@ cmake --build .
 cmake -DDEBUG_MODE=analyze ..
 cmake --build .
 ```
+
+## Building a Debian Package (.deb)
+
+minimap2 supports building Debian packages using CPack. The `.deb` can be
+installed on Debian/Ubuntu systems with `dpkg -i`.
+
+### Using Presets (Recommended)
+
+```bash
+# CPU-only .deb
+cmake --preset deb-package
+cmake --build --preset deb-package
+cd out/deb-package/build && cpack -G DEB
+
+# AMD GPU .deb (requires ROCm)
+cmake --preset deb-package-amd
+cmake --build --preset deb-package-amd
+cd out/deb-package-amd/build && cpack -G DEB
+```
+
+The `.deb` file is written to `out/<preset>/build/packages/`.
+
+### Manual Configuration
+
+```bash
+mkdir build-deb && cd build-deb
+cmake -DCMAKE_BUILD_TYPE=Release -DGPU=NONE -DCMAKE_INSTALL_PREFIX=/usr ..
+cmake --build . -j $(nproc)
+cpack -G DEB          # creates the .deb in packages/
+```
+
+### Installing / Removing the Package
+
+```bash
+# Install
+sudo dpkg -i packages/minimap2-*.deb
+sudo apt-get install -f   # resolve any missing dependencies
+
+# Remove
+sudo dpkg -r minimap2
+```
+
+### Customizing the Package
+
+The following CMake variables can be overridden at configure time:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `BUILD_DEB_PACKAGE` | `OFF` | Enable/disable CPack DEB generation |
+| `CPACK_PACKAGE_VERSION` | `${PROJECT_VERSION}` | Package version string |
+| `CPACK_DEBIAN_PACKAGE_MAINTAINER` | `AMD Corporation` | Maintainer field |
+| `CPACK_DEBIAN_PACKAGE_DEPENDS` | `zlib1g (>= 1:1.2.11)` | Runtime dependencies |
+
+When building with `GPU=AMD`, the dependency `hip-runtime-amd` is
+appended automatically.
+
+---
 
 ## Installing
 
@@ -416,6 +477,7 @@ cd .. && rm -rf build
 | `make tsan=1` | `cmake --preset tsan && cmake --build --preset tsan` | `cmake -DENABLE_TSAN=ON ..` |
 | `make extra` | `cmake --preset with-extras && cmake --build --preset with-extras` | `cmake -DBUILD_EXTRA=ON ..` |
 | (profiling) | `cmake --preset profile && cmake --build --preset profile` | `cmake -DENABLE_PROFILING=ON -DENABLE_TRACE=ON ..` |
+| (deb package) | `cmake --preset deb-package && cmake --build --preset deb-package && cd out/deb-package/build && cpack -G DEB` | `cmake -DCMAKE_BUILD_TYPE=Release .. && cmake --build . && cpack -G DEB` |
 | `make clean` | `rm -rf out/${presetName}` | `cmake --build . --target clean` |
 
 ## Troubleshooting
