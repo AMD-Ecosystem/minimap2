@@ -21,7 +21,10 @@
 # SOFTWARE.
 
 cmake_minimum_required(VERSION 3.18)
-project(minimap2 VERSION 2.24 LANGUAGES C CXX)
+
+# Unified version management — single source of truth is the VERSION file
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/version.cmake)
+project(minimap2 VERSION ${MM_CMAKE_VERSION} LANGUAGES C CXX)
 
 # Options
 option(BUILD_EXTRA "Build extra programs (sdust, minimap2-lite)" OFF)
@@ -382,11 +385,15 @@ if(BUILD_DEB_PACKAGE)
     set(CPACK_GENERATOR "DEB")
 
     # ---- Package metadata ----
-    set(CPACK_PACKAGE_NAME "minimap2")
-    set(CPACK_PACKAGE_VERSION_MAJOR ${PROJECT_VERSION_MAJOR})
-    set(CPACK_PACKAGE_VERSION_MINOR ${PROJECT_VERSION_MINOR})
-    set(CPACK_PACKAGE_VERSION_PATCH "0")
-    set(CPACK_PACKAGE_VERSION "${CPACK_PACKAGE_VERSION_MAJOR}.${CPACK_PACKAGE_VERSION_MINOR}.${CPACK_PACKAGE_VERSION_PATCH}")
+    if(GPU STREQUAL "AMD")
+        set(CPACK_PACKAGE_NAME "amd-minimap2")
+    else()
+        set(CPACK_PACKAGE_NAME "minimap2")
+    endif()
+    set(CPACK_PACKAGE_VERSION "${MM_DEB_VERSION}")
+    set(CPACK_PACKAGE_VERSION_MAJOR ${MM_VERSION_MAJOR})
+    set(CPACK_PACKAGE_VERSION_MINOR ${MM_VERSION_MINOR})
+    set(CPACK_PACKAGE_VERSION_PATCH ${MM_VERSION_PATCH})
     set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
         "A versatile pairwise aligner for genomic and spliced nucleotide sequences")
     set(CPACK_PACKAGE_DESCRIPTION

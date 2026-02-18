@@ -36,8 +36,6 @@
 #include "gpu/plutils.h"
 #endif  // (MM_ENABLE_HIP)
 
-#define MM_VERSION "2.24-mm2-gb-biosys"
-
 // Signal handler to flush logs before termination
 static void signal_handler(int sig)
 {
@@ -132,9 +130,11 @@ static ko_longopt_t long_options[] = {
 	{ "mask-level",     ko_required_argument, 'M' },
 	{ "min-dp-score",   ko_required_argument, 's' },
 	{ "sam",            ko_no_argument,       'a' },
+#if defined(MM_ENABLE_HIP)
 	{ "gpu-chain", 		ko_no_argument, 	  360 }, // use gpu for chaining
 	{ "gpu-cfg", 		ko_required_argument, 361 },
 	{ "gpu-align", 		ko_no_argument, 	  362 }, // use gpu for alignment
+#endif
 	{ "json-dump-dir",  ko_required_argument, 363 }, // dump intermediate data to JSON files
 	{ 0, 0, 0 }
 };
@@ -325,7 +325,8 @@ int main(int argc, char *argv[])
 			if (mm_verbose >= 2)
 				fprintf(stderr, "[WARNING]\033[1;31m option -S is deprecated and may be removed in future. Please use --cs=long instead.\033[0m\n");
 		} else if (c == 'V') {
-			puts(MM_VERSION);
+			const mm_version_t *v = mm_version_info();
+			fprintf(stdout, "%s\n", v->full);
 			return 0;
 		} else if (c == 'r') {
 			opt.bw = (int)mm_parse_num2(o.arg, &s);
@@ -358,13 +359,17 @@ int main(int argc, char *argv[])
 		} else if (c == 'E') {
 			opt.e = opt.e2 = strtol(o.arg, &s, 10);
 			if (*s == ',') opt.e2 = strtol(s + 1, &s, 10);
-		} else if (c == 360) {
+		}
+#if defined(MM_ENABLE_HIP)
+		else if (c == 360) {
 			opt.flag |= MM_F_GPU_CHAIN; // use gpu for chaining
-        } else if (c == 361) {
-            strcpy(opt.gpu_config_file, o.arg);
-        } else if (c == 362) {
+		} else if (c == 361) {
+			strcpy(opt.gpu_config_file, o.arg);
+		} else if (c == 362) {
 			opt.flag |= MM_F_GPU_ALIGN; // use gpu for alignment
-        } else if (c == 363) {
+		}
+#endif
+		else if (c == 363) {
             // --json-dump-dir: enable JSON dump and set output directory
             mm_json_set_output_dir(o.arg);
             mm_json_set_enabled(1);
@@ -456,10 +461,12 @@ int main(int argc, char *argv[])
 		fprintf(fp_help, "    --debug-log FILE  redirect debug output to FILE [stderr]\n");
 		fprintf(fp_help, "    --json-dump-dir DIR  dump intermediate data (seeds/chains/alignments) to JSON\n");
 		fprintf(fp_help, "    --version    show version number\n");
+#if defined(MM_ENABLE_HIP)
 		fprintf(fp_help, "  GPU Acceleration:\n");
 		fprintf(fp_help, "    --gpu-chain        use GPU for chaining (forces -t 1)\n");
 		fprintf(fp_help, "    --gpu-align        use GPU for alignment (forces -t 1)\n");
 		fprintf(fp_help, "    --gpu-cfg FILE     GPU configuration JSON file (required for --gpu-chain) []\n");
+#endif
 		fprintf(fp_help, "  Preset:\n");
 		fprintf(fp_help, "    -x STR       preset (always applied before other options; see minimap2.1 for details) []\n");
 		fprintf(fp_help, "                 - map-pb/map-ont - PacBio CLR/Nanopore vs reference mapping\n");
@@ -499,11 +506,11 @@ int main(int argc, char *argv[])
 		if ((opt.flag & MM_F_OUT_SAM) && idx_rdr->n_parts == 1) {
 			if (mm_idx_reader_eof(idx_rdr)) {
 				if (opt.split_prefix == 0)
-					ret = mm_write_sam_hdr(mi, rg, MM_VERSION, argc, argv);
+					ret = mm_write_sam_hdr(mi, rg, mm_version(), argc, argv);
 				else
-					ret = mm_write_sam_hdr(0, rg, MM_VERSION, argc, argv);
+					ret = mm_write_sam_hdr(0, rg, mm_version(), argc, argv);
 			} else {
-				ret = mm_write_sam_hdr(0, rg, MM_VERSION, argc, argv);
+				ret = mm_write_sam_hdr(0, rg, mm_version(), argc, argv);
 				if (opt.split_prefix == 0 && mm_verbose >= 2)
 					mm_log_warn("For a multi-part index, no @SQ lines will be outputted. Please use --split-prefix.");
 			}
@@ -564,7 +571,7 @@ int main(int argc, char *argv[])
 	}
 
 	if (mm_verbose >= 3) {
-		mm_log_info("[M::%s] Version: %s", __func__, MM_VERSION);
+		mm_log_info("[M::%s] Version: %s", __func__, mm_version());
 		// Log CMD with all arguments
 		char cmd_buf[4096];
 		int pos = 0;

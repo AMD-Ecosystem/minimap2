@@ -3,7 +3,42 @@ from libc.stdlib cimport free
 cimport cmappy
 import sys
 
-__version__ = '2.24'
+def version():
+	"""Return the PEP 440 version string (e.g. '2.24.0', '2.25.0a1')."""
+	cdef const cmappy.mm_version_t *vi = cmappy.mm_version_info()
+	base = f"{vi.major}.{vi.minor}.{vi.patch}"
+	pre = vi.prerelease
+	if isinstance(pre, bytes):
+		pre = pre.decode('utf-8')
+	if pre:
+		import re as _re
+		m = _re.match(r'^(alpha|beta|rc)\.?(\d*)$', pre)
+		if m:
+			_pep = {'alpha': 'a', 'beta': 'b', 'rc': 'rc'}[m.group(1)]
+			base += f"{_pep}{m.group(2) or '0'}"
+	return base
+
+def git_version():
+	"""Return the full SemVer version string with git metadata (e.g. '2.24.0+g34cc1a3')."""
+	cdef const char *v = cmappy.mm_version()
+	return v.decode('utf-8') if isinstance(v, bytes) else v
+
+def version_info():
+	"""Return a dict with detailed version information."""
+	cdef const cmappy.mm_version_t *vi = cmappy.mm_version_info()
+	return {
+		'major': vi.major,
+		'minor': vi.minor,
+		'patch': vi.patch,
+		'full': vi.full.decode('utf-8') if isinstance(vi.full, bytes) else vi.full,
+		'prerelease': vi.prerelease.decode('utf-8') if isinstance(vi.prerelease, bytes) else vi.prerelease,
+		'git_hash': vi.git_hash.decode('utf-8') if isinstance(vi.git_hash, bytes) else vi.git_hash,
+		'git_short': vi.git_short.decode('utf-8') if isinstance(vi.git_short, bytes) else vi.git_short,
+		'git_dirty': bool(vi.git_dirty),
+	}
+
+__version__ = version()
+__git_version__ = git_version()
 
 cmappy.mm_reset_timer()
 

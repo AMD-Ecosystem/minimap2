@@ -7,6 +7,7 @@ mm2-gb is based on minimap2-v2.24 with GPU accelerated chaining kernel for high 
 | Document | Description |
 |----------|-------------|
 | [CMAKE_BUILD.md](CMAKE_BUILD.md) | CMake build instructions and presets |
+| [docs/VERSIONING.md](docs/VERSIONING.md) | Version management and release workflow |
 | [tests/README.md](tests/README.md) | Unit testing guide and coverage |
 | [scripts/README.md](scripts/README.md) | Utility scripts documentation |
 

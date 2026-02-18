@@ -67,6 +67,7 @@ set(MM2_MAIN_SOURCES
 add_library(minimap2 SHARED 
     ${MM2_MAIN_SOURCES}
     $<TARGET_OBJECTS:cjson>
+    $<TARGET_OBJECTS:mm2_version>
 )
 
 # Set public header for the library

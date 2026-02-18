@@ -152,15 +152,21 @@ static void print_usage(const char* prog)
 	fprintf(stderr, "  --max-chain-iter INT     Max chaining DP iterations [5000]\n");
 	fprintf(stderr, "  --chain-gap-scale FLOAT  Gap cost scaling factor [1.0]\n");
 	fprintf(stderr, "  --chain-skip-scale FLOAT Skip cost scaling factor [1.0]\n");
+#ifdef MM_ENABLE_HIP
 	fprintf(stderr, "\nGPU options:\n");
 	fprintf(stderr, "  --use-gpu           Enable GPU acceleration for chaining\n");
 	fprintf(stderr, "  --gpu-config FILE   GPU configuration file [gpu_config.json]\n");
+#endif
 	fprintf(stderr, "\nOther options:\n");
+	fprintf(stderr, "  -V        Show version\n");
 	fprintf(stderr, "  -h        Show this help message\n");
 	fprintf(stderr, "\nExample:\n");
 	fprintf(stderr, "  mm2_seed -k 15 -w 10 ref.fa query.fa -o seeds.json\n");
 	fprintf(stderr, "  %s ref.fa -s seeds.json -o chains.json\n", prog);
-	fprintf(stderr, "  %s --use-gpu --gpu-config gpu_config.json ref.fa -s seeds.json -o chains.json\n\n", prog);
+#ifdef MM_ENABLE_HIP
+	fprintf(stderr, "  %s --use-gpu --gpu-config gpu_config.json ref.fa -s seeds.json -o chains.json\n", prog);
+#endif
+	fprintf(stderr, "\n");
 }
 
 int main(int argc, char* argv[])
@@ -170,29 +176,38 @@ int main(int argc, char* argv[])
 
 	const char* seeds_path = NULL;
 	const char* output_path = NULL;
+#ifdef MM_ENABLE_HIP
 	const char* gpu_config_path = NULL;
+#endif
 	const char* preset = NULL;
 	int k_override = -1;
 	int w_override = -1;
+#ifdef MM_ENABLE_HIP
 	bool use_gpu = false;
+#endif
 
 	// Parse long options
 	static struct option long_options[] = {
+#ifdef MM_ENABLE_HIP
 	    {"use-gpu", no_argument, 0, 0},
 	    {"gpu-config", required_argument, 0, 1},
+#endif
 	    {"max-chain-skip", required_argument, 0, 2},
 	    {"max-chain-iter", required_argument, 0, 3},
 	    {"chain-gap-scale", required_argument, 0, 4},
 	    {"chain-skip-scale", required_argument, 0, 5},
+	    {"version", no_argument, 0, 'V'},
 	    {0, 0, 0, 0}};
 
 	int c;
 	int option_index = 0;
-	while ((c = getopt_long(argc, argv, "x:k:w:g:G:b:B:n:c:rs:o:h", long_options, &option_index)) != -1) {
+	while ((c = getopt_long(argc, argv, "x:k:w:g:G:b:B:n:c:rs:o:Vh", long_options, &option_index)) != -1) {
 		if (c == 'x') {
 			preset = optarg;
 			continue;
-		} else if (c == 0) {
+		}
+#ifdef MM_ENABLE_HIP
+		else if (c == 0) {
 			// --use-gpu
 			use_gpu = true;
 			continue;
@@ -200,7 +215,9 @@ int main(int argc, char* argv[])
 			// --gpu-config
 			gpu_config_path = optarg;
 			continue;
-		} else if (c == 2) {
+		}
+#endif
+		else if (c == 2) {
 			// --max-chain-skip
 			opt.max_chain_skip = atoi(optarg);
 			continue;
@@ -272,6 +289,11 @@ int main(int argc, char* argv[])
 		case 'o':
 			output_path = optarg;
 			break;
+		case 'V': {
+			const mm_version_t *v = mm_version_info();
+			fprintf(stdout, "%s\n", v->full);
+			return 0;
+		}
 		case 'h':
 			print_usage(argv[0]);
 			return 0;
@@ -292,6 +314,7 @@ int main(int argc, char* argv[])
 		}
 	}
 
+#ifdef MM_ENABLE_HIP
 	// Apply GPU settings
 	if (use_gpu) {
 		if (opt.flag & MM_F_RMQ) {
@@ -309,6 +332,7 @@ int main(int argc, char* argv[])
 			fprintf(stderr, "GPU chaining enabled with config: %s\n", opt.gpu_config_file);
 		}
 	}
+#endif
 
 	if (optind >= argc) {
 		fprintf(stderr, "Error: Missing reference file\n");

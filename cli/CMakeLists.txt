@@ -30,22 +30,27 @@
 add_executable(mm2_seed_cli mm2_seed.cpp)
 set_target_properties(mm2_seed_cli PROPERTIES OUTPUT_NAME mm2_seed)
 target_link_libraries(mm2_seed_cli PRIVATE mm2_seed cjson)
+target_sources(mm2_seed_cli PRIVATE $<TARGET_OBJECTS:mm2_version>)
 target_include_directories(mm2_seed_cli PRIVATE ${MM2_INTERNAL_INCLUDES})
 
 # Chain stage executable - uses mm_map_chain from minimap2 lib
 add_executable(mm2_chain_cli mm2_chain.cpp)
 set_target_properties(mm2_chain_cli PROPERTIES OUTPUT_NAME mm2_chain)
 target_link_libraries(mm2_chain_cli PRIVATE mm2_chain cjson)
+target_sources(mm2_chain_cli PRIVATE $<TARGET_OBJECTS:mm2_version>)
 target_include_directories(mm2_chain_cli PRIVATE ${MM2_INTERNAL_INCLUDES})
 
 # Align stage executable - uses mm2_align (which includes mm2_chain -> mm2_seed -> mm2_core)
 add_executable(mm2_align_cli mm2_align.cpp)
 set_target_properties(mm2_align_cli PROPERTIES OUTPUT_NAME mm2_align)
 target_link_libraries(mm2_align_cli PRIVATE mm2_align cjson)
+target_sources(mm2_align_cli PRIVATE $<TARGET_OBJECTS:mm2_version>)
 target_include_directories(mm2_align_cli PRIVATE ${MM2_INTERNAL_INCLUDES})
 
 # Set RPATH so installed binaries can find ROCm libraries
 if(GPU STREQUAL "AMD")
+    target_compile_definitions(mm2_chain_cli PRIVATE MM_ENABLE_HIP)
+    target_compile_definitions(mm2_align_cli PRIVATE MM_ENABLE_HIP)
     set_target_properties(mm2_chain_cli mm2_align_cli PROPERTIES
         INSTALL_RPATH "${ROCM_PATH}/lib"
         BUILD_RPATH   "${ROCM_PATH}/lib"
