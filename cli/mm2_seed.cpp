@@ -99,6 +99,7 @@ static void print_usage(const char* prog)
 	fprintf(stderr, "  -M INT    Hard max occurrence limit (default: 4095)\n");
 	fprintf(stderr, "  -D INT    Occurrence distance for selective filtering (default: 500)\n");
 	fprintf(stderr, "  -o FILE   Output JSON file (required)\n");
+	fprintf(stderr, "  -V        Show version\n");
 	fprintf(stderr, "  -h        Show help\n");
 }
 
@@ -113,7 +114,7 @@ int main(int argc, char* argv[])
 	const char* preset = NULL;
 
 	int c;
-	while ((c = getopt(argc, argv, "x:k:w:d:m:M:D:o:h")) != -1) {
+	while ((c = getopt(argc, argv, "x:k:w:d:m:M:D:o:Vh")) != -1) {
 		switch (c) {
 		case 'x':
 			preset = optarg;
@@ -139,6 +140,11 @@ int main(int argc, char* argv[])
 		case 'o':
 			output_path = optarg;
 			break;
+		case 'V': {
+			const mm_version_t *v = mm_version_info();
+			fprintf(stdout, "%s\n", v->full);
+			return 0;
+		}
 		case 'h':
 			print_usage(argv[0]);
 			return 0;

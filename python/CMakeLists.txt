@@ -71,6 +71,7 @@ Python3_add_library(mappy MODULE
     ${CMAKE_SOURCE_DIR}/minimap2/src/map.c
     ${CMAKE_SOURCE_DIR}/minimap2/src/format.c
     ${CMAKE_SOURCE_DIR}/minimap2/src/splitidx.c
+    $<TARGET_OBJECTS:mm2_version>
 )
 
 # Include directories

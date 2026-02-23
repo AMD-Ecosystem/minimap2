@@ -2,6 +2,22 @@ from libc.stdint cimport int8_t, uint8_t, int32_t, int64_t, uint32_t, uint64_t
 
 cdef extern from "minimap.h":
 	#
+	# Version
+	#
+	ctypedef struct mm_version_t:
+		int major
+		int minor
+		int patch
+		const char *full
+		const char *prerelease
+		const char *git_hash
+		const char *git_short
+		int git_dirty
+
+	const char *mm_version()
+	const mm_version_t *mm_version_info()
+
+	#
 	# Options
 	#
 	ctypedef struct mm_idxopt_t:

@@ -91,6 +91,22 @@
 extern "C" {
 #endif
 
+/**
+ * Version information for minimap2.
+ *
+ * All string fields point to static storage and must not be freed.
+ */
+typedef struct {
+	int major;              /**< Major version number */
+	int minor;              /**< Minor version number */
+	int patch;              /**< Patch version number */
+	const char *full;       /**< Full SemVer string, e.g. "2.24.0-alpha.1+g34cc1a3" */
+	const char *prerelease; /**< Pre-release label, e.g. "alpha.1", or "" if release */
+	const char *git_hash;   /**< Full git commit hash, or "unknown" */
+	const char *git_short;  /**< Short git commit hash, or "unknown" */
+	int git_dirty;          /**< 1 if built from uncommitted changes, 0 otherwise */
+} mm_version_t;
+
 // emulate 128-bit integers and arrays
 typedef struct { uint64_t x, y; } mm128_t;
 typedef struct { size_t n, m; mm128_t *a; } mm128_v;
@@ -453,6 +469,10 @@ int mm_idx_bed_junc(const mm_idx_t *mi, int32_t ctg, int32_t st, int32_t en, uin
 // deprecated APIs for backward compatibility
 void mm_mapopt_init(mm_mapopt_t *opt);
 mm_idx_t *mm_idx_build(const char *fn, int w, int k, int flag, int n_threads);
+
+// version
+const char *mm_version(void);
+const mm_version_t *mm_version_info(void);
 
 #ifdef __cplusplus
 }

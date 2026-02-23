@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "amd-mappy"
-version = "2.24"
+dynamic = ["version"]
 description = "Minimap2 python binding"
 readme = "python/README.rst"
 license = {text = "MIT"}
@@ -38,7 +38,13 @@ cmake.args = ["-DBUILD_PYTHON=ON", "-DBUILD_PYTHON_ONLY=ON", "-DBUILD_CLI_TOOLS=
 cmake.targets = ["mappy"]
 wheel.packages = []
 wheel.install-dir = "."
-sdist.include = ["python/*", "minimap2/**", "cJSON/*", "CMakeLists.txt", "cmake/*"]
+sdist.include = ["python/*", "minimap2/**", "cJSON/*", "CMakeLists.txt", "cmake/*", "VERSION"]
 
 [tool.scikit-build.cmake.define]
 GPU = {env = "GPU", default = "AMD"}
+
+# Read PEP 440 version from VERSION file (e.g. "2.24.0", "2.25.0a1")
+[tool.scikit-build.metadata.version]
+provider = "scikit_build_core.metadata.regex"
+input = "VERSION"
+regex = '(?P<value>\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?)'

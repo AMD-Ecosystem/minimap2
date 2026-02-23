@@ -196,9 +196,12 @@ static void print_usage(const char* prog)
 	fprintf(stderr, "  -E INT[,INT]        Gap extension penalty [2,1]\n");
 	fprintf(stderr, "  -z INT[,INT]        Z-drop score [400,200]\n");
 	fprintf(stderr, "  -s INT              Minimum DP alignment score [40]\n");
+#ifdef MM_ENABLE_HIP
 	fprintf(stderr, "\nGPU options:\n");
 	fprintf(stderr, "  --use-gpu           Enable GPU acceleration for alignment\n");
+#endif
 	fprintf(stderr, "\nOther options:\n");
+	fprintf(stderr, "  -V                  Show version\n");
 	fprintf(stderr, "  -h                  Show help\n");
 	fprintf(stderr, "\nExample:\n");
 	fprintf(stderr, "  %s ref.fa query.fa -c chains.json -o output.json\n", prog);
@@ -211,11 +214,16 @@ int main(int argc, char* argv[])
 	const char* chains_path = NULL;
 	const char* output_path = NULL;
 	const char* preset = nullptr;
+#ifdef MM_ENABLE_HIP
 	bool use_gpu = false;
+#endif
 
 	// Parse long options
 	static struct option long_options[] = {
+#ifdef MM_ENABLE_HIP
 	    {"use-gpu", no_argument, 0, 0},
+#endif
+	    {"version", no_argument, 0, 'V'},
 	    {0, 0, 0, 0}};
 
 	int c;
@@ -229,12 +237,14 @@ int main(int argc, char* argv[])
 	int opt_zdrop = -1, opt_zdrop_inv = -1;
 	int opt_min_dp_max = -1;
 
-	while ((c = getopt_long(argc, argv, "x:k:w:c:o:A:B:O:E:z:s:h", long_options, &option_index)) != -1) {
+	while ((c = getopt_long(argc, argv, "x:k:w:c:o:A:B:O:E:z:s:Vh", long_options, &option_index)) != -1) {
+#ifdef MM_ENABLE_HIP
 		if (c == 0) {
 			// --use-gpu
 			use_gpu = true;
 			continue;
 		}
+#endif
 
 		switch (c) {
 		case 'x':
@@ -273,6 +283,11 @@ int main(int argc, char* argv[])
 		case 's':
 			opt_min_dp_max = atoi(optarg);
 			break;
+		case 'V': {
+			const mm_version_t *v = mm_version_info();
+			fprintf(stdout, "%s\n", v->full);
+			return 0;
+		}
 		case 'h':
 			print_usage(argv[0]);
 			return 0;
@@ -366,11 +381,13 @@ int main(int argc, char* argv[])
 	if (opt_zdrop_inv >= 0) ctx.opt.zdrop_inv = opt_zdrop_inv;
 	if (opt_min_dp_max >= 0) ctx.opt.min_dp_max = opt_min_dp_max;
 
+#ifdef MM_ENABLE_HIP
 	// Apply GPU settings if enabled
 	if (use_gpu) {
 		ctx.opt.flag |= MM_F_GPU_ALIGN;
 		fprintf(stderr, "GPU alignment enabled\n");
 	}
+#endif
 
 	// Create output JSON
 	ctx.create_output("align_output", "Minimap2 alignment stage output",
