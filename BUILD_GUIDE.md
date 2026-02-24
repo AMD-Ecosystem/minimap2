@@ -1,6 +1,6 @@
-# Building minimap2 with CMake
+# Build Guide
 
-This document describes how to build minimap2 using CMake as an alternative to the traditional Makefile.
+This document describes how to build, install, and package minimap2 using CMake.
 
 ## Prerequisites
 
