@@ -491,6 +491,12 @@ void plscore_upload_misc(Misc input_misc) {
 void plscore_async_short_mid_forward_dp(deviceMemPtr* dev_mem, cudaStream_t* stream) {
     size_t total_n = dev_mem->total_n;
     size_t cut_num = dev_mem->num_cut;
+    
+    // Skip kernel launch if no work to do
+    if (total_n == 0 || cut_num == 0) {
+        return;
+    }
+    
     size_t buffer_size_long = dev_mem->buffer_size_long;
     dim3 shortDimGrid(score_kernel_config.short_griddim, 1, 1);
     dim3 midDimGrid(score_kernel_config.mid_griddim, 1, 1);
