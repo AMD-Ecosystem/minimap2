@@ -9,6 +9,8 @@ against a reference genome; (4) aligning Illumina single- or paired-end reads;
 (5) assembly-to-assembly alignment; (6) full-genome alignment between two
 closely related species with divergence below ~15%.
 
+This release is based on [minimap2 v2.24](https://github.com/lh3/minimap2/releases/tag/v2.24) (fe35e67) upstream with AMD GPU acceleration extensions. Tested on ROCm 7.0.2 and 7.2 on Ubuntu 24.04.
+
 Minimap2 also supports **AMD GPU acceleration** for the chaining and alignment
 stages via ROCm/HIP, delivering significant speedups on supported AMD GPUs.
 
@@ -35,7 +37,11 @@ Detailed evaluations are available from the
   - [GPU Configuration](#gpu-config)
   - [Verifying GPU Accuracy](#gpu-verify)
   - [Checking GPU Usage](#gpu-monitor)
+  - [GPU Supported Features](#gpu-supported)
+  - [GPU Unsupported Features](#gpu-unsupported)
+  - [GPU Known Limitations](#gpu-limitations)
 - [Command-Line Options](#options)
+- [Environment Variables](#env-vars)
 - [Output Formats](#output)
 - [Common Workflows](#workflows)
 - [Advanced Features](#advanced)
@@ -284,9 +290,8 @@ according to the sequence divergence.
 
 ## <a name="gpu"></a>GPU Acceleration
 
-The AMD GPU variant of minimap2 supports hardware-accelerated chaining and
-alignment on AMD GPUs via ROCm/HIP. This can significantly reduce wall-clock
-time for large-scale mapping workloads.
+The AMD GPU variant of minimap2 delivers hardware-accelerated chaining and
+alignment on AMD GPUs via ROCm/HIP.
 
 ```bash
 # GPU chaining only
@@ -300,10 +305,7 @@ minimap2 -ax map-ont --gpu-chain --gpu-cfg /usr/share/minimap2/configs/gpu_confi
 
 ### <a name="gpu-config"></a>GPU Configuration
 
-**GPU chaining requires a configuration file (`--gpu-cfg`). GPU alignment does not.**
-
-Pre-tuned configuration files for common hardware are installed to
-`/usr/share/minimap2/configs/`. You can also create a custom configuration.
+**GPU chaining requires a configuration file specified via `--gpu-cfg`. GPU alignment does not require additional configuration**
 
 Sample GPU configuration:
 
@@ -342,8 +344,10 @@ Tune these values based on your GPU's memory and compute units.
 
 ### <a name="gpu-verify"></a>Verifying GPU Accuracy
 
-GPU chaining uses `max-chain-skip=infinity` implicitly, which provides higher
-precision. To verify GPU output matches CPU baseline:
+GPU chaining uses implicitly `max-chain-skip=infinity`, which provides higher
+precision relative to the default CPU configuration. 
+
+To verify the GPU results matches the CPU baseline:
 
 ```bash
 # GPU chaining
@@ -366,6 +370,29 @@ rocm-smi
 # Monitor during execution
 watch -n 1 rocm-smi
 ```
+
+### <a name="gpu-supported"></a>GPU Supported Features
+
+- Chaining and alignment stages can run on the GPU.
+- Mixed CPU/GPU configuration is supported — indexing and seeding run on the CPU while chaining and alignment run on the GPU.
+- The CLI tools `mm2_seed`, `mm2_chain`, and `mm2_align` allow running each pipeline stage separately for debugging and analysis.
+
+### <a name="gpu-unsupported"></a>GPU Unsupported Features
+
+- Indexing and seeding can only run on the CPU.
+
+### <a name="gpu-limitations"></a>GPU Known Limitations
+
+- This release exhibits performance degradation when using GPU acceleration compared to CPU-only execution. GPU kernels have not yet been optimized for throughput.
+- Due to the current architecture, the number of workers is limited to 1 in GPU runs.
+- Seeding acceleration is pending.
+- RMQ mode in chaining runs on the CPU.
+- Spliced mRNA alignment runs on the CPU.
+- Validation of the current release is limited to datasets up to 3 GB. Larger datasets have not been validated with the current release.
+- Batching, kernel tuning, and other performance optimizations are planned for future releases.
+- **Limited Testing:** This version has not undergone rigorous validation across diverse datasets and use cases.
+- **Potential Defects:** Users should expect bugs and edge cases that have not been identified or resolved.
+- **Production Use:** Strongly discouraged. This release is for evaluation purposes only and should not be deployed in production environments or used for critical research workflows.
 
 ## <a name="options"></a>Command-Line Options
 
@@ -446,6 +473,15 @@ watch -n 1 rocm-smi
 | `--debug-log FILE` | Redirect debug output to FILE | For troubleshooting |
 | `--json-dump-dir DIR` | Dump intermediate data to JSON | For debugging/analysis with CLI tools |
 | `--lj-min-ratio NUM` | Long join min ratio | Ultra-long read optimization |
+
+## <a name="env-vars"></a>Environment Variables
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `MM_JSON_DUMP_ENABLE` | Set to `1` or `true` to enable JSON dumping of intermediate pipeline data | Disabled |
+| `MM_JSON_DUMP_DIR` | Output directory for JSON dump files | `./mm2_json_dump` |
+
+These variables provide an alternative to the `--json-dump-dir` command-line option for enabling debug data output.
 
 ## <a name="output"></a>Output Formats
 
@@ -652,8 +688,8 @@ Without this flag, debug messages go to stderr.
 ### GPU Diagnostic Messages
 
 GPU-specific diagnostics (memory allocations, kernel launches, processing
-statistics) are written to the debug log file, or to stderr if no debug log is
-specified.
+statistics) are written to the debug log file, If no debug log is specified,
+these messages are emitted to stderr.
 
 ### Output Stream Separation
 
