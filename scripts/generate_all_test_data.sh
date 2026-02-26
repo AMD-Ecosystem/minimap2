@@ -23,7 +23,9 @@
 # SOFTWARE.
 
 # Generate test data for all test/query combinations in multiple test suites
-# Automatically builds minimap2 with debug flags using specified or default preset
+# Automatically builds minimap2 using specified or default preset.
+# No special build flags are required — the script uses --json-dump-dir
+# to extract intermediate data (seeds, chains, alignments) as JSON.
 
 set -e
 
@@ -35,18 +37,15 @@ CMAKE_PRESET="${1:-${CMAKE_PRESET:-coverage}}"
 BUILD_DIR="$WORKSPACE_DIR/out/$CMAKE_PRESET/build"
 MINIMAP2="$BUILD_DIR/minimap2"
 
-echo "=== Building minimap2 with debug flags ==="
+echo "=== Building minimap2 ==="
 echo "Preset: $CMAKE_PRESET"
 echo "Build dir: $BUILD_DIR"
 echo ""
 
 cd "$WORKSPACE_DIR"
 
-# Configure with debug verbose flags enabled
-cmake --preset "$CMAKE_PRESET" \
-    -DMM_DEBUG_SEED_VERBOSE=ON \
-    -DMM_DEBUG_CHAIN_VERBOSE=ON \
-    -DMM_DEBUG_ALIGN_VERBOSE=ON
+# Configure (no special flags needed — --json-dump-dir is always available)
+cmake --preset "$CMAKE_PRESET"
 
 # Build
 cmake --build "$BUILD_DIR" -j$(nproc)

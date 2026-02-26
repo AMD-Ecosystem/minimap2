@@ -23,20 +23,14 @@
 # SOFTWARE.
 
 """
-Generate JSON test data files from minimap2 debug output.
+Generate JSON test data files from minimap2 --json-dump-dir output.
 
-This script runs minimap2 with debug flags enabled and parses the output
-to extract expected values (anchors, chains, alignments) for unit tests.
+This script runs minimap2 with --json-dump-dir to dump structured JSON
+intermediate data (seeds, chains, alignments) per query, then combines
+them into a single test data JSON file for unit tests.
 
-Prerequisites:
-    minimap2 must be compiled with debug verbose flags enabled:
-    
-    cmake -B build -S . -DMM_DEBUG_SEED_VERBOSE=ON \\
-                        -DMM_DEBUG_CHAIN_VERBOSE=ON \\
-                        -DMM_DEBUG_ALIGN_VERBOSE=ON
-    
-    The debug output uses spdlog format:
-    [YYYY-MM-DD HH:MM:SS.mmm] [level] [file:line] message
+No special build flags are required — any standard minimap2 build supports
+the --json-dump-dir option.
 
 Usage:
     ./generate_test_data.py --ref reference.fa --query query.fa --output test_data.json
@@ -52,231 +46,32 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+import shutil
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 
 
-class DebugOutputParser:
-    """Parse minimap2 debug output to extract test data per query sequence.
+def run_minimap2_json_dump(minimap2_bin: str, ref_path: str, query_path: str) -> str:
+    """Run minimap2 with --json-dump-dir and return the dump directory path.
     
-    The debug output format includes spdlog timestamp and level prefix:
-    [YYYY-MM-DD HH:MM:SS.mmm] [level] [file:line] message
+    Creates a temporary directory, runs minimap2 with --json-dump-dir pointing
+    to it, and returns the path. The caller is responsible for cleaning up
+    the temporary directory.
     
-    Example:
-    [2026-01-29 19:16:19.824] [debug] [seed_map.c:126] === mm_map_seed OUTPUT ===
-    """
-    
-    def __init__(self):
-        self.queries = []  # List of per-query data
-        self.current_query = None
-        self.ref_name = None
-    
-    def _start_new_query(self, query_name):
-        """Start tracking data for a new query sequence."""
-        self.current_query = {
-            "name": query_name,
-            "expected_anchors": [],
-            "expected_chains": [],
-            "expected_alignments": []
-        }
-        self.queries.append(self.current_query)
-    
-    def parse_seed_output(self, lines: List[str]) -> None:
-        """Parse mm_map_seed debug output to extract anchors per query.
-        
-        Expected format (with spdlog prefix):
-        [timestamp] [debug] [seed_map.c:XX] qname: query_name
-        [timestamp] [debug] [seed_map.c:XX] === mm_map_seed OUTPUT ===
-        [timestamp] [debug] [seed_map.c:XX]   a[0]: x=12345678901234, y=16065
-        """
-        # Pattern: "  a[0]: x=12345678901234, y=16065" (x can be very large uint64)
-        anchor_pattern = re.compile(r'\s*a\[\d+\]:\s+x=(\d+),\s+y=(\d+)')
-        seed_output_pattern = re.compile(r'=== mm_map_seed OUTPUT ===')
-        qname_pattern = re.compile(r'qname:\s+(\S+)')
-        
-        current_query_name = None
-        in_seed_output = False
-        
-        for line in lines:
-            # Check for query name in INPUT section
-            qname_match = qname_pattern.search(line)
-            if qname_match:
-                current_query_name = qname_match.group(1)
-                in_seed_output = False
-            
-            # Mark when we enter OUTPUT section
-            if seed_output_pattern.search(line) and current_query_name:
-                in_seed_output = True
-                # Start new query if we haven't seen this one yet
-                if not self.current_query or self.current_query["name"] != current_query_name:
-                    self._start_new_query(current_query_name)
-            
-            # Parse anchors in OUTPUT section
-            if in_seed_output and self.current_query:
-                match = anchor_pattern.search(line)
-                if match:
-                    self.current_query["expected_anchors"].append({
-                        "x": str(match.group(1)),  # Keep as string for large uint64 values
-                        "y": str(match.group(2))   # Keep as string for consistency
-                    })
-    
-    def parse_chain_output(self, lines: List[str]) -> None:
-        """Parse mm_map_chain debug output to extract chains per query.
-        
-        Expected format (with spdlog prefix):
-        [timestamp] [debug] [chain_map.c:XX] === mm_map_chain Results ===
-        [timestamp] [debug] [chain_map.c:XX] Query: query_name (length: 1234)
-        [timestamp] [debug] [chain_map.c:XX] Chain 0: score=100, anchors=10
-        [timestamp] [debug] [chain_map.c:XX]   First anchor: qpos=100, tpos=200
-        [timestamp] [debug] [chain_map.c:XX]   Last anchor:  qpos=500, tpos=600
-        """
-        chain_header_pattern = re.compile(r'Chain\s+\d+:\s+score=(\d+),\s+anchors=(\d+)')
-        first_anchor_pattern = re.compile(r'First anchor:\s+qpos=(\d+),\s+tpos=(\d+)')
-        last_anchor_pattern = re.compile(r'Last anchor:\s+qpos=(\d+),\s+tpos=(\d+)')
-        chain_results_pattern = re.compile(r'=== mm_map_chain Results ===')
-        # Query name with length: "Query: query_name (length: 1234)"
-        qname_pattern = re.compile(r'Query:\s+(\S+)\s+\(length:')
-        
-        current_chain = None
-        current_query_name = None
-        
-        for i, line in enumerate(lines):
-            # Check for chain results section with query name
-            if chain_results_pattern.search(line):
-                # Query name is typically on the next line
-                if i + 1 < len(lines):
-                    qname_match = qname_pattern.search(lines[i + 1])
-                    if qname_match:
-                        current_query_name = qname_match.group(1)
-                        # Find or create query entry
-                        query_entry = next((q for q in self.queries if q["name"] == current_query_name), None)
-                        if not query_entry:
-                            self._start_new_query(current_query_name)
-            
-            if not current_query_name:
-                continue
-            
-            # Find the query entry for current query
-            query_entry = next((q for q in self.queries if q["name"] == current_query_name), None)
-            if not query_entry:
-                continue
-            
-            # Check for chain header
-            match = chain_header_pattern.search(line)
-            if match:
-                current_chain = {
-                    "score": int(match.group(1)),
-                    "length": int(match.group(2)),
-                    "first_qpos": 0,
-                    "first_tpos": 0,
-                    "last_qpos": 0,
-                    "last_tpos": 0
-                }
-                continue
-            
-            # Check for first anchor
-            if current_chain:
-                match = first_anchor_pattern.search(line)
-                if match:
-                    current_chain["first_qpos"] = int(match.group(1))
-                    current_chain["first_tpos"] = int(match.group(2))
-                    continue
-                
-                # Check for last anchor
-                match = last_anchor_pattern.search(line)
-                if match:
-                    current_chain["last_qpos"] = int(match.group(1))
-                    current_chain["last_tpos"] = int(match.group(2))
-                    query_entry["expected_chains"].append(current_chain)
-                    current_chain = None
-                    continue
-    
-    def parse_align_output(self, lines: List[str]) -> None:
-        """Parse mm_map_align debug output to extract alignments per query.
-        
-        Expected format (with spdlog prefix):
-        [timestamp] [debug] [align.c:XX] === mm_map_align Results ===
-        [timestamp] [debug] [align.c:XX] Query: query_name (length: 1234, n_segs: 1)
-        [timestamp] [debug] [align.c:XX] Segment 0: n_regs=2
-        [timestamp] [debug] [align.c:XX]   Reg 0: rid=0, score=100, qs=0, qe=1000, rs=5000, re=6000, mapq=60, rev=0
-        [timestamp] [debug] [align.c:XX]     CIGAR: dp_score=95, n_cigar=5
-        """
-        align_pattern = re.compile(
-            r'Reg\s+\d+:\s+rid=(\d+),\s+score=(\d+),\s+qs=(\d+),\s+qe=(\d+),\s+'
-            r'rs=(\d+),\s+re=(\d+),\s+mapq=(\d+),\s+rev=(\d+)'
-        )
-        cigar_pattern = re.compile(r'CIGAR:\s+dp_score=(\d+),\s+n_cigar=(\d+)')
-        align_results_pattern = re.compile(r'=== mm_map_align Results ===')
-        # Query name with length and n_segs: "Query: query_name (length: 1234, n_segs: 1)"
-        qname_pattern = re.compile(r'Query:\s+(\S+)\s+\(length:')
-        
-        current_align = None
-        current_query_name = None
-        
-        for i, line in enumerate(lines):
-            # Check for align results section with query name
-            if align_results_pattern.search(line):
-                # Query name is typically on the next line
-                if i + 1 < len(lines):
-                    qname_match = qname_pattern.search(lines[i + 1])
-                    if qname_match:
-                        current_query_name = qname_match.group(1)
-                        # Find or create query entry
-                        query_entry = next((q for q in self.queries if q["name"] == current_query_name), None)
-                        if not query_entry:
-                            self._start_new_query(current_query_name)
-            
-            if not current_query_name:
-                continue
-            
-            # Find the query entry for current query
-            query_entry = next((q for q in self.queries if q["name"] == current_query_name), None)
-            if not query_entry:
-                continue
-            
-            # Check for alignment record
-            match = align_pattern.search(line)
-            if match:
-                current_align = {
-                    "score": int(match.group(2)),
-                    "dp_score": 0,
-                    "qs": int(match.group(3)),
-                    "qe": int(match.group(4)),
-                    "rs": int(match.group(5)),
-                    "re": int(match.group(6)),
-                    "mapq": int(match.group(7)),
-                    "rev": int(match.group(8)),
-                    "min_cigar_ops": 0
-                }
-                query_entry["expected_alignments"].append(current_align)
-                continue
-            
-            # Check for CIGAR line (optional)
-            if current_align:
-                match = cigar_pattern.search(line)
-                if match:
-                    current_align["dp_score"] = int(match.group(1))
-                    current_align["min_cigar_ops"] = int(match.group(2))
-                    current_align = None
-                    continue
-
-
-def run_minimap2_debug(minimap2_bin: str, ref_path: str, query_path: str) -> str:
-    """Run minimap2 with debug flags and capture output.
-    
-    The minimap2 binary must be compiled with verbose debug flags:
-      -DMM_DEBUG_SEED_VERBOSE
-      -DMM_DEBUG_CHAIN_VERBOSE  
-      -DMM_DEBUG_ALIGN_VERBOSE
-    
-    Debug output is sent to stderr via spdlog in format:
-    [timestamp] [level] [file:line] message
+    The dump directory will contain:
+      seeds/{qname}.json      - per-query seed/anchor data
+      chains/{qname}.json     - per-query chain data
+      alignments/{qname}.json - per-query alignment data
+      full/{qname}.json       - combined per-query data
     
     Uses NO preset (default parameters) to match unit test behavior.
     Unit tests use mm_idxopt_init() and mm_mapopt_init() which set defaults.
     """
-    # Use -t 1 to ensure single-threaded execution for consistent debug output
-    cmd = [minimap2_bin, "-t", "1", ref_path, query_path]
+    dump_dir = tempfile.mkdtemp(prefix="mm2_json_dump_")
+    
+    # Use -t 1 to ensure single-threaded execution for consistent output
+    cmd = [minimap2_bin, "-t", "1", "--json-dump-dir", dump_dir, ref_path, query_path]
     
     try:
         result = subprocess.run(
@@ -285,46 +80,109 @@ def run_minimap2_debug(minimap2_bin: str, ref_path: str, query_path: str) -> str
             text=True,
             check=True
         )
-        # Debug output goes to stderr (via spdlog)
-        # Check if we got any debug output
-        if "mm_map_seed" not in result.stderr and "mm_map_chain" not in result.stderr:
-            print("Warning: No debug output detected. Make sure minimap2 was compiled with:", file=sys.stderr)
-            print("  -DMM_DEBUG_SEED_VERBOSE", file=sys.stderr)
-            print("  -DMM_DEBUG_CHAIN_VERBOSE", file=sys.stderr)
-            print("  -DMM_DEBUG_ALIGN_VERBOSE", file=sys.stderr)
-        return result.stderr
+        # Verify that JSON files were produced
+        seeds_dir = os.path.join(dump_dir, "seeds")
+        if not os.path.isdir(seeds_dir) or not os.listdir(seeds_dir):
+            print("Warning: No JSON dump files produced. Make sure minimap2 supports --json-dump-dir.", file=sys.stderr)
+            print(f"stderr: {result.stderr}", file=sys.stderr)
+        return dump_dir
     except subprocess.CalledProcessError as e:
         print(f"Error running minimap2: {e}", file=sys.stderr)
         print(f"stdout: {e.stdout}", file=sys.stderr)
         print(f"stderr: {e.stderr}", file=sys.stderr)
+        shutil.rmtree(dump_dir, ignore_errors=True)
         sys.exit(1)
 
 
-def parse_debug_output(output: str) -> DebugOutputParser:
-    """Parse complete debug output."""
-    parser = DebugOutputParser()
-    lines = output.split('\n')
+def parse_json_dump_dir(dump_dir: str) -> List[Dict]:
+    """Parse per-query JSON files from --json-dump-dir output.
     
-    parser.parse_seed_output(lines)
-    parser.parse_chain_output(lines)
-    parser.parse_align_output(lines)
+    Reads seeds, chains, and alignments subdirectories and combines
+    per-query data into the test data format:
+    [
+        {
+            "name": "query_name",
+            "expected_anchors": [{"x": "123", "y": "456"}, ...],
+            "expected_chains": [{"score": N, "length": N, ...}, ...],
+            "expected_alignments": [{"score": N, "dp_score": N, ...}, ...]
+        },
+        ...
+    ]
+    """
+    seeds_dir = os.path.join(dump_dir, "seeds")
+    chains_dir = os.path.join(dump_dir, "chains")
+    alignments_dir = os.path.join(dump_dir, "alignments")
     
-    return parser
-
-
-def read_fasta_name(fasta_path: str) -> Optional[str]:
-    """Read the sequence name from a FASTA file (first sequence only)."""
-    try:
-        with open(fasta_path, 'r') as f:
-            for line in f:
-                line = line.strip()
-                if line.startswith('>'):
-                    # Remove '>' and take first word
-                    return line[1:].split()[0]
-        return None
-    except IOError as e:
-        print(f"Error reading FASTA file {fasta_path}: {e}", file=sys.stderr)
-        return None
+    # Collect all query names from any subdirectory
+    query_names = set()
+    for subdir in [seeds_dir, chains_dir, alignments_dir]:
+        if os.path.isdir(subdir):
+            for fname in os.listdir(subdir):
+                if fname.endswith(".json"):
+                    query_names.add(fname[:-5])  # Strip .json
+    
+    queries = []
+    for qname in query_names:
+        query_data = {
+            "name": qname,
+            "expected_anchors": [],
+            "expected_chains": [],
+            "expected_alignments": []
+        }
+        
+        # Parse seeds
+        seed_file = os.path.join(seeds_dir, f"{qname}.json")
+        if os.path.isfile(seed_file):
+            with open(seed_file) as f:
+                seed_json = json.load(f)
+            for anchor in seed_json.get("seeds", []):
+                # x is stored as full uint64 (raw mm128_t.x)
+                # y is stored as full uint64 (raw mm128_t.y), but only the
+                # lower 32 bits are the query position — extract that for
+                # compatibility with the test loader (ExpectedAnchor.y is uint32)
+                raw_y = int(anchor["y"])
+                query_pos = raw_y & 0xFFFFFFFF
+                query_data["expected_anchors"].append({
+                    "x": str(anchor["x"]),  # Keep as string for uint64 precision
+                    "y": str(query_pos)
+                })
+        
+        # Parse chains
+        chain_file = os.path.join(chains_dir, f"{qname}.json")
+        if os.path.isfile(chain_file):
+            with open(chain_file) as f:
+                chain_json = json.load(f)
+            for chain in chain_json.get("chains", []):
+                query_data["expected_chains"].append({
+                    "score": int(chain["score"]),
+                    "length": int(chain["length"]),
+                    "first_qpos": int(chain["first_qpos"]),
+                    "first_tpos": int(chain["first_tpos"]),
+                    "last_qpos": int(chain["last_qpos"]),
+                    "last_tpos": int(chain["last_tpos"])
+                })
+        
+        # Parse alignments
+        align_file = os.path.join(alignments_dir, f"{qname}.json")
+        if os.path.isfile(align_file):
+            with open(align_file) as f:
+                align_json = json.load(f)
+            for aln in align_json.get("alignments", []):
+                query_data["expected_alignments"].append({
+                    "score": int(aln["score"]),
+                    "dp_score": int(aln.get("dp_score", 0)),
+                    "qs": int(aln["qs"]),
+                    "qe": int(aln["qe"]),
+                    "rs": int(aln["rs"]),
+                    "re": int(aln["re"]),
+                    "mapq": int(aln["mapq"]),
+                    "rev": int(aln["rev"]),
+                    "min_cigar_ops": int(aln.get("n_cigar_ops", 0))
+                })
+        
+        queries.append(query_data)
+    
+    return queries
 
 
 def generate_test_name(ref_path: str, query_path: str) -> str:
@@ -346,7 +204,7 @@ def get_relative_path(file_path: str, json_dir: str) -> str:
 
 
 def generate_json(
-    parser: DebugOutputParser,
+    queries: List[Dict],
     ref_path: str,
     query_path: str,
     output_path: str,
@@ -367,13 +225,12 @@ def generate_json(
     
     # Sort queries by name using natural sorting to match FASTA file order
     # e.g., q1, q2, q3, ... q10, q11, q12 (not q1, q10, q11, q12, q2, ...)
-    import re
     def natural_sort_key(query):
         """Natural sort key for query names like q1, q2, ..., q10, q11."""
         parts = re.split(r'(\d+)', query["name"])
         return [int(part) if part.isdigit() else part for part in parts]
     
-    sorted_queries = sorted(parser.queries, key=natural_sort_key)
+    sorted_queries = sorted(queries, key=natural_sort_key)
     
     data = {
         "name": test_name,
@@ -397,9 +254,8 @@ def generate_json(
 def find_minimap2_binary() -> Optional[str]:
     """Try to find minimap2 binary.
     
-    Searches common build output locations. The binary must be compiled
-    with MM_DEBUG_*_VERBOSE flags to generate the debug output needed
-    for test data generation.
+    Searches common build output locations. Any standard minimap2 build
+    supports --json-dump-dir, so no special build flags are required.
     """
     # Try common locations in order of preference
     candidates = [
@@ -433,7 +289,7 @@ def find_minimap2_binary() -> Optional[str]:
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Generate JSON test data from minimap2 debug output",
+        description="Generate JSON test data from minimap2 --json-dump-dir output",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
@@ -481,47 +337,51 @@ Examples:
             sys.exit(1)
         print(f"Using minimap2: {minimap2_bin}", file=sys.stderr)
     
-    # Run minimap2 with debug flags
-    print(f"Running minimap2 with debug flags...", file=sys.stderr)
-    debug_output = run_minimap2_debug(minimap2_bin, args.ref, args.query)
+    # Run minimap2 with --json-dump-dir
+    print(f"Running minimap2 with --json-dump-dir...", file=sys.stderr)
+    dump_dir = run_minimap2_json_dump(minimap2_bin, args.ref, args.query)
     
-    # Parse debug output
-    print(f"Parsing debug output...", file=sys.stderr)
-    parsed = parse_debug_output(debug_output)
-    
-    # Count totals across all queries
-    total_anchors = sum(len(q["expected_anchors"]) for q in parsed.queries)
-    total_chains = sum(len(q["expected_chains"]) for q in parsed.queries)
-    total_alignments = sum(len(q["expected_alignments"]) for q in parsed.queries)
-    
-    print(f"Found {len(parsed.queries)} query sequences", file=sys.stderr)
-    print(f"Found {total_anchors} total anchors", file=sys.stderr)
-    print(f"Found {total_chains} total chains", file=sys.stderr)
-    print(f"Found {total_alignments} total alignments", file=sys.stderr)
-    
-    # Generate JSON
-    json_data = generate_json(
-        parsed,
-        args.ref,
-        args.query,
-        args.output,
-        args.name,
-        args.description
-    )
-    
-    # Output
-    json_str = json.dumps(json_data, indent=2)
-    
-    if args.dry_run:
-        print(json_str)
-    else:
-        # Create output directory if needed
-        os.makedirs(os.path.dirname(args.output), exist_ok=True)
+    try:
+        # Parse JSON dump files
+        print(f"Parsing JSON dump files from {dump_dir}...", file=sys.stderr)
+        queries = parse_json_dump_dir(dump_dir)
         
-        with open(args.output, 'w') as f:
-            f.write(json_str)
+        # Count totals across all queries
+        total_anchors = sum(len(q["expected_anchors"]) for q in queries)
+        total_chains = sum(len(q["expected_chains"]) for q in queries)
+        total_alignments = sum(len(q["expected_alignments"]) for q in queries)
         
-        print(f"Generated: {args.output}", file=sys.stderr)
+        print(f"Found {len(queries)} query sequences", file=sys.stderr)
+        print(f"Found {total_anchors} total anchors", file=sys.stderr)
+        print(f"Found {total_chains} total chains", file=sys.stderr)
+        print(f"Found {total_alignments} total alignments", file=sys.stderr)
+        
+        # Generate JSON
+        json_data = generate_json(
+            queries,
+            args.ref,
+            args.query,
+            args.output,
+            args.name,
+            args.description
+        )
+        
+        # Output
+        json_str = json.dumps(json_data, indent=2)
+        
+        if args.dry_run:
+            print(json_str)
+        else:
+            # Create output directory if needed
+            os.makedirs(os.path.dirname(args.output), exist_ok=True)
+            
+            with open(args.output, 'w') as f:
+                f.write(json_str)
+            
+            print(f"Generated: {args.output}", file=sys.stderr)
+    finally:
+        # Clean up temporary dump directory
+        shutil.rmtree(dump_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":
