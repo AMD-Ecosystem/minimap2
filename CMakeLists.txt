@@ -281,6 +281,13 @@ if(NOT BUILD_PYTHON_ONLY)
         COMPONENT Documentation
     )
 
+    # Install GPU configuration file (AMD GPU builds only)
+    if(GPU STREQUAL "AMD")
+        install(FILES configs/gpu_config.json
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/minimap2/configs
+        )
+    endif()
+
     # ============================================================================
     # CMake Package Configuration (for find_package support)
     # ============================================================================

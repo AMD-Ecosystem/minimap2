@@ -207,6 +207,7 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "GPU": "AMD",
+        "GPUARCH": "gfx942;gfx950",
         "BUILD_DEB_PACKAGE": "ON",
         "BUILD_EXTRA": "OFF",
         "BUILD_TESTING": "OFF"

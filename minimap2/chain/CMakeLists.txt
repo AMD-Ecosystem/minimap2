@@ -73,7 +73,7 @@ if(GPU STREQUAL "AMD")
     if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.21")
         set_source_files_properties(${MM2_CHAIN_GPU_SOURCES} PROPERTIES LANGUAGE HIP)
         set_target_properties(mm2_chain_gpu_objects PROPERTIES
-            HIP_ARCHITECTURES ${GPUARCH}
+            HIP_ARCHITECTURES "${GPUARCH}"
         )
     else()
         set_target_properties(mm2_chain_gpu_objects PROPERTIES
@@ -107,7 +107,7 @@ if(GPU STREQUAL "AMD")
     target_sources(mm2_chain PRIVATE $<TARGET_OBJECTS:mm2_chain_gpu_objects>)
     
     # Set HIP_ARCHITECTURES on main target (required when linking HIP runtime)
-    set_target_properties(mm2_chain PROPERTIES HIP_ARCHITECTURES ${GPUARCH})
+    set_target_properties(mm2_chain PROPERTIES HIP_ARCHITECTURES "${GPUARCH}")
     
     # Link GPU runtime libraries
     target_link_libraries(mm2_chain PUBLIC ${GPU_LIBS})
