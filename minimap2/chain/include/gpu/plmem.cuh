@@ -144,9 +144,12 @@ typedef struct gputSetup_t {
 extern streamSetup_t stream_setup;
 
 /* memory management methods */
+// configuration parsing (file path -> config struct)
+gpu_stream_config_t plmem_parse_stream_config(const char* gpu_config_file);
+
 // initialization and cleanup
 void plmem_initialize(size_t *max_total_n, int *max_read, int *min_n);
-void plmem_stream_initialize(size_t *max_total_n, int *max_read, int *min_n, char* gpu_config_file);
+void plmem_stream_initialize(size_t *max_total_n, int *max_read, int *min_n, const gpu_stream_config_t* config);
 void plmem_stream_cleanup();
 
 // alloc and free
