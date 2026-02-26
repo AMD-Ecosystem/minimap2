@@ -17,7 +17,7 @@
       "expected_anchors": [
         {
           "x": "42",
-          "y": 40
+          "y": "40"
         }
       ],
       "expected_chains": [],
@@ -52,7 +52,7 @@
       "expected_anchors": [
         {
           "x": "21474836499",
-          "y": 19
+          "y": "19"
         }
       ],
       "expected_chains": [],
@@ -75,7 +75,7 @@
       "expected_anchors": [
         {
           "x": "34359738439",
-          "y": 67
+          "y": "67"
         }
       ],
       "expected_chains": [],

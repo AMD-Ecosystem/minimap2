@@ -65,7 +65,7 @@ TEST_F(JsonLoaderTest, LoadFromValidJsonString) {
             {"score": 500, "length": 10, "first_qpos": 0, "first_tpos": 0, "last_qpos": 100, "last_tpos": 100}
         ],
         "expected_alignments": [
-            {"score": 500, "dp_score": 1000, "qs": 0, "qe": 8, "rs": 0, "re": 12, "mapq": 60, "rev": 0, "min_cigar_ops": 5}
+            {"score": 500, "dp_score": 1000, "qs": 0, "qe": 8, "rs": 0, "re": 12, "mapq": 60, "rev": 0, "n_cigar_ops": 5, "blen": 12, "mlen": 8, "dp_max": 1050, "n_ambi": 0}
         ]
     })";
     
@@ -94,6 +94,11 @@ TEST_F(JsonLoaderTest, LoadFromValidJsonString) {
     EXPECT_EQ(data.expected_alignments[0].score, 500);
     EXPECT_EQ(data.expected_alignments[0].dp_score, 1000);
     EXPECT_EQ(data.expected_alignments[0].mapq, 60);
+    EXPECT_EQ(data.expected_alignments[0].n_cigar_ops, 5);
+    EXPECT_EQ(data.expected_alignments[0].blen, 12);
+    EXPECT_EQ(data.expected_alignments[0].mlen, 8);
+    EXPECT_EQ(data.expected_alignments[0].dp_max, 1050);
+    EXPECT_EQ(data.expected_alignments[0].n_ambi, 0);
 }
 
 // Test loading with missing optional fields

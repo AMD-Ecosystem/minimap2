@@ -52,7 +52,8 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 
-def run_minimap2_json_dump(minimap2_bin: str, ref_path: str, query_path: str) -> str:
+def run_minimap2_json_dump(minimap2_bin: str, ref_path: str, query_path: str,
+                           preset: Optional[str] = None) -> str:
     """Run minimap2 with --json-dump-dir and return the dump directory path.
     
     Creates a temporary directory, runs minimap2 with --json-dump-dir pointing
@@ -65,13 +66,20 @@ def run_minimap2_json_dump(minimap2_bin: str, ref_path: str, query_path: str) ->
       alignments/{qname}.json - per-query alignment data
       full/{qname}.json       - combined per-query data
     
-    Uses NO preset (default parameters) to match unit test behavior.
-    Unit tests use mm_idxopt_init() and mm_mapopt_init() which set defaults.
+    Args:
+        preset: minimap2 preset (-x), e.g. 'map-ont', 'map-pb'. None for defaults.
     """
     dump_dir = tempfile.mkdtemp(prefix="mm2_json_dump_")
     
-    # Use -t 1 to ensure single-threaded execution for consistent output
-    cmd = [minimap2_bin, "-t", "1", "--json-dump-dir", dump_dir, ref_path, query_path]
+    # Use -t 1 to ensure single-threaded execution for consistent output.
+    # Use -a (SAM output) to enable MM_F_CIGAR which triggers actual DP alignment
+    # and alignment filtering in align_regs(). Without -a, the JSON dump captures
+    # chain-derived coordinates (no DP refinement, no mm_select_sub filtering),
+    # which don't match unit tests that enable MM_F_CIGAR.
+    cmd = [minimap2_bin, "-t", "1", "-a", "--json-dump-dir", dump_dir]
+    if preset:
+        cmd.extend(["-x", preset])
+    cmd.extend([ref_path, query_path])
     
     try:
         result = subprocess.run(
@@ -121,6 +129,10 @@ def parse_json_dump_dir(dump_dir: str) -> List[Dict]:
                 if fname.endswith(".json"):
                     query_names.add(fname[:-5])  # Strip .json
     
+    # index_params extracted from the first seed JSON (minimap2 writes the
+    # actual mi->k and mi->w used during indexing)
+    index_params = None
+    
     queries = []
     for qname in query_names:
         query_data = {
@@ -135,6 +147,9 @@ def parse_json_dump_dir(dump_dir: str) -> List[Dict]:
         if os.path.isfile(seed_file):
             with open(seed_file) as f:
                 seed_json = json.load(f)
+            # Extract index_params from the first seed file we encounter
+            if index_params is None and "index_params" in seed_json:
+                index_params = seed_json["index_params"]
             for anchor in seed_json.get("seeds", []):
                 # x is stored as full uint64 (raw mm128_t.x)
                 # y is stored as full uint64 (raw mm128_t.y), but only the
@@ -177,12 +192,16 @@ def parse_json_dump_dir(dump_dir: str) -> List[Dict]:
                     "re": int(aln["re"]),
                     "mapq": int(aln["mapq"]),
                     "rev": int(aln["rev"]),
-                    "min_cigar_ops": int(aln.get("n_cigar_ops", 0))
+                    "n_cigar_ops": int(aln.get("n_cigar_ops", 0)),
+                    "blen": int(aln.get("blen", 0)),
+                    "mlen": int(aln.get("mlen", 0)),
+                    "dp_max": int(aln.get("dp_max", 0)),
+                    "n_ambi": int(aln.get("n_ambi", 0))
                 })
         
         queries.append(query_data)
     
-    return queries
+    return queries, index_params
 
 
 def generate_test_name(ref_path: str, query_path: str) -> str:
@@ -209,7 +228,9 @@ def generate_json(
     query_path: str,
     output_path: str,
     test_name: Optional[str] = None,
-    description: Optional[str] = None
+    description: Optional[str] = None,
+    preset: Optional[str] = None,
+    index_params: Optional[Dict] = None
 ) -> Dict:
     """Generate JSON test data structure with per-query expectations."""
     if not test_name:
@@ -232,6 +253,10 @@ def generate_json(
     
     sorted_queries = sorted(queries, key=natural_sort_key)
     
+    # Use index_params from the JSON dump (actual values used by minimap2)
+    # Fall back to defaults if not available
+    idx_params = index_params if index_params else {"k": 15, "w": 10}
+    
     data = {
         "name": test_name,
         "description": description,
@@ -241,12 +266,12 @@ def generate_json(
         "query": {
             "file": rel_query_path
         },
-        "index_params": {
-            "k": 15,
-            "w": 10
-        },
+        "index_params": idx_params,
         "queries": sorted_queries  # Per-query expectations sorted by name
     }
+    
+    if preset:
+        data["preset"] = preset
     
     return data
 
@@ -313,6 +338,7 @@ Examples:
     parser.add_argument("--query", required=True, help="Query FASTA file")
     parser.add_argument("--output", required=True, help="Output JSON file")
     parser.add_argument("--minimap2", help="Path to minimap2 binary (auto-detect if not provided)")
+    parser.add_argument("-x", "--preset", help="minimap2 preset (e.g. map-ont, map-pb, map-hifi, sr)")
     parser.add_argument("--name", help="Test name (auto-generate if not provided)")
     parser.add_argument("--description", help="Test description")
     parser.add_argument("--dry-run", action="store_true", help="Print JSON without writing file")
@@ -339,12 +365,12 @@ Examples:
     
     # Run minimap2 with --json-dump-dir
     print(f"Running minimap2 with --json-dump-dir...", file=sys.stderr)
-    dump_dir = run_minimap2_json_dump(minimap2_bin, args.ref, args.query)
+    dump_dir = run_minimap2_json_dump(minimap2_bin, args.ref, args.query, args.preset)
     
     try:
         # Parse JSON dump files
         print(f"Parsing JSON dump files from {dump_dir}...", file=sys.stderr)
-        queries = parse_json_dump_dir(dump_dir)
+        queries, index_params = parse_json_dump_dir(dump_dir)
         
         # Count totals across all queries
         total_anchors = sum(len(q["expected_anchors"]) for q in queries)
@@ -363,7 +389,9 @@ Examples:
             args.query,
             args.output,
             args.name,
-            args.description
+            args.description,
+            args.preset,
+            index_params
         )
         
         # Output

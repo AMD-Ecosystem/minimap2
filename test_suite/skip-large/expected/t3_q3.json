@@ -1,5 +1,5 @@
 {
-  "name": "skip-large_t3_q3",
+  "name": "skip_large_t3_q3",
   "description": "Test data for skip-large: t3 vs q3",
   "reference": {
     "file": "../t3.fa"
@@ -17,7 +17,7 @@
       "expected_anchors": [
         {
           "x": "17179876888",
-          "y": 2202
+          "y": "2202"
         }
       ],
       "expected_chains": [],
@@ -34,7 +34,7 @@
       "expected_anchors": [
         {
           "x": "3725",
-          "y": 1120
+          "y": "1120"
         }
       ],
       "expected_chains": [],
@@ -45,7 +45,7 @@
       "expected_anchors": [
         {
           "x": "34359746765",
-          "y": 1769
+          "y": "1769"
         }
       ],
       "expected_chains": [],
@@ -62,11 +62,11 @@
       "expected_anchors": [
         {
           "x": "9223372036854777393",
-          "y": 6098
+          "y": "6098"
         },
         {
           "x": "9223372036854777394",
-          "y": 6099
+          "y": "6099"
         }
       ],
       "expected_chains": [],
@@ -95,7 +95,7 @@
       "expected_anchors": [
         {
           "x": "8589937145",
-          "y": 6599
+          "y": "6599"
         }
       ],
       "expected_chains": [],
