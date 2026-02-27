@@ -51,10 +51,15 @@ target_compile_definitions(test_gpu PRIVATE
 # GPU-specific compile definitions
 target_compile_definitions(test_gpu PRIVATE MM_ENABLE_HIP)
 
-# Discover tests
-include(GoogleTest)
-gtest_discover_tests(test_gpu
+# Register GPU tests as a single CTest entry instead of per-test discovery.
+# GPU initialization is expensive (~9.5s, ~35GB pinned memory) and must happen
+# once per process. gtest_discover_tests would create 742 separate processes,
+# each repeating init. Running the full binary as one test avoids this.
+add_test(NAME gpu_tests
+    COMMAND test_gpu
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-    DISCOVERY_TIMEOUT 60
-    NO_PRETTY_VALUES
+)
+set_tests_properties(gpu_tests PROPERTIES
+    TIMEOUT 600
+    RESOURCE_LOCK gpu    # Prevent parallel execution with other GPU tests
 )
