@@ -225,7 +225,11 @@ std::vector<ExpectedAlignment> parseAlignments(cJSON* arr, const std::string& co
         alignment.re = getRequiredInt(item, "re", item_context);
         alignment.mapq = getRequiredInt(item, "mapq", item_context);
         alignment.rev = getRequiredInt(item, "rev", item_context);
-        alignment.min_cigar_ops = getOptionalInt(item, "min_cigar_ops", 0);
+        alignment.n_cigar_ops = getOptionalInt(item, "n_cigar_ops", 0);
+        alignment.blen = getOptionalInt(item, "blen", 0);
+        alignment.mlen = getOptionalInt(item, "mlen", 0);
+        alignment.dp_max = getOptionalInt(item, "dp_max", 0);
+        alignment.n_ambi = getOptionalInt(item, "n_ambi", 0);
         alignments.push_back(alignment);
         idx++;
     }
@@ -480,6 +484,13 @@ MappingTestData RuntimeTestData::toMappingTestData() const {
     data.k = k;
     data.w = w;
     
+    // Store a persistent copy so the const char* in MappingTestData
+    // remains valid for the lifetime of this RuntimeTestData.
+    preset_cstr_ = preset;
+    data.preset = preset_cstr_.empty() ? nullptr : preset_cstr_.c_str();
+    
+    data.query_index = query_index;
+    
     return data;
 }
 
@@ -489,8 +500,11 @@ MappingTestData RuntimeTestData::toMappingTestData() const {
 
 /**
  * Internal function to load test data from JSON with a base path for resolving relative paths.
+ * Returns one RuntimeTestData per query in the JSON file.
+ * For single-query (flat or queries[0]-only) files, returns a single-element vector.
+ * For multi-query files, returns one entry per query with name suffixed "_q{name}".
  */
-RuntimeTestData loadTestDataFromJsonInternal(const std::string& json_str, const std::string& base_dir) {
+std::vector<RuntimeTestData> loadTestDataFromJsonInternal(const std::string& json_str, const std::string& base_dir) {
     cJSON* root = cJSON_Parse(json_str.c_str());
     if (!root) {
         const char* error_ptr = cJSON_GetErrorPtr();
@@ -504,12 +518,10 @@ RuntimeTestData loadTestDataFromJsonInternal(const std::string& json_str, const 
     // Use unique_ptr for automatic cleanup
     std::unique_ptr<cJSON, decltype(&cJSON_Delete)> root_guard(root, cJSON_Delete);
     
-    RuntimeTestData data;
+    // Parse common fields shared by all queries
     const std::string context = "root";
-    
-    // Parse basic fields
-    data.name = getRequiredString(root, "name", context);
-    data.description = getOptionalString(root, "description", "");
+    std::string base_name = getRequiredString(root, "name", context);
+    std::string description = getOptionalString(root, "description", "");
     
     // Parse reference - store resolved file path
     cJSON* ref = cJSON_GetObjectItemCaseSensitive(root, "reference");
@@ -521,16 +533,13 @@ RuntimeTestData loadTestDataFromJsonInternal(const std::string& json_str, const 
     if (!ref_file || !cJSON_IsString(ref_file)) {
         throw TestDataLoadError("Missing 'file' field in 'reference' object");
     }
-    data.ref_path = resolvePath(base_dir, ref_file->valuestring);
+    std::string ref_path = resolvePath(base_dir, ref_file->valuestring);
     
     // Get reference name from JSON or extract from FASTA header
-    std::string json_ref_name = getOptionalString(ref, "name", "");
-    if (!json_ref_name.empty()) {
-        data.ref_name = json_ref_name;
-    } else {
-        // Read just the header from FASTA to get the name
+    std::string ref_name = getOptionalString(ref, "name", "");
+    if (ref_name.empty()) {
         std::string dummy_seq;
-        readFastaFile(data.ref_path, data.ref_name, dummy_seq);
+        readFastaFile(ref_path, ref_name, dummy_seq);
     }
     
     // Parse query - store resolved file path
@@ -543,44 +552,89 @@ RuntimeTestData loadTestDataFromJsonInternal(const std::string& json_str, const 
     if (!query_file || !cJSON_IsString(query_file)) {
         throw TestDataLoadError("Missing 'file' field in 'query' object");
     }
-    data.query_path = resolvePath(base_dir, query_file->valuestring);
+    std::string query_path = resolvePath(base_dir, query_file->valuestring);
     
     // Get query name from JSON or extract from FASTA header
-    std::string json_query_name = getOptionalString(query, "name", "");
-    if (!json_query_name.empty()) {
-        data.query_name = json_query_name;
-    } else {
-        // Read just the header from FASTA to get the name
+    std::string query_name_default = getOptionalString(query, "name", "");
+    if (query_name_default.empty()) {
         std::string dummy_seq;
-        readFastaFile(data.query_path, data.query_name, dummy_seq);
+        readFastaFile(query_path, query_name_default, dummy_seq);
     }
     
     // Parse optional index parameters
+    int k = 0, w = 0;
     cJSON* params = cJSON_GetObjectItemCaseSensitive(root, "index_params");
     if (params && cJSON_IsObject(params)) {
-        data.k = getOptionalInt(params, "k", 0);
-        data.w = getOptionalInt(params, "w", 0);
+        k = getOptionalInt(params, "k", 0);
+        w = getOptionalInt(params, "w", 0);
     }
+    
+    // Parse optional preset name (e.g. "map-ont", "map-pb", "sr")
+    std::string preset = getOptionalString(root, "preset", "");
+    
+    // Helper to populate a RuntimeTestData with shared fields
+    auto populateCommon = [&](RuntimeTestData& data, int qi) {
+        data.description = description;
+        data.ref_name = ref_name;
+        data.ref_path = ref_path;
+        data.query_path = query_path;
+        data.k = k;
+        data.w = w;
+        data.preset = preset;
+        data.query_index = qi;
+    };
+    
+    std::vector<RuntimeTestData> results;
     
     // Parse expected values - support both old and new JSON formats
     // New format: per-query structure with "queries" array
     // Old format: flat structure with "expected_anchors", "expected_chains", "expected_alignments"
     cJSON* queries_array = cJSON_GetObjectItemCaseSensitive(root, "queries");
     if (queries_array && cJSON_IsArray(queries_array) && cJSON_GetArraySize(queries_array) > 0) {
-        // New format: extract first query's expectations
-        cJSON* first_query = cJSON_GetArrayItem(queries_array, 0);
-        if (first_query && cJSON_IsObject(first_query)) {
-            cJSON* query_anchors = cJSON_GetObjectItemCaseSensitive(first_query, "expected_anchors");
-            data.expected_anchors = parseAnchors(query_anchors, context + " queries[0]");
+        int n_queries = cJSON_GetArraySize(queries_array);
+        // Create one RuntimeTestData per query
+        for (int qi = 0; qi < n_queries; qi++) {
+            cJSON* query_obj = cJSON_GetArrayItem(queries_array, qi);
+            if (!query_obj || !cJSON_IsObject(query_obj)) continue;
             
-            cJSON* query_chains = cJSON_GetObjectItemCaseSensitive(first_query, "expected_chains");
-            data.expected_chains = parseChains(query_chains, context + " queries[0]");
+            RuntimeTestData data;
+            populateCommon(data, qi);
             
-            cJSON* query_alignments = cJSON_GetObjectItemCaseSensitive(first_query, "expected_alignments");
-            data.expected_alignments = parseAlignments(query_alignments, context + " queries[0]");
+            // Get per-query name if available, otherwise use default
+            std::string qname = getOptionalString(query_obj, "name", "");
+            if (n_queries == 1) {
+                data.name = base_name;
+                data.query_name = qname.empty() ? query_name_default : qname;
+            } else {
+                // Multi-query: append query name/index to dataset name
+                if (!qname.empty()) {
+                    data.name = base_name + "_" + qname;
+                    data.query_name = qname;
+                } else {
+                    data.name = base_name + "_q" + std::to_string(qi);
+                    data.query_name = query_name_default;
+                }
+            }
+            
+            std::string qi_ctx = context + " queries[" + std::to_string(qi) + "]";
+            cJSON* qa = cJSON_GetObjectItemCaseSensitive(query_obj, "expected_anchors");
+            data.expected_anchors = parseAnchors(qa, qi_ctx);
+            
+            cJSON* qc = cJSON_GetObjectItemCaseSensitive(query_obj, "expected_chains");
+            data.expected_chains = parseChains(qc, qi_ctx);
+            
+            cJSON* qal = cJSON_GetObjectItemCaseSensitive(query_obj, "expected_alignments");
+            data.expected_alignments = parseAlignments(qal, qi_ctx);
+            
+            results.push_back(std::move(data));
         }
     } else {
-        // Old format: flat structure
+        // Old format: flat structure (single query)
+        RuntimeTestData data;
+        populateCommon(data, 0);
+        data.name = base_name;
+        data.query_name = query_name_default;
+        
         cJSON* anchors = cJSON_GetObjectItemCaseSensitive(root, "expected_anchors");
         data.expected_anchors = parseAnchors(anchors, context);
         
@@ -589,17 +643,23 @@ RuntimeTestData loadTestDataFromJsonInternal(const std::string& json_str, const 
         
         cJSON* alignments = cJSON_GetObjectItemCaseSensitive(root, "expected_alignments");
         data.expected_alignments = parseAlignments(alignments, context);
+        
+        results.push_back(std::move(data));
     }
     
-    return data;
+    return results;
 }
 
 RuntimeTestData loadTestDataFromJsonString(const std::string& json_str) {
     // When loading from string, use current directory as base
-    return loadTestDataFromJsonInternal(json_str, ".");
+    auto results = loadTestDataFromJsonInternal(json_str, ".");
+    if (results.empty()) {
+        throw TestDataLoadError("No test data entries produced from JSON string");
+    }
+    return std::move(results[0]);
 }
 
-RuntimeTestData loadTestDataFromJson(const std::string& filepath) {
+std::vector<RuntimeTestData> loadAllQueriesFromJson(const std::string& filepath) {
     std::string contents = readFileContents(filepath);
     std::string base_dir = getDirectoryPath(filepath);
     try {
@@ -607,6 +667,14 @@ RuntimeTestData loadTestDataFromJson(const std::string& filepath) {
     } catch (const TestDataLoadError& e) {
         throw TestDataLoadError("Error loading " + filepath + ": " + e.what());
     }
+}
+
+RuntimeTestData loadTestDataFromJson(const std::string& filepath) {
+    auto results = loadAllQueriesFromJson(filepath);
+    if (results.empty()) {
+        throw TestDataLoadError("No test data entries in " + filepath);
+    }
+    return std::move(results[0]);
 }
 
 std::vector<RuntimeTestData> loadAllTestDataFromDirectory(const std::string& dirpath) {
@@ -679,10 +747,13 @@ void TestDataRegistry::loadAll() {
                 test_suite_dir.c_str());
     }
     
-    // Load each JSON file
+    // Load each JSON file (may produce multiple entries for multi-query files)
     for (const auto& filepath : json_files) {
         try {
-            test_data_.push_back(loadTestDataFromJson(filepath));
+            auto entries = loadAllQueriesFromJson(filepath);
+            for (auto& entry : entries) {
+                test_data_.push_back(std::move(entry));
+            }
         } catch (const TestDataLoadError& e) {
             fprintf(stderr, "Warning: Could not load test data from %s: %s\n", 
                     filepath.c_str(), e.what());

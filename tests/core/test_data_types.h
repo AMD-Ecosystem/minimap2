@@ -68,7 +68,11 @@ struct ExpectedAlignment {
     int32_t re;             // Reference end
     int32_t mapq;           // Mapping quality
     int32_t rev;            // Strand (0 = forward, 1 = reverse)
-    int32_t min_cigar_ops;  // Minimum expected CIGAR operations
+    int32_t n_cigar_ops;    // Exact number of CIGAR operations
+    int32_t blen;           // Block length (aligned region length)
+    int32_t mlen;           // Number of matching bases
+    int32_t dp_max;         // Maximum DP score during alignment
+    int32_t n_ambi;         // Number of ambiguous bases
 };
 
 /**
@@ -107,6 +111,12 @@ public:
     // Index parameters (0 = use defaults)
     int k;                      // K-mer size (0 = default 15)
     int w;                      // Minimizer window (0 = default 10)
+    
+    // Preset name (nullptr = no preset, use defaults)
+    const char* preset;         // e.g. "map-ont", "map-pb", "sr"
+    
+    // Query index within multi-query FASTA files (0-based)
+    int query_index;            // Which query sequence to use from the FASTA file
     
     // ========================================================================
     // Helper methods

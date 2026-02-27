@@ -77,7 +77,7 @@ if(GPU STREQUAL "AMD" AND MM_ENABLE_SEED_GPU)
     if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.21")
         set_source_files_properties(${MM2_SEED_GPU_SOURCES} PROPERTIES LANGUAGE HIP)
         set_target_properties(mm2_seed_gpu PROPERTIES
-            HIP_ARCHITECTURES ${GPUARCH}
+            HIP_ARCHITECTURES "${GPUARCH}"
             POSITION_INDEPENDENT_CODE ON
         )
     else()
@@ -98,7 +98,7 @@ if(GPU STREQUAL "AMD" AND MM_ENABLE_SEED_GPU)
     target_compile_definitions(mm2_seed PRIVATE MM_ENABLE_SEED_GPU)
     
     # Set HIP_ARCHITECTURES on main target (required when linking HIP runtime)
-    set_target_properties(mm2_seed PROPERTIES HIP_ARCHITECTURES ${GPUARCH})
+    set_target_properties(mm2_seed PROPERTIES HIP_ARCHITECTURES "${GPUARCH}")
     
     # Link HIP runtime
     target_link_libraries(mm2_seed PUBLIC ${GPU_LIBS})

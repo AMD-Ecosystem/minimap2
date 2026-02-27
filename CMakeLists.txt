@@ -276,10 +276,17 @@ if(NOT BUILD_PYTHON_ONLY)
     )
 
     # Install documentation
-    install(FILES README.md LICENSE.txt NEWS.md
+    install(FILES USAGE.md LICENSE.txt NEWS.md
         DESTINATION ${CMAKE_INSTALL_DOCDIR}
         COMPONENT Documentation
     )
+
+    # Install GPU configuration file (AMD GPU builds only)
+    if(GPU STREQUAL "AMD")
+        install(FILES configs/gpu_config.json
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/minimap2/configs
+        )
+    endif()
 
     # ============================================================================
     # CMake Package Configuration (for find_package support)
@@ -403,7 +410,7 @@ reference genome optionally with GPU acceleration.")
     set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/AMD-AIOSS/minimap2")
     set(CPACK_PACKAGE_CONTACT "AMD Corporation")
     set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_SOURCE_DIR}/LICENSE.txt")
-    set(CPACK_RESOURCE_FILE_README  "${CMAKE_SOURCE_DIR}/README.md")
+    set(CPACK_RESOURCE_FILE_README  "${CMAKE_SOURCE_DIR}/USAGE.md")
 
     # ---- Debian-specific settings ----
     set(CPACK_DEBIAN_PACKAGE_MAINTAINER "AMD Corporation")

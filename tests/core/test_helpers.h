@@ -42,6 +42,7 @@
 #include "map_priv.h"
 #include "bseq.h"
 #include "kalloc.h"
+#include "test_data_types.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -173,6 +174,8 @@ struct CigarStats {
 };
 
 // Calculate CIGAR query and reference consumption
+// Query-consuming ops: M(0), I(1), =(7), X(8)
+// Ref-consuming ops: M(0), D(2), N(3), =(7), X(8)
 inline std::pair<int, int> calculateCigarConsumption(const mm_reg1_t* r)
 {
     if (!r || !r->p) return {0, 0};
@@ -180,8 +183,8 @@ inline std::pair<int, int> calculateCigarConsumption(const mm_reg1_t* r)
     for (uint32_t k = 0; k < r->p->n_cigar; k++) {
         int op = r->p->cigar[k] & 0xf;
         int len = r->p->cigar[k] >> 4;
-        if (op == 0 || op == 7 || op == 8) query_consumed += len;
-        if (op == 0 || op == 2 || op == 3) ref_consumed += len;
+        if (op == 0 || op == 1 || op == 7 || op == 8) query_consumed += len;  // M, I, =, X
+        if (op == 0 || op == 2 || op == 3 || op == 7 || op == 8) ref_consumed += len;  // M, D, N, =, X
     }
     return {query_consumed, ref_consumed};
 }
@@ -499,6 +502,154 @@ inline void validateMAPQOrdering(const mm_reg1_t* regs, int n_regs,
             EXPECT_GE(regs[0].mapq, regs[i].mapq / 2)
                 << context << " Primary MAPQ should be competitive with secondary " << i;
         }
+    }
+}
+
+// ============================================================================
+// Alignment Verification Helpers
+// ============================================================================
+
+/**
+ * Verify an array of mm_reg1_t alignments against expected values.
+ * Reports up to 10 mismatches per field and emits a summary on failure.
+ *
+ * @param regs      Pointer to actual alignment array
+ * @param n_actual  Number of actual alignments
+ * @param tc        Test data containing expected alignments
+ * @param label     Context label for failure messages (e.g. test name)
+ */
+inline void verifyAlignments(const mm_reg1_t* regs, int n_actual,
+                             const MappingTestData& tc,
+                             const char* label = "")
+{
+    EXPECT_EQ(n_actual, tc.n_expected_alignments)
+        << label << " alignment count mismatch: got " << n_actual
+        << ", expected " << tc.n_expected_alignments;
+
+    int n_compare = std::min(n_actual, tc.n_expected_alignments);
+    int mm_score = 0, mm_qs = 0, mm_qe = 0, mm_rs = 0, mm_re = 0;
+    int mm_mapq = 0, mm_rev = 0, mm_dp_score = 0, mm_blen = 0, mm_mlen = 0;
+    int mm_dp_max = 0, mm_n_ambi = 0, mm_n_cigar = 0;
+    constexpr int kMaxReport = 10;
+
+    for (int i = 0; i < n_compare; i++) {
+        const ExpectedAlignment* ea = tc.getAlignment(i);
+        ASSERT_NE(ea, nullptr) << "Expected alignment " << i << " should exist";
+        const mm_reg1_t& r = regs[i];
+
+#define MM2_CHECK_FIELD(actual, expected, counter, name) \
+        if ((actual) != (expected)) { \
+            (counter)++; \
+            if ((counter) <= kMaxReport) \
+                EXPECT_EQ(actual, expected) << "Alignment " << i << " " << (name); \
+        }
+
+        MM2_CHECK_FIELD(r.score, ea->score, mm_score, "score");
+        MM2_CHECK_FIELD(r.qs, ea->qs, mm_qs, "qs");
+        MM2_CHECK_FIELD(r.qe, ea->qe, mm_qe, "qe");
+        MM2_CHECK_FIELD(r.rs, ea->rs, mm_rs, "rs");
+        MM2_CHECK_FIELD(r.re, ea->re, mm_re, "re");
+        MM2_CHECK_FIELD(r.mapq, ea->mapq, mm_mapq, "mapq");
+        MM2_CHECK_FIELD(r.rev, ea->rev, mm_rev, "rev");
+        MM2_CHECK_FIELD((int32_t)r.blen, ea->blen, mm_blen, "blen");
+        MM2_CHECK_FIELD((int32_t)r.mlen, ea->mlen, mm_mlen, "mlen");
+
+        if (r.p != nullptr) {
+            MM2_CHECK_FIELD(r.p->dp_score, ea->dp_score, mm_dp_score, "dp_score");
+            MM2_CHECK_FIELD(r.p->dp_max, ea->dp_max, mm_dp_max, "dp_max");
+            MM2_CHECK_FIELD((int32_t)r.p->n_ambi, ea->n_ambi, mm_n_ambi, "n_ambi");
+            MM2_CHECK_FIELD((int32_t)r.p->n_cigar, ea->n_cigar_ops, mm_n_cigar, "n_cigar_ops");
+        }
+#undef MM2_CHECK_FIELD
+    }
+
+    if (mm_score || mm_qs || mm_qe || mm_rs || mm_re || mm_mapq || mm_rev ||
+        mm_dp_score || mm_blen || mm_mlen || mm_dp_max || mm_n_ambi || mm_n_cigar) {
+        ADD_FAILURE()
+            << label << " verification summary (" << tc.name << "): "
+            << n_compare << " alignments compared, mismatches: "
+            << "score=" << mm_score
+            << " qs=" << mm_qs << " qe=" << mm_qe
+            << " rs=" << mm_rs << " re=" << mm_re
+            << " mapq=" << mm_mapq << " rev=" << mm_rev
+            << " dp_score=" << mm_dp_score
+            << " blen=" << mm_blen << " mlen=" << mm_mlen
+            << " dp_max=" << mm_dp_max << " n_ambi=" << mm_n_ambi
+            << " n_cigar=" << mm_n_cigar;
+    }
+}
+
+// ============================================================================
+// Chain Verification Helpers
+// ============================================================================
+
+/**
+ * Verify chain_read_t chain results against expected values.
+ * Reports up to 10 mismatches per field and emits a summary on failure.
+ *
+ * Checks: chain count, per-chain score/length, and anchor positions
+ * (first_qpos, first_tpos, last_qpos, last_tpos) for each chain.
+ *
+ * @param read     chain_read_t with chaining results (u[] and a[] arrays)
+ * @param tc       Test data containing expected chains
+ * @param label    Context label for failure messages
+ */
+inline void verifyChains(const chain_read_t& read, const MappingTestData& tc,
+                         const char* label = "")
+{
+    EXPECT_EQ(read.n_u, tc.n_expected_chains)
+        << label << " chain count mismatch: got " << read.n_u
+        << ", expected " << tc.n_expected_chains;
+
+    int n_compare = std::min(read.n_u, tc.n_expected_chains);
+    int mm_score = 0, mm_length = 0;
+    int mm_first_qpos = 0, mm_first_tpos = 0, mm_last_qpos = 0, mm_last_tpos = 0;
+    constexpr int kMaxReport = 10;
+
+    int64_t anchor_offset = 0;
+    for (int i = 0; i < n_compare; i++) {
+        const ExpectedChain* ec = tc.getChain(i);
+        ASSERT_NE(ec, nullptr) << "Expected chain " << i << " should exist";
+
+        int32_t score = getChainScore(read.u[i]);
+        int32_t length = getChainLen(read.u[i]);
+
+#define MM2_CHECK_CHAIN(actual, expected, counter, name) \
+        if ((actual) != (expected)) { \
+            (counter)++; \
+            if ((counter) <= kMaxReport) \
+                EXPECT_EQ(actual, expected) << label << " Chain " << i << " " << (name); \
+        }
+
+        MM2_CHECK_CHAIN(score, ec->score, mm_score, "score");
+        MM2_CHECK_CHAIN(length, ec->length, mm_length, "length");
+
+        // Check anchor positions for this chain
+        if (read.a && length > 0 && anchor_offset + length <= read.n) {
+            uint32_t first_qpos = getAnchorQPos(read.a[anchor_offset].y);
+            uint32_t first_tpos = (uint32_t)(read.a[anchor_offset].x);
+            uint32_t last_qpos = getAnchorQPos(read.a[anchor_offset + length - 1].y);
+            uint32_t last_tpos = (uint32_t)(read.a[anchor_offset + length - 1].x);
+
+            MM2_CHECK_CHAIN(first_qpos, ec->first_qpos, mm_first_qpos, "first_qpos");
+            MM2_CHECK_CHAIN(first_tpos, ec->first_tpos, mm_first_tpos, "first_tpos");
+            MM2_CHECK_CHAIN(last_qpos, ec->last_qpos, mm_last_qpos, "last_qpos");
+            MM2_CHECK_CHAIN(last_tpos, ec->last_tpos, mm_last_tpos, "last_tpos");
+        }
+
+#undef MM2_CHECK_CHAIN
+
+        anchor_offset += length;
+    }
+
+    if (mm_score || mm_length || mm_first_qpos || mm_first_tpos ||
+        mm_last_qpos || mm_last_tpos) {
+        ADD_FAILURE()
+            << label << " chain verification summary (" << tc.name << "): "
+            << n_compare << " chains compared, mismatches: "
+            << "score=" << mm_score << " length=" << mm_length
+            << " first_qpos=" << mm_first_qpos << " first_tpos=" << mm_first_tpos
+            << " last_qpos=" << mm_last_qpos << " last_tpos=" << mm_last_tpos;
     }
 }
 

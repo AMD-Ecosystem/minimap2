@@ -677,20 +677,142 @@ void plmem_initialize(size_t *max_total_n_, int *max_read_,
                              max_read_, &buffer_size_long);
 }
 
-// initialize global variable stream_setup
+// Parse a GPU config JSON file into a gpu_stream_config_t struct
+gpu_stream_config_t plmem_parse_stream_config(const char* gpu_config_file) {
+    gpu_stream_config_t config;
+    memset(&config, 0, sizeof(config));
+
+    cJSON *json = plmem_parse_gpu_config(gpu_config_file);
+
+    // batch config
+    config.num_streams = get_json_int(json, "num_streams");
+    config.min_n = get_json_int(json, "min_n");
+
+    cJSON *max_total_n_json = cJSON_GetObjectItem(json, "max_total_n");
+    cJSON *max_read_json = cJSON_GetObjectItem(json, "max_read");
+    cJSON *long_seg_buffer_size_json = cJSON_GetObjectItem(json, "long_seg_buffer_size");
+    if (max_total_n_json && max_read_json) {
+        config.max_total_n = (size_t)max_total_n_json->valuedouble;
+        config.max_read = max_read_json->valueint;
+        config.long_seg_buffer_size = long_seg_buffer_size_json ? long_seg_buffer_size_json->valueint : 0;
+    }
+
+    cJSON *avg_read_n_json = cJSON_GetObjectItem(json, "avg_read_n");
+    if (avg_read_n_json && cJSON_IsNumber(avg_read_n_json)) {
+        config.avg_read_n = (size_t)avg_read_n_json->valueint;
+    }
+
+    // range kernel config
+    cJSON *range_json = cJSON_GetObjectItem(json, "range_kernel");
+    config.range_blockdim = get_json_int(range_json, "blockdim");
+    config.range_cut_check_anchors = get_json_int(range_json, "cut_check_anchors");
+    config.range_anchor_per_block = get_json_int(range_json, "anchor_per_block");
+
+    // score kernel config
+    cJSON *score_json = cJSON_GetObjectItem(json, "score_kernel");
+    config.score_micro_batch = get_json_int(score_json, "micro_batch");
+    config.score_mid_blockdim = get_json_int(score_json, "mid_blockdim");
+    config.score_short_griddim = get_json_int(score_json, "short_griddim");
+    config.score_long_griddim = get_json_int(score_json, "long_griddim");
+    config.score_mid_griddim = get_json_int(score_json, "mid_griddim");
+    config.score_long_seg_cutoff = get_json_int(score_json, "long_seg_cutoff");
+    config.score_mid_seg_cutoff = get_json_int(score_json, "mid_seg_cutoff");
+
+    cJSON_Delete(json);
+    return config;
+}
+
+// Apply a gpu_stream_config_t to the global kernel config variables
+static void plmem_apply_stream_config(const gpu_stream_config_t* config) {
+    // range kernel
+    range_kernel_config.blockdim = config->range_blockdim;
+    range_kernel_config.cut_check_anchors = config->range_cut_check_anchors;
+    range_kernel_config.anchor_per_block = config->range_anchor_per_block;
+
+    // Validate range config
+    if (range_kernel_config.blockdim <= 0) {
+        fprintf(stderr, "[Error: gpu config] range_kernel:blockdim must be positive, got %d\n",
+                range_kernel_config.blockdim);
+        exit(1);
+    }
+    if (range_kernel_config.anchor_per_block <= 0) {
+        fprintf(stderr, "[Error: gpu config] range_kernel:anchor_per_block must be positive, got %d\n",
+                range_kernel_config.anchor_per_block);
+        exit(1);
+    }
+    if (range_kernel_config.anchor_per_block % range_kernel_config.blockdim != 0) {
+        fprintf(stderr, "[Warning: gpu config] anchor_per_block (%d) is not evenly divisible by blockdim (%d)\n"
+                "                        This may cause uneven workload distribution across GPU threads.\n",
+                range_kernel_config.anchor_per_block, range_kernel_config.blockdim);
+    }
+
+    // score kernel
+    cudaDeviceProp device_prop;
+    cudaGetDeviceProperties(&device_prop, 0);
+    score_kernel_config.short_blockdim = device_prop.warpSize;
+    score_kernel_config.long_blockdim = device_prop.maxThreadsPerBlock;
+    score_kernel_config.mid_blockdim = config->score_mid_blockdim;
+    score_kernel_config.short_griddim = config->score_short_griddim;
+    score_kernel_config.long_griddim = config->score_long_griddim;
+    score_kernel_config.mid_griddim = config->score_mid_griddim;
+    score_kernel_config.long_seg_cutoff = config->score_long_seg_cutoff;
+    score_kernel_config.mid_seg_cutoff = config->score_mid_seg_cutoff;
+    score_kernel_config.cut_unit = range_kernel_config.blockdim;
+    score_kernel_config.micro_batch = config->score_micro_batch;
+    if (score_kernel_config.micro_batch > MAX_MICRO_BATCH) {
+        fprintf(stderr, "[Error: gpu config] score_kernel:micro_batch should be less than %d\n"
+                "\t\t or recompile with MAX_MICRO_BATCH=%d"
+                , MAX_MICRO_BATCH, score_kernel_config.micro_batch);
+        exit(1);
+    }
+}
+
+// Derive batch sizes from a gpu_stream_config_t (non-blocking path)
+static void plmem_derive_batch_from_config(const gpu_stream_config_t* config,
+                                           int *num_stream_, int *min_n_,
+                                           size_t *max_total_n_, int *max_read_,
+                                           size_t *long_seg_buffer_size_) {
+    *num_stream_ = config->num_streams;
+    *min_n_ = config->min_n;
+
+    // If explicit sizes provided, use them
+    if (config->max_total_n > 0 && config->max_read > 0) {
+        *max_total_n_ = config->max_total_n;
+        *max_read_ = config->max_read;
+        *long_seg_buffer_size_ = config->long_seg_buffer_size;
+        return;
+    }
+
+    // Auto-detect from GPU memory
+    cudaDeviceProp prop;
+    cudaGetDeviceProperties(&prop, 0);
+    size_t avail_mem_per_stream = (prop.totalGlobalMem / *num_stream_) * 0.9;
+    int F1 = 8 + 8 + 4 + 4 + 2, F2 = 8 + 8 + 8, F3 = 8, F4 = 16;
+    size_t avg_read_n = config->avg_read_n;
+
+    float grid_cost_per_read =
+        (avg_read_n / (float)range_kernel_config.anchor_per_block + 1) * F2;
+    float cut_cost_per_read =
+        (avg_read_n / (float)range_kernel_config.blockdim + 1) * (F3 + F4 / 2);
+    *max_read_ = floor(avail_mem_per_stream /
+                 (grid_cost_per_read + cut_cost_per_read + F1 * avg_read_n));
+    *max_total_n_ = *max_read_ * avg_read_n;
+}
+
+// initialize global variable stream_setup from a config struct
 void plmem_stream_initialize(size_t *max_total_n_,
-                             int *max_read_, int *min_anchors_, char* gpu_config_file) {
+                             int *max_read_, int *min_anchors_,
+                             const gpu_stream_config_t* config) {
 
     int num_stream;
     size_t max_anchors_stream, max_range_grid, max_num_cut, long_seg_buffer_size;
 
-    cJSON *json = plmem_parse_gpu_config(gpu_config_file);
-
-    plmem_config_kernels(json);
+    plmem_apply_stream_config(config);
     size_t gpu_free_mem, gpu_total_mem;
     cudaMemGetInfo(&gpu_free_mem, &gpu_total_mem);
-    plmem_config_batch<false>(json, &num_stream, min_anchors_, &max_anchors_stream,
-                              max_read_, &long_seg_buffer_size);
+    plmem_derive_batch_from_config(config, &num_stream, min_anchors_,
+                                   &max_anchors_stream, max_read_,
+                                   &long_seg_buffer_size);
     plmem_config_stream(&max_range_grid, &max_num_cut, max_anchors_stream,
                         *max_read_, *min_anchors_);
 

@@ -176,7 +176,7 @@ if(GPU STREQUAL "AMD")
     if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.21")
         set_source_files_properties(${MM2_ALIGN_GPU_SOURCES} PROPERTIES LANGUAGE HIP)
         set_target_properties(mm2_align_gpu_objects PROPERTIES
-            HIP_ARCHITECTURES ${GPUARCH}
+            HIP_ARCHITECTURES "${GPUARCH}"
         )
     else()
         set_target_properties(mm2_align_gpu_objects PROPERTIES
@@ -214,7 +214,7 @@ if(GPU STREQUAL "AMD")
     target_compile_definitions(mm2_align PUBLIC HAVE_GPU_ALIGNMENT)
     
     # Set HIP_ARCHITECTURES on main target (required when linking HIP runtime)
-    set_target_properties(mm2_align PROPERTIES HIP_ARCHITECTURES ${GPUARCH})
+    set_target_properties(mm2_align PROPERTIES HIP_ARCHITECTURES "${GPUARCH}")
     
     # Link GPU runtime libraries (conditional - only when GPU is enabled)
     target_link_libraries(mm2_align PUBLIC ${GPU_LIBS})

@@ -92,12 +92,40 @@ static inline Misc build_misc(const mm_idx_t *mi, const mm_mapopt_t *opt, const 
     return misc;
 }
 
+/* GPU stream configuration - all values parsed from a JSON config file.
+ * Can also be constructed directly (e.g. in tests) to avoid file I/O. */
+typedef struct {
+    // batch config
+    int num_streams;
+    int min_n;                    // queries with fewer anchors go to CPU
+    size_t max_total_n;           // max anchors per micro batch (0 = auto-detect)
+    int max_read;                 // max reads per micro batch (0 = auto-detect)
+    size_t long_seg_buffer_size;  // max anchors in long segment buffer
+    size_t avg_read_n;            // avg anchors per read (used when auto-detecting)
+
+    // range kernel config
+    int range_blockdim;
+    int range_cut_check_anchors;
+    int range_anchor_per_block;
+
+    // score kernel config
+    int score_micro_batch;
+    int score_mid_blockdim;
+    int score_short_griddim;
+    int score_long_griddim;
+    int score_mid_griddim;
+    int score_long_seg_cutoff;
+    int score_mid_seg_cutoff;
+} gpu_stream_config_t;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
+// configuration parsing (file path -> config struct)
+gpu_stream_config_t parse_gpu_config(const char *gpu_config_file);
 // initialization and cleanup
 void init_stream_gpu(size_t *max_total_n, int *max_reads,
-                     int *min_n, char gpu_config_file[],  Misc misc);  // for stream_gpu
+                     int *min_n, const gpu_stream_config_t *config, Misc misc);
 void finish_stream_gpu(const mm_idx_t *mi, const mm_mapopt_t *opt, chain_read_t **batches,
                         int *num_reads, int num_batch, void *km);  // for stream_gpu
 void free_stream_gpu(int n_threads); // for stream_gpu free pinned memory

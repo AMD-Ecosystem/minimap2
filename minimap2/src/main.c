@@ -536,9 +536,10 @@ int main(int argc, char *argv[])
         if (opt.flag & MM_F_GPU_CHAIN) {
             // TODO: make misc different for each read
             Misc misc = build_misc(mi, &opt, 0, 1);
+            gpu_stream_config_t gpu_config = parse_gpu_config(opt.gpu_config_file);
             init_stream_gpu(&opt.gpu_chain_max_anchors,
                             &opt.gpu_chain_max_reads, &opt.gpu_chain_min_n,
-                            opt.gpu_config_file, misc);
+                            &gpu_config, misc);
         }
 #endif  // (MM_ENABLE_HIP)
 		ret = 0;

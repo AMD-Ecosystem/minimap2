@@ -56,7 +56,7 @@
  *     ...
  *   ],
  *   "expected_alignments": [
- *     {"score": 100, "dp_score": 200, "qs": 0, "qe": 100, "rs": 0, "re": 100, "mapq": 60, "rev": 0, "min_cigar_ops": 10},
+ *     {"score": 100, "dp_score": 200, "qs": 0, "qe": 100, "rs": 0, "re": 100, "mapq": 60, "rev": 0, "n_cigar_ops": 10, "blen": 100, "mlen": 90, "dp_max": 210, "n_ambi": 0},
  *     ...
  *   ]
  * }
@@ -99,6 +99,15 @@ public:
     int k = 0;  // 0 = use default
     int w = 0;  // 0 = use default
     
+    // Preset name (empty = no preset, use defaults)
+    std::string preset;  // e.g. "map-ont", "map-pb", "sr"
+    
+    // Query index within multi-query FASTA files (0-based)
+    int query_index = 0;
+    
+    // Persistent storage for preset C-string used by MappingTestData
+    mutable std::string preset_cstr_;
+    
     // Expected anchors
     std::vector<ExpectedAnchor> expected_anchors;
     
@@ -137,6 +146,7 @@ public:
 
 /**
  * Load test data from a JSON file.
+ * For multi-query files, returns only the first query.
  * 
  * @param filepath Path to the JSON file
  * @return RuntimeTestData containing the loaded test data
@@ -145,7 +155,19 @@ public:
 RuntimeTestData loadTestDataFromJson(const std::string& filepath);
 
 /**
+ * Load all query entries from a JSON file.
+ * For multi-query files, returns one RuntimeTestData per query.
+ * For single-query files, returns a vector with one element.
+ * 
+ * @param filepath Path to the JSON file
+ * @return Vector of RuntimeTestData, one per query
+ * @throws TestDataLoadError if loading fails
+ */
+std::vector<RuntimeTestData> loadAllQueriesFromJson(const std::string& filepath);
+
+/**
  * Load test data from a JSON string.
+ * For multi-query strings, returns only the first query.
  * 
  * @param json_str JSON string containing test data
  * @return RuntimeTestData containing the loaded test data

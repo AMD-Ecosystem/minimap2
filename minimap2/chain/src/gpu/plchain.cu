@@ -504,12 +504,16 @@ void plchain_cal_score_async(chain_read_t **reads_, int *n_read_, Misc misc, str
 extern "C" {
 #endif  // __cplusplus
 
-void init_stream_gpu(size_t* total_n, int* max_reads, int *min_n, char gpu_config_file[], Misc misc) {
-    plmem_stream_initialize(total_n, max_reads, min_n, gpu_config_file);
+gpu_stream_config_t parse_gpu_config(const char *gpu_config_file) {
+    return plmem_parse_stream_config(gpu_config_file);
+}
+
+void init_stream_gpu(size_t* total_n, int* max_reads, int *min_n, const gpu_stream_config_t *config, Misc misc) {
+    plmem_stream_initialize(total_n, max_reads, min_n, config);
     plrange_upload_misc(misc);
     plscore_upload_misc(misc);
 #ifdef DEBUG_PRINT
-    mm_gpu_log_info("gpu initialized for chaining with config %s", gpu_config_file);
+    mm_gpu_log_info("gpu initialized for chaining");
     mm_gpu_log_info("Compile time config:");
 #ifdef USEHIP
     mm_gpu_log_info("  USE HIP");

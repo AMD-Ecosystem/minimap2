@@ -35,11 +35,14 @@
 #define TEST_FIXTURES_H
 
 #include <gtest/gtest.h>
+#include <cassert>
 #include "map_priv.h"
 #include "bseq.h"
 #include "kalloc.h"
 #include <algorithm>
 #include <cctype>
+#include <climits>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -113,6 +116,16 @@ protected:
         mm_idxopt_init(&iopt);
         mm_mapopt_init(&opt);
 
+        // Apply preset if specified (e.g. "map-ont", "map-pb", "sr")
+        // Must be applied BEFORE building index, as presets may set k/w
+        if (tc.preset && tc.preset[0] != '\0') {
+            mm_set_opt(tc.preset, &iopt, &opt);
+        }
+
+        // Apply explicit k/w overrides from test data (takes precedence over preset)
+        if (tc.k > 0) iopt.k = tc.k;
+        if (tc.w > 0) iopt.w = tc.w;
+
         // Build index from reference FASTA file (supports large sequences)
         mm_idx_reader_t* idx_rdr = mm_idx_reader_open(tc.ref_path, &iopt, nullptr);
         if (idx_rdr) {
@@ -126,10 +139,10 @@ protected:
             mm_idx_index_name(mi);
         }
 
-        // Load query sequences from file
+        // Load query sequences from file (use large chunk size to read ALL sequences)
         mm_bseq_file_t* fp = mm_bseq_open(tc.query_path);
         if (fp) {
-            query_seqs = mm_bseq_read(fp, 1024, 0, &n_query_seqs);
+            query_seqs = mm_bseq_read(fp, INT64_MAX, 0, &n_query_seqs);
             mm_bseq_close(fp);
         }
 
@@ -158,28 +171,31 @@ protected:
     // ========================================================================
 
     /**
-     * Get the primary (first) query sequence.
-     * Most tests only use the first query from the file.
+     * Get the primary query sequence for this test case.
+     * Uses query_index from test data to select the correct query
+     * from multi-query FASTA files.
      */
     const mm_bseq1_t& getPrimaryQuery() const
     {
-        return query_seqs[0];
+        int idx = getTestData().query_index;
+        assert(idx >= 0 && idx < n_query_seqs);
+        return query_seqs[idx];
     }
 
     /**
      * Get primary query sequence pointer (convenience accessor).
      */
-    const char* getQuerySeq() const { return query_seqs[0].seq; }
+    const char* getQuerySeq() const { return getPrimaryQuery().seq; }
     
     /**
      * Get primary query sequence length (convenience accessor).
      */
-    int getQueryLen() const { return query_seqs[0].l_seq; }
+    int getQueryLen() const { return getPrimaryQuery().l_seq; }
     
     /**
      * Get primary query sequence name (convenience accessor).
      */
-    const char* getQueryName() const { return query_seqs[0].name; }
+    const char* getQueryName() const { return getPrimaryQuery().name; }
 
     // ========================================================================
     // chain_read_t Creation Helpers
@@ -339,6 +355,21 @@ protected:
     }
 
     // ========================================================================
+    // Pipeline Helpers
+    // ========================================================================
+
+    /**
+     * Run the full seed -> chain -> align pipeline.
+     * Requires MM_F_CIGAR to be set in opt for CIGAR generation.
+     */
+    void runAlignPipeline(chain_read_t& read, mm_reg1_t** regs, int* n_regs, void* km)
+    {
+        mm_map_seed(mi, &opt, &read, &tbuf->timers[MM_TIME_SEED], km);
+        mm_map_chain(mi, &opt, &read, &tbuf->timers[MM_TIME_CHAIN], km);
+        mm_map_align(mi, &opt, &read, regs, n_regs, &tbuf->timers[MM_TIME_ALIGN], km);
+    }
+
+    // ========================================================================
     // Sequence Access Helpers
     // ========================================================================
 
@@ -368,6 +399,43 @@ protected:
     const MappingTestData& getTestData() const override
     {
         return *GetParam();
+    }
+};
+
+// ============================================================================
+// Behavioral test fixture — single representative dataset
+// ============================================================================
+
+/**
+ * Fixture for behavioral/robustness tests that don't check exact expected
+ * values from JSON. Uses a single representative dataset (the first one with
+ * anchors, chains, and alignments) so each test runs once instead of 14×.
+ *
+ * Use this for: determinism, flag effects, edge cases, mode variants,
+ * parameter sensitivity, error handling.
+ */
+class BehavioralTestFixture : public MapTestFixture
+{
+protected:
+    const MappingTestData& getTestData() const override
+    {
+        static const MappingTestData* rep = findRepresentativeDataset();
+        return *rep;
+    }
+
+private:
+    static const MappingTestData* findRepresentativeDataset()
+    {
+        const auto& all = getAllTestData();
+        // Prefer a dataset with anchors, chains, and alignments
+        for (auto* td : all) {
+            if (td->n_expected_anchors > 0 &&
+                td->n_expected_chains > 0 &&
+                td->n_expected_alignments > 0) {
+                return td;
+            }
+        }
+        return all[0];
     }
 };
 

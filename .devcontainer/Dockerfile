@@ -25,7 +25,7 @@ COPY certs/* /usr/local/share/ca-certificates/
 RUN update-ca-certificates
 
 # Add ROCm to PATH
-ENV PATH="/opt/rocm/bin"
+ENV PATH="/opt/rocm/bin;${PATH}"
 
 ARG USER_UID=1001
 ARG USER_GID=1001
