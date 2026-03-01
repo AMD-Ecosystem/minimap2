@@ -210,8 +210,7 @@
         "GPUARCH": "gfx942;gfx950",
         "BUILD_DEB_PACKAGE": "ON",
         "BUILD_EXTRA": "OFF",
-        "BUILD_TESTING": "OFF",
-        "GPUARCH": "gfx942,gfx950"
+        "BUILD_TESTING": "OFF"
       }
     }
   ],
