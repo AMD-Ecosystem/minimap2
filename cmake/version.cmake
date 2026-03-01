@@ -23,7 +23,7 @@
 # =============================================================================
 # Unified Version Management
 # =============================================================================
-# Primary source: git tags (e.g. v2.24, v2.24.0, v2.24.0-alpha.1).
+# Primary source: git tags (e.g. v2.24, v2.24.0, v2.24.0-alpha.1, v2.24.0a1).
 # Fallback:       VERSION file at the project root (for tarballs, sdists,
 #                 shallow clones without tags).
 #
@@ -39,7 +39,8 @@
 #
 # Version format examples:
 #   Release:     2.24.0
-#   Pre-release: 2.24.0-alpha.1
+#   Pre-release: 2.24.0-alpha.1  (SemVer tag: v2.24.0-alpha.1)
+#   Pre-release: 2.24.0-alpha.1  (PEP 440 tag: v2.24.0a1)
 #   Dev build:   2.24.0-alpha.1+g34cc1a3
 #   Dirty:       2.24.0-alpha.1+g34cc1a3.dirty
 # =============================================================================
@@ -71,6 +72,7 @@ if(GIT_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
             set(MM_GIT_HASH_SHORT "${CMAKE_MATCH_3}")
 
             # Parse tag body: MAJOR.MINOR[.PATCH][-PRERELEASE]
+            # Supports both SemVer (2.24.0-alpha.1) and PEP 440 (2.24.0a1) tags.
             string(REGEX MATCH "^([0-9]+)\\.([0-9]+)(\\.([0-9]+))?(-.+)?$" _tv "${_tag_body}")
             if(_tv)
                 set(MM_VERSION_MAJOR "${CMAKE_MATCH_1}")
@@ -82,6 +84,25 @@ if(GIT_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
                 endif()
                 set(MM_VERSION_PRERELEASE "${CMAKE_MATCH_5}")  # includes leading '-' or ""
                 set(_got_version_from_git TRUE)
+            else()
+                # Try PEP 440 style: MAJOR.MINOR.PATCH{a|b|rc}N (e.g. 2.24.0a1)
+                string(REGEX MATCH "^([0-9]+)\\.([0-9]+)\\.([0-9]+)(a|b|rc)([0-9]+)$" _pv "${_tag_body}")
+                if(_pv)
+                    set(MM_VERSION_MAJOR "${CMAKE_MATCH_1}")
+                    set(MM_VERSION_MINOR "${CMAKE_MATCH_2}")
+                    set(MM_VERSION_PATCH "${CMAKE_MATCH_3}")
+                    set(_pep_tag "${CMAKE_MATCH_4}")
+                    set(_pep_num "${CMAKE_MATCH_5}")
+                    # Convert PEP 440 prerelease to SemVer: a1->-alpha.1, b2->-beta.2, rc1->-rc.1
+                    if(_pep_tag STREQUAL "a")
+                        set(MM_VERSION_PRERELEASE "-alpha.${_pep_num}")
+                    elseif(_pep_tag STREQUAL "b")
+                        set(MM_VERSION_PRERELEASE "-beta.${_pep_num}")
+                    elseif(_pep_tag STREQUAL "rc")
+                        set(MM_VERSION_PRERELEASE "-rc.${_pep_num}")
+                    endif()
+                    set(_got_version_from_git TRUE)
+                endif()
             endif()
         endif()
     endif()
