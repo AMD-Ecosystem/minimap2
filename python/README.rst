@@ -3,7 +3,7 @@ Mappy: Minimap2 Python Binding
 ==============================
 
 Mappy provides a convenient interface to `minimap2
-<https://github.com/AMD-AIOSS/minimap2>`_, a fast and accurate C program to align
+<https://github.com/ROCm-LS/minimap2>`_, a fast and accurate C program to align
 genomic and transcribe nucleotide sequences.
 
 Installation
@@ -20,7 +20,7 @@ or from the minimap2 github repo (`Cython <http://cython.org>`_ required):
 
 .. code:: shell
 
-	git clone https://github.com/AMD-AIOSS/minimap2
+	git clone https://github.com/ROCm-LS/minimap2
 	cd minimap2
 	pip install .
 

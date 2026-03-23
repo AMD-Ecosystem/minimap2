@@ -1083,4 +1083,4 @@ If you use the GPU acceleration features, please also cite:
 
 [paf]: https://github.com/lh3/miniasm/blob/master/PAF.md
 [sam]: https://samtools.github.io/hts-specs/SAMv1.pdf
-[issue]: https://github.com/AMD-AIOSS/minimap2/issues
+[issue]: https://github.com/ROCm-LS/minimap2/issues
