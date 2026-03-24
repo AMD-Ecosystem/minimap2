@@ -170,7 +170,13 @@ typedef struct {
     double align;
 } mm_tbuf_timers_t;
 
-// Consolidated timing statistics for seed/chain/align stages
+// Consolidated run-level timing statistics for seed/chain/align stages.
+//
+// For each stage:
+//   *_sum: accumulated wall time across all threads and all batches
+//   *_min: minimum per-thread time observed within any batch over the run
+//   *_max: maximum per-thread time observed within any batch over the run
+//   *_avg: average per-thread time per batch over the run
 typedef struct {
     double seed_min, seed_max, seed_avg, seed_sum;
     double chain_min, chain_max, chain_avg, chain_sum;

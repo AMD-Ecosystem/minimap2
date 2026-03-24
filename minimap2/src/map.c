@@ -372,6 +372,12 @@ static mm_reg1_t* align_regs(const mm_mapopt_t* opt, const mm_idx_t* mi, void* k
 	return regs;
 }
 
+static void mm_timer_stats_record_batch(mm_timer_stats_t *ts,
+	const mm_tbuf_timers_t *stage_sum,
+	const mm_tbuf_timers_t *stage_min,
+	const mm_tbuf_timers_t *stage_max,
+	uint64_t query_count,
+	int n_threads);
 
 /**
  * mm_map_frag: Orchestrate all three mapping stages - seed, chain, align
@@ -471,11 +477,7 @@ void mm_map_frag(const mm_idx_t* mi, int n_segs, const int* qlens, const char** 
 
 	// Accumulate per-read timers into opt->timer_stats for direct API callers
 	if (opt->timer_stats) {
-		opt->timer_stats->seed_sum  += b->timers.seed;
-		opt->timer_stats->chain_sum += b->timers.chain;
-		opt->timer_stats->align_sum += b->timers.align;
-		opt->timer_stats->batch_count += 1;
-		opt->timer_stats->query_count += (uint64_t)n_segs;
+		mm_timer_stats_record_batch(opt->timer_stats, &b->timers, &b->timers, &b->timers, (uint64_t)n_segs, 1);
 		b->timers.seed  = 0.0;
 		b->timers.chain = 0.0;
 		b->timers.align = 0.0;
@@ -505,6 +507,45 @@ mm_reg1_t* mm_map(const mm_idx_t* mi, int qlen, const char* seq, int* n_regs, mm
 	return regs;
 }
 
+static void mm_timer_stats_record_batch(mm_timer_stats_t *ts,
+	const mm_tbuf_timers_t *stage_sum,
+	const mm_tbuf_timers_t *stage_min,
+	const mm_tbuf_timers_t *stage_max,
+	uint64_t query_count,
+	int n_threads)
+{
+	if (!ts)
+		return;
+
+	const uint64_t prev_batches = ts->batch_count;
+	const double denom_threads = (double)(n_threads > 0 ? n_threads : 1);
+
+	ts->seed_sum += stage_sum->seed;
+	ts->chain_sum += stage_sum->chain;
+	ts->align_sum += stage_sum->align;
+
+	if (prev_batches == 0) {
+		ts->seed_min = stage_min->seed;  ts->seed_max = stage_max->seed;
+		ts->chain_min = stage_min->chain; ts->chain_max = stage_max->chain;
+		ts->align_min = stage_min->align; ts->align_max = stage_max->align;
+	} else {
+		ts->seed_min = MIN(ts->seed_min, stage_min->seed);
+		ts->chain_min = MIN(ts->chain_min, stage_min->chain);
+		ts->align_min = MIN(ts->align_min, stage_min->align);
+		ts->seed_max = MAX(ts->seed_max, stage_max->seed);
+		ts->chain_max = MAX(ts->chain_max, stage_max->chain);
+		ts->align_max = MAX(ts->align_max, stage_max->align);
+	}
+
+	ts->batch_count = prev_batches + 1;
+	ts->query_count += query_count;
+
+	const double denom = denom_threads * (double)ts->batch_count;
+	ts->seed_avg = denom > 0.0 ? (ts->seed_sum / denom) : 0.0;
+	ts->chain_avg = denom > 0.0 ? (ts->chain_sum / denom) : 0.0;
+	ts->align_avg = denom > 0.0 ? (ts->align_sum / denom) : 0.0;
+}
+
 // consolidate timers from worker threads
 /**
  * mm_consolidate_timers: Consolidate timing statistics from all worker threads
@@ -512,7 +553,7 @@ mm_reg1_t* mm_map(const mm_idx_t* mi, int qlen, const char* seq, int* n_regs, mm
  * @param p pipeline data
  *
  * Collects and aggregates timing information from each thread's buffer.
- * Calculates min/max/avg times for seed, chain, and align stages.
+ * Calculates run-level min/max/avg times for seed, chain, and align stages.
  * Useful for performance profiling and load balancing analysis.
  */
 static void mm_consolidate_timers(step_t* s, pipeline_t* p)
@@ -522,59 +563,47 @@ static void mm_consolidate_timers(step_t* s, pipeline_t* p)
 
 	mm_timer_stats_t *ts = p->opt->timer_stats;
 
-	// Accumulate per-thread sums (always needed for run-level totals)
-	double batch_sum[3] = {0.0, 0.0, 0.0};
+	// Aggregate this batch across all worker threads.
+	mm_tbuf_timers_t batch_sum = {0.0, 0.0, 0.0};
+	mm_tbuf_timers_t batch_min, batch_max;
+
+	batch_min.seed = batch_max.seed = s->buf[0]->timers.seed;
+	batch_min.chain = batch_max.chain = s->buf[0]->timers.chain;
+	batch_min.align = batch_max.align = s->buf[0]->timers.align;
+
 	for (int i = 0; i < p->n_threads; ++i) {
-		batch_sum[0] += s->buf[i]->timers.seed;
-		batch_sum[1] += s->buf[i]->timers.chain;
-		batch_sum[2] += s->buf[i]->timers.align;
+		const double t_s = s->buf[i]->timers.seed;
+		const double t_c = s->buf[i]->timers.chain;
+		const double t_a = s->buf[i]->timers.align;
+
+		batch_sum.seed += t_s;
+		batch_sum.chain += t_c;
+		batch_sum.align += t_a;
+
+		if (i > 0) {
+			batch_min.seed = MIN(batch_min.seed, t_s);
+			batch_min.chain = MIN(batch_min.chain, t_c);
+			batch_min.align = MIN(batch_min.align, t_a);
+			batch_max.seed = MAX(batch_max.seed, t_s);
+			batch_max.chain = MAX(batch_max.chain, t_c);
+			batch_max.align = MAX(batch_max.align, t_a);
+		}
 	}
 
-	ts->seed_sum += batch_sum[0];
-	ts->chain_sum += batch_sum[1];
-	ts->align_sum += batch_sum[2];
-	ts->batch_count += 1;
-	ts->query_count += (uint64_t)s->n_seq;
+	mm_timer_stats_record_batch(ts, &batch_sum, &batch_min, &batch_max, (uint64_t)s->n_seq, p->n_threads);
 
-	// Min/max/avg only needed for debug output
 	if (mm_dbg_flag & MM_DBG_PRINT_QNAME) {
 		const double inv_threads = 1.0 / (double)p->n_threads;
-		double batch_min[3], batch_max[3];
-
-		batch_min[0] = batch_max[0] = s->buf[0]->timers.seed;
-		batch_min[1] = batch_max[1] = s->buf[0]->timers.chain;
-		batch_min[2] = batch_max[2] = s->buf[0]->timers.align;
-
-		for (int i = 1; i < p->n_threads; ++i) {
-			const double t_s = s->buf[i]->timers.seed;
-			const double tc = s->buf[i]->timers.chain;
-			const double ta = s->buf[i]->timers.align;
-			batch_min[0] = MIN(batch_min[0], t_s);
-			batch_min[1] = MIN(batch_min[1], tc);
-			batch_min[2] = MIN(batch_min[2], ta);
-			batch_max[0] = MAX(batch_max[0], t_s);
-			batch_max[1] = MAX(batch_max[1], tc);
-			batch_max[2] = MAX(batch_max[2], ta);
-		}
-
-		ts->seed_min = batch_min[0];  ts->seed_max = batch_max[0];
-		ts->chain_min = batch_min[1]; ts->chain_max = batch_max[1];
-		ts->align_min = batch_min[2]; ts->align_max = batch_max[2];
-
-		ts->seed_avg = ts->seed_sum * inv_threads;
-		ts->chain_avg = ts->chain_sum * inv_threads;
-		ts->align_avg = ts->align_sum * inv_threads;
-
-		const double batch_savg = batch_sum[0] * inv_threads;
-		const double batch_cavg = batch_sum[1] * inv_threads;
-		const double batch_aavg = batch_sum[2] * inv_threads;
+		const double batch_savg = batch_sum.seed * inv_threads;
+		const double batch_cavg = batch_sum.chain * inv_threads;
+		const double batch_aavg = batch_sum.align * inv_threads;
 
 		mm_log_debug("----------------------------------------------------");
 		mm_log_debug("              Min (sec)  Max (sec)  Avg (sec)  ");
 		mm_log_debug("----------------------------------------------------");
-		mm_log_debug("Seed    = %11.3f %11.3f %11.3f", batch_min[0], batch_max[0], batch_savg);
-		mm_log_debug("Chain   = %11.3f %11.3f %11.3f", batch_min[1], batch_max[1], batch_cavg);
-		mm_log_debug("Align   = %11.3f %11.3f %11.3f", batch_min[2], batch_max[2], batch_aavg);
+		mm_log_debug("Seed    = %11.3f %11.3f %11.3f", batch_min.seed, batch_max.seed, batch_savg);
+		mm_log_debug("Chain   = %11.3f %11.3f %11.3f", batch_min.chain, batch_max.chain, batch_cavg);
+		mm_log_debug("Align   = %11.3f %11.3f %11.3f", batch_min.align, batch_max.align, batch_aavg);
 		mm_log_debug("----------------------------------------------------");
 		mm_log_debug("Avg (seed + chain + align) per thread (this batch) = %.3f secs", (batch_savg + batch_cavg + batch_aavg));
 		mm_log_debug("Total (seed + chain + align) (all batches) for %d thread(s) = %.3f secs", p->n_threads, (ts->seed_sum + ts->chain_sum + ts->align_sum));

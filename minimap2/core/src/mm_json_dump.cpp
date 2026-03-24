@@ -688,23 +688,26 @@ int mm_json_dump_timer_stats(const mm_timer_stats_t* ts,
 
     cJSON* seed = cJSON_CreateObject();
     cJSON_AddNumberToObject(seed, "sum_sec", ts->seed_sum);
-    cJSON_AddNumberToObject(seed, "avg_per_thread_sec", ts->seed_sum * inv);
-    cJSON_AddNumberToObject(seed, "min_sec", ts->seed_min);
-    cJSON_AddNumberToObject(seed, "max_sec", ts->seed_max);
+    cJSON_AddNumberToObject(seed, "total_per_thread_sec", ts->seed_sum * inv);
+    cJSON_AddNumberToObject(seed, "min_thread_batch_sec", ts->seed_min);
+    cJSON_AddNumberToObject(seed, "max_thread_batch_sec", ts->seed_max);
+    cJSON_AddNumberToObject(seed, "avg_thread_batch_sec", ts->seed_avg);
     cJSON_AddItemToObject(stages, "seed", seed);
 
     cJSON* chain = cJSON_CreateObject();
     cJSON_AddNumberToObject(chain, "sum_sec", ts->chain_sum);
-    cJSON_AddNumberToObject(chain, "avg_per_thread_sec", ts->chain_sum * inv);
-    cJSON_AddNumberToObject(chain, "min_sec", ts->chain_min);
-    cJSON_AddNumberToObject(chain, "max_sec", ts->chain_max);
+    cJSON_AddNumberToObject(chain, "total_per_thread_sec", ts->chain_sum * inv);
+    cJSON_AddNumberToObject(chain, "min_thread_batch_sec", ts->chain_min);
+    cJSON_AddNumberToObject(chain, "max_thread_batch_sec", ts->chain_max);
+    cJSON_AddNumberToObject(chain, "avg_thread_batch_sec", ts->chain_avg);
     cJSON_AddItemToObject(stages, "chain", chain);
 
     cJSON* align = cJSON_CreateObject();
     cJSON_AddNumberToObject(align, "sum_sec", ts->align_sum);
-    cJSON_AddNumberToObject(align, "avg_per_thread_sec", ts->align_sum * inv);
-    cJSON_AddNumberToObject(align, "min_sec", ts->align_min);
-    cJSON_AddNumberToObject(align, "max_sec", ts->align_max);
+    cJSON_AddNumberToObject(align, "total_per_thread_sec", ts->align_sum * inv);
+    cJSON_AddNumberToObject(align, "min_thread_batch_sec", ts->align_min);
+    cJSON_AddNumberToObject(align, "max_thread_batch_sec", ts->align_max);
+    cJSON_AddNumberToObject(align, "avg_thread_batch_sec", ts->align_avg);
     cJSON_AddItemToObject(stages, "align", align);
 
     cJSON_AddItemToObject(root, "stages", stages);
