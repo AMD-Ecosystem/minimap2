@@ -140,7 +140,7 @@ For detailed debug output of specific mapping stages (seed, chain, align), use t
 | `MM_DEBUG_CHAIN_VERBOSE` | OFF | Verbose output for `mm_map_chain` (chaining stage) |
 | `MM_DEBUG_ALIGN_VERBOSE` | OFF | Verbose output for `mm_map_align` (alignment stage) |
 
-These options print detailed information about anchors, chains, and alignments during mapping, useful for debugging and understanding the mapping pipeline.
+These options enable the stage-specific debug call sites that print detailed information about anchors, chains, and alignments during mapping. The debug sink remains the standard debug logger, which writes to stderr by default or to `--debug-log FILE` when that option is used.
 
 **Example:**
 ```bash
