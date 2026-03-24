@@ -164,7 +164,7 @@ TEST_F(MapAlignBehavioralTest, AlignBasicsAndDeterminism)
 		if (read.n > 0) {
 			mm_reg1_t* regs[1] = {nullptr};
 			int n_regs[1] = {0};
-			mm_map_align(mi, &opt, &read, regs, n_regs, &tbuf->timers[MM_TIME_ALIGN], km);
+			mm_map_align(mi, &opt, &read, regs, n_regs, &tbuf->timers.align, km);
 			if (n_regs[0] > 1) {
 				for (int i = 1; i < n_regs[0]; i++)
 					EXPECT_GE(regs[0][i - 1].score, regs[0][i].score)
@@ -182,7 +182,7 @@ TEST_F(MapAlignBehavioralTest, AlignBasicsAndDeterminism)
 		if (read.n > 0) {
 			mm_reg1_t* regs[1] = {nullptr};
 			int n_regs[1] = {0};
-			mm_map_align(mi, &opt, &read, regs, n_regs, &tbuf->timers[MM_TIME_ALIGN], km);
+			mm_map_align(mi, &opt, &read, regs, n_regs, &tbuf->timers.align, km);
 			for (int i = 0; i < n_regs[0]; i++) {
 				mm_reg1_t* r = &regs[0][i];
 				EXPECT_GE(r->qs, 0) << "Query start >= 0";
@@ -214,7 +214,7 @@ TEST_F(MapAlignBehavioralTest, AlignBasicsAndDeterminism)
 			if (read.n == 0) return results;
 			mm_reg1_t* regs[1] = {nullptr};
 			int n_regs[1] = {0};
-			mm_map_align(mi, &opt, &read, regs, n_regs, &tbuf->timers[MM_TIME_ALIGN], km);
+			mm_map_align(mi, &opt, &read, regs, n_regs, &tbuf->timers.align, km);
 			for (int i = 0; i < n_regs[0]; i++) {
 				results.push_back({regs[0][i].score, regs[0][i].qs, regs[0][i].qe,
 				    regs[0][i].rs, regs[0][i].re, (int32_t)regs[0][i].mapq,
@@ -259,7 +259,7 @@ TEST_F(MapAlignBehavioralTest, AlignQualityMetrics)
 		if (read.n > 0) {
 			mm_reg1_t* regs[1] = {nullptr};
 			int n_regs[1] = {0};
-			mm_map_align(mi, &opt, &read, regs, n_regs, &tbuf->timers[MM_TIME_ALIGN], km);
+			mm_map_align(mi, &opt, &read, regs, n_regs, &tbuf->timers.align, km);
 			if (n_regs[0] > 0) {
 				validateMappingQuality(regs[0], n_regs[0]);
 				const ExpectedAlignment* expected = tc.getPrimaryAlignment();
@@ -278,7 +278,7 @@ TEST_F(MapAlignBehavioralTest, AlignQualityMetrics)
 		if (read.n > 0) {
 			mm_reg1_t* regs[1] = {nullptr};
 			int n_regs[1] = {0};
-			mm_map_align(mi, &opt, &read, regs, n_regs, &tbuf->timers[MM_TIME_ALIGN], km);
+			mm_map_align(mi, &opt, &read, regs, n_regs, &tbuf->timers.align, km);
 			if (n_regs[0] > 0 && regs[0][0].p) {
 				mm_reg1_t* r = &regs[0][0];
 				CigarStats stats = validateCigar(r);
@@ -327,9 +327,9 @@ TEST_F(MapAlignBehavioralTest, AlignFlagVariants)
 		chain_read_t read = createRead(seq.name, seq.seq, km, seq.l_seq);
 		mm_reg1_t* regs[1] = {nullptr};
 		int n_regs[1] = {0};
-		mm_map_seed(mi, &opt_no_cigar, &read, &tbuf->timers[MM_TIME_SEED], km);
-		mm_map_chain(mi, &opt_no_cigar, &read, &tbuf->timers[MM_TIME_CHAIN], km);
-		mm_map_align(mi, &opt_no_cigar, &read, regs, n_regs, &tbuf->timers[MM_TIME_ALIGN], km);
+		mm_map_seed(mi, &opt_no_cigar, &read, &tbuf->timers.seed, km);
+		mm_map_chain(mi, &opt_no_cigar, &read, &tbuf->timers.chain, km);
+		mm_map_align(mi, &opt_no_cigar, &read, regs, n_regs, &tbuf->timers.align, km);
 		if (n_regs[0] > 0) {
 			EXPECT_GT(regs[0][0].score, 0) << "Should have positive score";
 			EXPECT_EQ(regs[0][0].p, nullptr) << "CIGAR should not be generated without MM_F_CIGAR flag";
@@ -345,7 +345,7 @@ TEST_F(MapAlignBehavioralTest, AlignFlagVariants)
 		if (read.n == 0) return std::make_pair(0, (mm_reg1_t*)nullptr);
 		mm_reg1_t* regs[1] = {nullptr};
 		int n_regs[1] = {0};
-		mm_map_align(mi, &mopts, &read, regs, n_regs, &tbuf->timers[MM_TIME_ALIGN], km);
+		mm_map_align(mi, &mopts, &read, regs, n_regs, &tbuf->timers.align, km);
 		return std::make_pair(n_regs[0], regs[0]);
 	};
 

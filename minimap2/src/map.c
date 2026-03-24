@@ -437,20 +437,20 @@ void mm_map_frag(const mm_idx_t* mi, int n_segs, const int* qlens, const char** 
 
 	// Stage 1: Seed - Find k-mer matches
 	MM_PROFILE_SEED("mm_map_seed");
-	mm_map_seed(mi, opt, &read, &b->timers[MM_TIME_SEED], b->km);
+	mm_map_seed(mi, opt, &read, &b->timers.seed, b->km);
 	MM_PROFILE_RANGE_POP();
 
 	// Stage 2: Chain - Link seeds into chains (if seeds were found)
 	if (read.n > 0) {
 		MM_PROFILE_CHAIN("mm_map_chain");
-		mm_map_chain(mi, opt, &read, &b->timers[MM_TIME_CHAIN], b->km);
+		mm_map_chain(mi, opt, &read, &b->timers.chain, b->km);
 		MM_PROFILE_RANGE_POP();
 	}
 
 	// Stage 3: Align - Perform sequence alignment (if chains were found)
 	if (read.n_u > 0) {
 		MM_PROFILE_ALIGN("mm_map_align");
-		mm_map_align(mi, opt, &read, regs, n_regs, &b->timers[MM_TIME_ALIGN], b->km);
+		mm_map_align(mi, opt, &read, regs, n_regs, &b->timers.align, b->km);
 		MM_PROFILE_RANGE_POP();
 	}
 
@@ -467,6 +467,16 @@ void mm_map_frag(const mm_idx_t* mi, int n_segs, const int* qlens, const char** 
 			km_destroy(b->km);
 			b->km = km_init();
 		}
+	}
+
+	// Accumulate per-read timers into opt->timer_stats for direct API callers
+	if (opt->timer_stats) {
+		opt->timer_stats->seed_sum  += b->timers.seed;
+		opt->timer_stats->chain_sum += b->timers.chain;
+		opt->timer_stats->align_sum += b->timers.align;
+		b->timers.seed  = 0.0;
+		b->timers.chain = 0.0;
+		b->timers.align = 0.0;
 	}
 
 	MM_PROFILE_FUNCTION_END();
@@ -502,52 +512,68 @@ mm_reg1_t* mm_map(const mm_idx_t* mi, int qlen, const char* seq, int* n_regs, mm
  * Collects and aggregates timing information from each thread's buffer.
  * Calculates min/max/avg times for seed, chain, and align stages.
  * Useful for performance profiling and load balancing analysis.
- * Currently disabled - returns early without processing.
  */
 static void mm_consolidate_timers(step_t* s, pipeline_t* p)
 {
-	// TODO: disabled for sysbio submission
-	return;
-	mm_time_seed_min = 0;
-	mm_time_chain_min = 0;
-	mm_time_align_min = 0;
-	mm_time_seed_max = 0;
-	mm_time_chain_max = 0;
-	mm_time_align_max = 0;
-	mm_time_seed_avg = 0;
-	mm_time_chain_avg = 0;
-	mm_time_align_avg = 0;
-	for (int i = 0; i < p->n_threads; ++i) {
-		mm_time_seed_min = MIN(mm_time_seed_min, s->buf[i]->timers[MM_TIME_SEED]);
-		mm_time_chain_min = MIN(mm_time_chain_min, s->buf[i]->timers[MM_TIME_CHAIN]);
-		mm_time_align_min = MIN(mm_time_align_min, s->buf[i]->timers[MM_TIME_ALIGN]);
-		mm_time_seed_max = MAX(mm_time_seed_max, s->buf[i]->timers[MM_TIME_SEED]);
-		mm_time_chain_max = MAX(mm_time_chain_max, s->buf[i]->timers[MM_TIME_CHAIN]);
-		mm_time_align_max = MAX(mm_time_align_max, s->buf[i]->timers[MM_TIME_ALIGN]);
-		mm_time_seed_avg += s->buf[i]->timers[MM_TIME_SEED];
-		mm_time_chain_avg += s->buf[i]->timers[MM_TIME_CHAIN];
-		mm_time_align_avg += s->buf[i]->timers[MM_TIME_ALIGN];
-		mm_time_seed_sum += s->buf[i]->timers[MM_TIME_SEED];
-		mm_time_chain_sum += s->buf[i]->timers[MM_TIME_CHAIN];
-		mm_time_align_sum += s->buf[i]->timers[MM_TIME_ALIGN];
-	}
-	mm_time_seed_avg /= p->n_threads;
-	mm_time_chain_avg /= p->n_threads;
-	mm_time_align_avg /= p->n_threads;
+	if (p->n_threads <= 0 || !p->opt->timer_stats)
+		return;
 
+	mm_timer_stats_t *ts = p->opt->timer_stats;
+
+	// Accumulate per-thread sums (always needed for run-level totals)
+	double batch_sum[3] = {0.0, 0.0, 0.0};
+	for (int i = 0; i < p->n_threads; ++i) {
+		batch_sum[0] += s->buf[i]->timers.seed;
+		batch_sum[1] += s->buf[i]->timers.chain;
+		batch_sum[2] += s->buf[i]->timers.align;
+	}
+
+	ts->seed_sum += batch_sum[0];
+	ts->chain_sum += batch_sum[1];
+	ts->align_sum += batch_sum[2];
+
+	// Min/max/avg only needed for debug output
 	if (mm_dbg_flag & MM_DBG_PRINT_QNAME) {
+		const double inv_threads = 1.0 / (double)p->n_threads;
+		double batch_min[3], batch_max[3];
+
+		batch_min[0] = batch_max[0] = s->buf[0]->timers.seed;
+		batch_min[1] = batch_max[1] = s->buf[0]->timers.chain;
+		batch_min[2] = batch_max[2] = s->buf[0]->timers.align;
+
+		for (int i = 1; i < p->n_threads; ++i) {
+			const double t_s = s->buf[i]->timers.seed;
+			const double tc = s->buf[i]->timers.chain;
+			const double ta = s->buf[i]->timers.align;
+			batch_min[0] = MIN(batch_min[0], t_s);
+			batch_min[1] = MIN(batch_min[1], tc);
+			batch_min[2] = MIN(batch_min[2], ta);
+			batch_max[0] = MAX(batch_max[0], t_s);
+			batch_max[1] = MAX(batch_max[1], tc);
+			batch_max[2] = MAX(batch_max[2], ta);
+		}
+
+		ts->seed_min = batch_min[0];  ts->seed_max = batch_max[0];
+		ts->chain_min = batch_min[1]; ts->chain_max = batch_max[1];
+		ts->align_min = batch_min[2]; ts->align_max = batch_max[2];
+
+		ts->seed_avg = ts->seed_sum * inv_threads;
+		ts->chain_avg = ts->chain_sum * inv_threads;
+		ts->align_avg = ts->align_sum * inv_threads;
+
+		const double batch_savg = batch_sum[0] * inv_threads;
+		const double batch_cavg = batch_sum[1] * inv_threads;
+		const double batch_aavg = batch_sum[2] * inv_threads;
+
 		mm_log_debug("----------------------------------------------------");
 		mm_log_debug("              Min (sec)  Max (sec)  Avg (sec)  ");
 		mm_log_debug("----------------------------------------------------");
-		mm_log_debug("Seed    = %11.3f %11.3f %11.3f",
-		    mm_time_seed_min, mm_time_seed_max, mm_time_seed_avg);
-		mm_log_debug("Chain   = %11.3f %11.3f %11.3f",
-		    mm_time_chain_min, mm_time_chain_max, mm_time_chain_avg);
-		mm_log_debug("Align   = %11.3f %11.3f %11.3f",
-		    mm_time_align_min, mm_time_align_max, mm_time_align_avg);
+		mm_log_debug("Seed    = %11.3f %11.3f %11.3f", batch_min[0], batch_max[0], batch_savg);
+		mm_log_debug("Chain   = %11.3f %11.3f %11.3f", batch_min[1], batch_max[1], batch_cavg);
+		mm_log_debug("Align   = %11.3f %11.3f %11.3f", batch_min[2], batch_max[2], batch_aavg);
 		mm_log_debug("----------------------------------------------------");
-		mm_log_debug("Avg (seed + chain + align) per thread = %.3f secs", (mm_time_seed_avg + mm_time_chain_avg + mm_time_align_avg));
-		mm_log_debug("Total (seed + chain + align) (all batches) for %d thread(s) = %.3f secs", p->n_threads, (mm_time_seed_sum + mm_time_chain_sum + mm_time_align_sum));
+		mm_log_debug("Avg (seed + chain + align) per thread (this batch) = %.3f secs", (batch_savg + batch_cavg + batch_aavg));
+		mm_log_debug("Total (seed + chain + align) (all batches) for %d thread(s) = %.3f secs", p->n_threads, (ts->seed_sum + ts->chain_sum + ts->align_sum));
 	}
 }
 
@@ -729,7 +755,7 @@ static int process_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, double* timer, 
 		for (; kernel_batch.count < tr->launched_batch.count; kernel_batch.count++) {
 			if (mm_verbose >= 2)
 				mm_log_warn("Run CPU kernel for read %d", kernel_batch.count);
-			mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], timer, tr->launched_batch.km);
+			mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], NULL, tr->launched_batch.km);
 		}
 		assert(kernel_batch.count == tr->launched_batch.count);
 
@@ -781,7 +807,7 @@ static void finish_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, double* timer, 
 	for (; kernel_batch.count < tr->launched_batch.count; kernel_batch.count++) {
 		if (mm_verbose >= 2)
 			mm_log_warn("Run CPU kernel for read %d", kernel_batch.count);
-		mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], timer, kernel_batch.km);
+		mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], NULL, kernel_batch.km);
 	}
 	assert(kernel_batch.count == tr->launched_batch.count);
 
@@ -943,7 +969,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 		read_ptr += n_indep_reads; // Move past prepared reads
 
 		// Run seeding
-		process_seeding_batch(s, read_ptr, n_indep_reads, &b->timers[MM_TIME_SEED], km, target_batch);
+		process_seeding_batch(s, read_ptr, n_indep_reads, &b->timers.seed, km, target_batch);
 
 		// Check if batch is full
 		mm_trbuf_is_full(tr, s);
@@ -955,19 +981,22 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 	// ========== Phase 2: Chaining ==========
 	while (tr->is_full || (i_in == -1 && tr->has_launched)) {
 		MM_PROFILE_CHAIN("worker_chain");
-		double t1 = realtime();
+		double t1 = 0.0;
+		int track_chain_wall_time = 0;
 
 		if (tr->is_full) {
 #ifdef MM_ENABLE_HIP
 			if ((s->p->opt->flag & MM_F_GPU_CHAIN) && !(s->p->opt->flag & MM_F_RMQ)) {
 				// GPU chaining path
+				track_chain_wall_time = 1;
+				t1 = realtime();
 				MM_PROFILE_CHAIN("gpu_chain_batch");
-				process_chaining_batch_gpu(s, tr, &b->timers[MM_TIME_CHAIN], tid);
+				process_chaining_batch_gpu(s, tr, &b->timers.chain, tid);
 				MM_PROFILE_RANGE_POP();
 			} else {
 #endif
 				// CPU chaining path
-				process_chaining_batch_cpu(s, &tr->acc_batch, &b->timers[MM_TIME_CHAIN]);
+				process_chaining_batch_cpu(s, &tr->acc_batch, &b->timers.chain);
 
 				// Rotate batches
 				mm_batch_trbuf_t kernel_batch = tr->acc_batch;
@@ -981,13 +1010,16 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 		} else if ((s->p->opt->flag & MM_F_GPU_CHAIN) && !(s->p->opt->flag & MM_F_RMQ)) {
 			// Finish GPU chaining at end of input
 			assert(i_in == -1 && tr->has_launched);
+			track_chain_wall_time = 1;
+			t1 = realtime();
 			MM_PROFILE_CHAIN("gpu_chain_finish");
-			finish_chaining_batch_gpu(s, tr, &b->timers[MM_TIME_CHAIN], tid);
+			finish_chaining_batch_gpu(s, tr, &b->timers.chain, tid);
 			MM_PROFILE_RANGE_POP();
 #endif
 		}
 
-		b->timers[MM_TIME_CHAIN] += realtime() - t1;
+		if (track_chain_wall_time)
+			b->timers.chain += realtime() - t1;
 		MM_PROFILE_RANGE_POP();
 
 		// ========== Phase 3: Alignment ==========
@@ -995,7 +1027,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 			MM_PROFILE_ALIGN("worker_align");
 			mm_batch_trbuf_t* batch = &tr->pending_batch;
 
-			process_alignment_batch(s, batch, &b->timers[MM_TIME_ALIGN], pe_ori, t);
+			process_alignment_batch(s, batch, &b->timers.align, pe_ori, t);
 
 			// Reset batch for reuse
 			mm_trbuf_batch_reset(batch, s->batch_max_reads, s->p->opt);

@@ -185,6 +185,9 @@ int main(int argc, char *argv[])
 	liftrlimit();
 	mm_realtime0 = realtime();
 	mm_set_opt(0, &ipt, &opt);
+	mm_timer_stats_t ts;
+	mm_timer_stats_init(&ts);
+	opt.timer_stats = &ts;
 	
 	// Initialize async logging system (will be re-initialized if --debug-log is provided)
 	mm_log_init(1, NULL);  // 1 = async mode, NULL = stderr for debug
@@ -579,21 +582,17 @@ int main(int argc, char *argv[])
 		for (i = 0; i < argc && pos < (int)sizeof(cmd_buf) - 1; ++i)
 			pos += snprintf(cmd_buf + pos, sizeof(cmd_buf) - pos, "%s%s", i ? " " : "", argv[i]);
 		mm_log_info("[M::%s] CMD: %s", __func__, cmd_buf);
-		// TODO: disabled because timer is not updated. 
-		// mm_log_info("[M::%s] Real time: %.3f sec; CPU: %.3f sec; Peak RSS: %.3f GB", __func__, realtime() - mm_realtime0, cputime(), peakrss() / 1024.0 / 1024.0 / 1024.0);
-		// fprintf(stderr, "----------------------------------------------------\n");
-		// fprintf(stderr, "              Sum (sec)  Avg (sec)  \n");
-		// fprintf(stderr, "----------------------------------------------------\n");
-        // fprintf(stderr, "Seed    = %11.3f %11.3f\n", mm_time_seed_sum,
-        //         mm_time_seed_sum / (double)n_threads);
-        // fprintf(stderr, "Chain   = %11.3f %11.3f\n", mm_time_chain_sum,
-        //         mm_time_chain_sum / (double)n_threads);
-        // fprintf(stderr, "Align   = %11.3f %11.3f\n", mm_time_align_sum,
-        //         mm_time_align_sum / (double)n_threads);
-        // fprintf(stderr,
-        //         "----------------------------------------------------\n");
-        // // fprintf(stderr, "Avg (seed + chain + align) per thread = %.3f secs\n", (mm_time_seed_sum + mm_time_chain_sum + mm_time_align_sum)/(double)n_threads);
-		// fprintf(stderr, "Total (seed + chain + align) for %d thread(s) = %.3f secs\n", n_threads, (mm_time_seed_sum + mm_time_chain_sum + mm_time_align_sum));
+		mm_log_info("[M::%s] Real time: %.3f sec; CPU: %.3f sec; Peak RSS: %.3f GB", __func__, realtime() - mm_realtime0, cputime(), peakrss() / 1024.0 / 1024.0 / 1024.0);
+		const double total_sum = ts.seed_sum + ts.chain_sum + ts.align_sum;
+		const double inv = 1.0 / (double)n_threads;
+		mm_log_debug("----------------------------------------------------");
+		mm_log_debug("              Sum (sec)  Avg (sec)  ");
+		mm_log_debug("----------------------------------------------------");
+		mm_log_debug("Seed    = %11.3f %11.3f", ts.seed_sum, ts.seed_sum * inv);
+		mm_log_debug("Chain   = %11.3f %11.3f", ts.chain_sum, ts.chain_sum * inv);
+		mm_log_debug("Align   = %11.3f %11.3f", ts.align_sum, ts.align_sum * inv);
+		mm_log_debug("----------------------------------------------------");
+		mm_log_debug("Total (seed + chain + align) for %d thread(s) = %.3f secs", n_threads, total_sum);
 	}
 	
 	// Shutdown logging system and flush buffers

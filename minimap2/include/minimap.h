@@ -25,6 +25,7 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/types.h>
 
 #define MM_F_NO_DIAG       0x001 // no exact diagonal hit
@@ -84,8 +85,6 @@
 #define MM_CIGAR_X_MISMATCH 8
 
 #define MM_CIGAR_STR  "MIDNSHP=XB"
-
-#define MM_N_THR_TIMERS 8
 
 #ifdef __cplusplus
 extern "C" {
@@ -164,6 +163,24 @@ typedef struct {
 	uint64_t batch_size;
 } mm_idxopt_t;
 
+// Per-thread timing accumulators for seed/chain/align stages
+typedef struct {
+    double seed;
+    double chain;
+    double align;
+} mm_tbuf_timers_t;
+
+// Consolidated timing statistics for seed/chain/align stages
+typedef struct {
+    double seed_min, seed_max, seed_avg, seed_sum;
+    double chain_min, chain_max, chain_avg, chain_sum;
+    double align_min, align_max, align_avg, align_sum;
+} mm_timer_stats_t;
+
+static inline void mm_timer_stats_init(mm_timer_stats_t *ts) {
+    if (ts) memset(ts, 0, sizeof(mm_timer_stats_t));
+}
+
 typedef struct {
 	int64_t flag;    // see MM_F_* macros
 	int seed;
@@ -222,6 +239,8 @@ typedef struct {
     size_t gpu_chain_max_anchors;
     int gpu_chain_min_n;
 	char gpu_config_file[1024];
+
+	mm_timer_stats_t *timer_stats; // optional timing statistics (NULL to skip)
 } mm_mapopt_t;
 
 // index reader
@@ -242,25 +261,6 @@ typedef struct mm_tbuf_s mm_tbuf_t;
 // global variables
 extern int mm_verbose, mm_dbg_flag; // verbose level: 0 for no info, 1 for error, 2 for warning, 3 for message (default); debugging flag
 extern double mm_realtime0; // wall-clock timer
-
-typedef enum {
-    MM_TIME_SEED=0,
-    MM_TIME_CHAIN,
-    MM_TIME_ALIGN
-} mm_thr_timer_t;
-
-extern double mm_time_seed_min; // timer for seeding (min for all threads)
-extern double mm_time_seed_max; // timer for seeding (max for all threads)
-extern double mm_time_seed_avg; // timer for seeding (avg of all threads)
-extern double mm_time_seed_sum; // timer for seeding (sum of all threads)
-extern double mm_time_chain_min; // timer for chaining (min for all threads)
-extern double mm_time_chain_max; // timer for chaining (max for all threads)
-extern double mm_time_chain_avg; // timer for chaining (avg of all threads)
-extern double mm_time_chain_sum; // timer for chaining (sum of all threads)
-extern double mm_time_align_min; // timer for alignment (min for all threads)
-extern double mm_time_align_max; // timer for alignment (max for all threads)
-extern double mm_time_align_avg; // timer for alignment (avg of all threads)
-extern double mm_time_align_sum; // timer for alignment (sum of all threads)
 
 /**
  * Set default or preset parameters

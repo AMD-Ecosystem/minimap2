@@ -100,7 +100,7 @@ TEST_P(GpuChainParamTest, VerifyAllChainsVsCpuBaseline) {
     // Seed the read, then run GPU chaining
     ScopedMemPool km;
     chain_read_t read = createReadFromSeq(km, getPrimaryQuery());
-    mm_map_seed(mi, &opt, &read, &tbuf->timers[MM_TIME_SEED], km);
+    mm_map_seed(mi, &opt, &read, &tbuf->timers.seed, km);
 
     if (read.n < GpuEnvironment::s_min_n) {
         GTEST_SKIP() << "Too few anchors (" << read.n << ") for GPU chaining (min: " << GpuEnvironment::s_min_n << ")";
@@ -141,7 +141,7 @@ TEST_F(GpuChainBehavioralTest, GpuChainDeterminismAndBasics) {
         for (int iter = 0; iter < 3; iter++) {
             ScopedMemPool km;
             chain_read_t read = createReadFromSeq(km, getPrimaryQuery());
-            mm_map_seed(mi, &opt, &read, &tbuf->timers[MM_TIME_SEED], km);
+            mm_map_seed(mi, &opt, &read, &tbuf->timers.seed, km);
 
             if (read.n < GpuEnvironment::s_min_n) {
                 GTEST_SKIP() << "Too few anchors for GPU chaining";
@@ -174,7 +174,7 @@ TEST_F(GpuChainBehavioralTest, GpuChainDeterminismAndBasics) {
     {
         ScopedMemPool km;
         chain_read_t read = createRead("no_match", "NNNNNNNN", km, 8);
-        mm_map_seed(mi, &opt, &read, &tbuf->timers[MM_TIME_SEED], km);
+        mm_map_seed(mi, &opt, &read, &tbuf->timers.seed, km);
 
         if (read.n >= GpuEnvironment::s_min_n) {
             runGpuChaining(mi, &opt, &read, 1, km);
@@ -191,7 +191,7 @@ TEST_F(GpuChainBehavioralTest, GpuChainDeterminismAndBasics) {
 
         ScopedMemPool km;
         chain_read_t read = createRead("short_query", subseq.data(), km, qlen);
-        mm_map_seed(mi, &opt, &read, &tbuf->timers[MM_TIME_SEED], km);
+        mm_map_seed(mi, &opt, &read, &tbuf->timers.seed, km);
 
         if (read.n > 0 && read.n >= GpuEnvironment::s_min_n) {
             runGpuChaining(mi, &opt, &read, 1, km);
@@ -208,7 +208,7 @@ TEST_F(GpuChainBehavioralTest, GpuChainDeterminismAndBasics) {
 
         for (int i = 0; i < batch_size; i++) {
             reads[i] = createReadFromSeq(km, getPrimaryQuery());
-            mm_map_seed(mi, &opt, &reads[i], &tbuf->timers[MM_TIME_SEED], km);
+            mm_map_seed(mi, &opt, &reads[i], &tbuf->timers.seed, km);
         }
 
         // All reads are identical, so either all or none meet the threshold
@@ -238,7 +238,7 @@ TEST_F(GpuChainBehavioralTest, GpuChainStructureAndOrdering) {
 
     ScopedMemPool km;
     chain_read_t read = createReadFromSeq(km, getPrimaryQuery());
-    mm_map_seed(mi, &opt, &read, &tbuf->timers[MM_TIME_SEED], km);
+    mm_map_seed(mi, &opt, &read, &tbuf->timers.seed, km);
 
     if (read.n < GpuEnvironment::s_min_n) {
         GTEST_SKIP() << "Too few anchors for GPU chaining";

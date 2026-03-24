@@ -287,7 +287,7 @@ protected:
         if (read.n > 0) {
             mm_reg1_t* r[1] = {nullptr};
             int nr[1] = {0};
-            mm_map_align(mi, use_opt ? use_opt : &opt, &read, r, nr, &tbuf->timers[MM_TIME_ALIGN], res->km);
+            mm_map_align(mi, use_opt ? use_opt : &opt, &read, r, nr, &tbuf->timers.align, res->km);
             res->regs = r[0];
             res->n_regs = nr[0];
         }
