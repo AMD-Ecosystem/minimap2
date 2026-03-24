@@ -474,6 +474,8 @@ void mm_map_frag(const mm_idx_t* mi, int n_segs, const int* qlens, const char** 
 		opt->timer_stats->seed_sum  += b->timers.seed;
 		opt->timer_stats->chain_sum += b->timers.chain;
 		opt->timer_stats->align_sum += b->timers.align;
+		opt->timer_stats->batch_count += 1;
+		opt->timer_stats->query_count += (uint64_t)n_segs;
 		b->timers.seed  = 0.0;
 		b->timers.chain = 0.0;
 		b->timers.align = 0.0;
@@ -531,6 +533,8 @@ static void mm_consolidate_timers(step_t* s, pipeline_t* p)
 	ts->seed_sum += batch_sum[0];
 	ts->chain_sum += batch_sum[1];
 	ts->align_sum += batch_sum[2];
+	ts->batch_count += 1;
+	ts->query_count += (uint64_t)s->n_seq;
 
 	// Min/max/avg only needed for debug output
 	if (mm_dbg_flag & MM_DBG_PRINT_QNAME) {

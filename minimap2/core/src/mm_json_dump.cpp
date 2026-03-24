@@ -197,7 +197,8 @@ int mm_json_dump_init(void) {
         if (mkdir_p(base_dir + "/seeds") != 0 ||
             mkdir_p(base_dir + "/chains") != 0 ||
             mkdir_p(base_dir + "/alignments") != 0 ||
-            mkdir_p(base_dir + "/full") != 0) {
+            mkdir_p(base_dir + "/full") != 0 ||
+            mkdir_p(base_dir + "/stats") != 0) {
             mm_log_warn("Failed to create JSON dump subdirectories in: %s", base_dir.c_str());
             return -1;
         }
@@ -643,6 +644,77 @@ int mm_json_dump_full(const char* qname, const chain_read_t* read,
     std::string safe_name = sanitize_filename(qname);
     std::string filepath = get_output_dir() + "/full/" + safe_name + ".json";
     
+    int ret = write_json_file(filepath, root);
+    cJSON_Delete(root);
+    return ret;
+}
+
+int mm_json_dump_timer_stats(const mm_timer_stats_t* ts,
+                             double wall_time,
+                             double cpu_time,
+                             double peak_rss_gb,
+                             int n_threads) {
+    if (!g_json_dump_enabled.load(std::memory_order_acquire) || !ts)
+        return 0;
+
+    if (!g_json_dump_initialized.load(std::memory_order_acquire))
+        mm_json_dump_init();
+
+    cJSON* root = cJSON_CreateObject();
+    if (!root) return -1;
+
+    const double total_sum = ts->seed_sum + ts->chain_sum + ts->align_sum;
+    const double inv = n_threads > 0 ? (1.0 / (double)n_threads) : 0.0;
+    const double stage_per_thread_equiv = total_sum * inv;
+    const double overhead = wall_time - stage_per_thread_equiv;
+    const double per_batch_thread = (ts->batch_count > 0 && n_threads > 0)
+        ? (total_sum / ((double)n_threads * (double)ts->batch_count)) : 0.0;
+    const double per_query = (ts->query_count > 0)
+        ? (total_sum / (double)ts->query_count) : 0.0;
+
+    cJSON_AddNumberToObject(root, "n_threads", n_threads);
+    cJSON_AddNumberToObject(root, "wall_time_sec", wall_time);
+    cJSON_AddNumberToObject(root, "cpu_time_sec", cpu_time);
+    cJSON_AddNumberToObject(root, "peak_rss_gb", peak_rss_gb);
+
+    json_add_uint64(root, "batch_count", ts->batch_count);
+    json_add_uint64(root, "query_count", ts->query_count);
+
+    cJSON* stages = cJSON_CreateObject();
+    if (!stages) {
+        cJSON_Delete(root);
+        return -1;
+    }
+
+    cJSON* seed = cJSON_CreateObject();
+    cJSON_AddNumberToObject(seed, "sum_sec", ts->seed_sum);
+    cJSON_AddNumberToObject(seed, "avg_per_thread_sec", ts->seed_sum * inv);
+    cJSON_AddNumberToObject(seed, "min_sec", ts->seed_min);
+    cJSON_AddNumberToObject(seed, "max_sec", ts->seed_max);
+    cJSON_AddItemToObject(stages, "seed", seed);
+
+    cJSON* chain = cJSON_CreateObject();
+    cJSON_AddNumberToObject(chain, "sum_sec", ts->chain_sum);
+    cJSON_AddNumberToObject(chain, "avg_per_thread_sec", ts->chain_sum * inv);
+    cJSON_AddNumberToObject(chain, "min_sec", ts->chain_min);
+    cJSON_AddNumberToObject(chain, "max_sec", ts->chain_max);
+    cJSON_AddItemToObject(stages, "chain", chain);
+
+    cJSON* align = cJSON_CreateObject();
+    cJSON_AddNumberToObject(align, "sum_sec", ts->align_sum);
+    cJSON_AddNumberToObject(align, "avg_per_thread_sec", ts->align_sum * inv);
+    cJSON_AddNumberToObject(align, "min_sec", ts->align_min);
+    cJSON_AddNumberToObject(align, "max_sec", ts->align_max);
+    cJSON_AddItemToObject(stages, "align", align);
+
+    cJSON_AddItemToObject(root, "stages", stages);
+    cJSON_AddNumberToObject(root, "stage_total_sum_sec", total_sum);
+    cJSON_AddNumberToObject(root, "stage_per_thread_equiv_sec", stage_per_thread_equiv);
+    cJSON_AddNumberToObject(root, "avg_total_per_thread_per_batch_sec", per_batch_thread);
+    cJSON_AddNumberToObject(root, "avg_total_per_query_sec", per_query);
+    cJSON_AddNumberToObject(root, "approx_non_stage_overhead_sec", overhead);
+
+    std::string filepath = get_output_dir() + "/stats/timer_summary.json";
     int ret = write_json_file(filepath, root);
     cJSON_Delete(root);
     return ret;

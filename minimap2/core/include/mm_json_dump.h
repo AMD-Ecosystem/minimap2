@@ -146,6 +146,25 @@ int mm_json_dump_full(const char* qname, const chain_read_t* read,
                       int n_segs, const int* n_regs, mm_reg1_t** regs,
                       const mm_idx_t* mi);
 
+/**
+ * @brief Dump run-level timer statistics summary
+ *
+ * Creates a single JSON file with consolidated timer and overhead metrics.
+ * File: {output_dir}/stats/timer_summary.json
+ *
+ * @param ts Timer stats structure
+ * @param wall_time Total wall time in seconds
+ * @param cpu_time Total CPU time in seconds
+ * @param peak_rss_gb Peak RSS in GB
+ * @param n_threads Number of threads used for mapping
+ * @return 0 on success, -1 on failure
+ */
+int mm_json_dump_timer_stats(const mm_timer_stats_t* ts,
+                             double wall_time,
+                             double cpu_time,
+                             double peak_rss_gb,
+                             int n_threads);
+
 #ifdef __cplusplus
 }
 #endif

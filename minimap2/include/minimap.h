@@ -175,6 +175,8 @@ typedef struct {
     double seed_min, seed_max, seed_avg, seed_sum;
     double chain_min, chain_max, chain_avg, chain_sum;
     double align_min, align_max, align_avg, align_sum;
+	uint64_t batch_count;
+	uint64_t query_count;
 } mm_timer_stats_t;
 
 static inline void mm_timer_stats_init(mm_timer_stats_t *ts) {
