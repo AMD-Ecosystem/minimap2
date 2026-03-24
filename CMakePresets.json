@@ -187,30 +187,79 @@
       }
     },
     {
-      "name": "deb-package",
-      "displayName": "Debian Package (CPU)",
-      "description": "Release build configured for .deb package creation (CPU-only)",
+      "name": "package-base",
+      "hidden": true,
       "inherits": "default",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "GPU": "NONE",
-        "BUILD_DEB_PACKAGE": "ON",
         "BUILD_EXTRA": "OFF",
         "BUILD_TESTING": "OFF"
+      }
+    },
+    {
+      "name": "package-base-amd",
+      "hidden": true,
+      "inherits": "package-base",
+      "cacheVariables": {
+        "GPU": "AMD",
+        "GPUARCH": "gfx942;gfx950"
+      }
+    },
+    {
+      "name": "deb-package",
+      "displayName": "Debian Package (CPU)",
+      "description": "Release build configured for .deb package creation (CPU-only)",
+      "inherits": "package-base",
+      "cacheVariables": {
+        "GPU": "NONE",
+        "BUILD_DEB_PACKAGE": "ON"
       }
     },
     {
       "name": "deb-package-amd",
       "displayName": "Debian Package (AMD GPU)",
       "description": "Release build configured for .deb package creation with AMD GPU support",
-      "inherits": "default",
+      "inherits": "package-base-amd",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release",
-        "GPU": "AMD",
-        "GPUARCH": "gfx942;gfx950",
-        "BUILD_DEB_PACKAGE": "ON",
-        "BUILD_EXTRA": "OFF",
-        "BUILD_TESTING": "OFF"
+        "BUILD_DEB_PACKAGE": "ON"
+      }
+    },
+    {
+      "name": "rpm-package",
+      "displayName": "RPM Package (CPU)",
+      "description": "Release build configured for .rpm package creation (CPU-only)",
+      "inherits": "package-base",
+      "cacheVariables": {
+        "GPU": "NONE",
+        "BUILD_RPM_PACKAGE": "ON"
+      }
+    },
+    {
+      "name": "rpm-package-amd",
+      "displayName": "RPM Package (AMD GPU)",
+      "description": "Release build configured for .rpm package creation with AMD GPU support",
+      "inherits": "package-base-amd",
+      "cacheVariables": {
+        "BUILD_RPM_PACKAGE": "ON"
+      }
+    },
+    {
+      "name": "sles-rpm-package",
+      "displayName": "SLES 15 RPM Package (CPU)",
+      "description": "Release build configured for SLES 15 .rpm package creation (CPU-only)",
+      "inherits": "package-base",
+      "cacheVariables": {
+        "GPU": "NONE",
+        "BUILD_SLES_RPM_PACKAGE": "ON"
+      }
+    },
+    {
+      "name": "sles-rpm-package-amd",
+      "displayName": "SLES 15 RPM Package (AMD GPU)",
+      "description": "Release build configured for SLES 15 .rpm package creation with AMD GPU support",
+      "inherits": "package-base-amd",
+      "cacheVariables": {
+        "BUILD_SLES_RPM_PACKAGE": "ON"
       }
     }
   ],
@@ -308,6 +357,26 @@
     {
       "name": "deb-package-amd",
       "configurePreset": "deb-package-amd",
+      "jobs": 0
+    },
+    {
+      "name": "rpm-package",
+      "configurePreset": "rpm-package",
+      "jobs": 0
+    },
+    {
+      "name": "rpm-package-amd",
+      "configurePreset": "rpm-package-amd",
+      "jobs": 0
+    },
+    {
+      "name": "sles-rpm-package",
+      "configurePreset": "sles-rpm-package",
+      "jobs": 0
+    },
+    {
+      "name": "sles-rpm-package-amd",
+      "configurePreset": "sles-rpm-package-amd",
       "jobs": 0
     }
   ],

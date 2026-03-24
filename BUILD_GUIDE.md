@@ -221,6 +221,10 @@ CMakePresets.json provides pre-configured build configurations for common scenar
 **Packaging Presets:**
 - `deb-package` - Build a Debian package (CPU-only)
 - `deb-package-amd` - Build a Debian package with AMD GPU support
+- `rpm-package` - Build an RPM package (CPU-only)
+- `rpm-package-amd` - Build an RPM package with AMD GPU support
+- `sles-rpm-package` - Build a SLES 15 RPM package (CPU-only)
+- `sles-rpm-package-amd` - Build a SLES 15 RPM package with AMD GPU support
 
 ### Using Presets
 
@@ -343,6 +347,120 @@ The following CMake variables can be overridden at configure time:
 | `CPACK_PACKAGE_VERSION` | `${PROJECT_VERSION}` | Package version string |
 | `CPACK_DEBIAN_PACKAGE_MAINTAINER` | `AMD Corporation` | Maintainer field |
 | `CPACK_DEBIAN_PACKAGE_DEPENDS` | `zlib1g (>= 1:1.2.11)` | Runtime dependencies |
+
+When building with `GPU=AMD`, the dependency `hip-runtime-amd` is
+appended automatically.
+
+## Building an RPM Package (.rpm)
+
+minimap2 supports building RPM packages using CPack. The `.rpm` can be
+installed on RHEL, CentOS, Fedora, Rocky Linux, and other RPM-based systems
+with `rpm -i` or `dnf install`.
+
+### Using Presets (Recommended)
+
+```bash
+# CPU-only .rpm
+cmake --preset rpm-package
+cmake --build --preset rpm-package
+cd out/rpm-package/build && cpack -G RPM
+
+# AMD GPU .rpm (requires ROCm)
+cmake --preset rpm-package-amd
+cmake --build --preset rpm-package-amd
+cd out/rpm-package-amd/build && cpack -G RPM
+```
+
+The `.rpm` file is written to `out/<preset>/build/packages/`.
+
+### Manual Configuration
+
+```bash
+mkdir build-rpm && cd build-rpm
+cmake -DCMAKE_BUILD_TYPE=Release -DGPU=NONE -DBUILD_RPM_PACKAGE=ON -DCMAKE_INSTALL_PREFIX=/usr ..
+cmake --build . -j $(nproc)
+cpack -G RPM          # creates the .rpm in packages/
+```
+
+### Installing / Removing the Package
+
+```bash
+# Install (Fedora/RHEL 8+/Rocky)
+sudo dnf install packages/minimap2-*.rpm
+
+# Install (RHEL 7/CentOS 7)
+sudo yum install packages/minimap2-*.rpm
+
+# Install (direct)
+sudo rpm -ivh packages/minimap2-*.rpm
+
+# Remove
+sudo rpm -e minimap2
+```
+
+### Customizing the Package
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `BUILD_RPM_PACKAGE` | `OFF` | Enable/disable CPack RPM generation |
+| `CPACK_PACKAGE_VERSION` | `${PROJECT_VERSION}` | Package version string |
+| `CPACK_RPM_PACKAGE_RELEASE` | `1` (or `0.1.alphaN`) | RPM release field |
+| `CPACK_RPM_PACKAGE_REQUIRES` | `zlib >= 1.2.11` | Runtime dependencies |
+
+When building with `GPU=AMD`, the dependency `hip-runtime-amd` is
+appended automatically.
+
+## Building a SLES 15 RPM Package (.rpm)
+
+SLES 15 (SUSE Linux Enterprise Server) uses different package naming
+conventions. A dedicated preset handles these differences.
+
+### Using Presets (Recommended)
+
+```bash
+# CPU-only SLES 15 .rpm
+cmake --preset sles-rpm-package
+cmake --build --preset sles-rpm-package
+cd out/sles-rpm-package/build && cpack -G RPM
+
+# AMD GPU SLES 15 .rpm (requires ROCm)
+cmake --preset sles-rpm-package-amd
+cmake --build --preset sles-rpm-package-amd
+cd out/sles-rpm-package-amd/build && cpack -G RPM
+```
+
+The `.rpm` file is written to `out/<preset>/build/packages/`.
+
+### Manual Configuration
+
+```bash
+mkdir build-sles-rpm && cd build-sles-rpm
+cmake -DCMAKE_BUILD_TYPE=Release -DGPU=NONE -DBUILD_SLES_RPM_PACKAGE=ON -DCMAKE_INSTALL_PREFIX=/usr ..
+cmake --build . -j $(nproc)
+cpack -G RPM          # creates the .rpm in packages/
+```
+
+### Installing / Removing the Package
+
+```bash
+# Install
+sudo zypper install packages/minimap2-*.rpm
+
+# Or direct
+sudo rpm -ivh packages/minimap2-*.rpm
+
+# Remove
+sudo zypper remove minimap2
+```
+
+### Customizing the Package
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `BUILD_SLES_RPM_PACKAGE` | `OFF` | Enable/disable CPack SLES RPM generation |
+| `CPACK_PACKAGE_VERSION` | `${PROJECT_VERSION}` | Package version string |
+| `CPACK_RPM_PACKAGE_RELEASE` | `1` (or `0.1.alphaN`) | RPM release field |
+| `CPACK_RPM_PACKAGE_REQUIRES` | `libz1 >= 1.2.11` | Runtime dependencies (SLES naming) |
 
 When building with `GPU=AMD`, the dependency `hip-runtime-amd` is
 appended automatically.
@@ -478,6 +596,8 @@ cd .. && rm -rf build
 | `make extra` | `cmake --preset with-extras && cmake --build --preset with-extras` | `cmake -DBUILD_EXTRA=ON ..` |
 | (profiling) | `cmake --preset profile && cmake --build --preset profile` | `cmake -DENABLE_PROFILING=ON -DENABLE_TRACE=ON ..` |
 | (deb package) | `cmake --preset deb-package && cmake --build --preset deb-package && cd out/deb-package/build && cpack -G DEB` | `cmake -DCMAKE_BUILD_TYPE=Release .. && cmake --build . && cpack -G DEB` |
+| (rpm package) | `cmake --preset rpm-package && cmake --build --preset rpm-package && cd out/rpm-package/build && cpack -G RPM` | `cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_RPM_PACKAGE=ON .. && cmake --build . && cpack -G RPM` |
+| (sles rpm) | `cmake --preset sles-rpm-package && cmake --build --preset sles-rpm-package && cd out/sles-rpm-package/build && cpack -G RPM` | `cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_SLES_RPM_PACKAGE=ON .. && cmake --build . && cpack -G RPM` |
 | `make clean` | `rm -rf out/${presetName}` | `cmake --build . --target clean` |
 
 ## Troubleshooting
