@@ -262,124 +262,105 @@ extern "C" void mm_gpu_log_info_impl(const char* file, int line, const char* fun
 #ifdef MM_TRACE
 
 #include <chrono>
+#include <spdlog/fmt/fmt.h>
+#include <string>
 
 // Thread-local trace depth for indentation
 static thread_local int g_trace_depth = 0;
 
-// Get current time in nanoseconds
 static inline uint64_t get_time_ns() {
     auto now = std::chrono::steady_clock::now();
     return std::chrono::duration_cast<std::chrono::nanoseconds>(
         now.time_since_epoch()).count();
 }
 
-// Format duration for display
-static const char* format_duration(uint64_t ns, char* buf, size_t buflen) {
-    if (ns >= 1000000000ULL) {
-        snprintf(buf, buflen, "%.3fs", (double)ns / 1e9);
-    } else if (ns >= 1000000ULL) {
-        snprintf(buf, buflen, "%.3fms", (double)ns / 1e6);
-    } else if (ns >= 1000ULL) {
-        snprintf(buf, buflen, "%.3fus", (double)ns / 1e3);
-    } else {
-        snprintf(buf, buflen, "%luns", (unsigned long)ns);
-    }
-    return buf;
+static std::string format_duration(uint64_t ns) {
+    if (ns >= 1000000000ULL)
+        return fmt::format("{:.3f}s", static_cast<double>(ns) / 1e9);
+    if (ns >= 1000000ULL)
+        return fmt::format("{:.3f}ms", static_cast<double>(ns) / 1e6);
+    if (ns >= 1000ULL)
+        return fmt::format("{:.3f}us", static_cast<double>(ns) / 1e3);
+    return fmt::format("{}ns", ns);
 }
 
-// Generate indentation string
-static void get_indent(char* buf, size_t buflen, int depth) {
-    size_t indent_len = (size_t)(depth * 2);
-    if (indent_len >= buflen) indent_len = buflen - 1;
-    memset(buf, ' ', indent_len);
-    buf[indent_len] = '\0';
+static std::string get_indent(int depth) {
+    return std::string(static_cast<size_t>(depth) * 2, ' ');
 }
 
 extern "C" uint64_t mm_trace_enter(const char* name, const char* file, int line) {
-    char indent[128];
-    get_indent(indent, sizeof(indent), g_trace_depth);
-    
-    char msg[512];
-    snprintf(msg, sizeof(msg), "[TRACE] %s>> %s (%s:%d)", indent, name, get_filename(file), line);
-    
+    spdlog::source_loc loc{file, line, ""};
+    auto indent = get_indent(g_trace_depth);
+
     if (__builtin_expect(g_debug_logger != nullptr, 1)) {
-        g_debug_logger->log(spdlog::level::trace, msg);
+        g_debug_logger->log(loc, spdlog::level::trace, "{}>> {}", indent, name);
     } else {
-        fprintf(stderr, "%s\n", msg);
+        fmt::print(stderr, "{}>> {}\n", indent, name);
     }
-    
+
     if (g_trace_depth >= 64) {
-        // Warn about stack overflow - timing will be incorrect beyond this depth
         static bool warned = false;
         if (!warned) {
             warned = true;
             if (g_debug_logger) {
-                g_debug_logger->log(spdlog::level::warn, 
-                    "[TRACE] Warning: trace depth exceeded 64, timing data may be incorrect");
+                g_debug_logger->log(spdlog::level::warn,
+                    "Warning: trace depth exceeded 64, timing data may be incorrect");
             }
         }
     }
-    
+
     g_trace_depth++;
     return get_time_ns();
 }
 
 extern "C" void mm_trace_exit(const char* name, const char* file, int line, uint64_t start_time) {
     if (g_trace_depth > 0) g_trace_depth--;
-    
-    char indent[128];
-    get_indent(indent, sizeof(indent), g_trace_depth);
-    
-    char msg[512];
-    if (start_time > 0) {
-        uint64_t elapsed_ns = get_time_ns() - start_time;
-        char duration_buf[32];
-        format_duration(elapsed_ns, duration_buf, sizeof(duration_buf));
-        snprintf(msg, sizeof(msg), "[TRACE] %s<< %s [%s] (%s:%d)", 
-                 indent, name, duration_buf, get_filename(file), line);
-    } else {
-        // No timing info - used by MM_PROFILE_RANGE_POP
-        snprintf(msg, sizeof(msg), "[TRACE] %s<< (%s:%d)", indent, get_filename(file), line);
-    }
-    
+
+    spdlog::source_loc loc{file, line, ""};
+    auto indent = get_indent(g_trace_depth);
+
     if (__builtin_expect(g_debug_logger != nullptr, 1)) {
-        g_debug_logger->log(spdlog::level::trace, msg);
+        if (start_time > 0) {
+            auto dur = format_duration(get_time_ns() - start_time);
+            g_debug_logger->log(loc, spdlog::level::trace, "{}<< {} [{}]", indent, name, dur);
+        } else {
+            g_debug_logger->log(loc, spdlog::level::trace, "{}<<", indent);
+        }
     } else {
-        fprintf(stderr, "%s\n", msg);
+        if (start_time > 0) {
+            auto dur = format_duration(get_time_ns() - start_time);
+            fmt::print(stderr, "{}<< {} [{}]\n", indent, name, dur);
+        } else {
+            fmt::print(stderr, "{}<<\n", indent);
+        }
     }
 }
 
 extern "C" void mm_trace_mark_event(const char* name, const char* file, int line) {
-    char indent[128];
-    get_indent(indent, sizeof(indent), g_trace_depth);
-    
-    char msg[512];
-    snprintf(msg, sizeof(msg), "[TRACE] %s-- %s (%s:%d)", indent, name, get_filename(file), line);
-    
+    spdlog::source_loc loc{file, line, ""};
+    auto indent = get_indent(g_trace_depth);
+
     if (__builtin_expect(g_debug_logger != nullptr, 1)) {
-        g_debug_logger->log(spdlog::level::trace, msg);
+        g_debug_logger->log(loc, spdlog::level::trace, "{}-- {}", indent, name);
     } else {
-        fprintf(stderr, "%s\n", msg);
+        fmt::print(stderr, "{}-- {}\n", indent, name);
     }
 }
 
-extern "C" void mm_trace_log_msg(const char* file, int line, const char* fmt, ...) {
-    char indent[128];
-    get_indent(indent, sizeof(indent), g_trace_depth);
-    
+extern "C" void mm_trace_log_msg(const char* file, int line, const char* fmt_str, ...) {
     char user_msg[1024];
     va_list args;
-    va_start(args, fmt);
-    vsnprintf(user_msg, sizeof(user_msg), fmt, args);
+    va_start(args, fmt_str);
+    vsnprintf(user_msg, sizeof(user_msg), fmt_str, args);
     va_end(args);
-    
-    char msg[1536];
-    snprintf(msg, sizeof(msg), "[TRACE] %s   %s (%s:%d)", indent, user_msg, get_filename(file), line);
-    
+
+    spdlog::source_loc loc{file, line, ""};
+    auto indent = get_indent(g_trace_depth);
+
     if (__builtin_expect(g_debug_logger != nullptr, 1)) {
-        g_debug_logger->log(spdlog::level::trace, msg);
+        g_debug_logger->log(loc, spdlog::level::trace, "{}   {}", indent, user_msg);
     } else {
-        fprintf(stderr, "%s\n", msg);
+        fmt::print(stderr, "{}   {}\n", indent, user_msg);
     }
 }
 
