@@ -73,7 +73,7 @@ static int apply_preset(const char* preset, mm_mapopt_t* opt)
 		opt->max_gap = 2000;
 		opt->max_gap_ref = opt->bw = opt->bw_long = 200000;
 	} else {
-		fprintf(stderr, "Error: Unknown preset '%s'\n", preset);
+		mm_log_error("Unknown preset '{}'", preset);
 		return -1;
 	}
 	return 0;
@@ -128,45 +128,45 @@ static void add_chains_to_query_from_read(cJSON* query_item, const chain_read_t*
 
 static void print_usage(const char* prog)
 {
-	fprintf(stderr, "\nUsage: %s [options] <reference.fa> -s <seeds.json> -o <output.json>\n", prog);
-	fprintf(stderr, "\nChains seed anchors from mm2_seed output using mm_map_chain.\n");
-	fprintf(stderr, "\nRequired arguments:\n");
-	fprintf(stderr, "  <reference.fa>  Reference FASTA file (for index parameters)\n");
-	fprintf(stderr, "  -s FILE         Input seeds JSON file (from mm2_seed)\n");
-	fprintf(stderr, "  -o FILE         Output chains JSON file\n");
-	fprintf(stderr, "\nPreset:\n");
-	fprintf(stderr, "  -x STR    Preset configuration\n");
-	fprintf(stderr, "            map-ont/map-pb/map-hifi/asm5/asm10/asm20/sr/splice\n");
-	fprintf(stderr, "\nChaining options:\n");
-	fprintf(stderr, "  -k INT    K-mer size [from input or 15]\n");
-	fprintf(stderr, "  -w INT    Minimizer window size [from input or 10]\n");
-	fprintf(stderr, "  -g INT    Maximum gap in reference/query [5000]\n");
-	fprintf(stderr, "  -G INT    Maximum gap on reference (overrides -g) [0=use -g]\n");
-	fprintf(stderr, "  -b INT    Bandwidth for DP chaining [500]\n");
-	fprintf(stderr, "  -B INT    Long-join bandwidth (for ultra-long reads) [0=disabled]\n");
-	fprintf(stderr, "  -n INT    Minimum anchor count per chain [3]\n");
-	fprintf(stderr, "  -c INT    Minimum chain score [40]\n");
-	fprintf(stderr, "  -r        Use RMQ algorithm (faster for ultra-long reads)\n");
-	fprintf(stderr, "\nAdvanced chaining options:\n");
-	fprintf(stderr, "  --max-chain-skip INT     Max anchors to skip in chaining [25]\n");
-	fprintf(stderr, "  --max-chain-iter INT     Max chaining DP iterations [5000]\n");
-	fprintf(stderr, "  --chain-gap-scale FLOAT  Gap cost scaling factor [1.0]\n");
-	fprintf(stderr, "  --chain-skip-scale FLOAT Skip cost scaling factor [1.0]\n");
+	mm_log("\nUsage: %s [options] <reference.fa> -s <seeds.json> -o <output.json>", prog);
+	mm_log("\nChains seed anchors from mm2_seed output using mm_map_chain.");
+	mm_log("\nRequired arguments:");
+	mm_log("  <reference.fa>  Reference FASTA file (for index parameters)");
+	mm_log("  -s FILE         Input seeds JSON file (from mm2_seed)");
+	mm_log("  -o FILE         Output chains JSON file");
+	mm_log("\nPreset:");
+	mm_log("  -x STR    Preset configuration");
+	mm_log("            map-ont/map-pb/map-hifi/asm5/asm10/asm20/sr/splice");
+	mm_log("\nChaining options:");
+	mm_log("  -k INT    K-mer size [from input or 15]");
+	mm_log("  -w INT    Minimizer window size [from input or 10]");
+	mm_log("  -g INT    Maximum gap in reference/query [5000]");
+	mm_log("  -G INT    Maximum gap on reference (overrides -g) [0=use -g]");
+	mm_log("  -b INT    Bandwidth for DP chaining [500]");
+	mm_log("  -B INT    Long-join bandwidth (for ultra-long reads) [0=disabled]");
+	mm_log("  -n INT    Minimum anchor count per chain [3]");
+	mm_log("  -c INT    Minimum chain score [40]");
+	mm_log("  -r        Use RMQ algorithm (faster for ultra-long reads)");
+	mm_log("\nAdvanced chaining options:");
+	mm_log("  --max-chain-skip INT     Max anchors to skip in chaining [25]");
+	mm_log("  --max-chain-iter INT     Max chaining DP iterations [5000]");
+	mm_log("  --chain-gap-scale FLOAT  Gap cost scaling factor [1.0]");
+	mm_log("  --chain-skip-scale FLOAT Skip cost scaling factor [1.0]");
 #ifdef MM_ENABLE_HIP
-	fprintf(stderr, "\nGPU options:\n");
-	fprintf(stderr, "  --use-gpu           Enable GPU acceleration for chaining\n");
-	fprintf(stderr, "  --gpu-config FILE   GPU configuration file [gpu_config.json]\n");
+	mm_log("\nGPU options:");
+	mm_log("  --use-gpu           Enable GPU acceleration for chaining");
+	mm_log("  --gpu-config FILE   GPU configuration file [gpu_config.json]");
 #endif
-	fprintf(stderr, "\nOther options:\n");
-	fprintf(stderr, "  -V        Show version\n");
-	fprintf(stderr, "  -h        Show this help message\n");
-	fprintf(stderr, "\nExample:\n");
-	fprintf(stderr, "  mm2_seed -k 15 -w 10 ref.fa query.fa -o seeds.json\n");
-	fprintf(stderr, "  %s ref.fa -s seeds.json -o chains.json\n", prog);
+	mm_log("\nOther options:");
+	mm_log("  -V        Show version");
+	mm_log("  -h        Show this help message");
+	mm_log("\nExample:");
+	mm_log("  mm2_seed -k 15 -w 10 ref.fa query.fa -o seeds.json");
+	mm_log("  %s ref.fa -s seeds.json -o chains.json", prog);
 #ifdef MM_ENABLE_HIP
-	fprintf(stderr, "  %s --use-gpu --gpu-config gpu_config.json ref.fa -s seeds.json -o chains.json\n", prog);
+	mm_log("  %s --use-gpu --gpu-config gpu_config.json ref.fa -s seeds.json -o chains.json", prog);
 #endif
-	fprintf(stderr, "\n");
+	mm_log("");
 }
 
 int main(int argc, char* argv[])
@@ -239,21 +239,21 @@ int main(int argc, char* argv[])
 		case 'k':
 			k_override = atoi(optarg);
 			if (k_override <= 0 || k_override > 28) {
-				fprintf(stderr, "Error: k must be between 1 and 28\n");
+				mm_log_error("k must be between 1 and 28");
 				return 1;
 			}
 			break;
 		case 'w':
 			w_override = atoi(optarg);
 			if (w_override <= 0) {
-				fprintf(stderr, "Error: w must be positive\n");
+				mm_log_error("w must be positive");
 				return 1;
 			}
 			break;
 		case 'g':
 			opt.max_gap = atoi(optarg);
 			if (opt.max_gap <= 0) {
-				fprintf(stderr, "Error: max_gap must be positive\n");
+				mm_log_error("max_gap must be positive");
 				return 1;
 			}
 			break;
@@ -263,7 +263,7 @@ int main(int argc, char* argv[])
 		case 'b':
 			opt.bw = atoi(optarg);
 			if (opt.bw <= 0) {
-				fprintf(stderr, "Error: bandwidth must be positive\n");
+				mm_log_error("bandwidth must be positive");
 				return 1;
 			}
 			break;
@@ -273,7 +273,7 @@ int main(int argc, char* argv[])
 		case 'n':
 			opt.min_cnt = atoi(optarg);
 			if (opt.min_cnt < 1) {
-				fprintf(stderr, "Error: min_cnt must be at least 1\n");
+				mm_log_error("min_cnt must be at least 1");
 				return 1;
 			}
 			break;
@@ -291,14 +291,14 @@ int main(int argc, char* argv[])
 			break;
 		case 'V': {
 			const mm_version_t *v = mm_version_info();
-			fprintf(stdout, "%s\n", v->full);
+			mm_print("%s", v->full);
 			return 0;
 		}
 		case 'h':
 			print_usage(argv[0]);
 			return 0;
 		case '?':
-			fprintf(stderr, "Error: Unknown option\n");
+			mm_log_error("Unknown option");
 			print_usage(argv[0]);
 			return 1;
 		default:
@@ -318,7 +318,7 @@ int main(int argc, char* argv[])
 	// Apply GPU settings
 	if (use_gpu) {
 		if (opt.flag & MM_F_RMQ) {
-			fprintf(stderr, "Warning: GPU chaining is not compatible with RMQ algorithm. GPU will be disabled.\n");
+			mm_log_warn("GPU chaining is not compatible with RMQ algorithm. GPU will be disabled.");
 		} else {
 			opt.flag |= MM_F_GPU_CHAIN;
 			// Set GPU config file path
@@ -329,19 +329,19 @@ int main(int argc, char* argv[])
 				// Use default
 				strncpy(opt.gpu_config_file, "gpu_config.json", sizeof(opt.gpu_config_file) - 1);
 			}
-			fprintf(stderr, "GPU chaining enabled with config: %s\n", opt.gpu_config_file);
+			mm_log_info("GPU chaining enabled with config: {}", opt.gpu_config_file);
 		}
 	}
 #endif
 
 	if (optind >= argc) {
-		fprintf(stderr, "Error: Missing reference file\n");
+		mm_log_error("Missing reference file");
 		print_usage(argv[0]);
 		return 1;
 	}
 
 	if (!seeds_path || !output_path) {
-		fprintf(stderr, "Error: Missing required arguments (-s and -o)\n");
+		mm_log_error("Missing required arguments (-s and -o)");
 		print_usage(argv[0]);
 		return 1;
 	}
@@ -351,7 +351,7 @@ int main(int argc, char* argv[])
 	/* Load input JSON first to get index params */
 	JsonGuard input_json(json_read_file(seeds_path));
 	if (!input_json) {
-		fprintf(stderr, "Error: Failed to read input JSON from %s\n", seeds_path);
+		mm_log_error("Failed to read input JSON from {}", seeds_path);
 		return 1;
 	}
 
@@ -375,7 +375,7 @@ int main(int argc, char* argv[])
 
 	mm_idx_t* mi = load_index(ref_path, &iopt);
 	if (!mi) {
-		fprintf(stderr, "Error: Failed to load index from %s\n", ref_path);
+		mm_log_error("Failed to load index from {}", ref_path);
 		return 1;
 	}
 
@@ -388,7 +388,7 @@ int main(int argc, char* argv[])
 		init_stream_gpu(&opt.gpu_chain_max_anchors,
 		    &opt.gpu_chain_max_reads, &opt.gpu_chain_min_n,
 		    &gpu_config, misc);
-		fprintf(stderr, "GPU initialized for chaining\n");
+		mm_log_info("GPU initialized for chaining");
 	}
 #endif
 
@@ -398,7 +398,7 @@ int main(int argc, char* argv[])
 
 	cJSON* input_queries = cJSON_GetObjectItem(input_json, "queries");
 	if (!input_queries) {
-		fprintf(stderr, "Error: No queries found in input JSON\n");
+		mm_log_error("No queries found in input JSON");
 #ifdef MM_ENABLE_HIP
 		if (opt.flag & MM_F_GPU_CHAIN) {
 			free_stream_gpu(1);
@@ -472,7 +472,7 @@ int main(int argc, char* argv[])
 
 	/* Write output */
 	if (json_write_file(output_path, output_json) != 0) {
-		fprintf(stderr, "Error: Failed to write output file\n");
+		mm_log_error("Failed to write output file");
 #ifdef MM_ENABLE_HIP
 		if (opt.flag & MM_F_GPU_CHAIN) {
 			free_stream_gpu(1);
@@ -482,7 +482,7 @@ int main(int argc, char* argv[])
 		return 1;
 	}
 
-	fprintf(stderr, "Chaining complete. Processed %d queries, found %d chains.\n",
+	mm_log_info("Chaining complete. Processed {} queries, found {} chains.",
 	    n_queries, n_chains_total);
 
 #ifdef MM_ENABLE_HIP

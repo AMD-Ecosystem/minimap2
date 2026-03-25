@@ -42,7 +42,7 @@ void planalyze_short_kernel(stream_ptr_t stream, int uid, float throughput[]){
     cudaMemcpy(&num_long_seg, dev_mem->d_long_seg_count, sizeof(unsigned int),
         cudaMemcpyDeviceToHost);
 #ifdef DEBUG_VERBOSE
-    mm_log_debug("(MICROBATCH# %d) total segs: %lu, short:%lu mid: %u", uid, cut_num, cut_num - num_mid_seg - num_long_seg, num_mid_seg);
+    mm_log_debug("(MICROBATCH# {}) total segs: {}, short:{} mid: {}", uid, cut_num, cut_num - num_mid_seg - num_long_seg, num_mid_seg);
 #endif // DEBUG_VERBOSE
 
     int32_t* range = (int32_t*)malloc(sizeof(int32_t) * total_n);
@@ -62,7 +62,7 @@ void planalyze_short_kernel(stream_ptr_t stream, int uid, float throughput[]){
     cudaMemcpy(&num_aggregated_long_segs, dev_mem->d_long_seg_count, sizeof(unsigned int),
                 cudaMemcpyDeviceToHost);
 #ifdef DEBUG_VERBOSE
-    mm_log_debug("aggreagated num of long segs %u, %u-%u belongs to this "
+    mm_log_debug("aggreagated num of long segs {}, {}-{} belongs to this "
             "minibatch",
             num_aggregated_long_segs,
             uid > 0 ? stream.host_mems[uid-1].long_segs_num[0] : 0,
@@ -85,7 +85,7 @@ void planalyze_short_kernel(stream_ptr_t stream, int uid, float throughput[]){
             long_seg_sc_pairs += long_range[i];
     }
 #ifdef DEBUG_VERBOSE
-    mm_log_debug("workload (sc pairs) in long segs: %lu", long_seg_sc_pairs);
+    mm_log_debug("workload (sc pairs) in long segs: {}", long_seg_sc_pairs);
 #endif // DEBUG_VERBOSE
 
 // Calculate total workload (sc pairs)
@@ -95,7 +95,7 @@ void planalyze_short_kernel(stream_ptr_t stream, int uid, float throughput[]){
     }
 
 #ifdef DEBUG_VERBOSE
-    mm_log_debug("Total workload (sc pairs) in batch: %lu. %.2f%% work are in long segs.", total_sc_pairs, (float)long_seg_sc_pairs/total_sc_pairs*100);
+    mm_log_debug("Total workload (sc pairs) in batch: {}. {:.2f}% work are in long segs.", total_sc_pairs, (float)long_seg_sc_pairs/total_sc_pairs*100);
 #endif // DEBUG_VERBOSE
     assert(long_seg_sc_pairs <= total_sc_pairs); 
 
@@ -104,7 +104,7 @@ void planalyze_short_kernel(stream_ptr_t stream, int uid, float throughput[]){
     cudaEventElapsedTime(&short_kernel_runtime_ms, stream.short_kernel_start_event[uid], stream.short_kernel_stop_event[uid]);
     throughput[uid] = (total_sc_pairs - long_seg_sc_pairs) / short_kernel_runtime_ms / (float)1000;
 #ifdef DEBUG_VERBOSE
-    mm_log_debug("Short Seg kernel #%d throughput: %.2f Mpairs/s", uid, throughput[uid]);
+    mm_log_debug("Short Seg kernel #{} throughput: {:.2f} Mpairs/s", uid, throughput[uid]);
 #endif // DEBUG_VERBOSE
 
 // Check range w.r.t input (MAKE SURE INPUT RANGE EXISTS)
@@ -173,7 +173,7 @@ void planalyze_long_kernel(stream_ptr_t stream, float* throughput){
 
     unsigned int num_long_seg = long_mem->total_long_segs_num[0];
 #ifdef DEBUG_VERBOSE
-    mm_log_debug("LONG Kernel: num of long segs %u", num_long_seg);
+    mm_log_debug("LONG Kernel: num of long segs {}", num_long_seg);
 #endif // DEBUG_VERBOSE
 
 
@@ -183,7 +183,7 @@ void planalyze_long_kernel(stream_ptr_t stream, float* throughput){
     int32_t* long_range = (int32_t*)malloc(sizeof(int32_t) * *(long_mem->total_long_segs_n));
     cudaMemcpy(long_range, dev_mem->d_range_long, sizeof(int32_t) * *(long_mem->total_long_segs_n), cudaMemcpyDeviceToHost);
 #ifdef DEBUG_VERBOSE
-    mm_log_debug("Total n of anchors in long segs %lu", *long_mem->total_long_segs_n);
+    mm_log_debug("Total n of anchors in long segs {}", *long_mem->total_long_segs_n);
 #endif // DEBUG_VERBOSE
 
 // Calculate total workload (sc pairs)
@@ -192,7 +192,7 @@ void planalyze_long_kernel(stream_ptr_t stream, float* throughput){
         long_seg_sc_pairs += long_range[i];
     }
 #ifdef DEBUG_VERBOSE
-    mm_log_debug("workload (sc pairs) in long kernel: %lu", long_seg_sc_pairs);
+    mm_log_debug("workload (sc pairs) in long kernel: {}", long_seg_sc_pairs);
 #endif // DEBUG_VERBOSE
 
 
@@ -201,7 +201,7 @@ void planalyze_long_kernel(stream_ptr_t stream, float* throughput){
     cudaEventElapsedTime(&long_kernel_runtime_ms, stream.long_kernel_event, stream.stopevent);
     float long_kernel_througput = long_seg_sc_pairs / long_kernel_runtime_ms / (float)1000;
 #ifdef DEBUG_VERBOSE
-    mm_log_debug("Long Seg kernel throughput: %.2f Mpairs/s", long_kernel_througput);
+    mm_log_debug("Long Seg kernel throughput: {:.2f} Mpairs/s", long_kernel_througput);
 #endif // DEBUG_VERBOSE
     throughput[score_kernel_config.micro_batch] = long_kernel_througput;
 

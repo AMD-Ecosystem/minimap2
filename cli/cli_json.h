@@ -41,6 +41,8 @@
 #include <inttypes.h>
 #include <errno.h>
 
+#include "mm_log.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -135,24 +137,24 @@ static inline cJSON* json_chain(int32_t score, int32_t length,
 static inline cJSON* json_read_file(const char* path) {
     FILE* fp = fopen(path, "r");
     if (!fp) {
-        fprintf(stderr, "Error: Cannot open file '%s': %s\n", path, strerror(errno));
+        mm_log_error("Cannot open file '{}': {}", path, strerror(errno));
         return NULL;
     }
     
     if (fseek(fp, 0, SEEK_END) != 0) {
-        fprintf(stderr, "Error: Cannot seek in file '%s': %s\n", path, strerror(errno));
+        mm_log_error("Cannot seek in file '{}': {}", path, strerror(errno));
         fclose(fp);
         return NULL;
     }
     
     long size = ftell(fp);
     if (size < 0) {
-        fprintf(stderr, "Error: Cannot determine file size '%s': %s\n", path, strerror(errno));
+        mm_log_error("Cannot determine file size '{}': {}", path, strerror(errno));
         fclose(fp);
         return NULL;
     }
     if (size == 0) {
-        fprintf(stderr, "Error: File is empty: '%s'\n", path);
+        mm_log_error("File is empty: '{}'", path);
         fclose(fp);
         return NULL;
     }
@@ -160,7 +162,7 @@ static inline cJSON* json_read_file(const char* path) {
     
     char* content = (char*)malloc((size_t)size + 1);
     if (!content) {
-        fprintf(stderr, "Error: Memory allocation failed for %ld bytes\n", size);
+        mm_log_error("Memory allocation failed for {} bytes", size);
         fclose(fp);
         return NULL;
     }
@@ -174,8 +176,8 @@ static inline cJSON* json_read_file(const char* path) {
     
     if (!json) {
         const char* error_ptr = cJSON_GetErrorPtr();
-        fprintf(stderr, "Error: JSON parse failed in '%s'\n", path);
-        if (error_ptr) fprintf(stderr, "       Near: %.40s\n", error_ptr);
+        mm_log_error("JSON parse failed in '{}'", path);
+        if (error_ptr) mm_log_error("      Near: {:.40}", error_ptr);
     }
     return json;
 }
@@ -189,13 +191,13 @@ static inline cJSON* json_read_file(const char* path) {
 static inline int json_write_file(const char* path, cJSON* json) {
     char* str = cJSON_Print(json);
     if (!str) {
-        fprintf(stderr, "Error: JSON serialization failed\n");
+        mm_log_error("JSON serialization failed");
         return -1;
     }
     
     FILE* fp = fopen(path, "w");
     if (!fp) {
-        fprintf(stderr, "Error: Cannot write to '%s': %s\n", path, strerror(errno));
+        mm_log_error("Cannot write to '{}': {}", path, strerror(errno));
         free(str);
         return -1;
     }
@@ -206,7 +208,7 @@ static inline int json_write_file(const char* path, cJSON* json) {
     free(str);
     
     if (written != len || close_err != 0) {
-        fprintf(stderr, "Error: Write failed to '%s'\n", path);
+        mm_log_error("Write failed to '{}'", path);
         return -1;
     }
     return 0;
@@ -221,13 +223,13 @@ static inline int json_write_file(const char* path, cJSON* json) {
 static inline int json_write_file_compact(const char* path, cJSON* json) {
     char* str = cJSON_PrintUnformatted(json);
     if (!str) {
-        fprintf(stderr, "Error: JSON serialization failed\n");
+        mm_log_error("JSON serialization failed");
         return -1;
     }
     
     FILE* fp = fopen(path, "w");
     if (!fp) {
-        fprintf(stderr, "Error: Cannot write to '%s': %s\n", path, strerror(errno));
+        mm_log_error("Cannot write to '{}': {}", path, strerror(errno));
         free(str);
         return -1;
     }
@@ -238,7 +240,7 @@ static inline int json_write_file_compact(const char* path, cJSON* json) {
     free(str);
     
     if (written != len || close_err != 0) {
-        fprintf(stderr, "Error: Write failed to '%s'\n", path);
+        mm_log_error("Write failed to '{}'", path);
         return -1;
     }
     return 0;

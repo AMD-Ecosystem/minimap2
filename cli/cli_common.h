@@ -38,6 +38,8 @@
 
 #include "cli_json.h"  /* JSON utilities (no minimap2 dependency) */
 
+#include "mm_log.h"
+
 extern "C" {
 #include "minimap.h"
 #include "kalloc.h"
@@ -93,12 +95,12 @@ public:
 static inline mm_idx_t* load_index(const char* ref_path, mm_idxopt_t* iopt) {
     mm_idx_reader_t* idx_rdr = mm_idx_reader_open(ref_path, iopt, NULL);
     if (!idx_rdr) {
-        fprintf(stderr, "Error: Failed to open reference file: %s\n", ref_path);
+        mm_log_error("Failed to open reference file: {}", ref_path);
         return NULL;
     }
     mm_idx_t* mi = mm_idx_reader_read(idx_rdr, 1);
     mm_idx_reader_close(idx_rdr);
-    if (!mi) fprintf(stderr, "Error: Failed to build index from: %s\n", ref_path);
+    if (!mi) mm_log_error("Failed to build index from: {}", ref_path);
     return mi;
 }
 
@@ -106,7 +108,7 @@ static inline mm_idx_t* load_index(const char* ref_path, mm_idxopt_t* iopt) {
 static inline mm_bseq1_t* load_queries(const char* query_path, int* n_seqs) {
     mm_bseq_file_t* fp = mm_bseq_open(query_path);
     if (!fp) {
-        fprintf(stderr, "Error: Failed to open query file: %s\n", query_path);
+        mm_log_error("Failed to open query file: {}", query_path);
         return NULL;
     }
     mm_bseq1_t* seqs = mm_bseq_read(fp, CLI_QUERY_BATCH_SIZE, 0, n_seqs);
@@ -198,7 +200,7 @@ static inline int64_t load_seeds_from_json(cJSON* query_json, mm128_t** anchors,
     
     *anchors = (mm128_t*)kmalloc(km, n_seeds * sizeof(mm128_t));
     if (!*anchors) {
-        fprintf(stderr, "Error: Memory allocation failed for seeds\n");
+        mm_log_error("Memory allocation failed for seeds");
         return 0;
     }
     
@@ -224,7 +226,7 @@ static inline int load_chains_from_json(cJSON* query_json, uint64_t** u, void* k
     
     *u = (uint64_t*)kmalloc(km, n_chains * sizeof(uint64_t));
     if (!*u) {
-        fprintf(stderr, "Error: Memory allocation failed for chains\n");
+        mm_log_error("Memory allocation failed for chains");
         return 0;
     }
     

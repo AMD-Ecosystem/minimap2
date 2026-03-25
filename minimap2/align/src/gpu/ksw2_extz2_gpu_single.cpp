@@ -23,6 +23,7 @@
 #include <hip/hip_runtime.h>
 #include <string.h>
 #include <stdio.h>
+#include "mm_log.h"
 #include <assert.h>
 #include "ksw2.h"
 
@@ -34,7 +35,7 @@
 do{																							\
 	hipError_t err = call;																	\
 	if (err != hipSuccess){																	\
-		printf("GPU Error - %s:%d '%s'\n", __FILE__, __LINE__, hipGetErrorString(err)); 	\
+		mm_log_error("GPU Error: {}", hipGetErrorString(err)); 									\
 		exit(1);																			\
 	}																						\
 } while(0)				

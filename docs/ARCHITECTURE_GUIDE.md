@@ -28,6 +28,7 @@ Worker threads cycle through all stages dynamically, enabling I/O parallelism wh
 - [Pipeline Diagrams](#pipeline-diagrams)
 - [Code References](#code-references--key-events)
 - [Function Descriptions](#function-descriptions)
+- [Logging Architecture](#logging-architecture)
 
 ---
 
@@ -821,4 +822,90 @@ Enables efficient split-index mapping and reduction of peak memory.
 **`mm_trbuf_init(batch_max_reads, opt)`** — Initializes a thread read buffer for batched processing. Contains accumulation and pending batches for GPU-accelerated or pipelined chaining.
 
 **`mm_trbuf_destroy(tr)`** — Frees a thread read buffer and both batch structures.
+
+---
+
+## Logging Architecture
+
+All output in minimap2 is routed through spdlog-based loggers defined in `mm_log.h` / `mm_log.cpp`.
+Every logger is async by default (single background thread, block-on-overflow).
+
+### Logger Functions
+
+| Function | Destination | Formatting | `--debug-log FILE` |
+|----------|------------|------------|---------------------|
+| `mm_print()` | stdout | None (`%v`) | No effect — always stdout |
+| `mm_log()` | stderr | None (`%v`) | Routed to file |
+| `mm_log_info()` | stdout | Timestamp + source location | No effect — always stdout |
+| `mm_log_debug()` | stderr | Timestamp + source location | Routed to file |
+| `mm_log_trace()` | stderr | Timestamp + source location | Routed to file |
+| `mm_log_warn()` | stderr | Timestamp + source location | Routed to file |
+| `mm_log_error()` | stderr | Timestamp + source location | Routed to file |
+| `mm_gpu_log_info()` | stderr | Timestamp + source location | Routed to file |
+
+### Usage Convention
+
+- **Upstream prints** (code originating from minimap2 v2.24): use `mm_print()` for stdout
+  and `mm_log()` for stderr. These preserve the exact upstream format including `[M::]`,
+  `[WARNING]`, `[ERROR]` prefixes and ANSI color codes.
+- **AMD-specific prints** (new GPU/CLI code): use `mm_log_info/debug/warn/error()`.
+  These automatically include timestamp and source location via spdlog (`[%s:%#]` pattern).
+
+> **⚠ Do not modify `mm_print()` or `mm_log()` output format.**
+> These two loggers use a plain `%v` pattern to reproduce upstream minimap2 v2.24 output
+> byte-for-byte. SAM/PAF records emitted by `mm_print()` and stderr status messages
+> emitted by `mm_log()` (e.g. `[M::mm_idx_gen::*]`, `[WARNING]\033[1;31m ...`) must
+> remain identical to what upstream minimap2 v2.24 produces. Adding timestamps, log
+> levels, source locations, or any other decoration to these loggers will break
+> downstream tooling that parses minimap2 output.
+
+### Formatted Logger Pattern
+
+```
+[2024-01-15 10:30:45.123] [info] [plchain.cu:516] GPU initialized for chaining
+[2024-01-15 10:30:45.124] [error] [plmem.cu:42] Invalid config value
+```
+
+`mm_log_info/debug/trace/warn/error` and `mm_gpu_log_info` are macros that capture
+`__FILE__`, `__LINE__`, and `__FUNCTION__` at the call site. spdlog renders the
+source location via `%s` (short filename) and `%#` (line number) pattern flags.
+
+### C vs C++ Format Strings
+
+`mm_log.h` provides dual paths depending on the language of the caller:
+
+- **C files (`.c`)**: macros expand to `_impl` functions (e.g. `mm_log_error_impl`) that
+  accept printf-style format strings (`%d`, `%s`, `%.2f`, etc.).
+- **C++ files (`.cpp`, `.cu`, `.cuh`)**: macros call spdlog directly with fmt-style `{}`
+  placeholders (`{}`, `{:.2f}`, `{:d}`, etc.).
+
+`mm_print()` and `mm_log()` always use printf-style format strings regardless of language
+since they are plain C functions (not macros).
+
+### Newline Convention
+
+spdlog appends a newline automatically to every log message. **Do not add trailing `\n`**
+in format strings passed to any `mm_*` logging function or macro.
+
+### Include Ordering in C++ Headers
+
+`mm_log.h` includes `<spdlog/logger.h>` when compiled as C++. This header contains
+C++ templates that cannot appear inside `extern "C"` linkage. When including `mm_log.h`
+from a C++ file or header that also has an `extern "C"` block, the include must come
+**before** the `extern "C"` opening brace:
+
+```cpp
+// CORRECT
+#include "mm_log.h"
+
+extern "C" {
+#include "minimap.h"
+}
+
+// WRONG — spdlog templates inside extern "C" cause compile errors
+extern "C" {
+#include "minimap.h"
+#include "mm_log.h"   // ← "template with C linkage" error
+}
+```
 

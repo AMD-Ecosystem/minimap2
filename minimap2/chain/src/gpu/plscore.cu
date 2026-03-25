@@ -503,7 +503,7 @@ void plscore_async_short_mid_forward_dp(deviceMemPtr* dev_mem, cudaStream_t* str
     dim3 shortDimBlock(score_kernel_config.short_blockdim, 1, 1);
 
 #ifdef DEBUG_VERBOSE
-    mm_log_debug("plscore_async_short_mid_forward_dp: total_n=%lu, cut_num=%lu, short_griddim=%d, short_blockdim=%d",
+    mm_log_debug("plscore_async_short_mid_forward_dp: total_n={}, cut_num={}, short_griddim={}, short_blockdim={}",
             total_n, cut_num, score_kernel_config.short_griddim, score_kernel_config.short_blockdim);
 #endif
 
@@ -528,7 +528,7 @@ void plscore_async_short_mid_forward_dp(deviceMemPtr* dev_mem, cudaStream_t* str
         dev_mem->d_long_seg, dev_mem->d_long_seg_og, dev_mem->d_long_seg_count,
         dev_mem->d_mid_seg, dev_mem->d_mid_seg_count);
     } else {
-        mm_log_error("Unsupported warpsize: %d. mm2-gb only supports device "
+        mm_log_error("Unsupported warpsize: {}. mm2-gb only supports device "
                 "with a warpsize of 32 / 64. ",
                 score_kernel_config.short_blockdim);
         exit(1);
@@ -553,7 +553,7 @@ void plscore_async_short_mid_forward_dp(deviceMemPtr* dev_mem, cudaStream_t* str
         dev_mem->d_ax, dev_mem->d_ay, dev_mem->d_sid, dev_mem->d_qspan, dev_mem->d_range, dev_mem->d_mid_seg,
         dev_mem->d_mid_seg_count, dev_mem->d_f, dev_mem->d_p);
     } else {
-        mm_log_error("Unsupported mid_blockdim: %d. mm2-gb only supports a "
+        mm_log_error("Unsupported mid_blockdim: {}. mm2-gb only supports a "
                 "blockdim of 128/256/512/1024 for mid kernel \n\n"
                 "Please adjust score_kernel:mid_blockdim in gpu config file. ",
                 score_kernel_config.mid_blockdim);
@@ -575,7 +575,7 @@ void plscore_async_long_forward_dp(deviceMemPtr* dev_mem, cudaStream_t* stream) 
     dim3 longDimGrid(score_kernel_config.long_griddim, 1, 1);
 
 #ifdef DEBUG_VERBOSE
-    mm_log_debug("%s (%s:%d) Long Grid Dim = %d", __func__, __FILE__, __LINE__, longDimGrid.x);
+    mm_log_debug("{} ({}:{}) Long Grid Dim = {}", __func__, __FILE__, __LINE__, longDimGrid.x);
 #endif // DEBUG_VERBOSE
 
 
@@ -584,7 +584,7 @@ void plscore_async_long_forward_dp(deviceMemPtr* dev_mem, cudaStream_t* stream) 
         dev_mem->d_ax_long, dev_mem->d_ay_long, dev_mem->d_sid_long, dev_mem->d_qspan_long, dev_mem->d_range_long, dev_mem->d_long_seg,
         dev_mem->d_long_seg_count, dev_mem->d_f_long, dev_mem->d_p_long, dev_mem->d_map);
     } else {
-        mm_log_error("Unsupported MaxThreadsPerBlock: %d. mm2-gb only supports a blockdim of 1024 for long kernel ",
+        mm_log_error("Unsupported MaxThreadsPerBlock: {}. mm2-gb only supports a blockdim of 1024 for long kernel ",
                 score_kernel_config.long_blockdim);
         exit(1);
     }
@@ -613,7 +613,7 @@ void plscore_async_naive_forward_dp(deviceMemPtr* dev_mem,
         dev_mem->d_f, dev_mem->d_p, total_n, cut_num);
     cudaCheck();
 #ifdef DEBUG_VERBOSE
-    fprintf(stderr, "[M::%s] score generation kernel launch success\n", __func__);
+    mm_log_debug("[M::{}] score generation kernel launch success", __func__);
 #endif
 
     cudaCheck();

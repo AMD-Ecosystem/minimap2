@@ -63,6 +63,7 @@
 #define MM_PROFILER_H
 
 #include <stdint.h>
+#include "mm_log.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -187,8 +188,6 @@ static inline void mm_profile_thread_name(const char* name) { (void)name; }
 /* ============================================================================
  * Trace Logging with High-Resolution Timing
  * ============================================================================ */
-
-#include "mm_log.h"
 
 #ifdef MM_TRACE
 

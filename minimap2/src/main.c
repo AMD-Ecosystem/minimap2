@@ -161,11 +161,11 @@ static inline void yes_or_no(mm_mapopt_t *opt, int64_t flag, int long_idx, const
 	if (yes_to_set) {
 		if (strcmp(arg, "yes") == 0 || strcmp(arg, "y") == 0) opt->flag |= flag;
 		else if (strcmp(arg, "no") == 0 || strcmp(arg, "n") == 0) opt->flag &= ~flag;
-		else mm_log_warn("option '--%s' only accepts 'yes' or 'no'.", long_options[long_idx].name);
+		else mm_log("[WARNING]\033[1;31m option '--%s' only accepts 'yes' or 'no'.\033[0m", long_options[long_idx].name);
 	} else {
 		if (strcmp(arg, "yes") == 0 || strcmp(arg, "y") == 0) opt->flag &= ~flag;
 		else if (strcmp(arg, "no") == 0 || strcmp(arg, "n") == 0) opt->flag |= flag;
-		else mm_log_warn("option '--%s' only accepts 'yes' or 'no'.", long_options[long_idx].name);
+		else mm_log("[WARNING]\033[1;31m option '--%s' only accepts 'yes' or 'no'.\033[0m", long_options[long_idx].name);
 	}
 }
 
@@ -177,7 +177,7 @@ int main(int argc, char *argv[])
 	mm_idxopt_t ipt;
 	int i, c, n_threads = 3, n_parts, old_best_n = -1;
 	char *fnw = 0, *rg = 0, *junc_bed = 0, *s, *alt_list = 0, *debug_log_file = 0;
-	FILE *fp_help = stderr;
+	int help_to_stdout = 0;
 	mm_idx_reader_t *idx_rdr;
 	mm_idx_t *mi;
 
@@ -196,17 +196,17 @@ int main(int argc, char *argv[])
 	while ((c = ketopt(&o, argc, argv, 1, opt_str, long_options)) >= 0) { // test command line options and apply option -x/preset first
 		if (c == 'x') {
 			if (mm_set_opt(o.arg, &ipt, &opt) < 0) {
-				fprintf(stderr, "[ERROR] unknown preset '%s'\n", o.arg);
+				mm_log("[ERROR] unknown preset '%s'", o.arg);
 				return 1;
 			}
 		} else if (c == 354) {
 			// --debug-log: Skip in first pass, will be handled in second pass
 			continue;
 		} else if (c == ':') {
-			fprintf(stderr, "[ERROR] missing option argument\n");
+			mm_log("[ERROR] missing option argument");
 			return 1;
 		} else if (c == '?') {
-			fprintf(stderr, "[ERROR] unknown option in \"%s\"\n", argv[o.i - 1]);
+			mm_log("[ERROR] unknown option in \"%s\"", argv[o.i - 1]);
 			return 1;
 		}
 	}
@@ -245,12 +245,12 @@ int main(int argc, char *argv[])
 		else if (c == 'K') opt.mini_batch_size = mm_parse_num(o.arg);
 		else if (c == 'e') opt.occ_dist = mm_parse_num(o.arg);
 		else if (c == 'R') rg = o.arg;
-		else if (c == 'h') fp_help = stdout;
+		else if (c == 'h') help_to_stdout = 1;
 		else if (c == '2') opt.flag |= MM_F_2_IO_THREADS;
 		else if (c == 'o') {
 			if (strcmp(o.arg, "-") != 0) {
 				if (freopen(o.arg, "wb", stdout) == NULL) {
-					fprintf(stderr, "[ERROR]\033[1;31m failed to write the output to file '%s'\033[0m: %s\n", o.arg, strerror(errno));
+					mm_log("[ERROR]\033[1;31m failed to write the output to file '%s'\033[0m: %s", o.arg, strerror(errno));
 					exit(1);
 				}
 			}
@@ -299,7 +299,7 @@ int main(int argc, char *argv[])
 		else if (c == 353) opt.flag |= MM_F_NO_HASH_NAME; // --no-hash-name
 		else if (c == 354) debug_log_file = o.arg; // --debug-log
 		else if (c == 330) {
-			fprintf(stderr, "[WARNING] \033[1;31m --lj-min-ratio has been deprecated.\033[0m\n");
+			mm_log("[WARNING] \033[1;31m --lj-min-ratio has been deprecated.\033[0m");
 		} else if (c == 314) { // --frag
 			yes_or_no(&opt, MM_F_FRAG_MODE, o.longidx, o.arg, 1);
 		} else if (c == 315) { // --secondary
@@ -313,7 +313,7 @@ int main(int argc, char *argv[])
 			} else if (strcmp(o.arg, "none") == 0) {
 				opt.flag &= ~MM_F_OUT_CS;
 			} else if (mm_verbose >= 2) {
-				fprintf(stderr, "[WARNING]\033[1;31m --cs only takes 'short' or 'long'. Invalid values are assumed to be 'short'.\033[0m\n");
+				mm_log("[WARNING]\033[1;31m --cs only takes 'short' or 'long'. Invalid values are assumed to be 'short'.\033[0m");
 			}
 		} else if (c == 319) { // --splice-flank
 			yes_or_no(&opt, MM_F_SPLICE_FLANK, o.longidx, o.arg, 1);
@@ -326,10 +326,10 @@ int main(int argc, char *argv[])
 		} else if (c == 'S') {
 			opt.flag |= MM_F_OUT_CS | MM_F_CIGAR | MM_F_OUT_CS_LONG;
 			if (mm_verbose >= 2)
-				fprintf(stderr, "[WARNING]\033[1;31m option -S is deprecated and may be removed in future. Please use --cs=long instead.\033[0m\n");
+				mm_log("[WARNING]\033[1;31m option -S is deprecated and may be removed in future. Please use --cs=long instead.\033[0m");
 		} else if (c == 'V') {
 			const mm_version_t *v = mm_version_info();
-			fprintf(stdout, "%s\n", v->full);
+			mm_print("%s", v->full);
 			return 0;
 		} else if (c == 'r') {
 			opt.bw = (int)mm_parse_num2(o.arg, &s);
@@ -350,7 +350,7 @@ int main(int argc, char *argv[])
 			else if (*o.arg == 'r') opt.flag |= MM_F_SPLICE_REV, opt.flag &= ~MM_F_SPLICE_FOR; // match CT-AC (reverse complement of GT-AG)
 			else if (*o.arg == 'n') opt.flag &= ~(MM_F_SPLICE_FOR|MM_F_SPLICE_REV); // don't try to match the GT-AG signal
 			else {
-				fprintf(stderr, "[ERROR]\033[1;31m unrecognized cDNA direction\033[0m\n");
+				mm_log("[ERROR]\033[1;31m unrecognized cDNA direction\033[0m");
 				return 1;
 			}
 		} else if (c == 'z') {
@@ -401,7 +401,7 @@ int main(int argc, char *argv[])
 #endif
 
     if ((opt.flag & MM_F_SPLICE) && (opt.flag & MM_F_FRAG_MODE)) {
-		mm_log_error("--splice and --frag should not be specified at the same time.");
+		mm_log("[ERROR]\033[1;31m --splice and --frag should not be specified at the same time.\033[0m");
 		return 1;
 	}
 	if (!fnw && !(opt.flag&MM_F_CIGAR))
@@ -409,7 +409,7 @@ int main(int argc, char *argv[])
 	if (mm_check_opt(&ipt, &opt) < 0)
 		return 1;
 	if (opt.best_n == 0) {
-		mm_log_warn("changed '-N 0' to '-N %d --secondary=no'.", old_best_n);
+		mm_log("[WARNING]\033[1;31m changed '-N 0' to '-N %d --secondary=no'.\033[0m", old_best_n);
 		opt.best_n = old_best_n, opt.flag |= MM_F_NO_PRINT_2ND;
 	}
 
@@ -419,89 +419,90 @@ int main(int argc, char *argv[])
 		mm_log_init(1, debug_log_file);  // Re-init with file output
 	}
 
-	if (argc == o.ind || fp_help == stdout) {
-		fprintf(fp_help, "Usage: minimap2 [options] <target.fa>|<target.idx> [query.fa] [...]\n");
-		fprintf(fp_help, "Options:\n");
-		fprintf(fp_help, "  Indexing:\n");
-		fprintf(fp_help, "    -H           use homopolymer-compressed k-mer (preferrable for PacBio)\n");
-		fprintf(fp_help, "    -k INT       k-mer size (no larger than 28) [%d]\n", ipt.k);
-		fprintf(fp_help, "    -w INT       minimizer window size [%d]\n", ipt.w);
-		fprintf(fp_help, "    -I NUM       split index for every ~NUM input bases [4G]\n");
-		fprintf(fp_help, "    -d FILE      dump index to FILE []\n");
-		fprintf(fp_help, "  Mapping:\n");
-		fprintf(fp_help, "    -f FLOAT     filter out top FLOAT fraction of repetitive minimizers [%g]\n", opt.mid_occ_frac);
-		fprintf(fp_help, "    -g NUM       stop chain enlongation if there are no minimizers in INT-bp [%d]\n", opt.max_gap);
-		fprintf(fp_help, "    -G NUM       max intron length (effective with -xsplice; changing -r) [200k]\n");
-		fprintf(fp_help, "    -F NUM       max fragment length (effective with -xsr or in the fragment mode) [800]\n");
-		fprintf(fp_help, "    -r NUM[,NUM] chaining/alignment bandwidth and long-join bandwidth [%d,%d]\n", opt.bw, opt.bw_long);
-		fprintf(fp_help, "    -n INT       minimal number of minimizers on a chain [%d]\n", opt.min_cnt);
-		fprintf(fp_help, "    -m INT       minimal chaining score (matching bases minus log gap penalty) [%d]\n", opt.min_chain_score);
-//		fprintf(fp_help, "    -T INT       SDUST threshold; 0 to disable SDUST [%d]\n", opt.sdust_thres); // TODO: this option is never used; might be buggy
-		fprintf(fp_help, "    -X           skip self and dual mappings (for the all-vs-all mode)\n");
-		fprintf(fp_help, "    -p FLOAT     min secondary-to-primary score ratio [%g]\n", opt.pri_ratio);
-		fprintf(fp_help, "    -N INT       retain at most INT secondary alignments [%d]\n", opt.best_n);
-		fprintf(fp_help, "  Alignment:\n");
-		fprintf(fp_help, "    -A INT       matching score [%d]\n", opt.a);
-		fprintf(fp_help, "    -B INT       mismatch penalty (larger value for lower divergence) [%d]\n", opt.b);
-		fprintf(fp_help, "    -O INT[,INT] gap open penalty [%d,%d]\n", opt.q, opt.q2);
-		fprintf(fp_help, "    -E INT[,INT] gap extension penalty; a k-long gap costs min{O1+k*E1,O2+k*E2} [%d,%d]\n", opt.e, opt.e2);
-		fprintf(fp_help, "    -z INT[,INT] Z-drop score and inversion Z-drop score [%d,%d]\n", opt.zdrop, opt.zdrop_inv);
-		fprintf(fp_help, "    -s INT       minimal peak DP alignment score [%d]\n", opt.min_dp_max);
-		fprintf(fp_help, "    -u CHAR      how to find GT-AG. f:transcript strand, b:both strands, n:don't match GT-AG [n]\n");
-		fprintf(fp_help, "  Input/Output:\n");
-		fprintf(fp_help, "    -a           output in the SAM format (PAF by default)\n");
-		fprintf(fp_help, "    -o FILE      output alignments to FILE [stdout]\n");
-		fprintf(fp_help, "    -L           write CIGAR with >65535 ops at the CG tag\n");
-		fprintf(fp_help, "    -R STR       SAM read group line in a format like '@RG\\tID:foo\\tSM:bar' []\n");
-		fprintf(fp_help, "    -c           output CIGAR in PAF\n");
-		fprintf(fp_help, "    --cs[=STR]   output the cs tag; STR is 'short' (if absent) or 'long' [none]\n");
-		fprintf(fp_help, "    --MD         output the MD tag\n");
-		fprintf(fp_help, "    --eqx        write =/X CIGAR operators\n");
-		fprintf(fp_help, "    -Y           use soft clipping for supplementary alignments\n");
-		fprintf(fp_help, "    -t INT       number of threads [%d]\n", n_threads);
-		fprintf(fp_help, "    -K NUM       minibatch size for mapping [500M]\n");
-		fprintf(fp_help, "    -v INT       verbose level [%d]\n", mm_verbose);
-		fprintf(fp_help, "    --debug-log FILE  redirect debug output to FILE [stderr]\n");
-		fprintf(fp_help, "    --json-dump-dir DIR  dump intermediate data (seeds/chains/alignments) to JSON\n");
-		fprintf(fp_help, "    --version    show version number\n");
+	if (argc == o.ind || help_to_stdout) {
+		void (*help_out)(const char *, ...) = help_to_stdout ? mm_print : mm_log;
+		help_out("Usage: minimap2 [options] <target.fa>|<target.idx> [query.fa] [...]");
+		help_out("Options:");
+		help_out("  Indexing:");
+		help_out("    -H           use homopolymer-compressed k-mer (preferrable for PacBio)");
+		help_out("    -k INT       k-mer size (no larger than 28) [%d]", ipt.k);
+		help_out("    -w INT       minimizer window size [%d]", ipt.w);
+		help_out("    -I NUM       split index for every ~NUM input bases [4G]");
+		help_out("    -d FILE      dump index to FILE []");
+		help_out("  Mapping:");
+		help_out("    -f FLOAT     filter out top FLOAT fraction of repetitive minimizers [%g]", opt.mid_occ_frac);
+		help_out("    -g NUM       stop chain enlongation if there are no minimizers in INT-bp [%d]", opt.max_gap);
+		help_out("    -G NUM       max intron length (effective with -xsplice; changing -r) [200k]");
+		help_out("    -F NUM       max fragment length (effective with -xsr or in the fragment mode) [800]");
+		help_out("    -r NUM[,NUM] chaining/alignment bandwidth and long-join bandwidth [%d,%d]", opt.bw, opt.bw_long);
+		help_out("    -n INT       minimal number of minimizers on a chain [%d]", opt.min_cnt);
+		help_out("    -m INT       minimal chaining score (matching bases minus log gap penalty) [%d]", opt.min_chain_score);
+//		help_out("    -T INT       SDUST threshold; 0 to disable SDUST [%d]", opt.sdust_thres); // TODO: this option is never used; might be buggy
+		help_out("    -X           skip self and dual mappings (for the all-vs-all mode)");
+		help_out("    -p FLOAT     min secondary-to-primary score ratio [%g]", opt.pri_ratio);
+		help_out("    -N INT       retain at most INT secondary alignments [%d]", opt.best_n);
+		help_out("  Alignment:");
+		help_out("    -A INT       matching score [%d]", opt.a);
+		help_out("    -B INT       mismatch penalty (larger value for lower divergence) [%d]", opt.b);
+		help_out("    -O INT[,INT] gap open penalty [%d,%d]", opt.q, opt.q2);
+		help_out("    -E INT[,INT] gap extension penalty; a k-long gap costs min{O1+k*E1,O2+k*E2} [%d,%d]", opt.e, opt.e2);
+		help_out("    -z INT[,INT] Z-drop score and inversion Z-drop score [%d,%d]", opt.zdrop, opt.zdrop_inv);
+		help_out("    -s INT       minimal peak DP alignment score [%d]", opt.min_dp_max);
+		help_out("    -u CHAR      how to find GT-AG. f:transcript strand, b:both strands, n:don't match GT-AG [n]");
+		help_out("  Input/Output:");
+		help_out("    -a           output in the SAM format (PAF by default)");
+		help_out("    -o FILE      output alignments to FILE [stdout]");
+		help_out("    -L           write CIGAR with >65535 ops at the CG tag");
+		help_out("    -R STR       SAM read group line in a format like '@RG\\tID:foo\\tSM:bar' []");
+		help_out("    -c           output CIGAR in PAF");
+		help_out("    --cs[=STR]   output the cs tag; STR is 'short' (if absent) or 'long' [none]");
+		help_out("    --MD         output the MD tag");
+		help_out("    --eqx        write =/X CIGAR operators");
+		help_out("    -Y           use soft clipping for supplementary alignments");
+		help_out("    -t INT       number of threads [%d]", n_threads);
+		help_out("    -K NUM       minibatch size for mapping [500M]");
+		help_out("    -v INT       verbose level [%d]", mm_verbose);
+		help_out("    --debug-log FILE  redirect debug output to FILE [stderr]");
+		help_out("    --json-dump-dir DIR  dump intermediate data (seeds/chains/alignments) to JSON");
+		help_out("    --version    show version number");
 #if defined(MM_ENABLE_HIP)
-		fprintf(fp_help, "  GPU Acceleration:\n");
-		fprintf(fp_help, "    --gpu-chain        use GPU for chaining (forces -t 1)\n");
-		fprintf(fp_help, "    --gpu-align        use GPU for alignment (forces -t 1)\n");
-		fprintf(fp_help, "    --gpu-cfg FILE     GPU configuration JSON file (required for --gpu-chain) []\n");
+		help_out("  GPU Acceleration:");
+		help_out("    --gpu-chain        use GPU for chaining (forces -t 1)");
+		help_out("    --gpu-align        use GPU for alignment (forces -t 1)");
+		help_out("    --gpu-cfg FILE     GPU configuration JSON file (required for --gpu-chain) []");
 #endif
-		fprintf(fp_help, "  Preset:\n");
-		fprintf(fp_help, "    -x STR       preset (always applied before other options; see minimap2.1 for details) []\n");
-		fprintf(fp_help, "                 - map-pb/map-ont - PacBio CLR/Nanopore vs reference mapping\n");
-		fprintf(fp_help, "                 - map-hifi - PacBio HiFi reads vs reference mapping\n");
-		fprintf(fp_help, "                 - ava-pb/ava-ont - PacBio/Nanopore read overlap\n");
-		fprintf(fp_help, "                 - asm5/asm10/asm20 - asm-to-ref mapping, for ~0.1/1/5%% sequence divergence\n");
-		fprintf(fp_help, "                 - splice/splice:hq - long-read/Pacbio-CCS spliced alignment\n");
-		fprintf(fp_help, "                 - sr - genomic short-read mapping\n");
-		fprintf(fp_help, "\nSee `man minimap2' for detailed description of these and other advanced command-line options.\n");
-		return fp_help == stdout? 0 : 1;
+		help_out("  Preset:");
+		help_out("    -x STR       preset (always applied before other options; see minimap2.1 for details) []");
+		help_out("                 - map-pb/map-ont - PacBio CLR/Nanopore vs reference mapping");
+		help_out("                 - map-hifi - PacBio HiFi reads vs reference mapping");
+		help_out("                 - ava-pb/ava-ont - PacBio/Nanopore read overlap");
+		help_out("                 - asm5/asm10/asm20 - asm-to-ref mapping, for ~0.1/1/5%% sequence divergence");
+		help_out("                 - splice/splice:hq - long-read/Pacbio-CCS spliced alignment");
+		help_out("                 - sr - genomic short-read mapping");
+		help_out("\nSee `man minimap2' for detailed description of these and other advanced command-line options.");
+		return help_to_stdout? 0 : 1;
 	}
 
 	if ((opt.flag & MM_F_SR) && argc - o.ind > 3) {
-		mm_log_error("incorrect input: in the sr mode, please specify no more than two query files.");
+		mm_log("[ERROR] incorrect input: in the sr mode, please specify no more than two query files.");
 		return 1;
 	}
 	idx_rdr = mm_idx_reader_open(argv[o.ind], &ipt, fnw);
 	if (idx_rdr == 0) {
-		mm_log_error("failed to open file '%s': %s", argv[o.ind], strerror(errno));
+		mm_log("[ERROR] failed to open file '%s': %s", argv[o.ind], strerror(errno));
 		return 1;
 	}
 	if (!idx_rdr->is_idx && fnw == 0 && argc - o.ind < 2) {
-		mm_log_error("missing input: please specify a query file to map or option -d to keep the index");
+		mm_log("[ERROR] missing input: please specify a query file to map or option -d to keep the index");
 		mm_idx_reader_close(idx_rdr);
 		return 1;
 	}
 	if (opt.best_n == 0 && (opt.flag&MM_F_CIGAR) && mm_verbose >= 2)
-		mm_log_warn("`-N 0' reduces alignment accuracy. Please use --secondary=no to suppress secondary alignments.");
+		mm_log("[WARNING]\033[1;31m `-N 0' reduces alignment accuracy. Please use --secondary=no to suppress secondary alignments.\033[0m");
 	while ((mi = mm_idx_reader_read(idx_rdr, n_threads)) != 0) {
 		int ret;
 		if ((opt.flag & MM_F_CIGAR) && (mi->flag & MM_I_NO_SEQ)) {
-			mm_log_error("the prebuilt index doesn't contain sequences.");
+			mm_log("[ERROR] the prebuilt index doesn't contain sequences.");
 			mm_idx_destroy(mi);
 			mm_idx_reader_close(idx_rdr);
 			return 1;
@@ -515,7 +516,7 @@ int main(int argc, char *argv[])
 			} else {
 				ret = mm_write_sam_hdr(0, rg, mm_version(), argc, argv);
 				if (opt.split_prefix == 0 && mm_verbose >= 2)
-					mm_log_warn("For a multi-part index, no @SQ lines will be outputted. Please use --split-prefix.");
+					mm_log("[WARNING]\033[1;31m For a multi-part index, no @SQ lines will be outputted. Please use --split-prefix.\033[0m");
 			}
 			if (ret != 0) {
 				mm_idx_destroy(mi);
@@ -524,7 +525,7 @@ int main(int argc, char *argv[])
 			}
 		}
 		if (mm_verbose >= 3)
-			mm_log_info("[M::%s::%.3f*%.2f] loaded/built the index for %d target sequence(s)",
+			mm_log("[M::%s::%.3f*%.2f] loaded/built the index for %d target sequence(s)",
 					__func__, realtime() - mm_realtime0, cputime() / (realtime() - mm_realtime0), mi->n_seq);
 		if (argc != o.ind + 1) mm_mapopt_update(&opt, mi);
 		if (mm_verbose >= 3) mm_idx_stat(mi);
@@ -556,7 +557,7 @@ int main(int argc, char *argv[])
 		}
 		mm_idx_destroy(mi);
 		if (ret < 0) {
-			mm_log_error("failed to map the query file");
+			mm_log("ERROR: failed to map the query file");
 			exit(EXIT_FAILURE);
 		}
 #if defined(MM_ENABLE_HIP)
@@ -570,7 +571,7 @@ int main(int argc, char *argv[])
 		mm_split_merge(argc - (o.ind + 1), (const char**)&argv[o.ind + 1], &opt, n_parts);
 
 	if (fflush(stdout) == EOF) {
-		mm_log_error("failed to write the results: %s", strerror(errno));
+		mm_log("[ERROR] failed to write the results: %s", strerror(errno));
 		exit(EXIT_FAILURE);
 	}
 
@@ -580,15 +581,15 @@ int main(int argc, char *argv[])
 	}
 
 	if (mm_verbose >= 3) {
-		mm_log_info("[M::%s] Version: %s", __func__, mm_version());
+		mm_log("[M::%s] Version: %s", __func__, mm_version());
 		// Log CMD with all arguments
 		char cmd_buf[4096];
 		int pos = 0;
 		for (i = 0; i < argc && pos < (int)sizeof(cmd_buf) - 1; ++i)
 			pos += snprintf(cmd_buf + pos, sizeof(cmd_buf) - pos, "%s%s", i ? " " : "", argv[i]);
-		mm_log_info("[M::%s] CMD: %s", __func__, cmd_buf);
+		mm_log("[M::%s] CMD: %s", __func__, cmd_buf);
 		const double wall_time = realtime() - mm_realtime0;
-		mm_log_info("[M::%s] Real time: %.3f sec; CPU: %.3f sec; Peak RSS: %.3f GB", __func__, wall_time, cputime(), peakrss() / 1024.0 / 1024.0 / 1024.0);
+		mm_log("[M::%s] Real time: %.3f sec; CPU: %.3f sec; Peak RSS: %.3f GB", __func__, wall_time, cputime(), peakrss() / 1024.0 / 1024.0 / 1024.0);
 		const double total_sum = ts.seed_sum + ts.chain_sum + ts.align_sum;
 		const double inv = 1.0 / (double)n_threads;
 		const double stage_per_thread_equiv = total_sum * inv;

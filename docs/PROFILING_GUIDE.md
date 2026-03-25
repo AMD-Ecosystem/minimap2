@@ -257,8 +257,8 @@ cmake --preset amd-default  # Profiling OFF by default
 |------|-------------|
 | `minimap2/core/include/mm_profiler.h` | Public API, macros, inline wrappers |
 | `minimap2/core/src/mm_profiler.cpp` | Backend implementations (ITT/NVTX/ROCTX) |
-| `minimap2/core/include/mm_log.h` | Trace logging declarations |
-| `minimap2/core/src/mm_log.cpp` | Trace logging implementation |
+| `minimap2/core/include/mm_log.h` | Logging API: mm_print, mm_log, mm_log_* macros, trace logging |
+| `minimap2/core/src/mm_log.cpp` | spdlog backend: 5 loggers (print/log/info/debug/error), trace implementation |
 
 ## Troubleshooting
 
@@ -275,7 +275,7 @@ cmake --preset amd-default  # Profiling OFF by default
 ### Trace logging not appearing
 
 1. Ensure built with `ENABLE_TRACE=ON`
-2. Check stderr (trace goes to stderr, not stdout)
+2. Trace goes to stderr by default, or to `--debug-log FILE` if set
 3. Redirect: `./minimap2 ... 2>&1 | grep TRACE`
 
 ### Missing timing data

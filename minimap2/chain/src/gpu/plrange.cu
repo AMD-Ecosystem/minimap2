@@ -299,7 +299,7 @@ void plrange_sync_range_selection(deviceMemPtr *dev_mem, Misc misc) {
 
     // Run kernel
 #ifdef DEBUG_PRINT
-        mm_log_debug("%s (%s:%d): Grim Dim: %d Cut: %zu Anchors: %zu", __func__, __FILE__, __LINE__, DimGrid.x,
+        mm_log_debug("{} ({}:{}): Grim Dim: {} Cut: {} Anchors: {}", __func__, __FILE__, __LINE__, DimGrid.x,
                 cut_num, total_n);
 #endif
     range_selection_kernel_binary<<<DimGrid, DimBlock>>>(
@@ -309,7 +309,7 @@ void plrange_sync_range_selection(deviceMemPtr *dev_mem, Misc misc) {
     cudaDeviceSynchronize();
     cudaCheck();
 #ifdef DEBUG_PRINT
-    mm_log_debug("%s: range calculation success", __func__);
+    mm_log_debug("{}: range calculation success", __func__);
 #endif
 }
 

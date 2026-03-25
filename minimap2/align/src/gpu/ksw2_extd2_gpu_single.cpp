@@ -23,6 +23,7 @@
 #include <hip/hip_runtime.h>
 #include <string.h>
 #include <stdio.h>
+#include "mm_log.h"
 #include <assert.h>
 #include "ksw2.h"
 
@@ -34,7 +35,7 @@
 do{																							\
 	hipError_t err = call;																	\
 	if (err != hipSuccess){																	\
-		printf("GPU Error - %s:%d '%s'\n", __FILE__, __LINE__, hipGetErrorString(err)); 	\
+		mm_log_error("GPU Error: {}", hipGetErrorString(err)); 									\
 		exit(1);																			\
 	}																						\
 } while(0)																
@@ -554,7 +555,9 @@ __global__ void ksw_extd2_gpu_single(// void *km,
 				for(int i=0; i<4; i++) tt[i] = max_t_[i]; 										// _mm_storeu_si128((__m128i*)tt, *((__m128i*)max_t_));
 				for (i = 0; i < 4; ++i)
 					if (max_H < HH[i]) max_H = HH[i], max_t = tt[i] + i;
+#ifdef DEBUG_GPU_KERNEL
 				if(threadIdx.x == 0) printf("%d %d\n", max_H, max_t);
+#endif
 				for (; t < en0; ++t) { /* for the rest of values that haven't been computed with SSE */
 					H[t] += (int32_t)v8[t];
 					if (H[t] > max_H)

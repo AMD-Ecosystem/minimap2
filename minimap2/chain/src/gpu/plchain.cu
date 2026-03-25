@@ -278,7 +278,7 @@ int plchain_post_gpu_helper(streamSetup_t stream_setup, int stream_id, Misc misc
             (stream_setup.streams[stream_id].host_mems[uid].total_n - total_n_long_segs) /
             kernel_runtime_ms[uid] / (float)1000;
 #ifdef DEBUG_VERBOSE
-    mm_log_debug("%s (%s:%d) MICROBATCH$%d FINISHED: long seg %lu - %u, %.2f%% anchors are in long segs.", 
+    mm_log_debug("{} ({}:{}) MICROBATCH${} FINISHED: long seg {} - {}, {:.2f}% anchors are in long segs.", 
                 __func__, __FILE__, __LINE__, uid, long_seg_idx, long_segs_num,
                 stream_setup.streams[stream_id].host_mems[uid].total_n > 0 ? 
                 (float)total_n_long_segs / stream_setup.streams[stream_id].host_mems[uid].total_n * 100 : 0.0f);
@@ -317,7 +317,7 @@ int plchain_post_gpu_helper(streamSetup_t stream_setup, int stream_id, Misc misc
         pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, " %11.2f\n", kernel_throughput[score_kernel_config.micro_batch]);
         pos += snprintf(table_buf + pos, sizeof(table_buf) - pos,
             "----------------------------------------------------------------------------");
-        mm_gpu_log_info("\n%s", table_buf);
+        mm_gpu_log_info("\n{}", table_buf);
         if (kernel_mem_usage[score_kernel_config.micro_batch] > 99){
             mm_log_warn("long segment buffer is full. Consider increase "
                     "long_seg_buffer_size to improve performance.");
@@ -364,7 +364,7 @@ void plchain_cal_score_async(chain_read_t **reads_, int *n_read_, Misc misc, str
         total_n += reads[i].n;
     } // compute total_n first
 #ifdef DEBUG_PRINT
-    mm_log_debug("%s (%s:%d) Launching Batch: n_read %d, total anchors %lu (mem usage: %.2f%%)", __func__, __FILE__, __LINE__, n_read, total_n, (float)total_n/stream_setup.max_anchors_stream*100);
+    mm_log_debug("{} ({}:{}) Launching Batch: n_read {}, total anchors {} (mem usage: {:.2f}%)", __func__, __FILE__, __LINE__, n_read, total_n, (float)total_n/stream_setup.max_anchors_stream*100);
 #endif // DEBUG_PRINT
 
     // reset long seg counters
@@ -408,7 +408,7 @@ void plchain_cal_score_async(chain_read_t **reads_, int *n_read_, Misc misc, str
             cut_num += (reads[read_end].n - 1) / an_p_cut + 1;
         }
 #ifdef DEBUG_VERBOSE
-        mm_log_debug("%s (%s:%d) MICROBATCH#%d batch_n %lu, read_start %d, read_end %d usage %.2f %%", __func__, __FILE__, __LINE__, uid, batch_n, read_start, read_end, (float)batch_n/stream_setup.max_anchors_stream*100);
+        mm_log_debug("{} ({}:{}) MICROBATCH#{} batch_n {}, read_start {}, read_end {} usage {:.2f} %", __func__, __FILE__, __LINE__, uid, batch_n, read_start, read_end, (float)batch_n/stream_setup.max_anchors_stream*100);
 #endif // DEBUG_VERBOS 
 
 #ifdef DEBUG_PRINT
@@ -456,7 +456,7 @@ void plchain_cal_score_async(chain_read_t **reads_, int *n_read_, Misc misc, str
 
 // FIXME: temporary solution for microbatching
     if (read_start < n_read) {
-        mm_log_warn("Unable to fit reads %d - %d into a microbatch. Fall back to cpu chaining", read_start, n_read-1);
+        mm_log_warn("Unable to fit reads {} - {} into a microbatch. Fall back to cpu chaining", read_start, n_read-1);
     }
 
     // step6: copy back long_segs_og
@@ -479,7 +479,7 @@ void plchain_cal_score_async(chain_read_t **reads_, int *n_read_, Misc misc, str
     for (int i = 1; i < num_long_seg; i++){
         auto this_length = long_segs_og[map[i]].end_idx - long_segs_og[map[i]].start_idx;
         if (this_length > last_length)
-            fprintf(stderr, "Failed sort at: %d - %u\n", i, map[i]);
+            mm_log_debug("Failed sort at: {} - {}", i, map[i]);
     }
     #endif // DEBUG_VERBOSE
     free(long_segs_og);
@@ -521,7 +521,7 @@ void init_stream_gpu(size_t* total_n, int* max_reads, int *min_n, const gpu_stre
     mm_gpu_log_info("  USE CUDA");
 #endif // USEHIP
 #ifdef MAX_MICRO_BATCH
-    mm_gpu_log_info("  MAX MICRO BATCH: %d", MAX_MICRO_BATCH);
+    mm_gpu_log_info("  MAX MICRO BATCH: {}", MAX_MICRO_BATCH);
 #endif // MAX_MICRO_BATCH
 #endif  // DEBUG_PRINT
 }
@@ -671,7 +671,7 @@ void free_stream_gpu(int n_threads){
     size_t gpu_free_mem, gpu_total_mem;
     cudaMemGetInfo(&gpu_free_mem, &gpu_total_mem);
 #ifdef DEBUG_PRINT
-        mm_gpu_log_info("GPU free mem: %.2f GB, total mem: %.2f GB (after cleanup)", (float)gpu_free_mem / OneG, (float)gpu_total_mem / OneG);
+        mm_gpu_log_info("GPU free mem: {:.2f} GB, total mem: {:.2f} GB (after cleanup)", (float)gpu_free_mem / OneG, (float)gpu_total_mem / OneG);
 #endif
 }
 

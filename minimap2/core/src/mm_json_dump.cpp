@@ -104,7 +104,7 @@ int write_json_file(const std::string& filepath, cJSON* json) {
     
     FILE* fp = fopen(filepath.c_str(), "w");
     if (!fp) {
-        mm_log_warn("Failed to open file for writing: %s", filepath.c_str());
+        mm_log_warn("Failed to open file for writing: {}", filepath.c_str());
         free(json_str);
         return -1;
     }
@@ -190,7 +190,7 @@ int mm_json_dump_init(void) {
         
         /* Create output directories with proper error checking */
         if (mkdir_p(base_dir) != 0) {
-            mm_log_warn("Failed to create JSON dump directory: %s", base_dir.c_str());
+            mm_log_warn("Failed to create JSON dump directory: {}", base_dir.c_str());
             return -1;
         }
         
@@ -199,11 +199,11 @@ int mm_json_dump_init(void) {
             mkdir_p(base_dir + "/alignments") != 0 ||
             mkdir_p(base_dir + "/full") != 0 ||
             mkdir_p(base_dir + "/stats") != 0) {
-            mm_log_warn("Failed to create JSON dump subdirectories in: %s", base_dir.c_str());
+            mm_log_warn("Failed to create JSON dump subdirectories in: {}", base_dir.c_str());
             return -1;
         }
         
-        mm_log_info("JSON dump enabled, output dir: %s", base_dir.c_str());
+        mm_log_debug("JSON dump enabled, output dir: {}", base_dir.c_str());
     }
     
     g_json_dump_initialized.store(true, std::memory_order_release);
