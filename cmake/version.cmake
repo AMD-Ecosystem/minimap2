@@ -280,7 +280,10 @@ if(MM_VERSION_PRERELEASE_CLEAN)
         endif()
         set(MM_RPM_RELEASE "0.1.${_pre_tag}${_pre_num}")
     else()
-        set(MM_RPM_RELEASE "1")
+        message(FATAL_ERROR
+            "Unsupported prerelease format '${MM_VERSION_PRERELEASE_CLEAN}' for RPM packaging. "
+            "Only alpha, beta, and rc are supported (e.g. v2.24.0-alpha.1). "
+            "Please use a supported prerelease tag or a stable version.")
     endif()
 else()
     set(MM_RPM_RELEASE "1")

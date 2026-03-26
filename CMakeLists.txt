@@ -362,9 +362,11 @@ if(BUILD_DEB_PACKAGE OR BUILD_RPM_PACKAGE OR BUILD_SLES_RPM_PACKAGE)
     endif()
     if(BUILD_DEB_PACKAGE)
         message(STATUS "Package: DEB (${_pkg_name} ${MM_DEB_VERSION})")
-    elseif(BUILD_RPM_PACKAGE)
+    endif()
+    if(BUILD_RPM_PACKAGE)
         message(STATUS "Package: RPM (${_pkg_name} ${MM_RPM_VERSION}-${MM_RPM_RELEASE})")
-    elseif(BUILD_SLES_RPM_PACKAGE)
+    endif()
+    if(BUILD_SLES_RPM_PACKAGE)
         message(STATUS "Package: SLES RPM (${_pkg_name} ${MM_RPM_VERSION}-${MM_RPM_RELEASE})")
     endif()
 endif()
@@ -409,6 +411,16 @@ option(BUILD_DEB_PACKAGE      "Enable CPack DEB package generation"             
 option(BUILD_RPM_PACKAGE      "Enable CPack RPM package generation"              OFF)
 option(BUILD_SLES_RPM_PACKAGE "Enable CPack RPM package generation for SLES 15"  OFF)
 
+# BUILD_RPM_PACKAGE and BUILD_SLES_RPM_PACKAGE both target the RPM generator
+# with conflicting distro-specific settings, so they are mutually exclusive.
+# BUILD_DEB_PACKAGE may be combined with either RPM option.
+if(BUILD_RPM_PACKAGE AND BUILD_SLES_RPM_PACKAGE)
+    message(FATAL_ERROR
+        "BUILD_RPM_PACKAGE and BUILD_SLES_RPM_PACKAGE are mutually exclusive "
+        "(both target the RPM generator with conflicting settings). "
+        "Use separate build directories for RHEL and SLES packages.")
+endif()
+
 if(BUILD_DEB_PACKAGE OR BUILD_RPM_PACKAGE OR BUILD_SLES_RPM_PACKAGE)
 
     # ---- Common package metadata (shared across all generators) ----
@@ -434,10 +446,14 @@ reference genome optionally with GPU acceleration.")
     set(CPACK_PACKAGE_DIRECTORY "${CMAKE_BINARY_DIR}/packages")
     set(CPACK_STRIP_FILES TRUE)
 
+    # Build CPACK_GENERATOR as a list so multiple formats can be produced
+    # from a single build directory (e.g. DEB + RPM).
+    set(CPACK_GENERATOR "")
+
     # ---- Debian (.deb) ----
     if(BUILD_DEB_PACKAGE)
-        set(CPACK_GENERATOR "DEB")
-        set(CPACK_PACKAGE_VERSION "${MM_DEB_VERSION}")
+        list(APPEND CPACK_GENERATOR "DEB")
+        set(CPACK_DEBIAN_PACKAGE_VERSION "${MM_DEB_VERSION}")
 
         set(CPACK_DEBIAN_PACKAGE_MAINTAINER "AMD Corporation")
         set(CPACK_DEBIAN_PACKAGE_SECTION "science")
@@ -460,8 +476,8 @@ reference genome optionally with GPU acceleration.")
 
     # ---- RPM (.rpm) — Standard (RHEL/Fedora/Rocky) or SLES 15 (openSUSE) ----
     if(BUILD_RPM_PACKAGE OR BUILD_SLES_RPM_PACKAGE)
-        set(CPACK_GENERATOR "RPM")
-        set(CPACK_PACKAGE_VERSION "${MM_RPM_VERSION}")
+        list(APPEND CPACK_GENERATOR "RPM")
+        set(CPACK_RPM_PACKAGE_VERSION "${MM_RPM_VERSION}")
 
         set(CPACK_RPM_PACKAGE_LICENSE "MIT")
         set(CPACK_RPM_PACKAGE_RELEASE "${MM_RPM_RELEASE}")
