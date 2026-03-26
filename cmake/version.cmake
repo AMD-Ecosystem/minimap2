@@ -265,6 +265,30 @@ if(MM_VERSION_PRERELEASE_CLEAN)
     endif()
 endif()
 
+# RPM version: MAJOR.MINOR.PATCH with pre-release in Release field
+# RPM doesn't allow hyphens in Version; pre-release goes into Release tag.
+# e.g. Version: 2.24.0  Release: 0.1.alpha1  (pre-release)
+#      Version: 2.24.0  Release: 1            (stable)
+set(MM_RPM_VERSION "${MM_VERSION_MAJOR}.${MM_VERSION_MINOR}.${MM_VERSION_PATCH}")
+if(MM_VERSION_PRERELEASE_CLEAN)
+    string(REGEX MATCH "^(alpha|beta|rc)\\.?([0-9]*)" _pre_match "${MM_VERSION_PRERELEASE_CLEAN}")
+    if(_pre_match)
+        set(_pre_tag "${CMAKE_MATCH_1}")
+        set(_pre_num "${CMAKE_MATCH_2}")
+        if(NOT _pre_num)
+            set(_pre_num "0")
+        endif()
+        set(MM_RPM_RELEASE "0.1.${_pre_tag}${_pre_num}")
+    else()
+        message(FATAL_ERROR
+            "Unsupported prerelease format '${MM_VERSION_PRERELEASE_CLEAN}' for RPM packaging. "
+            "Only alpha, beta, and rc are supported (e.g. v2.24.0-alpha.1). "
+            "Please use a supported prerelease tag or a stable version.")
+    endif()
+else()
+    set(MM_RPM_RELEASE "1")
+endif()
+
 # ---- Generate VERSION file (PEP 440 — so pyproject.toml / sdists can read it) ----
 file(WRITE "${CMAKE_SOURCE_DIR}/VERSION" "${MM_PYTHON_VERSION}\n")
 
@@ -300,7 +324,12 @@ message(STATUS "  Base version:    ${MM_BASE_VERSION}")
 message(STATUS "  SemVer (C/C++):  ${MM_VERSION_FULL}")
 message(STATUS "  CMake project:   ${MM_CMAKE_VERSION}")
 message(STATUS "  Python (PEP440): ${MM_PYTHON_VERSION}")
-message(STATUS "  Debian:          ${MM_DEB_VERSION}")
+if(BUILD_DEB_PACKAGE)
+    message(STATUS "  Debian:          ${MM_DEB_VERSION}")
+endif()
+if(BUILD_RPM_PACKAGE OR BUILD_SLES_RPM_PACKAGE)
+    message(STATUS "  RPM:             ${MM_RPM_VERSION}-${MM_RPM_RELEASE}")
+endif()
 message(STATUS "  Git hash:        ${MM_GIT_HASH_SHORT}")
 message(STATUS "  Git distance:    ${MM_GIT_DISTANCE}")
 message(STATUS "  Git dirty:       ${MM_GIT_DIRTY}")

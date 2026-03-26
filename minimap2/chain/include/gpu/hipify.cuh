@@ -25,7 +25,6 @@
 
 #ifdef USEHIP
 #include "hip/hip_runtime.h"
-#include "roctracer/roctx.h"
 #define     cudaDeviceProp                  hipDeviceProp_t
 #define     cudaGetDeviceProperties         hipGetDeviceProperties
 #define     cudaMalloc                      hipMalloc

@@ -354,6 +354,22 @@ message(STATUS "Build Extra: ${BUILD_EXTRA}")
 message(STATUS "Build Testing: ${BUILD_TESTING}")
 message(STATUS "Build CLI Tools: ${BUILD_CLI_TOOLS}")
 message(STATUS "Build Python: ${BUILD_PYTHON}")
+if(BUILD_DEB_PACKAGE OR BUILD_RPM_PACKAGE OR BUILD_SLES_RPM_PACKAGE)
+    if(GPU STREQUAL "AMD")
+        set(_pkg_name "amd-minimap2")
+    else()
+        set(_pkg_name "minimap2")
+    endif()
+    if(BUILD_DEB_PACKAGE)
+        message(STATUS "Package: DEB (${_pkg_name} ${MM_DEB_VERSION})")
+    endif()
+    if(BUILD_RPM_PACKAGE)
+        message(STATUS "Package: RPM (${_pkg_name} ${MM_RPM_VERSION}-${MM_RPM_RELEASE})")
+    endif()
+    if(BUILD_SLES_RPM_PACKAGE)
+        message(STATUS "Package: SLES RPM (${_pkg_name} ${MM_RPM_VERSION}-${MM_RPM_RELEASE})")
+    endif()
+endif()
 
 # Testing support
 if(BUILD_TESTING)
@@ -379,25 +395,40 @@ if(BUILD_PYTHON)
 endif()
 
 # =============================================================================
-# CPack — Debian Package (.deb) Generation
+# CPack — Package Generation (.deb / .rpm)
 # =============================================================================
-# Build a .deb with:
+# Supported packaging targets:
+#   BUILD_DEB_PACKAGE       — Debian/Ubuntu .deb
+#   BUILD_RPM_PACKAGE       — RHEL/Fedora/Rocky .rpm
+#   BUILD_SLES_RPM_PACKAGE  — SLES 15 / openSUSE .rpm
+#
+# Build with:
 #   cmake --build <build-dir> --target package
 # or:
-#   cd <build-dir> && cpack -G DEB
+#   cd <build-dir> && cpack -G DEB   (or RPM)
 # =============================================================================
-option(BUILD_DEB_PACKAGE "Enable CPack DEB package generation" OFF)
+option(BUILD_DEB_PACKAGE      "Enable CPack DEB package generation"              OFF)
+option(BUILD_RPM_PACKAGE      "Enable CPack RPM package generation"              OFF)
+option(BUILD_SLES_RPM_PACKAGE "Enable CPack RPM package generation for SLES 15"  OFF)
 
-if(BUILD_DEB_PACKAGE)
-    set(CPACK_GENERATOR "DEB")
+# BUILD_RPM_PACKAGE and BUILD_SLES_RPM_PACKAGE both target the RPM generator
+# with conflicting distro-specific settings, so they are mutually exclusive.
+# BUILD_DEB_PACKAGE may be combined with either RPM option.
+if(BUILD_RPM_PACKAGE AND BUILD_SLES_RPM_PACKAGE)
+    message(FATAL_ERROR
+        "BUILD_RPM_PACKAGE and BUILD_SLES_RPM_PACKAGE are mutually exclusive "
+        "(both target the RPM generator with conflicting settings). "
+        "Use separate build directories for RHEL and SLES packages.")
+endif()
 
-    # ---- Package metadata ----
+if(BUILD_DEB_PACKAGE OR BUILD_RPM_PACKAGE OR BUILD_SLES_RPM_PACKAGE)
+
+    # ---- Common package metadata (shared across all generators) ----
     if(GPU STREQUAL "AMD")
         set(CPACK_PACKAGE_NAME "amd-minimap2")
     else()
         set(CPACK_PACKAGE_NAME "minimap2")
     endif()
-    set(CPACK_PACKAGE_VERSION "${MM_DEB_VERSION}")
     set(CPACK_PACKAGE_VERSION_MAJOR ${MM_VERSION_MAJOR})
     set(CPACK_PACKAGE_VERSION_MINOR ${MM_VERSION_MINOR})
     set(CPACK_PACKAGE_VERSION_PATCH ${MM_VERSION_PATCH})
@@ -411,41 +442,65 @@ reference genome optionally with GPU acceleration.")
     set(CPACK_PACKAGE_CONTACT "AMD Corporation")
     set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_SOURCE_DIR}/LICENSE.txt")
     set(CPACK_RESOURCE_FILE_README  "${CMAKE_SOURCE_DIR}/USAGE.md")
+    set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
+    set(CPACK_PACKAGE_DIRECTORY "${CMAKE_BINARY_DIR}/packages")
+    set(CPACK_STRIP_FILES TRUE)
 
-    # ---- Debian-specific settings ----
-    set(CPACK_DEBIAN_PACKAGE_MAINTAINER "AMD Corporation")
-    set(CPACK_DEBIAN_PACKAGE_SECTION "science")
-    set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
+    # Build CPACK_GENERATOR as a list so multiple formats can be produced
+    # from a single build directory (e.g. DEB + RPM).
+    set(CPACK_GENERATOR "")
 
-    # Runtime dependencies – shlibdeps will auto-detect linked shared libs,
-    # but we also declare the obvious ones explicitly as a safety net.
-    # shlibdeps cannot resolve ROCm libs under /opt/rocm, so those must be
-    # listed manually.
-    set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
-    set(CPACK_DEBIAN_PACKAGE_DEPENDS "zlib1g (>= 1:1.2.11)")
+    # ---- Debian (.deb) ----
+    if(BUILD_DEB_PACKAGE)
+        list(APPEND CPACK_GENERATOR "DEB")
+        set(CPACK_DEBIAN_PACKAGE_VERSION "${MM_DEB_VERSION}")
 
-    if(GPU STREQUAL "AMD")
-        # hip-runtime-amd provides libamdhip64.so and transitively pulls in
-        # hsa-rocr, rocprofiler-register, libnuma1, etc.
-        # NOTE: The ROCm apt repo must be configured on the target system.
-        string(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS ", hip-runtime-amd")
-        if(HAVE_ROCTX)
-            # roctracer provides libroctx64 and libroctracer64 (only linked when profiling is enabled)
-            string(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS ", roctracer")
+        set(CPACK_DEBIAN_PACKAGE_MAINTAINER "AMD Corporation")
+        set(CPACK_DEBIAN_PACKAGE_SECTION "science")
+        set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
+
+        # Runtime dependencies – shlibdeps will auto-detect linked shared libs,
+        # but we also declare the obvious ones explicitly as a safety net.
+        # shlibdeps cannot resolve ROCm libs under /opt/rocm, so those must be
+        # listed manually.
+        set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+        set(CPACK_DEBIAN_PACKAGE_DEPENDS "zlib1g (>= 1:1.2.11)")
+
+        if(GPU STREQUAL "AMD")
+            string(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS ", hip-runtime-amd")
+            if(HAVE_ROCTX)
+                string(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS ", roctracer")
+            endif()
         endif()
     endif()
 
-    # Architecture is auto-detected by CPack; override only if cross-compiling
-    # set(CPACK_DEBIAN_PACKAGE_ARCHITECTURE "amd64")
+    # ---- RPM (.rpm) — Standard (RHEL/Fedora/Rocky) or SLES 15 (openSUSE) ----
+    if(BUILD_RPM_PACKAGE OR BUILD_SLES_RPM_PACKAGE)
+        list(APPEND CPACK_GENERATOR "RPM")
+        set(CPACK_RPM_PACKAGE_VERSION "${MM_RPM_VERSION}")
 
-    # Install prefix inside the .deb (where files are placed on the target system)
-    set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
+        set(CPACK_RPM_PACKAGE_LICENSE "MIT")
+        set(CPACK_RPM_PACKAGE_RELEASE "${MM_RPM_RELEASE}")
+        set(CPACK_RPM_PACKAGE_URL "${CPACK_PACKAGE_HOMEPAGE_URL}")
+        set(CPACK_RPM_PACKAGE_DESCRIPTION "${CPACK_PACKAGE_DESCRIPTION}")
+        set(CPACK_RPM_PACKAGE_AUTOREQPROV ON)
 
-    # Put the .deb in a 'packages' subdirectory under the build directory
-    set(CPACK_PACKAGE_DIRECTORY "${CMAKE_BINARY_DIR}/packages")
+        # Distro-specific: RPM group and zlib package name
+        if(BUILD_SLES_RPM_PACKAGE)
+            set(CPACK_RPM_PACKAGE_GROUP "Productivity/Scientific/Other")
+            set(CPACK_RPM_PACKAGE_REQUIRES "libz1 >= 1.2.11")
+        else()
+            set(CPACK_RPM_PACKAGE_GROUP "Applications/Engineering")
+            set(CPACK_RPM_PACKAGE_REQUIRES "zlib >= 1.2.11")
+        endif()
 
-    # Strip binaries to reduce package size
-    set(CPACK_STRIP_FILES TRUE)
+        if(GPU STREQUAL "AMD")
+            string(APPEND CPACK_RPM_PACKAGE_REQUIRES ", hip-runtime-amd")
+            if(HAVE_ROCTX)
+                string(APPEND CPACK_RPM_PACKAGE_REQUIRES ", roctracer")
+            endif()
+        endif()
+    endif()
 
     include(CPack)
 endif()
