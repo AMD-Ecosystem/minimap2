@@ -1,0 +1,45 @@
+# Build artifacts
+build/
+build*/
+cmake-build*/
+out
+*.o
+*.a
+
+# Test data & results
+debug/
+*.sam
+*.paf
+*.fastq
+*.fasta
+*.fa
+*.tsv
+ctest_output*
+
+# Development / CI files
+.devcontainer/
+.git/
+.github/
+.vscode/
+.gitmodules
+.clang-format
+.clang-tidy
+.pre-commit-config.yaml
+
+# Standalone GPU benchmark tool
+ksw2_gpu_standalone/
+minimap2/ksw2_gpu
+
+# Package artifacts
+deb_package/
+*.deb
+*.rpm
+*.sif
+*.pdf
+
+# Packaging test images (not needed in build context)
+packaging/
+test_suite/
+scripts/
+tex/
+docs/

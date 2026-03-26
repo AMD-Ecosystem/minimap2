@@ -1,0 +1,127 @@
+# =============================================================================
+# Ubuntu DEB Test Image
+# =============================================================================
+# Multi-stage: builds the .deb on Ubuntu with ROCm, then installs and
+# smoke-tests the .deb on a clean Ubuntu image.
+#
+# Usage:
+#   docker build -f packaging/Dockerfile.deb \
+#     --build-arg UBUNTU_CODENAME=noble \
+#     --build-arg ROCM_VERSION=7.2.1 \
+#     -t minimap2-deb-test .
+#
+#   docker run --rm --device=/dev/kfd --device=/dev/dri minimap2-deb-test
+#
+# Supported UBUNTU_CODENAME: jammy (22.04), noble (24.04)
+# =============================================================================
+
+ARG UBUNTU_CODENAME=noble
+ARG ROCM_VERSION=7.2.1
+
+# ---- Stage 1: Build the .deb on Ubuntu with ROCm -------------------------
+FROM ubuntu:${UBUNTU_CODENAME} AS builder
+
+ARG UBUNTU_CODENAME=noble
+ARG ROCM_VERSION=7.2.1
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Install the AMD GPU / ROCm repo
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends wget lsb-release ca-certificates && \
+    MAJOR=$(echo ${ROCM_VERSION} | cut -d. -f1) && \
+    MINOR=$(echo ${ROCM_VERSION} | cut -d. -f2) && \
+    PATCH=$(echo ${ROCM_VERSION} | cut -d. -f3) && \
+    PATCH=${PATCH:-0} && \
+    VERNUM=$((MAJOR * 10000 + MINOR * 100 + PATCH)) && \
+    if [ "${PATCH}" = "0" ]; then SHORT_VERSION="${MAJOR}.${MINOR}"; else SHORT_VERSION="${MAJOR}.${MINOR}.${PATCH}"; fi && \
+    wget -q "https://repo.radeon.com/amdgpu-install/${SHORT_VERSION}/ubuntu/${UBUNTU_CODENAME}/amdgpu-install_${SHORT_VERSION}.${VERNUM}-1_all.deb" \
+         -O /tmp/amdgpu-install.deb && \
+    apt-get install -y /tmp/amdgpu-install.deb && \
+    rm /tmp/amdgpu-install.deb && \
+    apt-get update && \
+    apt-get install -y --no-install-recommends \
+        build-essential git cmake ninja-build dpkg-dev zlib1g-dev \
+        python3-setuptools python3-wheel \
+        rocm-hip-sdk && \
+    rm -rf /var/lib/apt/lists/*
+
+COPY . /src
+WORKDIR /src
+
+RUN cmake -S . -B /build \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DGPU=AMD \
+      -DGPUARCH="gfx942;gfx950" \
+      -DBUILD_DEB_PACKAGE=ON \
+      -DBUILD_EXTRA=OFF \
+      -DBUILD_TESTING=OFF \
+      -DCMAKE_INSTALL_PREFIX=/usr \
+    && cmake --build /build -j"$(nproc)" \
+    && cd /build && cpack -G DEB
+
+# ---- Stage 2: Test the .deb on a clean Ubuntu image ----------------------
+FROM ubuntu:${UBUNTU_CODENAME} AS test
+
+ARG UBUNTU_CODENAME=noble
+ARG ROCM_VERSION=7.2.1
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Install the AMD GPU / ROCm repo so apt can resolve hip-runtime-amd deps
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends wget ca-certificates && \
+    MAJOR=$(echo ${ROCM_VERSION} | cut -d. -f1) && \
+    MINOR=$(echo ${ROCM_VERSION} | cut -d. -f2) && \
+    PATCH=$(echo ${ROCM_VERSION} | cut -d. -f3) && \
+    PATCH=${PATCH:-0} && \
+    VERNUM=$((MAJOR * 10000 + MINOR * 100 + PATCH)) && \
+    if [ "${PATCH}" = "0" ]; then SHORT_VERSION="${MAJOR}.${MINOR}"; else SHORT_VERSION="${MAJOR}.${MINOR}.${PATCH}"; fi && \
+    wget -q "https://repo.radeon.com/amdgpu-install/${SHORT_VERSION}/ubuntu/${UBUNTU_CODENAME}/amdgpu-install_${SHORT_VERSION}.${VERNUM}-1_all.deb" \
+         -O /tmp/amdgpu-install.deb && \
+    apt-get install -y /tmp/amdgpu-install.deb && \
+    rm /tmp/amdgpu-install.deb && \
+    apt-get update && \
+    rm -rf /var/lib/apt/lists/*
+
+# Minimal Ubuntu images exclude man pages and docs via dpkg filters. Remove
+# the exclusions so files from our .deb are installed.
+RUN if [ -f /etc/dpkg/dpkg.cfg.d/excludes ]; then \
+        sed -i '/path-exclude=\/usr\/share\/man/d;/path-exclude=\/usr\/share\/doc/d' \
+            /etc/dpkg/dpkg.cfg.d/excludes; \
+    fi
+
+# Install the .deb built in stage 1.
+# hip-runtime-amd and zlib1g are declared DEB dependencies of the package,
+# so apt resolves them automatically from the ROCm repo added above.
+COPY --from=builder /build/packages/*.deb /tmp/
+RUN apt-get update && \
+    apt-get install -y /tmp/*.deb && \
+    rm -f /tmp/*.deb && \
+    rm -rf /var/lib/apt/lists/*
+
+# Smoke tests: verify installed files and all CLI tools
+RUN set -eux; \
+    echo "=== DEB package info ==="; \
+    dpkg -s amd-minimap2; \
+    echo "=== Installed files ==="; \
+    dpkg -L amd-minimap2; \
+    echo "=== Verify binaries ==="; \
+    minimap2 --version; \
+    mm2_seed  --help | head -3; \
+    mm2_chain --help | head -3; \
+    mm2_align --help | head -3; \
+    echo "=== Verify man pages ==="; \
+    test -f /usr/share/man/man1/minimap2.1.gz; \
+    test -f /usr/share/man/man1/mm2_seed.1.gz; \
+    test -f /usr/share/man/man1/mm2_chain.1.gz; \
+    test -f /usr/share/man/man1/mm2_align.1.gz; \
+    echo "=== Verify docs ==="; \
+    test -f /usr/share/doc/minimap2/USAGE.md; \
+    test -f /usr/share/doc/minimap2/LICENSE.txt; \
+    test -f /usr/share/doc/minimap2/NEWS.md; \
+    echo "=== Verify shared library ==="; \
+    test -f /usr/lib/x86_64-linux-gnu/libminimap2.so; \
+    echo "=== Verify GPU config ==="; \
+    test -f /usr/share/minimap2/configs/gpu_config.json; \
+    echo "=== All checks passed ==="
