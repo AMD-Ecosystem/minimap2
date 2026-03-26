@@ -147,9 +147,10 @@ static std::string vformat(const char* fmt, va_list args) {
     if (n < 0) return fmt;  // fallback on encoding error
     if (static_cast<size_t>(n) < sizeof(stack_buf))
         return std::string(stack_buf, static_cast<size_t>(n));
-    // Message exceeded stack buffer; allocate exact size and reformat.
-    std::string result(static_cast<size_t>(n), '\0');
+    // Message exceeded stack buffer; allocate size including terminator and reformat.
+    std::string result(static_cast<size_t>(n) + 1, '\0');
     vsnprintf(result.data(), static_cast<size_t>(n) + 1, fmt, args);
+    result.resize(static_cast<size_t>(n));
     return result;
 }
 
