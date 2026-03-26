@@ -48,15 +48,12 @@ void mm_log_flush(void);
 
 /**
  * Debug logging - includes timestamp, file, line, function
- * Enabled when any MM_DEBUG_*_VERBOSE flag is defined
+ * Always available; verbose stage-specific output still depends on call sites
+ * guarded by the relevant MM_DEBUG_* build options.
  */
-#if defined(MM_DEBUG_ALIGN_VERBOSE) || defined(MM_DEBUG_CHAIN_VERBOSE) || defined(MM_DEBUG_SEED_VERBOSE)
 #define mm_log_debug(fmt, ...) \
     mm_log_debug_impl(__FILE__, __LINE__, __FUNCTION__, fmt, ##__VA_ARGS__)
 void mm_log_debug_impl(const char* file, int line, const char* func, const char* fmt, ...);
-#else
-#define mm_log_debug(fmt, ...) ((void)0)
-#endif
 
 /**
  * Trace logging - includes timestamp, file, line, function

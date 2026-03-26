@@ -53,20 +53,6 @@ extern double mm_realtime0;
 #define MM_DBG_PRINT_CHAIN   0x10
 #define MM_DBG_PRINT_ALN_SEQ 0x20
 
-/* Timing statistics */
-extern double mm_time_seed_min;
-extern double mm_time_seed_max;
-extern double mm_time_seed_avg;
-extern double mm_time_seed_sum;
-extern double mm_time_chain_min;
-extern double mm_time_chain_max;
-extern double mm_time_chain_avg;
-extern double mm_time_chain_sum;
-extern double mm_time_align_min;
-extern double mm_time_align_max;
-extern double mm_time_align_avg;
-extern double mm_time_align_sum;
-
 /* Utility functions */
 double cputime(void);
 double realtime(void);

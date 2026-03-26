@@ -64,7 +64,7 @@
 struct mm_tbuf_s {
 	void* km;
 	int rep_len, frag_gap; // updated per read.
-	double timers[MM_N_THR_TIMERS];
+	mm_tbuf_timers_t timers;
 }; // per thread
 
 // Forward declarations

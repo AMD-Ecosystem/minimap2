@@ -364,9 +364,9 @@ protected:
      */
     void runAlignPipeline(chain_read_t& read, mm_reg1_t** regs, int* n_regs, void* km)
     {
-        mm_map_seed(mi, &opt, &read, &tbuf->timers[MM_TIME_SEED], km);
-        mm_map_chain(mi, &opt, &read, &tbuf->timers[MM_TIME_CHAIN], km);
-        mm_map_align(mi, &opt, &read, regs, n_regs, &tbuf->timers[MM_TIME_ALIGN], km);
+        mm_map_seed(mi, &opt, &read, &tbuf->timers.seed, km);
+        mm_map_chain(mi, &opt, &read, &tbuf->timers.chain, km);
+        mm_map_align(mi, &opt, &read, regs, n_regs, &tbuf->timers.align, km);
     }
 
     // ========================================================================

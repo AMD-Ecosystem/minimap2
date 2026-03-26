@@ -185,6 +185,9 @@ int main(int argc, char *argv[])
 	liftrlimit();
 	mm_realtime0 = realtime();
 	mm_set_opt(0, &ipt, &opt);
+	mm_timer_stats_t ts;
+	mm_timer_stats_init(&ts);
+	opt.timer_stats = &ts;
 	
 	// Initialize async logging system (will be re-initialized if --debug-log is provided)
 	mm_log_init(1, NULL);  // 1 = async mode, NULL = stderr for debug
@@ -571,6 +574,11 @@ int main(int argc, char *argv[])
 		exit(EXIT_FAILURE);
 	}
 
+	if (mm_json_is_enabled()) {
+		double wall_time = realtime() - mm_realtime0;
+		(void)mm_json_dump_timer_stats(&ts, wall_time, cputime(), peakrss() / 1024.0 / 1024.0 / 1024.0, n_threads);
+	}
+
 	if (mm_verbose >= 3) {
 		mm_log_info("[M::%s] Version: %s", __func__, mm_version());
 		// Log CMD with all arguments
@@ -579,21 +587,27 @@ int main(int argc, char *argv[])
 		for (i = 0; i < argc && pos < (int)sizeof(cmd_buf) - 1; ++i)
 			pos += snprintf(cmd_buf + pos, sizeof(cmd_buf) - pos, "%s%s", i ? " " : "", argv[i]);
 		mm_log_info("[M::%s] CMD: %s", __func__, cmd_buf);
-		// TODO: disabled because timer is not updated. 
-		// mm_log_info("[M::%s] Real time: %.3f sec; CPU: %.3f sec; Peak RSS: %.3f GB", __func__, realtime() - mm_realtime0, cputime(), peakrss() / 1024.0 / 1024.0 / 1024.0);
-		// fprintf(stderr, "----------------------------------------------------\n");
-		// fprintf(stderr, "              Sum (sec)  Avg (sec)  \n");
-		// fprintf(stderr, "----------------------------------------------------\n");
-        // fprintf(stderr, "Seed    = %11.3f %11.3f\n", mm_time_seed_sum,
-        //         mm_time_seed_sum / (double)n_threads);
-        // fprintf(stderr, "Chain   = %11.3f %11.3f\n", mm_time_chain_sum,
-        //         mm_time_chain_sum / (double)n_threads);
-        // fprintf(stderr, "Align   = %11.3f %11.3f\n", mm_time_align_sum,
-        //         mm_time_align_sum / (double)n_threads);
-        // fprintf(stderr,
-        //         "----------------------------------------------------\n");
-        // // fprintf(stderr, "Avg (seed + chain + align) per thread = %.3f secs\n", (mm_time_seed_sum + mm_time_chain_sum + mm_time_align_sum)/(double)n_threads);
-		// fprintf(stderr, "Total (seed + chain + align) for %d thread(s) = %.3f secs\n", n_threads, (mm_time_seed_sum + mm_time_chain_sum + mm_time_align_sum));
+		const double wall_time = realtime() - mm_realtime0;
+		mm_log_info("[M::%s] Real time: %.3f sec; CPU: %.3f sec; Peak RSS: %.3f GB", __func__, wall_time, cputime(), peakrss() / 1024.0 / 1024.0 / 1024.0);
+		const double total_sum = ts.seed_sum + ts.chain_sum + ts.align_sum;
+		const double inv = 1.0 / (double)n_threads;
+		const double stage_per_thread_equiv = total_sum * inv;
+		const double overhead = wall_time - stage_per_thread_equiv;
+		const double per_batch_thread = (ts.batch_count > 0) ? (total_sum / ((double)n_threads * (double)ts.batch_count)) : 0.0;
+		const double per_query = (ts.query_count > 0) ? (total_sum / (double)ts.query_count) : 0.0;
+		mm_log_debug("----------------------------------------------------");
+		mm_log_debug("          Sum (sec)  Avg/thread (sec)");
+		mm_log_debug("----------------------------------------------------");
+		mm_log_debug("Seed    = %11.3f %11.3f", ts.seed_sum, ts.seed_sum * inv);
+		mm_log_debug("Chain   = %11.3f %11.3f", ts.chain_sum, ts.chain_sum * inv);
+		mm_log_debug("Align   = %11.3f %11.3f", ts.align_sum, ts.align_sum * inv);
+		mm_log_debug("----------------------------------------------------");
+		mm_log_debug("Batches processed = %llu", (unsigned long long)ts.batch_count);
+		mm_log_debug("Queries processed = %llu", (unsigned long long)ts.query_count);
+		mm_log_debug("Avg total per thread per batch = %.3f secs", per_batch_thread);
+		mm_log_debug("Avg total per query = %.6f secs", per_query);
+		mm_log_debug("Approx non-stage overhead (wall - stage/thread) = %.3f secs", overhead);
+		mm_log_debug("Total (seed + chain + align) for %d thread(s) = %.3f secs", n_threads, total_sum);
 	}
 	
 	// Shutdown logging system and flush buffers
