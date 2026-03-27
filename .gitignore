@@ -7,7 +7,6 @@
 mappy.c
 data
 .vscode/**
-test.sam
 *.sam
 Log/**
 debug/**
@@ -16,6 +15,7 @@ trace
 ncu
 nsys
 *_output*
+!scripts/test_output_formats.py
 workloads
 .cmake/**
 .depend

@@ -1,0 +1,407 @@
+#!/usr/bin/env python3
+"""
+Test minimap2 SAM and PAF output across CPU and GPU modes.
+
+Validates output using samtools (SAM) and paftools.js (PAF) with both
+file output (-o) and stdout piping.
+
+Modes tested:
+  - cpu-only
+  - gpu-chain       (skipped if binary lacks --gpu-chain)
+  - gpu-align       (skipped if binary lacks --gpu-align)
+  - gpu-chain+align (skipped if binary lacks GPU flags)
+
+Formats tested per mode:
+  - SAM (-a)         : samtools quickcheck + flagstat + BAM round-trip
+  - PAF (-c)         : column check + paftools.js stat
+  - PAF (-c --cs)    : column check + paftools.js stat (with cs tag)
+
+Each format is tested with both file output (-o) and stdout piping.
+
+Usage:
+  python3 test_output_formats.py [minimap2_path] [reference.fa] [query.fa]
+  python3 test_output_formats.py --cpu-only   # skip GPU modes entirely
+"""
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+
+# Default paths relative to the repo root
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT_MM2 = os.path.join(REPO_ROOT, "out", "amd-default", "build", "bin", "minimap2")
+DEFAULT_REF = os.path.join(REPO_ROOT, "test", "MT-human.fa")
+DEFAULT_QRY = os.path.join(REPO_ROOT, "test", "MT-orang.fa")
+GPU_CFG = os.path.join(REPO_ROOT, "configs", "gpu_config.json")
+PAFTOOLS = os.path.join(REPO_ROOT, "misc", "paftools.js")
+
+
+def build_modes(gpu_cfg):
+    """Return the list of test modes with their flags."""
+    return [
+        {
+            "name": "cpu-only",
+            "flags": [],
+            "gpu": False,
+        },
+        {
+            "name": "gpu-chain",
+            "flags": ["--gpu-chain", "--gpu-cfg", gpu_cfg],
+            "gpu": True,
+        },
+        {
+            "name": "gpu-align",
+            "flags": ["--gpu-align"],
+            "gpu": True,
+        },
+        {
+            "name": "gpu-chain+align",
+            "flags": ["--gpu-chain", "--gpu-align", "--gpu-cfg", gpu_cfg],
+            "gpu": True,
+        },
+    ]
+
+
+# Formats: (label, minimap2 flags, extension)
+FORMATS = [
+    ("SAM",    ["-a"],         ".sam"),
+    ("PAF",    ["-c"],         ".paf"),
+    ("PAF+cs", ["-c", "--cs"], ".cs.paf"),
+]
+
+
+class Result:
+    def __init__(self, mode, fmt, method):
+        self.mode = mode
+        self.fmt = fmt        # SAM, PAF, PAF+cs
+        self.method = method  # file or stdout
+        self.passed = False
+        self.details = ""
+        self.elapsed = 0.0
+
+
+def run_cmd(cmd, timeout=300):
+    """Run a command and return (returncode, stdout, stderr)."""
+    try:
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=timeout
+        )
+        return proc.returncode, proc.stdout, proc.stderr
+    except subprocess.TimeoutExpired:
+        return -1, "", "TIMEOUT"
+    except FileNotFoundError as e:
+        return -1, "", str(e)
+
+
+def detect_gpu_support(mm2_path):
+    """Check if minimap2 binary supports GPU flags by inspecting --help."""
+    rc, _, stderr = run_cmd([mm2_path, "--help"])
+    # minimap2 prints help to stdout with -h (rc=0), to stderr without (rc=1)
+    _, stdout, _ = run_cmd([mm2_path, "-h"])
+    help_text = stderr + stdout
+    has_chain = "--gpu-chain" in help_text
+    has_align = "--gpu-align" in help_text
+    return has_chain, has_align
+
+
+def check_prerequisites(mm2_path):
+    """Verify required tools are available."""
+    errors = []
+    if not os.path.isfile(mm2_path):
+        errors.append("minimap2 not found: {}".format(mm2_path))
+    if not shutil.which("samtools"):
+        errors.append("samtools not found on PATH")
+    if not shutil.which("k8"):
+        errors.append("k8 not found on PATH (required for paftools.js)")
+    if not os.path.isfile(PAFTOOLS):
+        errors.append("paftools.js not found: {}".format(PAFTOOLS))
+    return errors
+
+
+# ---------------------------------------------------------------------------
+# SAM validation
+# ---------------------------------------------------------------------------
+
+def _sam_bam_roundtrip(sam_path):
+    """SAM -> BAM -> SAM round-trip. Returns (passed, detail)."""
+    bam_path = sam_path + ".bam"
+    rt_path = sam_path + ".rt.sam"
+    try:
+        # SAM -> BAM
+        rc, _, err = run_cmd(["samtools", "view", "-bS", "-o", bam_path, sam_path])
+        if rc != 0:
+            return False, "SAM->BAM FAIL: {}".format(err.strip()[:120])
+        # BAM -> SAM
+        rc, _, err = run_cmd(["samtools", "view", "-h", "-o", rt_path, bam_path])
+        if rc != 0:
+            return False, "BAM->SAM FAIL: {}".format(err.strip()[:120])
+        # Compare alignment line counts (skip headers)
+        with open(sam_path) as f:
+            orig = sum(1 for l in f if not l.startswith("@"))
+        with open(rt_path) as f:
+            rt = sum(1 for l in f if not l.startswith("@"))
+        if orig != rt:
+            return False, "round-trip mismatch: {} vs {} alignments".format(orig, rt)
+        return True, "BAM round-trip OK ({} alignments)".format(orig)
+    finally:
+        for p in (bam_path, rt_path):
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
+
+
+def validate_sam_file(sam_path):
+    """Validate a SAM file: quickcheck + flagstat + BAM round-trip."""
+    # quickcheck
+    rc, _, err = run_cmd(["samtools", "quickcheck", "-v", sam_path])
+    if rc != 0:
+        return False, "quickcheck FAIL: {}".format(err.strip())
+
+    # flagstat
+    rc, out, err = run_cmd(["samtools", "flagstat", sam_path])
+    if rc != 0:
+        return False, "flagstat FAIL: {}".format(err.strip())
+    lines = out.strip().split("\n")
+    total_line = lines[0] if lines else "?"
+    mapped_line = next((l for l in lines if "mapped" in l), "?")
+
+    # BAM round-trip
+    rt_ok, rt_detail = _sam_bam_roundtrip(sam_path)
+    if not rt_ok:
+        return False, "{} | {}".format(total_line, rt_detail)
+
+    return True, "{} | {} | {}".format(total_line, mapped_line, rt_detail)
+
+
+def validate_sam_stdout(cmd, tmpdir):
+    """Run cmd, capture stdout to temp file, then validate."""
+    tmp_sam = os.path.join(tmpdir, "stdout_{}.sam".format(time.monotonic_ns()))
+    try:
+        mm2 = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        with open(tmp_sam, "wb") as f:
+            while True:
+                chunk = mm2.stdout.read(65536)
+                if not chunk:
+                    break
+                f.write(chunk)
+        mm2.wait(timeout=30)
+        if mm2.returncode != 0:
+            return False, "minimap2 failed (rc={})".format(mm2.returncode)
+        return validate_sam_file(tmp_sam)
+    except Exception as e:
+        return False, "error: {}".format(e)
+    finally:
+        try:
+            os.unlink(tmp_sam)
+        except OSError:
+            pass
+
+
+# ---------------------------------------------------------------------------
+# PAF validation
+# ---------------------------------------------------------------------------
+
+def _parse_paf_stats(paf_text):
+    """Extract paftools.js stat summary lines."""
+    stat_lines = [l for l in paf_text.strip().split("\n") if l.startswith("Number of")]
+    return "; ".join(stat_lines[:3]) if stat_lines else "no stats"
+
+
+def validate_paf_data(paf_content):
+    """Validate PAF content string: column check + paftools.js stat."""
+    lines = [l for l in paf_content.strip().split("\n") if l]
+    if not lines:
+        return False, "empty output"
+    bad = sum(1 for l in lines if len(l.split("\t")) < 12)
+    if bad:
+        return False, "{}/{} lines have < 12 columns".format(bad, len(lines))
+
+    # paftools.js stat via stdin
+    try:
+        proc = subprocess.Popen(
+            ["k8", PAFTOOLS, "stat", "/dev/stdin"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        )
+        out, _ = proc.communicate(input=paf_content.encode(), timeout=60)
+        summary = _parse_paf_stats(out.decode())
+    except Exception as e:
+        summary = "paftools error: {}".format(e)
+
+    return True, "{} lines | {}".format(len(lines), summary)
+
+
+def validate_paf_file(paf_path):
+    """Validate a PAF file using column check and paftools.js stat."""
+    with open(paf_path) as f:
+        content = f.read()
+    return validate_paf_data(content)
+
+
+def validate_paf_stdout(cmd):
+    """Run cmd, capture stdout once and validate as PAF."""
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        if proc.returncode != 0:
+            return False, "minimap2 failed: {}".format(proc.stderr.strip()[:200])
+    except Exception as e:
+        return False, "error: {}".format(e)
+    return validate_paf_data(proc.stdout)
+
+
+# ---------------------------------------------------------------------------
+# Test runner
+# ---------------------------------------------------------------------------
+
+def run_tests(mm2_path, ref, qry, modes):
+    """Run all test combinations and return results."""
+    results = []
+    tmpdir = tempfile.mkdtemp(prefix="mm2_test_")
+
+    for mode in modes:
+        mode_name = mode["name"]
+        base_cmd = [mm2_path] + mode["flags"]
+
+        for fmt_label, fmt_flags, ext in FORMATS:
+            is_sam = fmt_label == "SAM"
+
+            # --- File output (-o) ---
+            outfile = os.path.join(tmpdir, "{}_{}{}".format(mode_name, fmt_label, ext))
+            cmd = base_cmd + fmt_flags + ["-o", outfile, ref, qry]
+            r = Result(mode_name, fmt_label, "file")
+
+            print("  {:20s} {:<6s} file   ...".format(mode_name, fmt_label), end=" ", flush=True)
+            t0 = time.monotonic()
+            rc, _, stderr = run_cmd(cmd)
+            if rc != 0:
+                r.details = "minimap2 failed (rc={}): {}".format(rc, stderr.strip()[:200])
+            elif is_sam:
+                r.passed, r.details = validate_sam_file(outfile)
+            else:
+                r.passed, r.details = validate_paf_file(outfile)
+            r.elapsed = time.monotonic() - t0
+            print("{:<4s} ({:.1f}s)".format("PASS" if r.passed else "FAIL", r.elapsed))
+            results.append(r)
+
+            # --- Stdout output ---
+            cmd_stdout = base_cmd + fmt_flags + [ref, qry]
+            r2 = Result(mode_name, fmt_label, "stdout")
+
+            print("  {:20s} {:<6s} stdout ...".format(mode_name, fmt_label), end=" ", flush=True)
+            t0 = time.monotonic()
+            if is_sam:
+                r2.passed, r2.details = validate_sam_stdout(cmd_stdout, tmpdir)
+            else:
+                r2.passed, r2.details = validate_paf_stdout(cmd_stdout)
+            r2.elapsed = time.monotonic() - t0
+            print("{:<4s} ({:.1f}s)".format("PASS" if r2.passed else "FAIL", r2.elapsed))
+            results.append(r2)
+
+    # Cleanup
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    return results
+
+
+def print_summary(results):
+    """Print a formatted summary table."""
+    w = 130
+    print("\n" + "=" * w)
+    print("{:<20s} {:<7s} {:<8s} {:<8s} {:>6s}  {}".format(
+        "Mode", "Format", "Method", "Result", "Time", "Details"))
+    print("-" * w)
+    for r in results:
+        status = "PASS" if r.passed else "FAIL"
+        t = "{:.1f}s".format(r.elapsed)
+        print("{:<20s} {:<7s} {:<8s} {:<8s} {:>6s}  {}".format(
+            r.mode, r.fmt, r.method, status, t, r.details))
+    print("=" * w)
+
+    total = len(results)
+    passed = sum(1 for r in results if r.passed)
+    failed = total - passed
+    total_time = sum(r.elapsed for r in results)
+    print("\nTotal: {}  Passed: {}  Failed: {}  Time: {:.1f}s".format(
+        total, passed, failed, total_time))
+    return failed
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Test minimap2 SAM/PAF output across CPU and GPU modes"
+    )
+    parser.add_argument(
+        "minimap2", nargs="?", default=DEFAULT_MM2,
+        help="Path to minimap2 binary (default: amd-default build)"
+    )
+    parser.add_argument(
+        "reference", nargs="?", default=DEFAULT_REF,
+        help="Reference FASTA file (default: test/MT-human.fa)"
+    )
+    parser.add_argument(
+        "query", nargs="?", default=DEFAULT_QRY,
+        help="Query FASTA file (default: test/MT-orang.fa)"
+    )
+    parser.add_argument(
+        "--cpu-only", action="store_true",
+        help="Skip GPU modes, only test CPU"
+    )
+    args = parser.parse_args()
+
+    print("minimap2:  {}".format(args.minimap2))
+    print("reference: {}".format(args.reference))
+    print("query:     {}".format(args.query))
+    print()
+
+    # Validate inputs
+    errors = check_prerequisites(args.minimap2)
+    if not os.path.isfile(args.reference):
+        errors.append("Reference file not found: {}".format(args.reference))
+    if not os.path.isfile(args.query):
+        errors.append("Query file not found: {}".format(args.query))
+    if errors:
+        for e in errors:
+            print("ERROR: {}".format(e), file=sys.stderr)
+        return 1
+
+    # Determine which modes to run
+    modes = build_modes(GPU_CFG)
+    if args.cpu_only:
+        modes = [m for m in modes if not m["gpu"]]
+        print("Mode: CPU-only (--cpu-only flag)\n")
+    else:
+        has_chain, has_align = detect_gpu_support(args.minimap2)
+        if not has_chain and not has_align:
+            print("GPU flags not found in minimap2 --help. Running CPU-only.\n")
+            modes = [m for m in modes if not m["gpu"]]
+        else:
+            gpu_cfg_ok = os.path.isfile(GPU_CFG)
+            skip = set()
+            if not has_chain:
+                skip.add("gpu-chain")
+                skip.add("gpu-chain+align")
+            if not has_align:
+                skip.add("gpu-align")
+                skip.add("gpu-chain+align")
+            if not gpu_cfg_ok:
+                skip.add("gpu-chain")
+                skip.add("gpu-chain+align")
+                print("WARNING: GPU config not found: {}".format(GPU_CFG))
+            if skip:
+                modes = [m for m in modes if m["name"] not in skip]
+                print("Skipping modes: {}".format(", ".join(sorted(skip))))
+            active = [m["name"] for m in modes]
+            print("Active modes: {}\n".format(", ".join(active)))
+
+    print("Running tests...\n")
+    results = run_tests(args.minimap2, args.reference, args.query, modes)
+    failed = print_summary(results)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

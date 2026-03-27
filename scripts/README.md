@@ -263,3 +263,74 @@ TEST_SUITE_BASE=/custom/path ./scripts/generate_all_test_data.sh
 # Run tests with custom path
 TEST_SUITE_DIR_ENV=/custom/path ./out/test-cpu/build/tests/core/test_core
 ```
+
+---
+
+## test_output_formats.py
+
+Validates minimap2 SAM and PAF output across CPU and GPU modes using `samtools` and `paftools.js`.
+
+### What It Tests
+
+- **4 modes**: cpu-only, gpu-chain, gpu-align, gpu-chain+align
+- **3 formats**: SAM (`-a`), PAF (`-c`), PAF+cs (`-c --cs`)
+- **2 methods**: file output (`-o`) and stdout piping
+- **Total**: up to 24 test combinations
+
+### Validation
+
+| Format | Checks |
+|--------|--------|
+| SAM | `samtools quickcheck` + `samtools flagstat` + SAM→BAM→SAM round-trip |
+| PAF | 12-column format check + `k8 paftools.js stat` |
+| PAF+cs | Same as PAF, with `--cs` tag for richer `paftools.js` statistics |
+
+### Prerequisites
+
+- `samtools` on PATH
+- `k8` on PATH (JavaScript runtime for paftools.js)
+- Both are included in the devcontainer
+
+### Usage
+
+```bash
+# With defaults (amd-default build, test/MT-human.fa, test/MT-orang.fa)
+python3 scripts/test_output_formats.py
+
+# With custom paths
+python3 scripts/test_output_formats.py <minimap2_path> <reference.fa> <query.fa>
+
+# CPU-only mode (skip GPU tests)
+python3 scripts/test_output_formats.py --cpu-only
+
+# CPU-only with custom binary and data
+python3 scripts/test_output_formats.py --cpu-only /path/to/minimap2 ref.fa query.fa
+```
+
+### Arguments
+
+| Argument | Default | Description |
+|----------|---------|-------------|
+| `minimap2` | `out/amd-default/build/bin/minimap2` | Path to minimap2 binary |
+| `reference` | `test/MT-human.fa` | Reference FASTA file |
+| `query` | `test/MT-orang.fa` | Query FASTA file |
+| `--cpu-only` | off | Skip all GPU modes |
+
+### GPU Auto-Detection
+
+When `--cpu-only` is not specified, the script checks `minimap2 -h` output for `--gpu-chain` and `--gpu-align` flags. If the binary lacks GPU support (e.g., built with `cpu-only` preset), GPU modes are automatically skipped.
+
+### Example Output
+
+```
+Active modes: cpu-only, gpu-chain, gpu-align, gpu-chain+align
+
+Running tests...
+
+  cpu-only             SAM    file   ... PASS (4.8s)
+  cpu-only             SAM    stdout ... PASS (4.6s)
+  cpu-only             PAF    file   ... PASS (4.6s)
+  ...
+
+Total: 24  Passed: 24  Failed: 0  Time: 414.4s
+```

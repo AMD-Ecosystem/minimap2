@@ -13,8 +13,14 @@ RUN apt-get update && \
     openssh-client \
     zlib1g-dev \
     clang llvm libclang-rt-dev\
-    gcovr \
+    gcovr samtools \
     && rm -rf /var/lib/apt/lists/*
+
+# Install k8 JavaScript shell (required for paftools.js and mmphase.js)
+RUN curl -L https://github.com/attractivechaos/k8/releases/download/v1.2/k8-1.2.tar.bz2 | tar -jxf - \
+    && cp k8-1.2/k8-x86_64-Linux /usr/local/bin/k8 \
+    && chmod +x /usr/local/bin/k8 \
+    && rm -rf k8-1.2
 
 # Install Python tools for coverage (gcovr, lcov_cobertura)
 RUN pipx install gcovr && \
