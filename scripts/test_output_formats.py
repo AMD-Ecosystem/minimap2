@@ -1,9 +1,33 @@
 #!/usr/bin/env python3
+
+# MIT License
+#
+# Copyright (c) 2023-2025 Advanced Micro Devices, Inc. All rights reserved.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
 """
 Test minimap2 SAM and PAF output across CPU and GPU modes.
 
 Validates output using samtools (SAM) and paftools.js (PAF) with both
-file output (-o) and stdout piping.
+file output (-o) and stdout piping. Builds a matrix of (mode x format x
+capture) and runs each combination as an independent test case.
 
 Modes tested:
   - cpu-only
@@ -16,7 +40,38 @@ Formats tested per mode:
   - PAF (-c)         : column check + paftools.js stat
   - PAF (-c --cs)    : column check + paftools.js stat (with cs tag)
 
-Each format is tested with both file output (-o) and stdout piping.
+Each format is tested with both file output (-o) and stdout piping,
+yielding up to 24 test cases (4 modes x 3 formats x 2 captures).
+
+Arguments:
+  minimap2            Path to minimap2 binary (default: out/amd-default/build/bin/minimap2)
+  reference           Reference FASTA file (default: test/MT-human.fa)
+  query               Query FASTA file (default: test/MT-orang.fa)
+  --cpu-only          Skip all GPU modes, test CPU only
+  --json [FILE]       Write JSON report (to FILE, or stdout if no path)
+
+Prerequisites:
+  - samtools on PATH (for SAM quickcheck, flagstat, BAM round-trip)
+  - k8 on PATH (JavaScript runtime for paftools.js)
+  - misc/paftools.js in repo tree (for PAF stat validation)
+  - GPU config at configs/gpu_config.json (for GPU modes)
+
+Output:
+  stdout              PASS / FAIL table with timing per test
+  --json report       Structured dict per test with:
+    {
+      "test": "...",
+      "passed": true,
+      "detail": "...",
+      "detail_dict": { mapped, unmapped, total, ... }
+    }
+
+Key behaviors:
+  - Auto-detects GPU support by probing minimap2 --help for --gpu-chain
+  - BAM round-trip: SAM -> BAM -> SAM to verify lossless conversion
+  - Streaming capture via subprocess stdout/stderr PIPE (no shell)
+  - Per-test timeout: 60 s default (inherits from subprocess)
+  - Exit code 1 if any test fails, 0 if all pass
 
 Usage:
   python3 test_output_formats.py [minimap2_path] [reference.fa] [query.fa]

@@ -26,13 +26,47 @@
 compare_with_official.py
 Compare minimap2 results with official release v2.24
 
-This script compares the output of the modified minimap2 against the official
-release v2.24 across different execution modes:
+Downloads the official minimap2 v2.24 (if not cached) and compares
+SAM output record-by-record against the modified build across 5 modes:
   - CPU Multi-threaded (-t3)
   - CPU Single-threaded (-t1)
   - GPU Chain Only
   - GPU Align Only
   - GPU Chain + Align
+
+Arguments:
+  --ref PATH            Reference genome (default: test_suite/original/MT-human.fa)
+  --reads PATH          Query reads (default: test_suite/original/MT-orang.fa)
+  --modified PATH       Modified minimap2 binary (default: out/test-debug/bin/minimap2)
+  --gpu-cfg PATH        GPU config file (default: configs/gpu_config.json)
+  --output DIR          Results directory (default: test_suite/original/comparison_results)
+  --skip-download       Use cached official release, don't re-download
+  --skip-gpu            Skip all GPU mode tests
+  --timeout SECS        Per-run timeout in seconds
+  --base-flags FLAGS    Base minimap2 flags (default: '-c -ax asm5')
+  --verbose             Show commands and detailed output
+  --show-diff           Print sample SAM differences on mismatch
+  --no-color            Disable ANSI colored output
+  --export-json         Save results to comparison_results.json
+  --export-csv          Save results to comparison_results.csv
+
+Prerequisites:
+  - Internet access (for initial download of official v2.24 tarball)
+  - Modified minimap2 binary built and accessible
+
+Output:
+  {output}/official_*.sam   SAM output from official binary per mode
+  {output}/modified_*.sam   SAM output from modified binary per mode
+  {output}/comparison_results.json  (with --export-json)
+  {output}/comparison_results.csv   (with --export-csv)
+  stdout                    Colored progress + per-record comparison table
+
+Key behaviors:
+  - Auto-downloads official v2.24 tarball to /tmp and caches it
+  - Per-record SAM comparison (QNAME, FLAG, POS, MAPQ, CIGAR)
+  - Auto-skips GPU modes when no GPU is detected
+  - Progress bar for long-running alignments
+  - Colored PASS / FAIL / WARN output (unless --no-color)
 
 Usage: python scripts/compare_with_official.py [OPTIONS]
 """
