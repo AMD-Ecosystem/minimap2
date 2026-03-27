@@ -21,10 +21,14 @@ Each format is tested with both file output (-o) and stdout piping.
 Usage:
   python3 test_output_formats.py [minimap2_path] [reference.fa] [query.fa]
   python3 test_output_formats.py --cpu-only   # skip GPU modes entirely
+  python3 test_output_formats.py --json results.json  # write JSON report to file
+  python3 test_output_formats.py --json        # write JSON report to stdout
 """
 
 import argparse
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -82,6 +86,7 @@ class Result:
         self.method = method  # file or stdout
         self.passed = False
         self.details = ""
+        self.details_dict = {}
         self.elapsed = 0.0
 
 
@@ -128,26 +133,29 @@ def check_prerequisites(mm2_path):
 # ---------------------------------------------------------------------------
 
 def _sam_bam_roundtrip(sam_path):
-    """SAM -> BAM -> SAM round-trip. Returns (passed, detail)."""
+    """SAM -> BAM -> SAM round-trip. Returns (passed, detail_str, detail_dict)."""
     bam_path = sam_path + ".bam"
     rt_path = sam_path + ".rt.sam"
     try:
         # SAM -> BAM
         rc, _, err = run_cmd(["samtools", "view", "-bS", "-o", bam_path, sam_path])
         if rc != 0:
-            return False, "SAM->BAM FAIL: {}".format(err.strip()[:120])
+            msg = "SAM->BAM FAIL: {}".format(err.strip()[:120])
+            return False, msg, {"bam_roundtrip": False, "error": msg}
         # BAM -> SAM
         rc, _, err = run_cmd(["samtools", "view", "-h", "-o", rt_path, bam_path])
         if rc != 0:
-            return False, "BAM->SAM FAIL: {}".format(err.strip()[:120])
+            msg = "BAM->SAM FAIL: {}".format(err.strip()[:120])
+            return False, msg, {"bam_roundtrip": False, "error": msg}
         # Compare alignment line counts (skip headers)
         with open(sam_path) as f:
             orig = sum(1 for l in f if not l.startswith("@"))
         with open(rt_path) as f:
             rt = sum(1 for l in f if not l.startswith("@"))
         if orig != rt:
-            return False, "round-trip mismatch: {} vs {} alignments".format(orig, rt)
-        return True, "BAM round-trip OK ({} alignments)".format(orig)
+            msg = "round-trip mismatch: {} vs {} alignments".format(orig, rt)
+            return False, msg, {"bam_roundtrip": False, "alignments_original": orig, "alignments_roundtrip": rt}
+        return True, "BAM round-trip OK ({} alignments)".format(orig), {"bam_roundtrip": True, "alignments": orig}
     finally:
         for p in (bam_path, rt_path):
             try:
@@ -156,27 +164,60 @@ def _sam_bam_roundtrip(sam_path):
                 pass
 
 
+def _parse_flagstat(text):
+    """Parse samtools flagstat output into a dict."""
+    d = {}
+    for line in text.strip().split("\n"):
+        parts = line.split(" + ")
+        if len(parts) < 2:
+            continue
+        try:
+            qc_pass = int(parts[0])
+        except ValueError:
+            continue
+        rest = parts[1]
+        try:
+            qc_fail = int(rest.split()[0])
+        except (ValueError, IndexError):
+            qc_fail = 0
+        lower = line.lower()
+        if "in total" in lower:
+            d["total"] = qc_pass
+            d["qc_failed"] = qc_fail
+        elif re.match(r"^\d+ \+ \d+ mapped\b", line):
+            d["mapped"] = qc_pass
+            m = re.search(r"\((\d+\.\d+)%", line)
+            if m:
+                d["mapped_pct"] = float(m.group(1))
+    return d
+
+
 def validate_sam_file(sam_path):
     """Validate a SAM file: quickcheck + flagstat + BAM round-trip."""
     # quickcheck
     rc, _, err = run_cmd(["samtools", "quickcheck", "-v", sam_path])
     if rc != 0:
-        return False, "quickcheck FAIL: {}".format(err.strip())
+        msg = "quickcheck FAIL: {}".format(err.strip())
+        return False, msg, {"error": msg}
 
     # flagstat
     rc, out, err = run_cmd(["samtools", "flagstat", sam_path])
     if rc != 0:
-        return False, "flagstat FAIL: {}".format(err.strip())
+        msg = "flagstat FAIL: {}".format(err.strip())
+        return False, msg, {"error": msg}
     lines = out.strip().split("\n")
     total_line = lines[0] if lines else "?"
     mapped_line = next((l for l in lines if "mapped" in l), "?")
+    flagstat_dict = _parse_flagstat(out)
 
     # BAM round-trip
-    rt_ok, rt_detail = _sam_bam_roundtrip(sam_path)
+    rt_ok, rt_detail, rt_dict = _sam_bam_roundtrip(sam_path)
     if not rt_ok:
-        return False, "{} | {}".format(total_line, rt_detail)
+        d = {**flagstat_dict, **rt_dict}
+        return False, "{} | {}".format(total_line, rt_detail), d
 
-    return True, "{} | {} | {}".format(total_line, mapped_line, rt_detail)
+    d = {**flagstat_dict, **rt_dict}
+    return True, "{} | {} | {}".format(total_line, mapped_line, rt_detail), d
 
 
 def validate_sam_stdout(cmd, tmpdir):
@@ -192,10 +233,12 @@ def validate_sam_stdout(cmd, tmpdir):
                 f.write(chunk)
         mm2.wait(timeout=30)
         if mm2.returncode != 0:
-            return False, "minimap2 failed (rc={})".format(mm2.returncode)
+            msg = "minimap2 failed (rc={})".format(mm2.returncode)
+            return False, msg, {"error": msg}
         return validate_sam_file(tmp_sam)
     except Exception as e:
-        return False, "error: {}".format(e)
+        msg = "error: {}".format(e)
+        return False, msg, {"error": msg}
     finally:
         try:
             os.unlink(tmp_sam)
@@ -208,32 +251,50 @@ def validate_sam_stdout(cmd, tmpdir):
 # ---------------------------------------------------------------------------
 
 def _parse_paf_stats(paf_text):
-    """Extract paftools.js stat summary lines."""
-    stat_lines = [l for l in paf_text.strip().split("\n") if l.startswith("Number of")]
-    return "; ".join(stat_lines[:3]) if stat_lines else "no stats"
+    """Extract paftools.js stat summary lines and structured dict."""
+    d = {}
+    display_parts = []
+    for line in paf_text.strip().split("\n"):
+        if not line.startswith("Number of"):
+            continue
+        display_parts.append(line)
+        # e.g. "Number of mapped sequences: 1"
+        if ": " in line:
+            key, _, val = line.partition(": ")
+            # "Number of mapped sequences" -> "mapped_sequences"
+            key = key.replace("Number of ", "").strip().replace(" ", "_")
+            try:
+                d[key] = int(val)
+            except ValueError:
+                d[key] = val
+    summary = "; ".join(display_parts[:3]) if display_parts else "no stats"
+    return summary, d
 
 
 def validate_paf_data(paf_content):
     """Validate PAF content string: column check + paftools.js stat."""
     lines = [l for l in paf_content.strip().split("\n") if l]
     if not lines:
-        return False, "empty output"
+        return False, "empty output", {"error": "empty output"}
     bad = sum(1 for l in lines if len(l.split("\t")) < 12)
     if bad:
-        return False, "{}/{} lines have < 12 columns".format(bad, len(lines))
+        msg = "{}/{} lines have < 12 columns".format(bad, len(lines))
+        return False, msg, {"lines": len(lines), "bad_lines": bad}
 
     # paftools.js stat via stdin
+    stats_dict = {}
     try:
         proc = subprocess.Popen(
             ["k8", PAFTOOLS, "stat", "/dev/stdin"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
         )
         out, _ = proc.communicate(input=paf_content.encode(), timeout=60)
-        summary = _parse_paf_stats(out.decode())
+        summary, stats_dict = _parse_paf_stats(out.decode())
     except Exception as e:
         summary = "paftools error: {}".format(e)
 
-    return True, "{} lines | {}".format(len(lines), summary)
+    d = {"lines": len(lines), **stats_dict}
+    return True, "{} lines | {}".format(len(lines), summary), d
 
 
 def validate_paf_file(paf_path):
@@ -248,9 +309,11 @@ def validate_paf_stdout(cmd):
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
         if proc.returncode != 0:
-            return False, "minimap2 failed: {}".format(proc.stderr.strip()[:200])
+            msg = "minimap2 failed: {}".format(proc.stderr.strip()[:200])
+            return False, msg, {"error": msg}
     except Exception as e:
-        return False, "error: {}".format(e)
+        msg = "error: {}".format(e)
+        return False, msg, {"error": msg}
     return validate_paf_data(proc.stdout)
 
 
@@ -280,10 +343,11 @@ def run_tests(mm2_path, ref, qry, modes):
             rc, _, stderr = run_cmd(cmd)
             if rc != 0:
                 r.details = "minimap2 failed (rc={}): {}".format(rc, stderr.strip()[:200])
+                r.details_dict = {"error": r.details}
             elif is_sam:
-                r.passed, r.details = validate_sam_file(outfile)
+                r.passed, r.details, r.details_dict = validate_sam_file(outfile)
             else:
-                r.passed, r.details = validate_paf_file(outfile)
+                r.passed, r.details, r.details_dict = validate_paf_file(outfile)
             r.elapsed = time.monotonic() - t0
             print("{:<4s} ({:.1f}s)".format("PASS" if r.passed else "FAIL", r.elapsed))
             results.append(r)
@@ -295,9 +359,9 @@ def run_tests(mm2_path, ref, qry, modes):
             print("  {:20s} {:<6s} stdout ...".format(mode_name, fmt_label), end=" ", flush=True)
             t0 = time.monotonic()
             if is_sam:
-                r2.passed, r2.details = validate_sam_stdout(cmd_stdout, tmpdir)
+                r2.passed, r2.details, r2.details_dict = validate_sam_stdout(cmd_stdout, tmpdir)
             else:
-                r2.passed, r2.details = validate_paf_stdout(cmd_stdout)
+                r2.passed, r2.details, r2.details_dict = validate_paf_stdout(cmd_stdout)
             r2.elapsed = time.monotonic() - t0
             print("{:<4s} ({:.1f}s)".format("PASS" if r2.passed else "FAIL", r2.elapsed))
             results.append(r2)
@@ -330,6 +394,39 @@ def print_summary(results):
     return failed
 
 
+def write_json(results, mm2_path, ref, qry, dest):
+    """Write results as JSON to *dest* (file path or '-' for stdout)."""
+    total = len(results)
+    passed = sum(1 for r in results if r.passed)
+    data = {
+        "minimap2": mm2_path,
+        "reference": ref,
+        "query": qry,
+        "total": total,
+        "passed": passed,
+        "failed": total - passed,
+        "total_time": round(sum(r.elapsed for r in results), 1),
+        "tests": [
+            {
+                "mode": r.mode,
+                "format": r.fmt,
+                "method": r.method,
+                "passed": r.passed,
+                "time": round(r.elapsed, 1),
+                "details": r.details_dict,
+            }
+            for r in results
+        ],
+    }
+    text = json.dumps(data, indent=2) + "\n"
+    if dest == "-":
+        sys.stdout.write(text)
+    else:
+        with open(dest, "w") as f:
+            f.write(text)
+        print("JSON results written to {}".format(dest))
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Test minimap2 SAM/PAF output across CPU and GPU modes"
@@ -349,6 +446,10 @@ def main():
     parser.add_argument(
         "--cpu-only", action="store_true",
         help="Skip GPU modes, only test CPU"
+    )
+    parser.add_argument(
+        "--json", metavar="FILE", nargs="?", const="-", default=None,
+        help="Write results as JSON (to FILE, or stdout if no path given)"
     )
     args = parser.parse_args()
 
@@ -400,6 +501,10 @@ def main():
     print("Running tests...\n")
     results = run_tests(args.minimap2, args.reference, args.query, modes)
     failed = print_summary(results)
+
+    if args.json is not None:
+        write_json(results, args.minimap2, args.reference, args.query, args.json)
+
     return 1 if failed else 0
 
 
