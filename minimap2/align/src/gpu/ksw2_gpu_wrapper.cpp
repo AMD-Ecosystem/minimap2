@@ -39,6 +39,7 @@
 
 #include "ksw2.h"
 #include "mm_profiler.h"
+#include "mm_log.h"
 
 /* Forward declarations of GPU kernels (defined in separate .cpp files) */
 __global__ void ksw_extd2_gpu(
@@ -61,8 +62,7 @@ __global__ void ksw_extz2_gpu(
 {                                                                               \
     const hipError_t err = call;                                                \
     if (err != hipSuccess) {                                                    \
-        fprintf(stderr, "GPU Error - %s:%d '%s'\n", __FILE__, __LINE__,         \
-                hipGetErrorString(err));                                        \
+        mm_log_error("GPU Error: {}", hipGetErrorString(err));                  \
         return;                                                                 \
     }                                                                           \
 }
@@ -71,8 +71,7 @@ __global__ void ksw_extz2_gpu(
 {                                                                               \
     const hipError_t err = call;                                                \
     if (err != hipSuccess) {                                                    \
-        fprintf(stderr, "GPU Error - %s:%d '%s'\n", __FILE__, __LINE__,         \
-                hipGetErrorString(err));                                        \
+        mm_log_error("GPU Error: {}", hipGetErrorString(err));                  \
         return retval;                                                          \
     }                                                                           \
 }

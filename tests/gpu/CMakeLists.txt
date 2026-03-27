@@ -34,6 +34,7 @@ add_executable(test_gpu
 target_link_libraries(test_gpu
     PRIVATE
     minimap2
+    spdlog::spdlog
     GTest::gtest
 )
 

@@ -345,7 +345,7 @@ static void mm_align_pair(void *km, const mm_mapopt_t *opt, int qlen, const uint
 {
 	if (mm_dbg_flag & MM_DBG_PRINT_ALN_SEQ) {
 		int i;
-		mm_log_debug("===> q=(%d,%d), e=(%d,%d), bw=%d, flag=%d, zdrop=%d <===\n", opt->q, opt->q2, opt->e, opt->e2, w, flag, opt->zdrop);
+		mm_log_debug("===> q=(%d,%d), e=(%d,%d), bw=%d, flag=%d, zdrop=%d <===", opt->q, opt->q2, opt->e, opt->e2, w, flag, opt->zdrop);
 		for (i = 0; i < tlen; ++i) fputc("ACGTN"[tseq[i]], stderr);
 		fputc('\n', stderr);
 		for (i = 0; i < qlen; ++i) fputc("ACGTN"[qseq[i]], stderr);
@@ -873,12 +873,15 @@ static void mm_align1(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int 
 		// Print final accumulated CIGAR from GPU alignment
 #ifdef DEBUG_GPU_ALIGNMENT
 		if (r->p->n_cigar > 0) {
-			printf("[GPU FINAL CIGAR] n_cigar=%d: ", r->p->n_cigar);
-			for (uint32_t k = 0; k < r->p->n_cigar; ++k) {
-				printf("%u%c", r->p->cigar[k] >> 4, "MIDNSHP=XB"[r->p->cigar[k] & 0xf]);
-        }
-            printf("\n");
-     }
+			char cigar_dbg[512];
+			int dbg_off = snprintf(cigar_dbg, sizeof(cigar_dbg), "[GPU FINAL CIGAR] n_cigar=%d: ", r->p->n_cigar);
+			for (uint32_t k = 0; k < r->p->n_cigar && dbg_off < (int)sizeof(cigar_dbg) - 16; ++k) {
+				int w = snprintf(cigar_dbg + dbg_off, sizeof(cigar_dbg) - dbg_off,
+				                 "%u%c", r->p->cigar[k] >> 4, "MIDNSHP=XB"[r->p->cigar[k] & 0xf]);
+				if (w > 0) dbg_off += w; else break;
+			}
+			mm_log_debug("%s", cigar_dbg);
+		}
 #endif
 
 #ifdef HAVE_GPU_ALIGNMENT

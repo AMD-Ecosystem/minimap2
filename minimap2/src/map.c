@@ -155,7 +155,7 @@ static void mm_trbuf_batch_reset(mm_batch_trbuf_t* batch_, int batch_max_reads, 
 		assert(kmst.capacity == kmst.meta_size + kmst.available); // memory accounting error
 		if (kmst.largest > 1U << 28 || (opt->cap_kalloc > 0 && kmst.capacity > opt->cap_kalloc)) {
 			if (mm_dbg_flag & MM_DBG_PRINT_QNAME)
-				mm_log_warn("reset thread-local memory after read %s", last_read->seq.name);
+				mm_log("[W::%s] reset thread-local memory after read %s", __func__, last_read->seq.name);
 			km_destroy(batch_->km);
 			batch_->km = km_init();
 		}
@@ -311,7 +311,7 @@ static void free_step(step_t* s)
 	free(s->n_reg);
 	free(s->seq); // seg_off, n_seg, rep_len and frag_gap were allocated with reg; no memory leak here
 	if (mm_verbose >= 3)
-		mm_log_info("[M::%s::%.3f*%.2f] mapped %d sequences", __func__, realtime() - mm_realtime0, cputime() / (realtime() - mm_realtime0), s->n_seq);
+		mm_log("[M::%s::%.3f*%.2f] mapped %d sequences", __func__, realtime() - mm_realtime0, cputime() / (realtime() - mm_realtime0), s->n_seq);
 	free(s);
 }
 
@@ -469,7 +469,7 @@ void mm_map_frag(const mm_idx_t* mi, int n_segs, const int* qlens, const char** 
 		assert(kmst.n_blocks == kmst.n_cores); // memory leak if not equal
 		if (kmst.largest > 1U << 28 || (opt->cap_kalloc > 0 && kmst.capacity > opt->cap_kalloc)) {
 			if (mm_dbg_flag & MM_DBG_PRINT_QNAME)
-				mm_log_warn("reset thread-local memory after read %s", qname);
+				mm_log("[W::%s] reset thread-local memory after read %s", __func__, qname);
 			km_destroy(b->km);
 			b->km = km_init();
 		}
@@ -1230,7 +1230,7 @@ static void* worker_pipeline(void* shared, int step, void* in)
 		}
 		km_destroy(km);
 		if (mm_verbose >= 3)
-			mm_log_info("[M::%s::%.3f*%.2f] mapped %d sequences", __func__, realtime() - mm_realtime0, cputime() / (realtime() - mm_realtime0), s->n_seq);
+			mm_log("[M::%s::%.3f*%.2f] mapped %d sequences", __func__, realtime() - mm_realtime0, cputime() / (realtime() - mm_realtime0), s->n_seq);
 		free_step(s);
 	}
 	return 0;
@@ -1378,7 +1378,7 @@ int mm_split_merge(int n_segs, const char** fn, const mm_mapopt_t* opt, int n_sp
 		pl.rid_shift[i] += pl.rid_shift[i - 1];
 	if (opt->flag & MM_F_OUT_SAM)
 		for (i = 0; i < (int32_t)pl.mi->n_seq; ++i)
-			mm_log_info("@SQ\tSN:%s\tLN:%d", pl.mi->seq[i].name, pl.mi->seq[i].len);
+			mm_print("@SQ\tSN:%s\tLN:%d", pl.mi->seq[i].name, pl.mi->seq[i].len);
 
 	kt_pipeline(2, worker_pipeline, &pl, 3);
 

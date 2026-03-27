@@ -191,69 +191,69 @@ int mm_check_opt(const mm_idxopt_t *io, const mm_mapopt_t *mo)
 {
 	if (mo->bw > mo->bw_long) {
 		if (mm_verbose >= 1)
-			mm_log_error("with '-rNUM1,NUM2', NUM1 (%d) can't be larger than NUM2 (%d)", mo->bw, mo->bw_long);
+			mm_log("[ERROR]\033[1;31m with '-rNUM1,NUM2', NUM1 (%d) can't be larger than NUM2 (%d)\033[0m", mo->bw, mo->bw_long);
 		return -8;
 	}
 	if ((mo->flag & MM_F_RMQ) && (mo->flag & (MM_F_SR|MM_F_SPLICE))) {
 		if (mm_verbose >= 1)
-			mm_log_error("--rmq doesn't work with --sr or --splice");
+			mm_log("[ERROR]\033[1;31m --rmq doesn't work with --sr or --splice\033[0m");
 		return -7;
 	}
 	if (mo->split_prefix && (mo->flag & (MM_F_OUT_CS|MM_F_OUT_MD))) {
 		if (mm_verbose >= 1)
-			mm_log_error("--cs or --MD doesn't work with --split-prefix");
+			mm_log("[ERROR]\033[1;31m --cs or --MD doesn't work with --split-prefix\033[0m");
 		return -6;
 	}
 	if (io->k <= 0 || io->w <= 0) {
 		if (mm_verbose >= 1)
-			mm_log_error("-k and -w must be positive");
+			mm_log("[ERROR]\033[1;31m -k and -w must be positive\033[0m");
 		return -5;
 	}
 	if (mo->best_n < 0) {
 		if (mm_verbose >= 1)
-			mm_log_error("-N must be no less than 0");
+			mm_log("[ERROR]\033[1;31m -N must be no less than 0\033[0m");
 		return -4;
 	}
 	if (mo->best_n == 0 && mm_verbose >= 2)
-		mm_log_warn("'-N 0' reduces mapping accuracy. Please use '--secondary=no' instead.");
+		mm_log("[WARNING]\033[1;31m '-N 0' reduces mapping accuracy. Please use '--secondary=no' instead.\033[0m");
 	if (mo->pri_ratio < 0.0f || mo->pri_ratio > 1.0f) {
 		if (mm_verbose >= 1)
-			mm_log_error("-p must be within 0 and 1 (including 0 and 1)");
+			mm_log("[ERROR]\033[1;31m -p must be within 0 and 1 (including 0 and 1)\033[0m");
 		return -4;
 	}
 	if ((mo->flag & MM_F_FOR_ONLY) && (mo->flag & MM_F_REV_ONLY)) {
 		if (mm_verbose >= 1)
-			mm_log_error("--for-only and --rev-only can't be applied at the same time");
+			mm_log("[ERROR]\033[1;31m --for-only and --rev-only can't be applied at the same time\033[0m");
 		return -3;
 	}
 	if (mo->e <= 0 || mo->q <= 0) {
 		if (mm_verbose >= 1)
-			mm_log_error("-O and -E must be positive");
+			mm_log("[ERROR]\033[1;31m -O and -E must be positive\033[0m");
 		return -1;
 	}
 	if ((mo->q != mo->q2 || mo->e != mo->e2) && !(mo->e > mo->e2 && mo->q + mo->e < mo->q2 + mo->e2)) {
 		if (mm_verbose >= 1)
-			mm_log_error("dual gap penalties violating E1>E2 and O1+E1<O2+E2");
+			mm_log("[ERROR]\033[1;31m dual gap penalties violating E1>E2 and O1+E1<O2+E2\033[0m");
 		return -2;
 	}
 	if ((mo->q + mo->e) + (mo->q2 + mo->e2) > 127) {
 		if (mm_verbose >= 1)
-			mm_log_error("scoring system violating ({-O}+{-E})+({-O2}+{-E2}) <= 127");
+			mm_log("[ERROR]\033[1;31m scoring system violating ({-O}+{-E})+({-O2}+{-E2}) <= 127\033[0m");
 		return -1;
 	}
 	if (mo->zdrop < mo->zdrop_inv) {
 		if (mm_verbose >= 1)
-			mm_log_error("Z-drop should not be less than inversion-Z-drop");
+			mm_log("[ERROR]\033[1;31m Z-drop should not be less than inversion-Z-drop\033[0m");
 		return -5;
 	}
 	if ((mo->flag & MM_F_NO_PRINT_2ND) && (mo->flag & MM_F_ALL_CHAINS)) {
 		if (mm_verbose >= 1)
-			mm_log_error("-X/-P and --secondary=no can't be applied at the same time");
+			mm_log("[ERROR]\033[1;31m -X/-P and --secondary=no can't be applied at the same time\033[0m");
 		return -5;
 	}
 	if ((mo->flag & MM_F_QSTRAND) && ((mo->flag & (MM_F_OUT_SAM|MM_F_SPLICE|MM_F_FRAG_MODE)) || (io->flag & MM_I_HPC))) {
 		if (mm_verbose >= 1)
-			mm_log_error("--qstrand doesn't work with -a, -H, --frag or --splice");
+			mm_log("[ERROR]\033[1;31m --qstrand doesn't work with -a, -H, --frag or --splice\033[0m");
 		return -5;
 	}
 	return 0;

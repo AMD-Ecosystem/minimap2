@@ -122,7 +122,7 @@ static int apply_preset(const char* preset, int* a, int* b, int* q, int* e,
 	} else if (strcmp(preset, "ava-ont") == 0 || strcmp(preset, "ava-pb") == 0) {
 		// Use defaults
 	} else {
-		fprintf(stderr, "Error: Unknown preset '%s'\n", preset);
+		mm_log_error("Unknown preset '{}'", preset);
 		return -1;
 	}
 	return 0;
@@ -181,31 +181,31 @@ static cJSON* alignment_to_json(const mm_reg1_t* r)
 
 static void print_usage(const char* prog)
 {
-	fprintf(stderr, "Usage: %s [options] <reference.fa> <query.fa> -c <chains.json> -o <output.json>\n\n", prog);
-	fprintf(stderr, "Options:\n");
-	fprintf(stderr, "  -x STR              Preset configuration\\n");
-	fprintf(stderr, "                      map-ont/map-pb/map-hifi/asm5/asm10/asm20/sr/splice\\n");
-	fprintf(stderr, "  -k INT              K-mer size (default: 15)\n");
-	fprintf(stderr, "  -w INT              Minimizer window size (default: 10)\n");
-	fprintf(stderr, "  -c FILE             Input chains JSON file (required)\n");
-	fprintf(stderr, "  -o FILE             Output JSON file (required)\n");
-	fprintf(stderr, "\nAlignment scoring:\n");
-	fprintf(stderr, "  -A INT              Matching score [2]\n");
-	fprintf(stderr, "  -B INT              Mismatch penalty [4]\n");
-	fprintf(stderr, "  -O INT[,INT]        Gap open penalty [4,24]\n");
-	fprintf(stderr, "  -E INT[,INT]        Gap extension penalty [2,1]\n");
-	fprintf(stderr, "  -z INT[,INT]        Z-drop score [400,200]\n");
-	fprintf(stderr, "  -s INT              Minimum DP alignment score [40]\n");
+	mm_log("Usage: %s [options] <reference.fa> <query.fa> -c <chains.json> -o <output.json>\n", prog);
+	mm_log("Options:");
+	mm_log("  -x STR              Preset configuration");
+	mm_log("                      map-ont/map-pb/map-hifi/asm5/asm10/asm20/sr/splice");
+	mm_log("  -k INT              K-mer size (default: 15)");
+	mm_log("  -w INT              Minimizer window size (default: 10)");
+	mm_log("  -c FILE             Input chains JSON file (required)");
+	mm_log("  -o FILE             Output JSON file (required)");
+	mm_log("\nAlignment scoring:");
+	mm_log("  -A INT              Matching score [2]");
+	mm_log("  -B INT              Mismatch penalty [4]");
+	mm_log("  -O INT[,INT]        Gap open penalty [4,24]");
+	mm_log("  -E INT[,INT]        Gap extension penalty [2,1]");
+	mm_log("  -z INT[,INT]        Z-drop score [400,200]");
+	mm_log("  -s INT              Minimum DP alignment score [40]");
 #ifdef MM_ENABLE_HIP
-	fprintf(stderr, "\nGPU options:\n");
-	fprintf(stderr, "  --use-gpu           Enable GPU acceleration for alignment\n");
+	mm_log("\nGPU options:");
+	mm_log("  --use-gpu           Enable GPU acceleration for alignment");
 #endif
-	fprintf(stderr, "\nOther options:\n");
-	fprintf(stderr, "  -V                  Show version\n");
-	fprintf(stderr, "  -h                  Show help\n");
-	fprintf(stderr, "\nExample:\n");
-	fprintf(stderr, "  %s ref.fa query.fa -c chains.json -o output.json\n", prog);
-	fprintf(stderr, "  %s -A 1 -B 2 -O 2,10 -E 1,1 ref.fa query.fa -c chains.json -o output.json\n", prog);
+	mm_log("\nOther options:");
+	mm_log("  -V                  Show version");
+	mm_log("  -h                  Show help");
+	mm_log("\nExample:");
+	mm_log("  %s ref.fa query.fa -c chains.json -o output.json", prog);
+	mm_log("  %s -A 1 -B 2 -O 2,10 -E 1,1 ref.fa query.fa -c chains.json -o output.json", prog);
 }
 
 int main(int argc, char* argv[])
@@ -285,7 +285,7 @@ int main(int argc, char* argv[])
 			break;
 		case 'V': {
 			const mm_version_t *v = mm_version_info();
-			fprintf(stdout, "%s\n", v->full);
+			mm_print("%s", v->full);
 			return 0;
 		}
 		case 'h':
@@ -321,36 +321,36 @@ int main(int argc, char* argv[])
 	}
 
 	if (optind + 2 > argc || !chains_path || !output_path) {
-		fprintf(stderr, "Error: Missing required arguments\n");
+		mm_log_error("Missing required arguments");
 		print_usage(argv[0]);
 		return 1;
 	}
 
 	// Validate parameters
 	if (k <= 0 || k > 28) {
-		fprintf(stderr, "Error: k must be between 1 and 28\n");
+		mm_log_error("k must be between 1 and 28");
 		return 1;
 	}
 	if (w <= 0) {
-		fprintf(stderr, "Error: w must be positive\n");
+		mm_log_error("w must be positive");
 		return 1;
 	}
 
 	// Validate alignment scoring parameters
 	if (opt_a >= 0 && opt_a > 255) {
-		fprintf(stderr, "Error: Matching score (-A) must be <= 255\n");
+		mm_log_error("Matching score (-A) must be <= 255");
 		return 1;
 	}
 	if (opt_b >= 0 && opt_b > 255) {
-		fprintf(stderr, "Error: Mismatch penalty (-B) must be <= 255\n");
+		mm_log_error("Mismatch penalty (-B) must be <= 255");
 		return 1;
 	}
 	if (opt_q >= 0 && opt_q > 255) {
-		fprintf(stderr, "Error: Gap open penalty (-O) must be <= 255\n");
+		mm_log_error("Gap open penalty (-O) must be <= 255");
 		return 1;
 	}
 	if (opt_e >= 0 && opt_e > 255) {
-		fprintf(stderr, "Error: Gap extension penalty (-E) must be <= 255\n");
+		mm_log_error("Gap extension penalty (-E) must be <= 255");
 		return 1;
 	}
 
@@ -362,7 +362,7 @@ int main(int argc, char* argv[])
 
 	// Load chains JSON first to get params
 	if (!ctx.load_input(chains_path)) {
-		fprintf(stderr, "Error: Failed to read input JSON from %s\n", chains_path);
+		mm_log_error("Failed to read input JSON from {}", chains_path);
 		return 1;
 	}
 	get_params_from_json(ctx.input_json, &k, &w);
@@ -385,7 +385,7 @@ int main(int argc, char* argv[])
 	// Apply GPU settings if enabled
 	if (use_gpu) {
 		ctx.opt.flag |= MM_F_GPU_ALIGN;
-		fprintf(stderr, "GPU alignment enabled\n");
+		mm_log_info("GPU alignment enabled");
 	}
 #endif
 
@@ -450,10 +450,10 @@ int main(int argc, char* argv[])
 	cJSON_AddItemToObject(ctx.output_json, "queries", queries_arr);
 
 	if (ctx.write_output(output_path) != 0) {
-		fprintf(stderr, "Error: Failed to write output file\n");
+		mm_log_error("Failed to write output file");
 		return 1;
 	}
 
-	fprintf(stderr, "Alignment complete. Processed %d queries.\n", ctx.n_seqs);
+	mm_log_info("Alignment complete. Processed {} queries.", ctx.n_seqs);
 	return 0;
 }

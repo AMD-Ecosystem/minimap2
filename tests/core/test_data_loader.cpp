@@ -24,6 +24,7 @@
  * JSON Test Data Loader Implementation
  */
 #include "test_data_loader.h"
+#include "mm_log.h"
 
 extern "C" {
 #include "cJSON.h"
@@ -743,7 +744,7 @@ void TestDataRegistry::loadAll() {
     std::vector<std::string> json_files = findAllTestDataJsonFiles(test_suite_dir);
     
     if (json_files.empty()) {
-        fprintf(stderr, "Warning: No test data JSON files found in %s/*/expected/\n", 
+        mm_log_warn("No test data JSON files found in {}/*/expected/", 
                 test_suite_dir.c_str());
     }
     
@@ -755,7 +756,7 @@ void TestDataRegistry::loadAll() {
                 test_data_.push_back(std::move(entry));
             }
         } catch (const TestDataLoadError& e) {
-            fprintf(stderr, "Warning: Could not load test data from %s: %s\n", 
+            mm_log_warn("Could not load test data from {}: {}", 
                     filepath.c_str(), e.what());
         }
     }

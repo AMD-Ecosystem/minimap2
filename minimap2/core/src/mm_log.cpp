@@ -27,181 +27,206 @@
 #include <spdlog/sinks/basic_file_sink.h>
 #include <memory>
 #include <cstdarg>
-#include <cstring>
+#include <string>
 
-static std::shared_ptr<spdlog::logger> g_info_logger;   // stdout for info
-static std::shared_ptr<spdlog::logger> g_debug_logger;  // stderr with full details
-static std::shared_ptr<spdlog::logger> g_error_logger;  // stderr for warnings/errors
+// --- Loggers ---
+// g_print_logger: stdout, plain %v (SAM/PAF, help, version)
+// g_log_logger: stderr or file, plain %v (upstream messages)
+// g_debug_logger: stderr or file, timestamped (all AMD-specific: debug/trace/warn/error/gpu_info)
+// g_info_logger: stdout, timestamped (AMD info, never routed to file)
 
-// Extract just the filename from full path (inline for performance)
-static inline const char* get_filename(const char* path) {
-    const char* filename = strrchr(path, '/');
-    if (!filename) filename = strrchr(path, '\\');
-    return filename ? filename + 1 : path;
+static std::shared_ptr<spdlog::logger> g_print_logger;
+static std::shared_ptr<spdlog::logger> g_log_logger;
+static std::shared_ptr<spdlog::logger> g_debug_logger;
+static std::shared_ptr<spdlog::logger> g_info_logger;
+
+static void flush_all() {
+    for (auto* lp : {&g_print_logger, &g_log_logger, &g_debug_logger, &g_info_logger})
+        if (*lp) (*lp)->flush();
 }
 
 extern "C" void mm_log_init(int async_mode, const char* debug_file) {
     try {
-        if (async_mode) {
-            // Initialize thread pool: 8192 items queue, 1 background thread
-            spdlog::init_thread_pool(8192, 1);
-            
-            // Info logger: stdout, simple format (like current prints)
-            auto stdout_sink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
-            g_info_logger = std::make_shared<spdlog::async_logger>(
-                "info", stdout_sink, spdlog::thread_pool(),
-                spdlog::async_overflow_policy::block);
-            g_info_logger->set_pattern("%v");  // Just the message
-            g_info_logger->set_level(spdlog::level::info);
-            
-            // Debug/Trace logger: file (if provided) or stderr, detailed format with timestamp
-            std::shared_ptr<spdlog::sinks::sink> debug_sink;
-            if (debug_file) {
-                debug_sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(debug_file, true);
-            } else {
-                debug_sink = std::make_shared<spdlog::sinks::stderr_color_sink_mt>();
-            }
-            g_debug_logger = std::make_shared<spdlog::async_logger>(
-                "debug", debug_sink, spdlog::thread_pool(),
-                spdlog::async_overflow_policy::block);
-            g_debug_logger->set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%^%l%$] %v");
-#ifdef MM_TRACE
-            g_debug_logger->set_level(spdlog::level::trace);
-#else
-            g_debug_logger->set_level(spdlog::level::debug);
-#endif
-            
-            // Error/Warning logger: stderr, with timestamp and level  
-            auto error_sink = std::make_shared<spdlog::sinks::stderr_color_sink_mt>();
-            g_error_logger = std::make_shared<spdlog::async_logger>(
-                "error", error_sink, spdlog::thread_pool(),
-                spdlog::async_overflow_policy::block);
-            g_error_logger->set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%^%l%$] %v");
-            g_error_logger->set_level(spdlog::level::warn);
-            
+        auto print_sink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
+
+        // mm_log() and mm_log_debug/trace/warn/error go to stderr or debug_file.
+        // Separate sinks because spdlog patterns are per-sink: mm_log needs
+        // plain %v while mm_log_debug needs timestamped. When writing to the
+        // same file, separate sinks are safe because async mode uses 1 worker
+        // thread (init_thread_pool(8192, 1)), serializing all writes.
+        std::shared_ptr<spdlog::sinks::sink> log_sink;
+        std::shared_ptr<spdlog::sinks::sink> debug_sink;
+
+        if (debug_file) {
+            log_sink   = std::make_shared<spdlog::sinks::basic_file_sink_mt>(debug_file, true);
+            debug_sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(debug_file, false);
         } else {
-            // Synchronous mode
-            auto stdout_sink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
-            g_info_logger = std::make_shared<spdlog::logger>("info", stdout_sink);
-            g_info_logger->set_pattern("%v");
-            g_info_logger->set_level(spdlog::level::info);
-            
-            std::shared_ptr<spdlog::sinks::sink> debug_sink;
-            if (debug_file) {
-                debug_sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(debug_file, true);
-            } else {
-                debug_sink = std::make_shared<spdlog::sinks::stderr_color_sink_mt>();
-            }
-            g_debug_logger = std::make_shared<spdlog::logger>("debug", debug_sink);
-            g_debug_logger->set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%^%l%$] %v");
-#ifdef MM_TRACE
-            g_debug_logger->set_level(spdlog::level::trace);
-#else
-            g_debug_logger->set_level(spdlog::level::debug);
-#endif
-            
-            auto error_sink = std::make_shared<spdlog::sinks::stderr_color_sink_mt>();
-            g_error_logger = std::make_shared<spdlog::logger>("error", error_sink);
-            g_error_logger->set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%^%l%$] %v");
-            g_error_logger->set_level(spdlog::level::warn);
+            log_sink   = std::make_shared<spdlog::sinks::stderr_color_sink_mt>();
+            debug_sink = std::make_shared<spdlog::sinks::stderr_color_sink_mt>();
         }
-        
-        // Register loggers
-        spdlog::register_logger(g_info_logger);
+
+        // mm_log_info() always goes to stdout (never to debug_file)
+        auto info_sink = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
+
+        // Create either async or sync loggers from a (name, sink) pair.
+        if (async_mode)
+            spdlog::init_thread_pool(8192, 1);
+
+        auto make_logger = [&](const char* name,
+                               const std::shared_ptr<spdlog::sinks::sink>& sink)
+                               -> std::shared_ptr<spdlog::logger> {
+            if (async_mode)
+                return std::make_shared<spdlog::async_logger>(
+                    name, sink, spdlog::thread_pool(),
+                    spdlog::async_overflow_policy::block);
+            return std::make_shared<spdlog::logger>(name, sink);
+        };
+
+        g_print_logger = make_logger("print", print_sink);
+        g_log_logger   = make_logger("log",   log_sink);
+        g_debug_logger = make_logger("debug", debug_sink);
+        g_info_logger  = make_logger("info",  info_sink);
+
+        // mm_print() / mm_log(): plain %v, no timestamps
+        g_print_logger->set_pattern("%v");
+        g_print_logger->set_level(spdlog::level::info);
+        g_log_logger->set_pattern("%v");
+        g_log_logger->set_level(spdlog::level::info);
+
+        // mm_log_debug/trace/warn/error/gpu_info + mm_log_info: timestamped
+        static constexpr const char* ts_pattern =
+            "[%Y-%m-%d %H:%M:%S.%e] [%^%l%$] [%s:%#] %v";
+        g_debug_logger->set_pattern(ts_pattern);
+#ifdef MM_TRACE
+        g_debug_logger->set_level(spdlog::level::trace);
+#else
+        g_debug_logger->set_level(spdlog::level::debug);
+#endif
+        g_info_logger->set_pattern(ts_pattern);
+        g_info_logger->set_level(spdlog::level::info);
+
+        // When two loggers write to the same file via separate sinks, their
+        // independent FILE* buffers can interleave.  Flush after every message
+        // so the single async worker drains each buffer before the next write.
+        if (debug_file) {
+            g_log_logger->flush_on(spdlog::level::trace);
+            g_debug_logger->flush_on(spdlog::level::trace);
+        }
+
+        spdlog::register_logger(g_print_logger);
+        spdlog::register_logger(g_log_logger);
         spdlog::register_logger(g_debug_logger);
-        spdlog::register_logger(g_error_logger);
-        
+        spdlog::register_logger(g_info_logger);
+
     } catch (const spdlog::spdlog_ex& ex) {
         fprintf(stderr, "Log initialization failed: %s\n", ex.what());
     }
 }
 
 extern "C" void mm_log_shutdown(void) {
-    if (g_info_logger) g_info_logger->flush();
-    if (g_debug_logger) g_debug_logger->flush();
-    if (g_error_logger) g_error_logger->flush();
+    flush_all();
     spdlog::shutdown();
-    // Reset loggers to nullptr to prevent use after shutdown
-    g_info_logger = nullptr;
+    g_print_logger = nullptr;
+    g_log_logger = nullptr;
     g_debug_logger = nullptr;
-    g_error_logger = nullptr;
+    g_info_logger = nullptr;
 }
 
 extern "C" void mm_log_flush(void) {
-    if (g_info_logger) g_info_logger->flush();
-    if (g_debug_logger) g_debug_logger->flush();
-    if (g_error_logger) g_error_logger->flush();
+    flush_all();
+}
+
+// Format a printf-style va_list into a std::string without truncation.
+// Uses a stack buffer to avoid a second vsnprintf pass for typical messages.
+static std::string vformat(const char* fmt, va_list args) {
+    char stack_buf[512];
+    va_list args_copy;
+    va_copy(args_copy, args);
+    int n = vsnprintf(stack_buf, sizeof(stack_buf), fmt, args_copy);
+    va_end(args_copy);
+    if (n < 0) return fmt;  // fallback on encoding error
+    if (static_cast<size_t>(n) < sizeof(stack_buf))
+        return std::string(stack_buf, static_cast<size_t>(n));
+    // Message exceeded stack buffer; allocate size including terminator and reformat.
+    std::string result(static_cast<size_t>(n) + 1, '\0');
+    vsnprintf(result.data(), static_cast<size_t>(n) + 1, fmt, args);
+    result.resize(static_cast<size_t>(n));
+    return result;
 }
 
 static void log_vprintf(std::shared_ptr<spdlog::logger>& logger,
                        spdlog::level::level_enum level,
                        const char* fmt, va_list args) {
-    char buffer[2048];  // Reduced from 4096 - adequate for most log messages
-    int len = vsnprintf(buffer, sizeof(buffer), fmt, args);
-    
-    // Remove trailing newline if present (spdlog adds it)
-    // vsnprintf returns the number of chars that would be written (excluding null)
-    if (len > 0 && len < (int)sizeof(buffer) && buffer[len-1] == '\n') {
-        buffer[len-1] = '\0';
-    }
-    
-    if (__builtin_expect(logger != nullptr, 1)) {  // Likely path
-        logger->log(level, buffer);
+    if (__builtin_expect(logger != nullptr, 1)) {
+        if (!logger->should_log(level)) return;
+        logger->log(level, vformat(fmt, args));
     } else {
-        fprintf(stderr, "%s\n", buffer);
+        fprintf(stderr, "%s\n", vformat(fmt, args).c_str());
     }
 }
 
-extern "C" void mm_log_debug_impl(const char* file, int line, const char* func, const char* fmt, ...) {
-    (void)func;  // Available for future use
-    char full_fmt[2048];  // Reduced from 4096 to match log_vprintf
-    snprintf(full_fmt, sizeof(full_fmt), "[%s:%d] %s", get_filename(file), line, fmt);
-    
+static void log_vprintf_loc(std::shared_ptr<spdlog::logger>& logger,
+                           spdlog::source_loc loc,
+                           spdlog::level::level_enum level,
+                           const char* fmt, va_list args) {
+    if (__builtin_expect(logger != nullptr, 1)) {
+        if (!logger->should_log(level)) return;
+        logger->log(loc, level, vformat(fmt, args));
+    } else {
+        fprintf(stderr, "%s\n", vformat(fmt, args).c_str());
+    }
+}
+
+/* ---- mm_print: stdout, no formatting, via spdlog ---- */
+
+extern "C" void mm_print(const char* fmt, ...) {
     va_list args;
     va_start(args, fmt);
-    log_vprintf(g_debug_logger, spdlog::level::debug, full_fmt, args);
+    std::string msg = vformat(fmt, args);
+    va_end(args);
+
+    if (__builtin_expect(g_print_logger != nullptr, 1)) {
+        g_print_logger->log(spdlog::level::info, msg);
+    } else {
+        fprintf(stdout, "%s\n", msg.c_str());
+    }
+}
+
+/* ---- mm_log: stderr (or debug_file), no formatting ---- */
+
+extern "C" void mm_log(const char* fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    log_vprintf(g_log_logger, spdlog::level::info, fmt, args);
     va_end(args);
 }
 
-extern "C" void mm_log_trace_impl(const char* file, int line, const char* func, const char* fmt, ...) {
-    (void)func;  // Available for future use
-    char full_fmt[2048];  // Reduced from 4096 to match log_vprintf
-    snprintf(full_fmt, sizeof(full_fmt), "[%s:%d] %s", get_filename(file), line, fmt);
-    
-    va_list args;
-    va_start(args, fmt);
-    log_vprintf(g_debug_logger, spdlog::level::trace, full_fmt, args);
-    va_end(args);
-}
+/* ---- Logger accessors for C++ callers ---- */
 
-extern "C" void mm_log_info(const char* fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-    log_vprintf(g_info_logger, spdlog::level::info, fmt, args);
-    va_end(args);
-}
+spdlog::logger* mm_get_debug_logger() { return g_debug_logger.get(); }
+spdlog::logger* mm_get_error_logger() { return g_debug_logger.get(); }
+spdlog::logger* mm_get_info_logger()  { return g_info_logger.get(); }
 
-extern "C" void mm_log_warn(const char* fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-    log_vprintf(g_error_logger, spdlog::level::warn, fmt, args);
-    va_end(args);
-}
+/* ---- AMD-specific formatted loggers (_impl for C callers) ---- */
 
-extern "C" void mm_log_error(const char* fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-    log_vprintf(g_error_logger, spdlog::level::err, fmt, args);
-    va_end(args);
-}
+#define DEFINE_LOG_IMPL(name, logger, lvl)                                     \
+    extern "C" void name(const char* file, int line, const char* func,         \
+                         const char* fmt, ...) {                               \
+        va_list args;                                                          \
+        va_start(args, fmt);                                                   \
+        log_vprintf_loc(logger, {file, line, func}, spdlog::level::lvl,        \
+                        fmt, args);                                            \
+        va_end(args);                                                          \
+    }
 
-extern "C" void mm_gpu_log_info(const char* fmt, ...) {
-    // Always log GPU info messages to debug logger (not conditional like mm_log_debug)
-    va_list args;
-    va_start(args, fmt);
-    log_vprintf(g_debug_logger, spdlog::level::info, fmt, args);
-    va_end(args);
-}
+DEFINE_LOG_IMPL(mm_log_debug_impl,    g_debug_logger, debug)
+DEFINE_LOG_IMPL(mm_log_trace_impl,    g_debug_logger, trace)
+DEFINE_LOG_IMPL(mm_log_info_impl,     g_info_logger,  info)
+DEFINE_LOG_IMPL(mm_log_warn_impl,     g_debug_logger, warn)
+DEFINE_LOG_IMPL(mm_log_error_impl,    g_debug_logger, err)
+DEFINE_LOG_IMPL(mm_gpu_log_info_impl, g_debug_logger, info)
+
+#undef DEFINE_LOG_IMPL
 
 /* ============================================================================
  * Profiler Trace Logging Implementation
@@ -210,125 +235,80 @@ extern "C" void mm_gpu_log_info(const char* fmt, ...) {
 #ifdef MM_TRACE
 
 #include <chrono>
+#include <spdlog/fmt/fmt.h>
+#include <string>
 
 // Thread-local trace depth for indentation
 static thread_local int g_trace_depth = 0;
 
-// Get current time in nanoseconds
 static inline uint64_t get_time_ns() {
     auto now = std::chrono::steady_clock::now();
     return std::chrono::duration_cast<std::chrono::nanoseconds>(
         now.time_since_epoch()).count();
 }
 
-// Format duration for display
-static const char* format_duration(uint64_t ns, char* buf, size_t buflen) {
-    if (ns >= 1000000000ULL) {
-        snprintf(buf, buflen, "%.3fs", (double)ns / 1e9);
-    } else if (ns >= 1000000ULL) {
-        snprintf(buf, buflen, "%.3fms", (double)ns / 1e6);
-    } else if (ns >= 1000ULL) {
-        snprintf(buf, buflen, "%.3fus", (double)ns / 1e3);
-    } else {
-        snprintf(buf, buflen, "%luns", (unsigned long)ns);
-    }
-    return buf;
+static std::string format_duration(uint64_t ns) {
+    if (ns >= 1000000000ULL)
+        return fmt::format("{:.3f}s", static_cast<double>(ns) / 1e9);
+    if (ns >= 1000000ULL)
+        return fmt::format("{:.3f}ms", static_cast<double>(ns) / 1e6);
+    if (ns >= 1000ULL)
+        return fmt::format("{:.3f}us", static_cast<double>(ns) / 1e3);
+    return fmt::format("{}ns", ns);
 }
 
-// Generate indentation string
-static void get_indent(char* buf, size_t buflen, int depth) {
-    size_t indent_len = (size_t)(depth * 2);
-    if (indent_len >= buflen) indent_len = buflen - 1;
-    memset(buf, ' ', indent_len);
-    buf[indent_len] = '\0';
+// Emit a trace-level message with indentation via g_debug_logger (or stderr).
+template <typename... Args>
+static void trace_log(spdlog::source_loc loc, fmt::format_string<Args...> fstr, Args&&... args) {
+    auto msg = fmt::format(fstr, std::forward<Args>(args)...);
+    if (__builtin_expect(g_debug_logger != nullptr, 1)) {
+        g_debug_logger->log(loc, spdlog::level::trace, msg);
+    } else {
+        fmt::print(stderr, "{}\n", msg);
+    }
 }
 
 extern "C" uint64_t mm_trace_enter(const char* name, const char* file, int line) {
-    char indent[128];
-    get_indent(indent, sizeof(indent), g_trace_depth);
-    
-    char msg[512];
-    snprintf(msg, sizeof(msg), "[TRACE] %s>> %s (%s:%d)", indent, name, get_filename(file), line);
-    
-    if (__builtin_expect(g_debug_logger != nullptr, 1)) {
-        g_debug_logger->log(spdlog::level::trace, msg);
-    } else {
-        fprintf(stderr, "%s\n", msg);
-    }
-    
+    std::string indent(static_cast<size_t>(g_trace_depth) * 2, ' ');
+    trace_log({file, line, ""}, "{}>> {}", indent, name);
+
     if (g_trace_depth >= 64) {
-        // Warn about stack overflow - timing will be incorrect beyond this depth
         static bool warned = false;
         if (!warned) {
             warned = true;
-            if (g_debug_logger) {
-                g_debug_logger->log(spdlog::level::warn, 
-                    "[TRACE] Warning: trace depth exceeded 64, timing data may be incorrect");
-            }
+            if (g_debug_logger)
+                g_debug_logger->log(spdlog::level::warn,
+                    "Warning: trace depth exceeded 64, timing data may be incorrect");
         }
     }
-    
+
     g_trace_depth++;
     return get_time_ns();
 }
 
 extern "C" void mm_trace_exit(const char* name, const char* file, int line, uint64_t start_time) {
     if (g_trace_depth > 0) g_trace_depth--;
-    
-    char indent[128];
-    get_indent(indent, sizeof(indent), g_trace_depth);
-    
-    char msg[512];
-    if (start_time > 0) {
-        uint64_t elapsed_ns = get_time_ns() - start_time;
-        char duration_buf[32];
-        format_duration(elapsed_ns, duration_buf, sizeof(duration_buf));
-        snprintf(msg, sizeof(msg), "[TRACE] %s<< %s [%s] (%s:%d)", 
-                 indent, name, duration_buf, get_filename(file), line);
-    } else {
-        // No timing info - used by MM_PROFILE_RANGE_POP
-        snprintf(msg, sizeof(msg), "[TRACE] %s<< (%s:%d)", indent, get_filename(file), line);
-    }
-    
-    if (__builtin_expect(g_debug_logger != nullptr, 1)) {
-        g_debug_logger->log(spdlog::level::trace, msg);
-    } else {
-        fprintf(stderr, "%s\n", msg);
-    }
+    std::string indent(static_cast<size_t>(g_trace_depth) * 2, ' ');
+
+    if (start_time > 0)
+        trace_log({file, line, ""}, "{}<< {} [{}]", indent, name,
+                  format_duration(get_time_ns() - start_time));
+    else
+        trace_log({file, line, ""}, "{}<<", indent);
 }
 
 extern "C" void mm_trace_mark_event(const char* name, const char* file, int line) {
-    char indent[128];
-    get_indent(indent, sizeof(indent), g_trace_depth);
-    
-    char msg[512];
-    snprintf(msg, sizeof(msg), "[TRACE] %s-- %s (%s:%d)", indent, name, get_filename(file), line);
-    
-    if (__builtin_expect(g_debug_logger != nullptr, 1)) {
-        g_debug_logger->log(spdlog::level::trace, msg);
-    } else {
-        fprintf(stderr, "%s\n", msg);
-    }
+    std::string indent(static_cast<size_t>(g_trace_depth) * 2, ' ');
+    trace_log({file, line, ""}, "{}-- {}", indent, name);
 }
 
-extern "C" void mm_trace_log_msg(const char* file, int line, const char* fmt, ...) {
-    char indent[128];
-    get_indent(indent, sizeof(indent), g_trace_depth);
-    
-    char user_msg[1024];
+extern "C" void mm_trace_log_msg(const char* file, int line, const char* fmt_str, ...) {
     va_list args;
-    va_start(args, fmt);
-    vsnprintf(user_msg, sizeof(user_msg), fmt, args);
+    va_start(args, fmt_str);
+    std::string user_msg = vformat(fmt_str, args);
     va_end(args);
-    
-    char msg[1536];
-    snprintf(msg, sizeof(msg), "[TRACE] %s   %s (%s:%d)", indent, user_msg, get_filename(file), line);
-    
-    if (__builtin_expect(g_debug_logger != nullptr, 1)) {
-        g_debug_logger->log(spdlog::level::trace, msg);
-    } else {
-        fprintf(stderr, "%s\n", msg);
-    }
+    std::string indent(static_cast<size_t>(g_trace_depth) * 2, ' ');
+    trace_log({file, line, ""}, "{}   {}", indent, user_msg);
 }
 
 extern "C" int mm_trace_get_depth(void) {

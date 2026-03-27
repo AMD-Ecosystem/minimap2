@@ -788,9 +788,13 @@ __global__ __attribute__((amdgpu_waves_per_eu(5,8))) void ksw_extd2_gpu_multiali
 
 		__syncthreads();
 
+#ifdef DEBUG_GPU_KERNEL
 		if(blockIdx.x == 2) printf("%d ", max_H_local);
+#endif
 			__syncthreads();
+#ifdef DEBUG_GPU_KERNEL
 		if(blockIdx.x == 2 && threadIdx.x == 0) printf("\n");
+#endif
 
 		if (!(flag&KSW_EZ_APPROX_MAX)) { /* find the exact max with a 32-bit score array */
 

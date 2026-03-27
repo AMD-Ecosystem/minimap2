@@ -49,7 +49,7 @@ void debug_output_anchors(const char debug_folder[], chain_read_t *in) {
                     anchors_filename);
             exit(1);
         }
-        mm_log_info("Writing anchors to file %s",
+        mm_log_debug("Writing anchors to file %s",
                 anchors_filename);
         fprintf(f_anchors, "@@@<qname\tqlen\n");
     }
@@ -77,11 +77,11 @@ void debug_output_score(const char debug_folder[], chain_read_t *in) {
         strcpy(score_filename, debug_folder);
         strcat(score_filename, ".goldscore.out");
         if ((f_score = fopen(score_filename, "w+")) == NULL) {
-            fprintf(stderr, "[Error] Cannot crea input file %s\n",
+            mm_log_error("Cannot create input file %s",
                     score_filename);
             exit(1);
         }
-        fprintf(stderr, "[Info] Writing gold score to file %s\n",
+        mm_log_debug("Writing gold score to file %s",
                 score_filename);
         fprintf(f_score, "@@@<qname\tqlen\n");
     }
@@ -113,7 +113,7 @@ void debug_output_meta(const char debug_folder[], input_meta_t *meta) {
                     meta_filename);
             exit(1);
         }
-        mm_log_info("Writing meta data to file %s", meta_filename);
+        mm_log_debug("Writing meta data to file %s", meta_filename);
         fprintf(f_metaout, "@@@>tname\ttlen\n");
     }
 
@@ -138,7 +138,7 @@ void debug_print_successor_range(int32_t *range, int64_t n) {
                    fout_range_filename);
             exit(1);
         }
-        mm_log_info("Writing successor range to file %s",
+        mm_log_debug("Writing successor range to file %s",
                 fout_range_filename);
     }
     fprintf(fout_range, "> %d, len: %ld ", read_idx, n);
@@ -162,7 +162,7 @@ int debug_print_cut(const size_t *cut, size_t max_cut, size_t n,
                    fout_cut_filename);
             exit(1);
         }
-        mm_log_info("Writing cut to file %s", fout_cut_filename);
+        mm_log_debug("Writing cut to file %s", fout_cut_filename);
     }
     fprintf(fout_cut, "> %s, len: %ld offset %ld ", qname == NULL ? "--" : qname, n, offset);
     size_t cid = 0;
@@ -190,7 +190,7 @@ void debug_print_score(const int64_t *p, const int32_t *score, int64_t n) {
                    fout_score_filename);
             exit(1);
         }
-        mm_log_info("Writing score to file %s",
+        mm_log_debug("Writing score to file %s",
                 fout_score_filename);
         fprintf(fout_score, "@@@<qname\tqlen\n");
     }
@@ -216,7 +216,7 @@ void debug_print_score_rel_p(const uint16_t *p, const int32_t *score, int64_t n)
                    fout_score_filename);
             exit(1);
         }
-        mm_log_info("Writing score to file %s",
+        mm_log_debug("Writing score to file %s",
                 fout_score_filename);
         fprintf(fout_score, "@@@<qname\tqlen\n");
     }
@@ -314,7 +314,7 @@ void debug_print_regs(mm_reg1_t* regs, int n_u, char* qname){
                     fout_regs_filename);
             exit(1);
         }
-        mm_log_info("Writing regs to file %s", fout_regs_filename);
+        mm_log_debug("Writing regs to file %s", fout_regs_filename);
         fprintf(fout_regs, "[regs] \n");
     }
     fprintf(fout_regs, "<%s\n", qname);
@@ -340,7 +340,7 @@ void debug_print_segs(seg_t* segs, chain_read_t* reads, int num_segs, int num_re
                     fout_segs_filename);
             exit(1);
         }
-        mm_log_info("Writing segs to file %s", fout_segs_filename);
+        mm_log_debug("Writing segs to file %s", fout_segs_filename);
         fprintf(fout_segs, "[segs] \n");
     }
     fprintf(fout_segs, "Num Segs: %d, Num Reads: %d\n", num_segs, num_reads);
@@ -397,7 +397,7 @@ int debug_read_score(const char input_filename[], chain_read_t *in, void *km) {
                     score_filename);
             return -1;
         }
-        mm_log_info("Reading gold score from file %s",
+        mm_log_debug("Reading gold score from file %s",
                 score_filename);
         if (getline(&buf, &len, f_score) <= 0) {
             // discard header line.
@@ -451,7 +451,7 @@ int debug_read_score(const char input_filename[], chain_read_t *in, void *km) {
  */
 int debug_build_score(chain_read_t *in, void *km) {
     if (debug_skip_score_check){
-        mm_log_info("force score checking against backward_cpu!");
+        mm_log_debug("force score checking against backward_cpu!");
     }
     debug_skip_score_check = 0;
 

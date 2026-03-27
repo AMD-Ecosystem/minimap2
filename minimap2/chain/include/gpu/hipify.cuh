@@ -23,6 +23,8 @@
 #ifndef __HIPIFY_CUH__
 #define __HIPIFY_CUH__
 
+#include "mm_log.h"
+
 #ifdef USEHIP
 #include "hip/hip_runtime.h"
 #define     cudaDeviceProp                  hipDeviceProp_t
@@ -57,9 +59,7 @@
 #define cudaCheck() {                                                       \
     hipError_t err = hipGetLastError();                                     \
     if (hipSuccess != err) {                                                \
-        fprintf(stderr, "Error in %s:%i %s(): %s.\n", __FILE__, __LINE__,   \
-                __func__, hipGetErrorString(err));                          \
-        fflush(stderr);                                                     \
+        mm_log_error("GPU error: {}", hipGetErrorString(err));               \
         exit(EXIT_FAILURE);                                                 \
     }                                                                       \
 }
@@ -68,9 +68,7 @@
 #define cudaCheck() {                                                   \
     cudaError_t err = cudaGetLastError();                               \
     if (cudaSuccess != err) {                                           \
-        fprintf(stderr, "Error in %s:%i %s(): %s.\n", __FILE__, __LINE__,\
-                __func__, cudaGetErrorString(err));                     \
-        fflush(stderr);                                                 \
+        mm_log_error("GPU error: {}", cudaGetErrorString(err));          \
         exit(EXIT_FAILURE);                                             \
     }                                                                   \
 }

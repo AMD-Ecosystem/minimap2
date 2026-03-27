@@ -37,6 +37,7 @@ add_executable(test_core
 target_link_libraries(test_core
     PRIVATE
     minimap2
+    spdlog::spdlog
     GTest::gtest_main
 )
 

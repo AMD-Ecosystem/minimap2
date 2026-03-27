@@ -75,7 +75,7 @@ static int apply_preset(const char* preset, int* k, int* w)
 		*k = 19;
 		*w = 5;
 	} else {
-		fprintf(stderr, "Error: Unknown preset '%s'\n", preset);
+		mm_log_error("Unknown preset '{}'", preset);
 		return -1;
 	}
 	return 0;
@@ -83,24 +83,24 @@ static int apply_preset(const char* preset, int* k, int* w)
 
 static void print_usage(const char* prog)
 {
-	fprintf(stderr, "Usage: %s [options] <reference.fa> <query.fa> -o <output.json>\n\n", prog);
-	fprintf(stderr, "Options:\n");
-	fprintf(stderr, "  -x STR    Preset configuration [default]\\n");
-	fprintf(stderr, "            map-ont: Oxford Nanopore reads\\n");
-	fprintf(stderr, "            map-pb: PacBio CLR reads\\n");
-	fprintf(stderr, "            map-hifi: PacBio HiFi/CCS reads\\n");
-	fprintf(stderr, "            asm5/asm10/asm20: assembly alignment\\n");
-	fprintf(stderr, "            sr: short reads\\n");
-	fprintf(stderr, "            splice: spliced alignment\\n");
-	fprintf(stderr, "  -k INT    K-mer size (default: 15)\n");
-	fprintf(stderr, "  -w INT    Minimizer window size (default: 10)\n");
-	fprintf(stderr, "  -d INT    SDUST threshold for masking low-complexity (default: 0, disabled)\n");
-	fprintf(stderr, "  -m INT    Max occurrence threshold (default: auto-computed from index)\n");
-	fprintf(stderr, "  -M INT    Hard max occurrence limit (default: 4095)\n");
-	fprintf(stderr, "  -D INT    Occurrence distance for selective filtering (default: 500)\n");
-	fprintf(stderr, "  -o FILE   Output JSON file (required)\n");
-	fprintf(stderr, "  -V        Show version\n");
-	fprintf(stderr, "  -h        Show help\n");
+	mm_log("Usage: %s [options] <reference.fa> <query.fa> -o <output.json>\n", prog);
+	mm_log("Options:");
+	mm_log("  -x STR    Preset configuration [default]");
+	mm_log("            map-ont: Oxford Nanopore reads");
+	mm_log("            map-pb: PacBio CLR reads");
+	mm_log("            map-hifi: PacBio HiFi/CCS reads");
+	mm_log("            asm5/asm10/asm20: assembly alignment");
+	mm_log("            sr: short reads");
+	mm_log("            splice: spliced alignment");
+	mm_log("  -k INT    K-mer size (default: 15)");
+	mm_log("  -w INT    Minimizer window size (default: 10)");
+	mm_log("  -d INT    SDUST threshold for masking low-complexity (default: 0, disabled)");
+	mm_log("  -m INT    Max occurrence threshold (default: auto-computed from index)");
+	mm_log("  -M INT    Hard max occurrence limit (default: 4095)");
+	mm_log("  -D INT    Occurrence distance for selective filtering (default: 500)");
+	mm_log("  -o FILE   Output JSON file (required)");
+	mm_log("  -V, --version  Show version");
+	mm_log("  -h              Show help");
 }
 
 int main(int argc, char* argv[])
@@ -113,8 +113,14 @@ int main(int argc, char* argv[])
 	const char* output_path = NULL;
 	const char* preset = NULL;
 
+	static struct option long_options[] = {
+		{"version", no_argument, 0, 'V'},
+		{0, 0, 0, 0}
+	};
+
 	int c;
-	while ((c = getopt(argc, argv, "x:k:w:d:m:M:D:o:Vh")) != -1) {
+	int option_index = 0;
+	while ((c = getopt_long(argc, argv, "x:k:w:d:m:M:D:o:Vh", long_options, &option_index)) != -1) {
 		switch (c) {
 		case 'x':
 			preset = optarg;
@@ -142,7 +148,7 @@ int main(int argc, char* argv[])
 			break;
 		case 'V': {
 			const mm_version_t *v = mm_version_info();
-			fprintf(stdout, "%s\n", v->full);
+			mm_print("%s", v->full);
 			return 0;
 		}
 		case 'h':
@@ -155,7 +161,7 @@ int main(int argc, char* argv[])
 	}
 
 	if (optind + 2 > argc || !output_path) {
-		fprintf(stderr, "Error: Missing required arguments\n");
+		mm_log_error("Missing required arguments");
 		print_usage(argv[0]);
 		return 1;
 	}
@@ -169,11 +175,11 @@ int main(int argc, char* argv[])
 
 	// Validate parameters
 	if (k <= 0 || k > 28) {
-		fprintf(stderr, "Error: k must be between 1 and 28\n");
+		mm_log_error("k must be between 1 and 28");
 		return 1;
 	}
 	if (w <= 0) {
-		fprintf(stderr, "Error: w must be positive\n");
+		mm_log_error("w must be positive");
 		return 1;
 	}
 
@@ -210,20 +216,20 @@ int main(int argc, char* argv[])
 	int n_seqs = 0;
 	mm_bseq1_t* seqs = load_queries(query_path, &n_seqs);
 	if (!seqs) {
-		fprintf(stderr, "Error: Failed to load queries from %s\n", query_path);
+		mm_log_error("Failed to load queries from {}", query_path);
 		mm_idx_destroy(mi);
 		return 1;
 	}
 
 	if (n_seqs == 0) {
-		fprintf(stderr, "Warning: No sequences found in query file\n");
+		mm_log_warn("No sequences found in query file");
 	}
 
 	// Create output JSON using helper
 	cJSON* output_json = create_output_json("seed_output", "Minimap2 seeding stage output",
 	    ref_path, query_path, k, w);
 	if (!output_json) {
-		fprintf(stderr, "Error: Failed to create output JSON\n");
+		mm_log_error("Failed to create output JSON");
 		free_queries(seqs, n_seqs);
 		mm_idx_destroy(mi);
 		return 1;
@@ -280,14 +286,14 @@ int main(int argc, char* argv[])
 	cJSON_AddItemToObject(output_json, "queries", queries_arr);
 
 	if (json_write_file(output_path, output_json) != 0) {
-		fprintf(stderr, "Error: Failed to write output file\n");
+		mm_log_error("Failed to write output file");
 		cJSON_Delete(output_json);
 		free_queries(seqs, n_seqs);
 		mm_idx_destroy(mi);
 		return 1;
 	}
 
-	fprintf(stderr, "Seeding complete. Processed %d queries.\n", n_seqs);
+	mm_log_info("Seeding complete. Processed {} queries.", n_seqs);
 
 	// Cleanup
 	cJSON_Delete(output_json);

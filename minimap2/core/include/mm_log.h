@@ -32,7 +32,9 @@ extern "C" {
 /**
  * Initialize logging system
  * @param async_mode 1 for async logging (recommended), 0 for synchronous
- * @param debug_file Optional path to file for debug output (NULL for stderr)
+ * @param debug_file Optional path to file for debug/log output (NULL for stderr).
+ *                   When set, mm_log() and mm_log_[debug,trace,warn,error] write to this file.
+ *                   mm_log_info() always writes to stdout regardless of this setting.
  */
 void mm_log_init(int async_mode, const char* debug_file);
 
@@ -46,51 +48,93 @@ void mm_log_shutdown(void);
  */
 void mm_log_flush(void);
 
+/* ---- stdout print (no formatting) ---- */
+
 /**
- * Debug logging - includes timestamp, file, line, function
- * Always available; verbose stage-specific output still depends on call sites
- * guarded by the relevant MM_DEBUG_* build options.
+ * Print to stdout without any formatting - for SAM/PAF output, version, help text.
+ * Matches upstream minimap2 puts()/printf()/fprintf(stdout,...) behavior.
+ * Newline is appended automatically; do not add trailing \n in format strings.
+ * Uses printf-style format strings (%d, %s, etc.) since it's called from C code.
  */
+void mm_print(const char* fmt, ...);
+
+/* ---- stderr / debug_file log (no formatting) ---- */
+
+/**
+ * Log to stderr (or debug_file if given) without formatting.
+ * Replacement for upstream fprintf(stderr, ...) status messages like [M::...].
+ * Newline is appended automatically; do not add trailing \n in format strings.
+ * Uses printf-style format strings (%d, %s, etc.) since it's called from C code.
+ */
+void mm_log(const char* fmt, ...);
+
+/* ---- AMD-specific formatted loggers ---- */
+/*
+ * All formatted loggers include timestamp, source location (file:line).
+ * Newline is appended automatically; do not add trailing \n.
+ *
+ * In C++ (.cpp/.cu/.cuh): uses spdlog/fmt natively with {} placeholders.
+ *   Example: mm_log_error("GPU error: {}", hipGetErrorString(err));
+ *
+ * In C (.c): uses printf-style format strings via _impl functions.
+ *   Example: mm_log_error("GPU error: %s", hipGetErrorString(err));
+ */
+
+/* _impl functions for C callers (printf-style) — always available */
+void mm_log_debug_impl(const char* file, int line, const char* func, const char* fmt, ...);
+void mm_log_trace_impl(const char* file, int line, const char* func, const char* fmt, ...);
+void mm_log_info_impl(const char* file, int line, const char* func, const char* fmt, ...);
+void mm_log_warn_impl(const char* file, int line, const char* func, const char* fmt, ...);
+void mm_log_error_impl(const char* file, int line, const char* func, const char* fmt, ...);
+void mm_gpu_log_info_impl(const char* file, int line, const char* func, const char* fmt, ...);
+
+#ifdef __cplusplus
+} /* extern "C" */
+
+/* ---- C++ path: call spdlog directly with fmt-style {} formatting ---- */
+#include <spdlog/logger.h>
+
+spdlog::logger* mm_get_debug_logger();
+spdlog::logger* mm_get_error_logger();
+spdlog::logger* mm_get_info_logger();
+
+#define mm_log_debug(...)  do { auto* _lg = mm_get_debug_logger(); if (_lg) _lg->log(spdlog::source_loc{__FILE__, __LINE__, static_cast<const char*>(__FUNCTION__)}, spdlog::level::debug, __VA_ARGS__); } while(0)
+
+#define mm_log_trace(...)  do { auto* _lg = mm_get_debug_logger(); if (_lg) _lg->log(spdlog::source_loc{__FILE__, __LINE__, static_cast<const char*>(__FUNCTION__)}, spdlog::level::trace, __VA_ARGS__); } while(0)
+
+#define mm_log_info(...)  do { auto* _lg = mm_get_info_logger(); if (_lg) _lg->log(spdlog::source_loc{__FILE__, __LINE__, static_cast<const char*>(__FUNCTION__)}, spdlog::level::info, __VA_ARGS__); } while(0)
+
+#define mm_log_warn(...)  do { auto* _lg = mm_get_error_logger(); if (_lg) _lg->log(spdlog::source_loc{__FILE__, __LINE__, static_cast<const char*>(__FUNCTION__)}, spdlog::level::warn, __VA_ARGS__); } while(0)
+
+#define mm_log_error(...)  do { auto* _lg = mm_get_error_logger(); if (_lg) _lg->log(spdlog::source_loc{__FILE__, __LINE__, static_cast<const char*>(__FUNCTION__)}, spdlog::level::err, __VA_ARGS__); } while(0)
+
+#define mm_gpu_log_info(...)  do { auto* _lg = mm_get_debug_logger(); if (_lg) _lg->log(spdlog::source_loc{__FILE__, __LINE__, static_cast<const char*>(__FUNCTION__)}, spdlog::level::info, __VA_ARGS__); } while(0)
+
+#else
+/* ---- C path: printf-style through _impl functions ---- */
+
 #define mm_log_debug(fmt, ...) \
     mm_log_debug_impl(__FILE__, __LINE__, __FUNCTION__, fmt, ##__VA_ARGS__)
-void mm_log_debug_impl(const char* file, int line, const char* func, const char* fmt, ...);
-
-/**
- * Trace logging - includes timestamp, file, line, function
- * Only enabled when mm_dbg_flag & MM_DBG_PRINT_QNAME
- */
 #define mm_log_trace(fmt, ...) \
     mm_log_trace_impl(__FILE__, __LINE__, __FUNCTION__, fmt, ##__VA_ARGS__)
-void mm_log_trace_impl(const char* file, int line, const char* func, const char* fmt, ...);
+#define mm_log_info(fmt, ...) \
+    mm_log_info_impl(__FILE__, __LINE__, __FUNCTION__, fmt, ##__VA_ARGS__)
+#define mm_log_warn(fmt, ...) \
+    mm_log_warn_impl(__FILE__, __LINE__, __FUNCTION__, fmt, ##__VA_ARGS__)
+#define mm_log_error(fmt, ...) \
+    mm_log_error_impl(__FILE__, __LINE__, __FUNCTION__, fmt, ##__VA_ARGS__)
+#define mm_gpu_log_info(fmt, ...) \
+    mm_gpu_log_info_impl(__FILE__, __LINE__, __FUNCTION__, fmt, ##__VA_ARGS__)
 
-/**
- * Info logging - prints to stdout like current behavior
- * Used for mm_verbose >= 3 messages
- */
-void mm_log_info(const char* fmt, ...);
-
-/**
- * Warning logging - prints to stderr
- * Used for mm_verbose >= 2 messages
- */
-void mm_log_warn(const char* fmt, ...);
-
-/**
- * Error logging - prints to stderr
- * Always enabled
- */
-void mm_log_error(const char* fmt, ...);
-
-/**
- * GPU info logging - always writes to debug log file
- * Used for GPU initialization and diagnostic messages
- * Always enabled (not conditional like mm_log_debug)
- */
-void mm_gpu_log_info(const char* fmt, ...);
+#endif /* __cplusplus */
 
 /* ============================================================================
  * Profiler Trace Logging
  * ============================================================================ */
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 /**
  * Trace enter - log function/region entry with timing

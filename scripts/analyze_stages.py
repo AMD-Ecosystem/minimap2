@@ -209,9 +209,9 @@ class StageInfo:
 class TraceLogParser:
     """Parses minimap2 trace logs for timing information.
     
-    Supports trace formats:
-    - Enter: [timestamp] [trace] [TRACE] >> func_name (file.c:line)
-    - Exit with duration: [timestamp] [trace] [TRACE] << [duration] (file.c:line)
+    Supports trace formats (spdlog pattern: [timestamp] [trace] [file:line] msg):
+    - Enter: [timestamp] [trace] [file.c:line] >> func_name
+    - Exit:  [timestamp] [trace] [file.c:line] << func_name [duration]
     
     Duration formats: 165.306us, 4.661ms, 1.234s, 801ns
     """
@@ -243,28 +243,28 @@ class TraceLogParser:
         else:
             return 0.0
     
-    # Pattern for enter events: >> func_name (file:line)
+    # Pattern for enter events: [timestamp] [trace] [file:line] >> func_name
     ENTER_PATTERN = re.compile(
-        r'\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3})\] \[trace\] \[TRACE\]\s*'
-        r'>>\s*(\w+)\s+'
-        r'\((\w+\.\w+):(\d+)\)'
+        r'\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3})\] \[trace\] '
+        r'\[(\w+\.\w+):(\d+)\]\s*'
+        r'>>\s*(\w+)'
     )
     
-    # Pattern for exit events: << [func_name] [duration] (file:line)
+    # Pattern for exit events: [timestamp] [trace] [file:line] << func_name [duration]
     # Duration formats: [165.306us], [4.661ms], [1.234s], [801ns]
     EXIT_PATTERN = re.compile(
-        r'\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3})\] \[trace\] \[TRACE\]\s*'
+        r'\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3})\] \[trace\] '
+        r'\[(\w+\.\w+):(\d+)\]\s*'
         r'<<\s*'
         r'(?:(\w*)\s*)?'           # Optional function name (may be empty)
-        r'\[([^\]]+)\]\s*'         # Duration in brackets (required)
-        r'\((\w+\.\w+):(\d+)\)'
+        r'\[([^\]]+)\]'            # Duration in brackets (required)
     )
     
-    # Fallback pattern for exit without duration (old format)
+    # Fallback pattern for exit without duration
     EXIT_PATTERN_NO_DURATION = re.compile(
-        r'\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3})\] \[trace\] \[TRACE\]\s*'
-        r'<<\s*'
-        r'\((\w+\.\w+):(\d+)\)'
+        r'\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3})\] \[trace\] '
+        r'\[(\w+\.\w+):(\d+)\]\s*'
+        r'<<'
     )
     
     def __init__(self):
@@ -282,14 +282,14 @@ class TraceLogParser:
         
         # Collect events
         for line in lines:
-            # Skip lines without trace marker
-            if '[TRACE]' not in line:
+            # Skip lines without trace level
+            if '[trace]' not in line:
                 continue
             
             # Try enter pattern first
             match = self.ENTER_PATTERN.search(line)
             if match:
-                timestamp_str, func_name, file_name, line_num = match.groups()
+                timestamp_str, file_name, line_num, func_name = match.groups()
                 timestamp = datetime.strptime(timestamp_str, '%Y-%m-%d %H:%M:%S.%f')
                 self.events.append(TraceEvent(
                     timestamp=timestamp,
@@ -303,7 +303,7 @@ class TraceLogParser:
             # Try exit pattern with duration
             match = self.EXIT_PATTERN.search(line)
             if match:
-                timestamp_str, func_name, duration_str, file_name, line_num = match.groups()
+                timestamp_str, file_name, line_num, func_name, duration_str = match.groups()
                 timestamp = datetime.strptime(timestamp_str, '%Y-%m-%d %H:%M:%S.%f')
                 duration_us = self.parse_duration_to_us(duration_str)
                 self.events.append(TraceEvent(

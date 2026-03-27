@@ -98,16 +98,16 @@ nsys stats report.nsys-rep
 When built with `ENABLE_TRACE=ON`, minimap2 outputs hierarchical timing information to stderr:
 
 ```
-[2024-01-15 10:30:45.123] [trace] [TRACE] >> mm_map_frag (map.c:373)
-[2024-01-15 10:30:45.124] [trace] [TRACE]   >> mm_map_seed (seed_map.c:51)
-[2024-01-15 10:30:45.125] [trace] [TRACE]     >> collect_minimizers (seed.c:251)
-[2024-01-15 10:30:45.126] [trace] [TRACE]     << [1.234ms] (seed.c:263)
-[2024-01-15 10:30:45.127] [trace] [TRACE]   << [3.456ms] (seed_map.c:153)
-[2024-01-15 10:30:45.128] [trace] [TRACE]   >> mm_map_chain (chain_map.c:39)
-[2024-01-15 10:30:45.129] [trace] [TRACE]   << [0.789ms] (chain_map.c:169)
-[2024-01-15 10:30:45.130] [trace] [TRACE]   >> mm_map_align (align.c:1094)
-[2024-01-15 10:30:45.135] [trace] [TRACE]   << [5.678ms] (align.c:1120)
-[2024-01-15 10:30:45.136] [trace] [TRACE] << [12.345ms] (map.c:458)
+[2024-01-15 10:30:45.123] [trace] [map.c:373] >> mm_map_frag
+[2024-01-15 10:30:45.124] [trace] [seed_map.c:51]   >> mm_map_seed
+[2024-01-15 10:30:45.125] [trace] [seed.c:251]     >> collect_minimizers
+[2024-01-15 10:30:45.126] [trace] [seed.c:263]     << collect_minimizers [1.234ms]
+[2024-01-15 10:30:45.127] [trace] [seed_map.c:153]   << mm_map_seed [3.456ms]
+[2024-01-15 10:30:45.128] [trace] [chain_map.c:39]   >> mm_map_chain
+[2024-01-15 10:30:45.129] [trace] [chain_map.c:169]   << mm_map_chain [0.789ms]
+[2024-01-15 10:30:45.130] [trace] [align.c:1094]   >> mm_map_align
+[2024-01-15 10:30:45.135] [trace] [align.c:1120]   << mm_map_align [5.678ms]
+[2024-01-15 10:30:45.136] [trace] [map.c:458] << mm_map_frag [12.345ms]
 ```
 
 ### Trace Output Format
@@ -257,8 +257,8 @@ cmake --preset amd-default  # Profiling OFF by default
 |------|-------------|
 | `minimap2/core/include/mm_profiler.h` | Public API, macros, inline wrappers |
 | `minimap2/core/src/mm_profiler.cpp` | Backend implementations (ITT/NVTX/ROCTX) |
-| `minimap2/core/include/mm_log.h` | Trace logging declarations |
-| `minimap2/core/src/mm_log.cpp` | Trace logging implementation |
+| `minimap2/core/include/mm_log.h` | Logging API: mm_print, mm_log, mm_log_* macros, trace logging |
+| `minimap2/core/src/mm_log.cpp` | spdlog backend: 5 loggers (print/log/info/debug/error), trace implementation |
 
 ## Troubleshooting
 
@@ -275,7 +275,7 @@ cmake --preset amd-default  # Profiling OFF by default
 ### Trace logging not appearing
 
 1. Ensure built with `ENABLE_TRACE=ON`
-2. Check stderr (trace goes to stderr, not stdout)
+2. Trace goes to stderr by default, or to `--debug-log FILE` if set
 3. Redirect: `./minimap2 ... 2>&1 | grep TRACE`
 
 ### Missing timing data
