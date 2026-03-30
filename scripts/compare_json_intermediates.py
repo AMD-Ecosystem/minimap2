@@ -85,7 +85,9 @@ from typing import Dict, List, Optional, Tuple, Any
 from collections import defaultdict
 
 from json_dump_utils import (
-    load_json, CHAIN_FIELDS, SEED_FIELDS, STAGE_DIRS,
+    load_json, CHAIN_FIELDS, SEED_FIELDS, ALIGNMENT_FIELDS, STAGE_DIRS,
+    SEED_META_FIELDS, CHAIN_META_FIELDS, ALIGNMENT_META_FIELDS,
+    INDEX_PARAM_FIELDS, STAGE_ALL_KEYS,
 )
 
 
@@ -133,21 +135,75 @@ class SummaryStats:
                 self.missing_dir2 += 1
 
 
+def compare_meta_fields(data1: Dict, data2: Dict, fields: tuple,
+                        stage: Optional[str] = None) -> List[str]:
+    """Compare top-level metadata fields between two JSON objects.
+    
+    Raises errors for:
+    - Fields in `fields` that are missing from BOTH objects
+    - Fields missing from one side but present in the other
+    - Unknown fields not in the stage schema (schema drift detection)
+    """
+    differences = []
+    for fld in fields:
+        in1 = fld in data1
+        in2 = fld in data2
+        if not in1 and not in2:
+            differences.append(f"MISSING {fld}: not found in either file")
+            continue
+        if not in1:
+            differences.append(f"MISSING {fld}: not in dir1 (dir2={data2[fld]})")
+            continue
+        if not in2:
+            differences.append(f"MISSING {fld}: not in dir2 (dir1={data1[fld]})")
+            continue
+        if data1[fld] != data2[fld]:
+            differences.append(f"{fld}: {data1[fld]} vs {data2[fld]}")
+    
+    # Compare qlens array if present in either
+    qlens1 = data1.get('qlens', [])
+    qlens2 = data2.get('qlens', [])
+    if qlens1 != qlens2:
+        differences.append(f"qlens: {qlens1} vs {qlens2}")
+    
+    # Compare seq_prefixes array if present in either
+    sp1 = data1.get('seq_prefixes', [])
+    sp2 = data2.get('seq_prefixes', [])
+    if sp1 != sp2:
+        differences.append(f"seq_prefixes: {sp1} vs {sp2}")
+    
+    # Compare index_params if present
+    ip1 = data1.get('index_params', {})
+    ip2 = data2.get('index_params', {})
+    if ip1 or ip2:
+        for fld in INDEX_PARAM_FIELDS:
+            v1 = ip1.get(fld) if ip1 else None
+            v2 = ip2.get(fld) if ip2 else None
+            in1 = ip1 and fld in ip1
+            in2 = ip2 and fld in ip2
+            if not in1 and not in2:
+                continue  # index_params may be absent in older builds
+            if not in1:
+                differences.append(f"MISSING index_params.{fld}: not in dir1 (dir2={v2})")
+            elif not in2:
+                differences.append(f"MISSING index_params.{fld}: not in dir2 (dir1={v1})")
+            elif v1 != v2:
+                differences.append(f"index_params.{fld}: {v1} vs {v2}")
+    
+    # Detect unknown top-level keys (schema drift)
+    if stage and stage in STAGE_ALL_KEYS:
+        known = STAGE_ALL_KEYS[stage]
+        for data, label in [(data1, "dir1"), (data2, "dir2")]:
+            unknown = set(data.keys()) - known
+            if unknown:
+                differences.append(f"UNKNOWN keys in {label}: {sorted(unknown)}")
+    
+    return differences
+
+
 def compare_seeds(data1: Dict, data2: Dict, tolerance: float = 0.0) -> List[str]:
     """Compare seed data between two JSON objects."""
-    differences = []
-    
-    # Compare basic fields
-    if data1.get('name') != data2.get('name'):
-        differences.append(f"name: '{data1.get('name')}' vs '{data2.get('name')}'")
-    
-    if data1.get('length') != data2.get('length'):
-        differences.append(f"length: {data1.get('length')} vs {data2.get('length')}")
-    
-    n_seeds1 = data1.get('n_seeds', 0)
-    n_seeds2 = data2.get('n_seeds', 0)
-    if n_seeds1 != n_seeds2:
-        differences.append(f"n_seeds: {n_seeds1} vs {n_seeds2}")
+    differences = compare_meta_fields(data1, data2, SEED_META_FIELDS, stage="seeds")
     
     # Compare seeds array
     seeds1 = data1.get('seeds', [])
@@ -158,6 +214,11 @@ def compare_seeds(data1: Dict, data2: Dict, tolerance: float = 0.0) -> List[str]
     else:
         mismatched_seeds = 0
         for i, (s1, s2) in enumerate(zip(seeds1, seeds2)):
+            for fld in SEED_FIELDS:
+                if fld not in s1:
+                    differences.append(f"MISSING seed[{i}].{fld}: not in dir1")
+                if fld not in s2:
+                    differences.append(f"MISSING seed[{i}].{fld}: not in dir2")
             x1, y1 = s1.get('x'), s1.get('y')
             x2, y2 = s2.get('x'), s2.get('y')
             if x1 != x2 or y1 != y2:
@@ -172,21 +233,7 @@ def compare_seeds(data1: Dict, data2: Dict, tolerance: float = 0.0) -> List[str]
 
 def compare_chains(data1: Dict, data2: Dict, tolerance: float = 0.0) -> List[str]:
     """Compare chain data between two JSON objects."""
-    differences = []
-    
-    # Compare basic fields
-    if data1.get('name') != data2.get('name'):
-        differences.append(f"name: '{data1.get('name')}' vs '{data2.get('name')}'")
-    
-    n_chains1 = data1.get('n_chains', 0)
-    n_chains2 = data2.get('n_chains', 0)
-    if n_chains1 != n_chains2:
-        differences.append(f"n_chains: {n_chains1} vs {n_chains2}")
-    
-    n_seeds1 = data1.get('n_seeds', 0)
-    n_seeds2 = data2.get('n_seeds', 0)
-    if n_seeds1 != n_seeds2:
-        differences.append(f"n_seeds: {n_seeds1} vs {n_seeds2}")
+    differences = compare_meta_fields(data1, data2, CHAIN_META_FIELDS, stage="chains")
     
     # Compare chains array
     chains1 = data1.get('chains', [])
@@ -194,6 +241,21 @@ def compare_chains(data1: Dict, data2: Dict, tolerance: float = 0.0) -> List[str
     
     if len(chains1) != len(chains2):
         differences.append(f"chains array length: {len(chains1)} vs {len(chains2)}")
+    
+    # Compare seeds array within chain JSON (post-chain anchors)
+    seeds1 = data1.get('seeds', [])
+    seeds2 = data2.get('seeds', [])
+    if len(seeds1) != len(seeds2):
+        differences.append(f"chain seeds array length: {len(seeds1)} vs {len(seeds2)}")
+    else:
+        mismatched_seeds = 0
+        for i, (s1, s2) in enumerate(zip(seeds1, seeds2)):
+            if s1.get('x') != s2.get('x') or s1.get('y') != s2.get('y'):
+                mismatched_seeds += 1
+                if mismatched_seeds <= 3:
+                    differences.append(f"chain seed[{i}]: ({s1.get('x')}, {s1.get('y')}) vs ({s2.get('x')}, {s2.get('y')})")
+        if mismatched_seeds > 3:
+            differences.append(f"... and {mismatched_seeds - 3} more chain seed mismatches")
     
     # Compare chain by chain
     min_len = min(len(chains1), len(chains2))
@@ -203,12 +265,16 @@ def compare_chains(data1: Dict, data2: Dict, tolerance: float = 0.0) -> List[str
         c1, c2 = chains1[i], chains2[i]
         chain_diffs = []
         
-        # Compare chain fields
+        # Check for missing required fields
         for fld in CHAIN_FIELDS:
-            v1 = c1.get(fld)
-            v2 = c2.get(fld)
-            if v1 != v2:
-                chain_diffs.append(f"{fld}: {v1} vs {v2}")
+            if fld not in c1 and fld not in c2:
+                chain_diffs.append(f"MISSING {fld}: not in either")
+            elif fld not in c1:
+                chain_diffs.append(f"MISSING {fld}: not in dir1 (dir2={c2[fld]})")
+            elif fld not in c2:
+                chain_diffs.append(f"MISSING {fld}: not in dir2 (dir1={c1[fld]})")
+            elif c1[fld] != c2[fld]:
+                chain_diffs.append(f"{fld}: {c1[fld]} vs {c2[fld]}")
         
         if chain_diffs:
             mismatched_chains += 1
@@ -223,16 +289,7 @@ def compare_chains(data1: Dict, data2: Dict, tolerance: float = 0.0) -> List[str
 
 def compare_alignments(data1: Dict, data2: Dict, tolerance: float = 0.0) -> List[str]:
     """Compare alignment data between two JSON objects."""
-    differences = []
-    
-    # Compare basic fields
-    if data1.get('name') != data2.get('name'):
-        differences.append(f"name: '{data1.get('name')}' vs '{data2.get('name')}'")
-    
-    n_alns1 = data1.get('n_alignments', 0)
-    n_alns2 = data2.get('n_alignments', 0)
-    if n_alns1 != n_alns2:
-        differences.append(f"n_alignments: {n_alns1} vs {n_alns2}")
+    differences = compare_meta_fields(data1, data2, ALIGNMENT_META_FIELDS, stage="alignments")
     
     # Compare alignments array
     alns1 = data1.get('alignments', [])
@@ -249,13 +306,18 @@ def compare_alignments(data1: Dict, data2: Dict, tolerance: float = 0.0) -> List
         a1, a2 = alns1[i], alns2[i]
         aln_diffs = []
         
-        # Core alignment fields
-        for fld in ['rid', 'score', 'dp_score', 'qs', 'qe', 'rs', 're', 
-                      'mapq', 'rev', 'rname']:
-            v1 = a1.get(fld)
-            v2 = a2.get(fld)
-            if v1 != v2:
-                aln_diffs.append(f"{fld}: {v1} vs {v2}")
+        # Core alignment fields (from ALIGNMENT_FIELDS, excluding cigar)
+        for fld in ALIGNMENT_FIELDS:
+            if fld == 'cigar':
+                continue
+            if fld not in a1 and fld not in a2:
+                aln_diffs.append(f"MISSING {fld}: not in either")
+            elif fld not in a1:
+                aln_diffs.append(f"MISSING {fld}: not in dir1 (dir2={a2[fld]})")
+            elif fld not in a2:
+                aln_diffs.append(f"MISSING {fld}: not in dir2 (dir1={a1[fld]})")
+            elif a1[fld] != a2[fld]:
+                aln_diffs.append(f"{fld}: {a1[fld]} vs {a2[fld]}")
         
         # CIGAR comparison (may differ slightly)
         cigar1 = a1.get('cigar', '')
@@ -417,6 +479,7 @@ def export_mismatches(results: Dict[str, List[ComparisonResult]],
         if stage_mismatches:
             mismatches[stage] = stage_mismatches
     
+    output_file.parent.mkdir(parents=True, exist_ok=True)
     with open(output_file, 'w') as f:
         json.dump(mismatches, f, indent=2)
     print(f"\nMismatches exported to: {output_file}")

@@ -1,29 +1,275 @@
 # Minimap2 Scripts
 
-Utility scripts for profiling, testing, validating, and generating test data
-for the minimap2 aligner.
+Utility scripts for benchmarking, profiling, testing, validating, and
+preparing data for the minimap2 aligner.
 
 ## Script Index
+
+### Benchmarking
+
+| Script | Purpose |
+|--------|---------|
+| [generate_benchmark_data.py](#generate_benchmark_datapy) | Build, generate intermediates, and collect averaged timing stats |
+| [generate_all_mode_benchmark_data.py](#generate_all_mode_benchmark_datapy) | Run benchmarks across multiple execution modes (CPU, GPU chain, GPU align, etc.) |
+| [compare_benchmark_data.py](#compare_benchmark_datapy) | Compare 1 baseline against N test directories (intermediate correctness + timing) |
+
+### Profiling
 
 | Script | Purpose |
 |--------|---------|
 | [analyze_stages.py](#analyze_stagespy) | Profile the minimap2 pipeline across 6 stages using VTune, rocprofv3, and trace logs |
-| [compare_json_intermediates.py](#compare_json_intermediatespy) | Compare per-query JSON intermediate files (seeds, chains, alignments) between two runs |
 | [compare_cpu_gpu.py](#compare_cpu_gpupy) | Compare CPU-only vs GPU profiling results side-by-side |
-| [compare_with_official.py](#compare_with_officialpy) | Compare modified minimap2 output against official v2.24 release |
-| [coverage.sh](#coveragesh) | Generate code coverage reports (HTML, XML, JSON, Markdown) |
+
+### Testing & Validation
+
+| Script | Purpose |
+|--------|---------|
 | [generate_all_test_data.sh](#generate_all_test_datash) | Batch-build minimap2 and generate JSON test data for all test suites |
 | [generate_test_data.py](#generate_test_datapy) | Generate a single JSON test data file from minimap2 `--json-dump-dir` output |
+| [compare_json_intermediates.py](#compare_json_intermediatespy) | Compare per-query JSON intermediate files (seeds, chains, alignments) between two runs |
 | [test_output_formats.py](#test_output_formatspy) | Validate SAM/PAF output across CPU and GPU modes using samtools and paftools.js |
+| [coverage.sh](#coveragesh) | Generate code coverage reports (HTML, XML, JSON, Markdown) |
+
+### Data Utilities
+
+| Script | Purpose |
+|--------|---------|
+| [subset_queries.py](#subset_queriespy) | Count or extract a subset of reads from a FASTA/FASTQ file |
 
 ### Shared Modules
 
 | Module | Purpose | Used by |
 |--------|---------|---------|
-| [json_dump_utils.py](#json_dump_utilspy) | Shared utilities for parsing `--json-dump-dir` output | generate_test_data.py, compare_json_intermediates.py |
+| [json_dump_utils.py](#json_dump_utilspy) | Shared utilities for parsing `--json-dump-dir` output | generate_test_data.py, compare_json_intermediates.py, compare_benchmark_data.py |
 | [stage_defs.py](#stage_defspy) | Pipeline stage constants and helpers | analyze_stages.py, compare_cpu_gpu.py |
 
 ---
+
+# Benchmarking
+
+The typical workflow to benchmark the AMD fork against the upstream v2.24
+baseline:
+
+### 1. Generate baseline data (upstream v2.24)
+
+Check out the `upstream_v2.24_with_benchmarking` branch (which has the
+JSON dump and timer instrumentation backported to official v2.24) and run
+`generate_benchmark_data.py` to produce intermediates and averaged timing:
+
+```bash
+cd tmp/minimap2_v224
+python3 scripts/generate_benchmark_data.py \
+    -r /data/ref.fa -q /data/reads.fq \
+    -o /tmp/benchmark_v224 -n 5
+```
+
+### 2. Generate AMD fork data (all modes)
+
+Switch back to the AMD fork and run `generate_all_mode_benchmark_data.py`
+to benchmark across CPU and GPU execution modes:
+
+```bash
+cd /workspaces/minimap2
+python3 scripts/generate_all_mode_benchmark_data.py \
+    -r /data/ref.fa -q /data/reads.fq \
+    -o /tmp/benchmark_amd -n 5
+```
+
+### 3. Compare results
+
+Compare the baseline against one or more AMD mode directories:
+
+```bash
+python3 scripts/compare_benchmark_data.py \
+    /tmp/benchmark_v224 \
+    /tmp/benchmark_amd/cpu_t3 \
+    /tmp/benchmark_amd/gpu_both \
+    --labels AMD-cpu AMD-gpu
+```
+
+This reports both **intermediate correctness** (per-query seed/chain/alignment
+comparison) and **timing comparison** (wall time, per-stage breakdown, speedup).
+
+---
+
+## generate_benchmark_data.py
+
+Build minimap2, generate JSON intermediates, and collect averaged timing stats
+across multiple runs.
+
+### Prerequisites
+
+- CMake (for building minimap2)
+- Python 3.6+
+
+### Usage
+
+```bash
+python3 scripts/generate_benchmark_data.py -r <ref.fa> -q <query.fa> [OPTIONS] [-- MINIMAP2_ARGS]
+```
+
+### Arguments
+
+| Argument | Default | Description |
+|----------|---------|-------------|
+| `-r, --ref` | — | Reference FASTA (required) |
+| `-q, --query` | — | Query FASTA/FASTQ (required) |
+| `-n, --runs` | `5` | Number of timing runs |
+| `-t, --threads` | `3` | Number of threads |
+| `-o, --outdir` | `benchmark_output` | Output directory |
+| `-p, --preset` | — | Minimap2 preset (e.g. `map-ont`) |
+| `-B, --skip-build` | off | Skip the build step |
+| `--build-preset` | `amd-default` | CMake build preset |
+| `--binary` | auto-detect | Explicit path to minimap2 binary |
+| `-- [args]` | — | Extra arguments passed to minimap2 |
+
+### Output
+
+```
+<outdir>/
+  intermediates/           Per-query JSON intermediates (seeds, chains, alignments)
+  timing/
+    run_1/stats/timer_summary.json
+    run_2/stats/timer_summary.json
+    ...
+  timer_summary_avg.json   Averaged timing across all runs
+```
+
+### Examples
+
+```bash
+# Basic benchmark (5 runs, 3 threads)
+python3 scripts/generate_benchmark_data.py -r ref.fa -q reads.fq
+
+# 10 runs, skip build, use specific binary
+python3 scripts/generate_benchmark_data.py -r ref.fa -q reads.fq \
+    -n 10 -B --binary ./out/release/build/bin/minimap2
+
+# With minimap2 preset and extra flags
+python3 scripts/generate_benchmark_data.py -r ref.fa -q reads.fq \
+    -p map-ont -- --cs --MD
+```
+
+---
+
+## generate_all_mode_benchmark_data.py
+
+Run `generate_benchmark_data.py` across multiple minimap2 execution modes
+and collect timing + intermediate data for each.
+
+### Modes
+
+| Mode | Description | Flags |
+|------|-------------|-------|
+| `cpu_t<N>` | CPU multi-threaded | `-t N` (default 3) |
+| `cpu_t1` | CPU single-threaded | `-t 1` |
+| `gpu_chain` | GPU chain only | `--gpu-chain --gpu-cfg <cfg>` |
+| `gpu_align` | GPU align only | `--gpu-align` |
+| `gpu_both` | GPU chain + align | `--gpu-chain --gpu-align --gpu-cfg <cfg>` |
+
+### Usage
+
+```bash
+python3 scripts/generate_all_mode_benchmark_data.py -r <ref.fa> -q <query.fa> [OPTIONS] [-- MINIMAP2_ARGS]
+```
+
+### Arguments
+
+| Argument | Default | Description |
+|----------|---------|-------------|
+| `-r, --ref` | — | Reference FASTA (required) |
+| `-q, --query` | — | Query FASTA/FASTQ (required) |
+| `-n, --runs` | `5` | Number of timing runs per mode |
+| `-t, --threads` | `3` | Threads for multi-threaded / GPU modes |
+| `-o, --outdir` | `all_mode_data` | Root output directory |
+| `-p, --preset` | — | Minimap2 preset (e.g. `map-ont`) |
+| `--build-preset` | `amd-default` | CMake build preset |
+| `--binary` | auto-detect | Explicit path to minimap2 binary |
+| `-B, --skip-build` | off | Skip the build step |
+| `--gpu-cfg` | `configs/gpu_config.json` | GPU config file path |
+| `--skip-gpu` | off | Skip all GPU modes |
+| `--modes` | all | Run only specified modes |
+| `--no-color` | off | Disable colored output |
+| `--export-json` | off | Export combined results to `all_mode_results.json` |
+| `-- [args]` | — | Extra arguments passed to minimap2 |
+
+### Examples
+
+```bash
+# All 5 modes, 3 timing runs each
+python3 scripts/generate_all_mode_benchmark_data.py -r ref.fa -q reads.fq -n 3
+
+# CPU-only (skip GPU)
+python3 scripts/generate_all_mode_benchmark_data.py -r ref.fa -q reads.fq --skip-gpu
+
+# Custom thread count
+python3 scripts/generate_all_mode_benchmark_data.py -r ref.fa -q reads.fq -t 8
+
+# Specific modes only
+python3 scripts/generate_all_mode_benchmark_data.py -r ref.fa -q reads.fq --modes cpu_t1 gpu_both
+
+# Pass extra minimap2 flags
+python3 scripts/generate_all_mode_benchmark_data.py -r ref.fa -q reads.fq -- --cs --MD
+```
+
+---
+
+## compare_benchmark_data.py
+
+Compare 1 baseline against N test directories. Checks both intermediate
+correctness (per-query JSON files) and timing (wall time, per-stage breakdown,
+speedup).
+
+### Prerequisites
+
+- Baseline and test directories containing `seeds/`, `chains/`, `alignments/`
+  subdirectories with per-query JSON files
+- Optional: `stats/timer_summary.json` or `timer_summary_avg.json` for timing
+
+### Usage
+
+```bash
+python3 scripts/compare_benchmark_data.py <baseline> <test1> [test2 ...] [OPTIONS]
+```
+
+### Arguments
+
+| Argument | Default | Description |
+|----------|---------|-------------|
+| `baseline` | — | Baseline data directory |
+| `test_dirs` | — | One or more test data directories to compare |
+| `--labels` | auto | Custom labels for each test directory |
+| `-s, --stage` | all | Stage(s) to compare: `seeds`, `chains`, `alignments` (repeatable) |
+| `-r, --read` | — | Filter to reads matching substring |
+| `-v, --verbose` | off | Show per-file match details |
+| `--summary-only` | off | Only show summary tables |
+| `--no-color` | off | Disable colored output |
+| `-o, --output` | — | Export results to JSON file |
+| `--timing-only` | off | Skip intermediate comparison |
+| `--intermediates-only` | off | Skip timing comparison |
+
+### Examples
+
+```bash
+# Compare one test against baseline
+python3 scripts/compare_benchmark_data.py /tmp/json_v224 /tmp/json_amd
+
+# Multiple tests with custom labels
+python3 scripts/compare_benchmark_data.py baseline/ run1/ run2/ --labels v224 AMD-cpu AMD-gpu
+
+# Chains only, verbose
+python3 scripts/compare_benchmark_data.py baseline/ test/ -s chains -v
+
+# Timing comparison only
+python3 scripts/compare_benchmark_data.py baseline/ t1/ t2/ --timing-only
+
+# Export results
+python3 scripts/compare_benchmark_data.py baseline/ test/ -o results.json
+```
+
+---
+
+# Profiling
 
 ## analyze_stages.py
 
@@ -41,7 +287,7 @@ Profile the minimap2 pipeline by classifying CPU and GPU functions into
 ### Usage
 
 ```bash
-python scripts/analyze_stages.py [OPTIONS] -- <minimap2 args>
+python3 scripts/analyze_stages.py [OPTIONS] -- <minimap2 args>
 ```
 
 ### Arguments
@@ -71,84 +317,18 @@ python scripts/analyze_stages.py [OPTIONS] -- <minimap2 args>
 
 ```bash
 # CPU-only analysis
-python analyze_stages.py -- -ax map-ont ref.fa reads.fa
+python3 scripts/analyze_stages.py -- -ax map-ont ref.fa reads.fa
 
 # With GPU chaining
-python analyze_stages.py -- -ax map-ont --gpu-chain \
+python3 scripts/analyze_stages.py -- -ax map-ont --gpu-chain \
     --gpu-cfg gpu/gpu_config.json --gpu-align ref.fa reads.fa
 
 # Skip VTune (rocprof + trace only)
-python analyze_stages.py --no-vtune -- -ax map-ont --gpu-chain \
+python3 scripts/analyze_stages.py --no-vtune -- -ax map-ont --gpu-chain \
     --gpu-cfg gpu/gpu_config.json --gpu-align ref.fa reads.fa
 
 # Reuse saved profiles, just regenerate analysis
-python analyze_stages.py --reuse-data -o /tmp/mm2_analysis
-```
-
----
-
-## compare_json_intermediates.py
-
-Compare per-query JSON intermediate files (seeds, chains, alignments) between
-two minimap2 runs to identify mismatches between CPU and GPU modes or different
-configurations.
-
-### Prerequisites
-
-- Two directories of JSON intermediates produced by `minimap2 --json-dump-dir`
-
-### Usage
-
-```bash
-python scripts/compare_json_intermediates.py <dir1> <dir2> [OPTIONS]
-```
-
-### Arguments
-
-| Argument | Default | Description |
-|----------|---------|-------------|
-| `dir1` | — | First directory with JSON intermediates |
-| `dir2` | — | Second directory with JSON intermediates |
-| `-s, --stage` | all | Stage(s) to compare: `seeds`, `chains`, `alignments` (repeatable) |
-| `-r, --read` | — | Filter to reads whose filename contains this substring |
-| `-v, --verbose` | off | Show all comparisons including matches |
-| `-o, --output` | — | Export mismatches to JSON file |
-| `--summary-only` | off | Only show summary, skip per-file output |
-
-### Expected Directory Layout
-
-```
-dir1/
-  seeds/         query1.json, query2.json, ...
-  chains/        query1.json, query2.json, ...
-  alignments/    query1.json, query2.json, ...
-```
-
-### Comparison Details
-
-| Stage | Fields Compared |
-|-------|----------------|
-| Seeds | `(x, y)` coordinate pairs, count, query name |
-| Chains | score, length, first/last qpos/tpos, strand, rid |
-| Alignments | score, dp_score, qs, qe, rs, re, mapq, rev, rname, cigar |
-
-### Examples
-
-```bash
-# Compare two full intermediate directories
-python scripts/compare_json_intermediates.py /path/to/cpu_run /path/to/gpu_run
-
-# Compare only chains with verbose output
-python scripts/compare_json_intermediates.py dir1 dir2 --stage chains -v
-
-# Compare specific read
-python scripts/compare_json_intermediates.py dir1 dir2 --read "m64136_200706_123635/1008/ccs"
-
-# Export mismatches for further analysis
-python scripts/compare_json_intermediates.py dir1 dir2 -o mismatches.json
-
-# Summary only
-python scripts/compare_json_intermediates.py dir1 dir2 --summary-only
+python3 scripts/analyze_stages.py --reuse-data -o /tmp/mm2_analysis
 ```
 
 ---
@@ -194,129 +374,7 @@ python3 scripts/compare_cpu_gpu.py \
 
 ---
 
-## compare_with_official.py
-
-Download the official minimap2 v2.24 release and compare SAM output
-record-by-record against the modified build across 5 execution modes.
-
-### Prerequisites
-
-- Internet access (for initial download of official v2.24 tarball, cached after first run)
-- Modified minimap2 binary built and accessible
-
-### Usage
-
-```bash
-python scripts/compare_with_official.py [OPTIONS]
-```
-
-### Arguments
-
-| Argument | Default | Description |
-|----------|---------|-------------|
-| `--ref` | `test_suite/original/MT-human.fa` | Reference genome |
-| `--reads` | `test_suite/original/MT-orang.fa` | Query reads |
-| `--modified` | `out/test-debug/bin/minimap2` | Modified minimap2 binary |
-| `--gpu-cfg` | `configs/gpu_config.json` | GPU config file |
-| `--output` | `test_suite/original/comparison_results` | Results directory |
-| `--skip-download` | off | Use cached official binary |
-| `--skip-gpu` | off | Skip all GPU mode tests |
-| `--timeout` | none | Per-run timeout in seconds |
-| `--base-flags` | `-c -ax asm5` | Base minimap2 flags |
-| `--verbose` | off | Show commands and detailed output |
-| `--show-diff` | off | Print sample SAM differences on mismatch |
-| `--no-color` | off | Disable ANSI colored output |
-| `--export-json` | off | Save results to `comparison_results.json` |
-| `--export-csv` | off | Save results to `comparison_results.csv` |
-
-### Modes Tested
-
-1. CPU Multi-threaded (`-t3`)
-2. CPU Single-threaded (`-t1`)
-3. GPU Chain Only
-4. GPU Align Only
-5. GPU Chain + Align
-
-### Examples
-
-```bash
-# Default comparison (downloads official v2.24 if needed)
-python scripts/compare_with_official.py
-
-# Skip GPU modes, export JSON
-python scripts/compare_with_official.py --skip-gpu --export-json
-
-# Custom binary and data
-python scripts/compare_with_official.py \
-    --modified out/deb-package-amd/build/bin/minimap2 \
-    --ref /data/ref.fa --reads /data/query.fa \
-    --verbose --show-diff
-```
-
----
-
-## coverage.sh
-
-Build minimap2 with coverage instrumentation (GCC or Clang) and generate
-code coverage reports in multiple formats.
-
-### Prerequisites
-
-| Toolchain | Requirements |
-|-----------|-------------|
-| GCC (default) | `gcc`, `gcov`, `gcovr` >= 8.0 |
-| Clang | `clang`, `llvm-cov`, `llvm-profdata`, `lcov_cobertura` |
-
-### Usage
-
-```bash
-./scripts/coverage.sh [OPTIONS]
-```
-
-### Arguments
-
-| Argument | Default | Description |
-|----------|---------|-------------|
-| `--clean` | off | Remove previous build before generating coverage |
-| `--skip-build` | off | Skip build and test, only regenerate reports |
-| `--format` | `all` | Output format: `all`, `html`, `xml`, `json`, `markdown` |
-| `--compiler` | `gcc` | Compiler toolchain: `gcc` or `clang` |
-| `--verbose` | off | Show verbose output |
-
-### Output
-
-Reports are written to `out/coverage[-clang]/build/coverage/`:
-
-| File | Description |
-|------|-------------|
-| `html/index.html` | Interactive HTML report with source annotations |
-| `coverage.xml` | Cobertura XML for CI/CD (Jenkins, GitLab, GitHub Actions) |
-| `coverage.json` | JSON data (gcovr format for GCC, llvm-cov native for Clang) |
-| `coverage.md` | Markdown summary table |
-| `coverage.lcov` | LCOV tracefile (Clang only) |
-
-### Examples
-
-```bash
-# GCC: full build + all reports
-./scripts/coverage.sh
-
-# Clang toolchain
-./scripts/coverage.sh --compiler clang
-
-# Clean rebuild + reports
-./scripts/coverage.sh --clean
-
-# Regenerate reports only (skip build)
-./scripts/coverage.sh --skip-build
-
-# HTML report only with Clang
-./scripts/coverage.sh --format html --compiler clang
-```
-
-> **Note:** GPU code (`.cu` files) is excluded — HIP/ROCm does not support gcov/llvm-cov.
-
----
+# Testing & Validation
 
 ## generate_all_test_data.sh
 
@@ -413,7 +471,7 @@ and combining per-query JSON output. Most users should prefer
 ### Usage
 
 ```bash
-python scripts/generate_test_data.py \
+python3 scripts/generate_test_data.py \
     --ref <reference.fa> --query <query.fa> --output <output.json> \
     [--minimap2 PATH] [-x PRESET] [--name NAME] [--description DESC] [--dry-run]
 ```
@@ -462,7 +520,7 @@ python scripts/generate_test_data.py \
 
 ```bash
 # Generate test data for medium dataset
-python scripts/generate_test_data.py \
+python3 scripts/generate_test_data.py \
     --ref test_suite/medium/t0.fa \
     --query test_suite/medium/q0.fa \
     --output test_suite/medium/expected/t0_q0.json \
@@ -470,14 +528,80 @@ python scripts/generate_test_data.py \
     --name "medium_t0_q0"
 
 # Auto-detect minimap2 binary
-python scripts/generate_test_data.py \
+python3 scripts/generate_test_data.py \
     --ref test_suite/original/MT-human.fa \
     --query test_suite/original/MT-orang.fa \
     --output test_suite/original/expected/mt_human_orang.json
 
 # Dry run to verify output
-python scripts/generate_test_data.py \
+python3 scripts/generate_test_data.py \
     --ref test.fa --query query.fa --output /tmp/test.json --dry-run
+```
+
+---
+
+## compare_json_intermediates.py
+
+Compare per-query JSON intermediate files (seeds, chains, alignments) between
+two minimap2 runs to identify mismatches between CPU and GPU modes or different
+configurations.
+
+### Prerequisites
+
+- Two directories of JSON intermediates produced by `minimap2 --json-dump-dir`
+
+### Usage
+
+```bash
+python3 scripts/compare_json_intermediates.py <dir1> <dir2> [OPTIONS]
+```
+
+### Arguments
+
+| Argument | Default | Description |
+|----------|---------|-------------|
+| `dir1` | — | First directory with JSON intermediates |
+| `dir2` | — | Second directory with JSON intermediates |
+| `-s, --stage` | all | Stage(s) to compare: `seeds`, `chains`, `alignments` (repeatable) |
+| `-r, --read` | — | Filter to reads whose filename contains this substring |
+| `-v, --verbose` | off | Show all comparisons including matches |
+| `-o, --output` | — | Export mismatches to JSON file |
+| `--summary-only` | off | Only show summary, skip per-file output |
+
+### Expected Directory Layout
+
+```
+dir1/
+  seeds/         query1.json, query2.json, ...
+  chains/        query1.json, query2.json, ...
+  alignments/    query1.json, query2.json, ...
+```
+
+### Comparison Details
+
+| Stage | Fields Compared |
+|-------|----------------|
+| Seeds | `(x, y)` coordinate pairs, count, query name |
+| Chains | score, length, first/last qpos/tpos, strand, rid |
+| Alignments | score, dp_score, qs, qe, rs, re, mapq, rev, rname, cigar |
+
+### Examples
+
+```bash
+# Compare two full intermediate directories
+python3 scripts/compare_json_intermediates.py /path/to/cpu_run /path/to/gpu_run
+
+# Compare only chains with verbose output
+python3 scripts/compare_json_intermediates.py dir1 dir2 --stage chains -v
+
+# Compare specific read
+python3 scripts/compare_json_intermediates.py dir1 dir2 --read "m64136_200706_123635/1008/ccs"
+
+# Export mismatches for further analysis
+python3 scripts/compare_json_intermediates.py dir1 dir2 -o mismatches.json
+
+# Summary only
+python3 scripts/compare_json_intermediates.py dir1 dir2 --summary-only
 ```
 
 ---
@@ -564,9 +688,113 @@ Total: 24  Passed: 24  Failed: 0  Time: 414.4s
 
 ---
 
-## Shared Modules
+## coverage.sh
 
-### json_dump_utils.py
+Build minimap2 with coverage instrumentation (GCC or Clang) and generate
+code coverage reports in multiple formats.
+
+### Prerequisites
+
+| Toolchain | Requirements |
+|-----------|-------------|
+| GCC (default) | `gcc`, `gcov`, `gcovr` >= 8.0 |
+| Clang | `clang`, `llvm-cov`, `llvm-profdata`, `lcov_cobertura` |
+
+### Usage
+
+```bash
+./scripts/coverage.sh [OPTIONS]
+```
+
+### Arguments
+
+| Argument | Default | Description |
+|----------|---------|-------------|
+| `--clean` | off | Remove previous build before generating coverage |
+| `--skip-build` | off | Skip build and test, only regenerate reports |
+| `--format` | `all` | Output format: `all`, `html`, `xml`, `json`, `markdown` |
+| `--compiler` | `gcc` | Compiler toolchain: `gcc` or `clang` |
+| `--verbose` | off | Show verbose output |
+
+### Output
+
+Reports are written to `out/coverage[-clang]/build/coverage/`:
+
+| File | Description |
+|------|-------------|
+| `html/index.html` | Interactive HTML report with source annotations |
+| `coverage.xml` | Cobertura XML for CI/CD (Jenkins, GitLab, GitHub Actions) |
+| `coverage.json` | JSON data (gcovr format for GCC, llvm-cov native for Clang) |
+| `coverage.md` | Markdown summary table |
+| `coverage.lcov` | LCOV tracefile (Clang only) |
+
+### Examples
+
+```bash
+# GCC: full build + all reports
+./scripts/coverage.sh
+
+# Clang toolchain
+./scripts/coverage.sh --compiler clang
+
+# Clean rebuild + reports
+./scripts/coverage.sh --clean
+
+# Regenerate reports only (skip build)
+./scripts/coverage.sh --skip-build
+
+# HTML report only with Clang
+./scripts/coverage.sh --format html --compiler clang
+```
+
+> **Note:** GPU code (`.cu` files) is excluded — HIP/ROCm does not support gcov/llvm-cov.
+
+---
+
+# Data Utilities
+
+## subset_queries.py
+
+Count or extract a subset of reads/sequences from a FASTA or FASTQ file.
+Auto-detects file format by inspecting the first byte.
+
+### Usage
+
+```bash
+python3 scripts/subset_queries.py <input> [-o OUTPUT] [--start N] [--end N] [--no-count]
+```
+
+### Arguments
+
+| Argument | Default | Description |
+|----------|---------|-------------|
+| `input` | — | Input FASTA or FASTQ file |
+| `-o, --output` | — | Output file for the subset (omit to just count) |
+| `--start` | `0` | Start index, 0-based inclusive |
+| `--end` | total count | End index, exclusive |
+| `--no-count` | off | Skip counting total records (faster for large files, requires `--end`) |
+
+### Examples
+
+```bash
+# Count queries in a file
+python3 scripts/subset_queries.py input.fa
+
+# Extract first 100 reads
+python3 scripts/subset_queries.py input.fastq -o subset.fastq --end 100
+
+# Extract reads 50..149
+python3 scripts/subset_queries.py input.fa -o subset.fa --start 50 --end 150
+
+# Fast extraction (skip counting the whole file)
+python3 scripts/subset_queries.py large.fastq -o subset.fastq --start 0 --end 100 --no-count
+```
+
+---
+
+# Shared Modules
+
+## json_dump_utils.py
 
 Shared utilities for parsing minimap2 `--json-dump-dir` output. Provides:
 
@@ -579,7 +807,7 @@ Shared utilities for parsing minimap2 `--json-dump-dir` output. Provides:
 Used by `generate_test_data.py` and `compare_json_intermediates.py` to avoid
 duplicating JSON parsing logic and field name definitions.
 
-### stage_defs.py
+## stage_defs.py
 
 Shared pipeline stage constants and helpers for profiling scripts. Provides:
 

@@ -262,7 +262,7 @@ int main(int argc, char* argv[])
 		read.seq.name[sizeof(read.seq.name) - 1] = '\0';
 
 		// Call mm_map_seed
-		double t_seed = 0.0;
+		mm_stage_timer_t t_seed = {0};
 		mm_map_seed(mi, &opt, &read, &t_seed, km.get());
 
 		// Create query JSON

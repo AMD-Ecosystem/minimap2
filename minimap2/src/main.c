@@ -136,6 +136,7 @@ static ko_longopt_t long_options[] = {
 	{ "gpu-align", 		ko_no_argument, 	  362 }, // use gpu for alignment
 #endif
 	{ "json-dump-dir",  ko_required_argument, 363 }, // dump intermediate data to JSON files
+	{ "json-dump-intermediates", ko_no_argument, 364 }, // enable dumping of intermediate seeds/chains/alignments
 	{ 0, 0, 0 }
 };
 
@@ -377,6 +378,10 @@ int main(int argc, char *argv[])
             mm_json_set_output_dir(o.arg);
             mm_json_set_enabled(1);
         }
+		else if (c == 364) {
+            // --json-dump-intermediates: enable dumping of seeds/chains/alignments
+            mm_json_set_intermediates_enabled(1);
+        }
     }
 	if (opt.flag & MM_F_SR) {
         opt.max_chain_skip = INT32_MAX;
@@ -463,7 +468,8 @@ int main(int argc, char *argv[])
 		help_out("    -K NUM       minibatch size for mapping [500M]");
 		help_out("    -v INT       verbose level [%d]", mm_verbose);
 		help_out("    --debug-log FILE  redirect debug output to FILE [stderr]");
-		help_out("    --json-dump-dir DIR  dump intermediate data (seeds/chains/alignments) to JSON");
+		help_out("    --json-dump-dir DIR  enable JSON dump and set output directory");
+		help_out("    --json-dump-intermediates  dump intermediate data (seeds/chains/alignments) to JSON");
 		help_out("    --version    show version number");
 #if defined(MM_ENABLE_HIP)
 		help_out("  GPU Acceleration:");
@@ -602,6 +608,12 @@ int main(int argc, char *argv[])
 		mm_log_debug("Seed    = %11.3f %11.3f", ts.seed_sum, ts.seed_sum * inv);
 		mm_log_debug("Chain   = %11.3f %11.3f", ts.chain_sum, ts.chain_sum * inv);
 		mm_log_debug("Align   = %11.3f %11.3f", ts.align_sum, ts.align_sum * inv);
+		mm_log_debug("----------------------------------------------------");
+		mm_log_debug("Per-call (per-read) statistics:");
+		mm_log_debug("          Min (sec)    Max (sec)    Avg (sec)    Count");
+		mm_log_debug("Seed    = %11.6f %11.6f %11.6f %llu", ts.seed_call_min, ts.seed_call_max, ts.seed_call_avg, (unsigned long long)ts.seed_call_count);
+		mm_log_debug("Chain   = %11.6f %11.6f %11.6f %llu", ts.chain_call_min, ts.chain_call_max, ts.chain_call_avg, (unsigned long long)ts.chain_call_count);
+		mm_log_debug("Align   = %11.6f %11.6f %11.6f %llu", ts.align_call_min, ts.align_call_max, ts.align_call_avg, (unsigned long long)ts.align_call_count);
 		mm_log_debug("----------------------------------------------------");
 		mm_log_debug("Batches processed = %llu", (unsigned long long)ts.batch_count);
 		mm_log_debug("Queries processed = %llu", (unsigned long long)ts.query_count);

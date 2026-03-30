@@ -478,9 +478,7 @@ void mm_map_frag(const mm_idx_t* mi, int n_segs, const int* qlens, const char** 
 	// Accumulate per-read timers into opt->timer_stats for direct API callers
 	if (opt->timer_stats) {
 		mm_timer_stats_record_batch(opt->timer_stats, &b->timers, &b->timers, &b->timers, (uint64_t)n_segs, 1);
-		b->timers.seed  = 0.0;
-		b->timers.chain = 0.0;
-		b->timers.align = 0.0;
+		memset(&b->timers, 0, sizeof(mm_tbuf_timers_t));
 	}
 
 	MM_PROFILE_FUNCTION_END();
@@ -520,21 +518,21 @@ static void mm_timer_stats_record_batch(mm_timer_stats_t *ts,
 	const uint64_t prev_batches = ts->batch_count;
 	const double denom_threads = (double)(n_threads > 0 ? n_threads : 1);
 
-	ts->seed_sum += stage_sum->seed;
-	ts->chain_sum += stage_sum->chain;
-	ts->align_sum += stage_sum->align;
+	ts->seed_sum += stage_sum->seed.sum;
+	ts->chain_sum += stage_sum->chain.sum;
+	ts->align_sum += stage_sum->align.sum;
 
 	if (prev_batches == 0) {
-		ts->seed_min = stage_min->seed;  ts->seed_max = stage_max->seed;
-		ts->chain_min = stage_min->chain; ts->chain_max = stage_max->chain;
-		ts->align_min = stage_min->align; ts->align_max = stage_max->align;
+		ts->seed_min = stage_min->seed.sum;  ts->seed_max = stage_max->seed.sum;
+		ts->chain_min = stage_min->chain.sum; ts->chain_max = stage_max->chain.sum;
+		ts->align_min = stage_min->align.sum; ts->align_max = stage_max->align.sum;
 	} else {
-		ts->seed_min = MIN(ts->seed_min, stage_min->seed);
-		ts->chain_min = MIN(ts->chain_min, stage_min->chain);
-		ts->align_min = MIN(ts->align_min, stage_min->align);
-		ts->seed_max = MAX(ts->seed_max, stage_max->seed);
-		ts->chain_max = MAX(ts->chain_max, stage_max->chain);
-		ts->align_max = MAX(ts->align_max, stage_max->align);
+		ts->seed_min = MIN(ts->seed_min, stage_min->seed.sum);
+		ts->chain_min = MIN(ts->chain_min, stage_min->chain.sum);
+		ts->align_min = MIN(ts->align_min, stage_min->align.sum);
+		ts->seed_max = MAX(ts->seed_max, stage_max->seed.sum);
+		ts->chain_max = MAX(ts->chain_max, stage_max->chain.sum);
+		ts->align_max = MAX(ts->align_max, stage_max->align.sum);
 	}
 
 	ts->batch_count = prev_batches + 1;
@@ -544,6 +542,41 @@ static void mm_timer_stats_record_batch(mm_timer_stats_t *ts,
 	ts->seed_avg = denom > 0.0 ? (ts->seed_sum / denom) : 0.0;
 	ts->chain_avg = denom > 0.0 ? (ts->chain_sum / denom) : 0.0;
 	ts->align_avg = denom > 0.0 ? (ts->align_sum / denom) : 0.0;
+
+	// Per-call stats from stage_sum (which has merged per-call data across threads)
+	if (stage_sum->seed.call_count > 0) {
+		if (ts->seed_call_count == 0) {
+			ts->seed_call_min = stage_sum->seed.call_min;
+			ts->seed_call_max = stage_sum->seed.call_max;
+		} else {
+			ts->seed_call_min = MIN(ts->seed_call_min, stage_sum->seed.call_min);
+			ts->seed_call_max = MAX(ts->seed_call_max, stage_sum->seed.call_max);
+		}
+		ts->seed_call_count += stage_sum->seed.call_count;
+		ts->seed_call_avg = ts->seed_sum / (double)ts->seed_call_count;
+	}
+	if (stage_sum->chain.call_count > 0) {
+		if (ts->chain_call_count == 0) {
+			ts->chain_call_min = stage_sum->chain.call_min;
+			ts->chain_call_max = stage_sum->chain.call_max;
+		} else {
+			ts->chain_call_min = MIN(ts->chain_call_min, stage_sum->chain.call_min);
+			ts->chain_call_max = MAX(ts->chain_call_max, stage_sum->chain.call_max);
+		}
+		ts->chain_call_count += stage_sum->chain.call_count;
+		ts->chain_call_avg = ts->chain_sum / (double)ts->chain_call_count;
+	}
+	if (stage_sum->align.call_count > 0) {
+		if (ts->align_call_count == 0) {
+			ts->align_call_min = stage_sum->align.call_min;
+			ts->align_call_max = stage_sum->align.call_max;
+		} else {
+			ts->align_call_min = MIN(ts->align_call_min, stage_sum->align.call_min);
+			ts->align_call_max = MAX(ts->align_call_max, stage_sum->align.call_max);
+		}
+		ts->align_call_count += stage_sum->align.call_count;
+		ts->align_call_avg = ts->align_sum / (double)ts->align_call_count;
+	}
 }
 
 // consolidate timers from worker threads
@@ -564,46 +597,54 @@ static void mm_consolidate_timers(step_t* s, pipeline_t* p)
 	mm_timer_stats_t *ts = p->opt->timer_stats;
 
 	// Aggregate this batch across all worker threads.
-	mm_tbuf_timers_t batch_sum = {0.0, 0.0, 0.0};
+	mm_tbuf_timers_t batch_sum;
 	mm_tbuf_timers_t batch_min, batch_max;
+	memset(&batch_sum, 0, sizeof(batch_sum));
+	memset(&batch_min, 0, sizeof(batch_min));
+	memset(&batch_max, 0, sizeof(batch_max));
 
-	batch_min.seed = batch_max.seed = s->buf[0]->timers.seed;
-	batch_min.chain = batch_max.chain = s->buf[0]->timers.chain;
-	batch_min.align = batch_max.align = s->buf[0]->timers.align;
+	batch_min.seed.sum = batch_max.seed.sum = s->buf[0]->timers.seed.sum;
+	batch_min.chain.sum = batch_max.chain.sum = s->buf[0]->timers.chain.sum;
+	batch_min.align.sum = batch_max.align.sum = s->buf[0]->timers.align.sum;
 
 	for (int i = 0; i < p->n_threads; ++i) {
-		const double t_s = s->buf[i]->timers.seed;
-		const double t_c = s->buf[i]->timers.chain;
-		const double t_a = s->buf[i]->timers.align;
+		const double t_s = s->buf[i]->timers.seed.sum;
+		const double t_c = s->buf[i]->timers.chain.sum;
+		const double t_a = s->buf[i]->timers.align.sum;
 
-		batch_sum.seed += t_s;
-		batch_sum.chain += t_c;
-		batch_sum.align += t_a;
+		batch_sum.seed.sum += t_s;
+		batch_sum.chain.sum += t_c;
+		batch_sum.align.sum += t_a;
 
 		if (i > 0) {
-			batch_min.seed = MIN(batch_min.seed, t_s);
-			batch_min.chain = MIN(batch_min.chain, t_c);
-			batch_min.align = MIN(batch_min.align, t_a);
-			batch_max.seed = MAX(batch_max.seed, t_s);
-			batch_max.chain = MAX(batch_max.chain, t_c);
-			batch_max.align = MAX(batch_max.align, t_a);
+			batch_min.seed.sum = MIN(batch_min.seed.sum, t_s);
+			batch_min.chain.sum = MIN(batch_min.chain.sum, t_c);
+			batch_min.align.sum = MIN(batch_min.align.sum, t_a);
+			batch_max.seed.sum = MAX(batch_max.seed.sum, t_s);
+			batch_max.chain.sum = MAX(batch_max.chain.sum, t_c);
+			batch_max.align.sum = MAX(batch_max.align.sum, t_a);
 		}
+
+		// Merge per-call stats across threads
+		mm_stage_timer_merge_calls(&batch_sum.seed, &s->buf[i]->timers.seed);
+		mm_stage_timer_merge_calls(&batch_sum.chain, &s->buf[i]->timers.chain);
+		mm_stage_timer_merge_calls(&batch_sum.align, &s->buf[i]->timers.align);
 	}
 
 	mm_timer_stats_record_batch(ts, &batch_sum, &batch_min, &batch_max, (uint64_t)s->n_seq, p->n_threads);
 
 	if (mm_dbg_flag & MM_DBG_PRINT_QNAME) {
 		const double inv_threads = 1.0 / (double)p->n_threads;
-		const double batch_savg = batch_sum.seed * inv_threads;
-		const double batch_cavg = batch_sum.chain * inv_threads;
-		const double batch_aavg = batch_sum.align * inv_threads;
+		const double batch_savg = batch_sum.seed.sum * inv_threads;
+		const double batch_cavg = batch_sum.chain.sum * inv_threads;
+		const double batch_aavg = batch_sum.align.sum * inv_threads;
 
 		mm_log_debug("----------------------------------------------------");
 		mm_log_debug("              Min (sec)  Max (sec)  Avg (sec)  ");
 		mm_log_debug("----------------------------------------------------");
-		mm_log_debug("Seed    = %11.3f %11.3f %11.3f", batch_min.seed, batch_max.seed, batch_savg);
-		mm_log_debug("Chain   = %11.3f %11.3f %11.3f", batch_min.chain, batch_max.chain, batch_cavg);
-		mm_log_debug("Align   = %11.3f %11.3f %11.3f", batch_min.align, batch_max.align, batch_aavg);
+		mm_log_debug("Seed    = %11.3f %11.3f %11.3f", batch_min.seed.sum, batch_max.seed.sum, batch_savg);
+		mm_log_debug("Chain   = %11.3f %11.3f %11.3f", batch_min.chain.sum, batch_max.chain.sum, batch_cavg);
+		mm_log_debug("Align   = %11.3f %11.3f %11.3f", batch_min.align.sum, batch_max.align.sum, batch_aavg);
 		mm_log_debug("----------------------------------------------------");
 		mm_log_debug("Avg (seed + chain + align) per thread (this batch) = %.3f secs", (batch_savg + batch_cavg + batch_aavg));
 		mm_log_debug("Total (seed + chain + align) (all batches) for %d thread(s) = %.3f secs", p->n_threads, (ts->seed_sum + ts->chain_sum + ts->align_sum));
@@ -737,7 +778,7 @@ static int prepare_read_for_batch(step_t* s, long i, chain_read_t* read_ptr, voi
  * Note: read_ptr is expected to point one past the last read (will decrement).
  */
 static void process_seeding_batch(step_t* s, chain_read_t* read_ptr, int n_reads,
-                                   double* timer, void* km, mm_batch_trbuf_t* batch)
+                                   mm_stage_timer_t* timer, void* km, mm_batch_trbuf_t* batch)
 {
 	for (int j = 0; j < n_reads; j++) {
 		read_ptr--;
@@ -755,7 +796,7 @@ static void process_seeding_batch(step_t* s, chain_read_t* read_ptr, int n_reads
  *
  * Processes all reads in the batch through CPU chaining (mg_lchain_dp).
  */
-static void process_chaining_batch_cpu(step_t* s, mm_batch_trbuf_t* batch, double* timer)
+static void process_chaining_batch_cpu(step_t* s, mm_batch_trbuf_t* batch, mm_stage_timer_t* timer)
 {
 	for (int iread = 0; iread < batch->count; iread++) {
 		mm_map_chain(s->p->mi, s->p->opt, &batch->reads[iread], timer, batch->km);
@@ -777,7 +818,7 @@ static void process_chaining_batch_cpu(step_t* s, mm_batch_trbuf_t* batch, doubl
  * - Rotates batches through pipeline
  * Falls back to CPU for reads that don't fit in GPU microbatch.
  */
-static int process_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, double* timer, int tid)
+static int process_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_t* timer, int tid)
 {
 	mm_batch_trbuf_t kernel_batch = tr->acc_batch;
 	chain_stream_gpu(s->p->mi, s->p->opt, &kernel_batch.reads, &kernel_batch.count, tid, tr->launched_batch.km);
@@ -831,7 +872,7 @@ static int process_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, double* timer, 
  * Called at end of input to flush any remaining GPU work.
  * Retrieves final batch from GPU and processes CPU fallback reads.
  */
-static void finish_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, double* timer, int tid)
+static void finish_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_t* timer, int tid)
 {
 	mm_batch_trbuf_t kernel_batch;
 	finish_stream_gpu(s->p->mi, s->p->opt, &kernel_batch.reads, &kernel_batch.count, tid, tr->launched_batch.km);
@@ -874,7 +915,7 @@ static void finish_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, double* timer, 
  * Runs mm_map_align() on each read and performs coordinate conversion
  * for paired-end reads that were reverse-complemented during preparation.
  */
-static void process_alignment_batch(step_t* s, mm_batch_trbuf_t* batch, double* timer,
+static void process_alignment_batch(step_t* s, mm_batch_trbuf_t* batch, mm_stage_timer_t* timer,
                                      int pe_ori, double debug_start_time)
 {
 	int iread, i, j, off;
@@ -1052,7 +1093,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 		}
 
 		if (track_chain_wall_time)
-			b->timers.chain += realtime() - t1;
+			b->timers.chain.sum += realtime() - t1;
 		MM_PROFILE_RANGE_POP();
 
 		// ========== Phase 3: Alignment ==========

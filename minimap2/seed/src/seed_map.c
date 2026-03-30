@@ -69,7 +69,7 @@
  *   - seq.qlen_sum: Sum of query lengths
  */
 void mm_map_seed(const mm_idx_t* mi, const mm_mapopt_t* opt,
-                 chain_read_t* read_, double* t_seed, void* km)
+                 chain_read_t* read_, mm_stage_timer_t* t_seed, void* km)
 {
 	MM_PROFILE_SEED("mm_map_seed");
 	
@@ -149,6 +149,8 @@ void mm_map_seed(const mm_idx_t* mi, const mm_mapopt_t* opt,
 			    i == 0 ? 0 : ((int32_t)(*a)[i].y - (int32_t)(*a)[i-1].y) - ((int32_t)(*a)[i].x - (int32_t)(*a)[i-1].x));
 	}
 
+	read_->n_minimizers = (int)mv.n;
+
 #ifdef MM_DEBUG_SEED_VERBOSE
 	// DEBUG: Print output values
 	mm_log_debug("=== mm_map_seed OUTPUT ===");
@@ -174,7 +176,7 @@ void mm_map_seed(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	kfree(km, mv.a);
 
 	/* Update timer */
-	if (t_seed) *t_seed += realtime() - t1;
+	mm_stage_timer_record(t_seed, realtime() - t1);
 	
 	MM_PROFILE_RANGE_POP();
 }

@@ -41,10 +41,33 @@ STAGE_DIRS = ("seeds", "chains", "alignments")
 # Field names in per-query JSON files
 SEED_FIELDS = ("x", "y")
 CHAIN_FIELDS = ("score", "length", "first_qpos", "first_tpos",
-                "last_qpos", "last_tpos", "rev", "rid")
+                "last_qpos", "last_tpos", "rev", "rid", "rname")
 ALIGNMENT_FIELDS = ("rid", "score", "dp_score", "qs", "qe", "rs", "re",
                     "mapq", "rev", "rname", "cigar",
-                    "n_cigar_ops", "blen", "mlen", "dp_max", "n_ambi")
+                    "n_cigar_ops", "seg_id", "score0", "inv", "parent",
+                    "subsc", "mlen", "blen", "n_sub", "sam_pri",
+                    "dp_max", "dp_max2", "n_ambi")
+
+# Top-level metadata fields compared for each stage (beyond array data)
+SEED_META_FIELDS = ("name", "length", "n_seeds", "n_seg", "rep_len",
+                    "n_mini_pos", "n_minimizers")
+CHAIN_META_FIELDS = ("name", "length", "n_seeds", "n_chains", "n_seg",
+                     "frag_gap", "rep_len", "n_mini_pos")
+ALIGNMENT_META_FIELDS = ("name", "length", "n_alignments", "n_segs")
+
+# Index parameter fields (nested under "index_params" in all stages)
+INDEX_PARAM_FIELDS = ("k", "w")
+
+# All known top-level keys per stage (for detecting unknown fields)
+SEED_ALL_KEYS = set(SEED_META_FIELDS) | {"seeds", "index_params", "qlens", "seq_prefixes"}
+CHAIN_ALL_KEYS = set(CHAIN_META_FIELDS) | {"seeds", "chains", "index_params"}
+ALIGNMENT_ALL_KEYS = set(ALIGNMENT_META_FIELDS) | {"alignments", "index_params"}
+
+STAGE_ALL_KEYS = {
+    "seeds": SEED_ALL_KEYS,
+    "chains": CHAIN_ALL_KEYS,
+    "alignments": ALIGNMENT_ALL_KEYS,
+}
 
 
 def load_json(filepath) -> Optional[Dict]:
@@ -52,7 +75,7 @@ def load_json(filepath) -> Optional[Dict]:
     try:
         with open(filepath, "r") as f:
             return json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
+    except (OSError, json.JSONDecodeError):
         return None
 
 

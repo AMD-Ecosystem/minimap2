@@ -89,3 +89,5 @@ data/
 
 # Generated C from Cython
 mappy.c
+
+tmp
