@@ -87,6 +87,18 @@ void mm_json_set_enabled(int enable);
 int mm_json_is_enabled(void);
 
 /**
+ * @brief Enable or disable dumping of intermediate data (seeds/chains/alignments)
+ * @param enable 1 to enable, 0 to disable
+ */
+void mm_json_set_intermediates_enabled(int enable);
+
+/**
+ * @brief Check if intermediate data dumping is enabled
+ * @return 1 if enabled, 0 if disabled
+ */
+int mm_json_intermediates_enabled(void);
+
+/**
  * @brief Dump seed/anchor data after mm_map_seed
  * 
  * Creates a JSON file with seed anchors for the given query.
@@ -125,8 +137,8 @@ int mm_json_dump_chains(const char* qname, const chain_read_t* read, const mm_id
  * @param mi Index (for reference info)
  * @return 0 on success, -1 on failure
  */
-int mm_json_dump_alignments(const char* qname, int n_segs, const int* n_regs, 
-                            mm_reg1_t** regs, const mm_idx_t* mi);
+int mm_json_dump_alignments(const char* qname, int n_segs, int qlen_sum,
+                            const int* n_regs, mm_reg1_t** regs, const mm_idx_t* mi);
 
 /**
  * @brief Dump all intermediate data for a query (convenience function)

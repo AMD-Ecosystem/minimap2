@@ -91,7 +91,7 @@ extern "C" {
  * @note The anchors array (read_->a) is modified in-place and reordered.
  */
 MM_CHAIN_API void mm_map_chain(const mm_idx_t* mi, const mm_mapopt_t* opt,
-    chain_read_t* read_, double* t_chain, void* km);
+    chain_read_t* read_, mm_stage_timer_t* t_chain, void* km);
 
 /* ============================================================================
  * Utility macros for chain result processing

@@ -25,18 +25,59 @@
 """
 Generate JSON test data files from minimap2 --json-dump-dir output.
 
-This script runs minimap2 with --json-dump-dir to dump structured JSON
-intermediate data (seeds, chains, alignments) per query, then combines
-them into a single test data JSON file for unit tests.
+Runs minimap2 with --json-dump-dir to dump structured JSON intermediate
+data (seeds, chains, alignments) per query sequence, then combines them
+into a single test data JSON file consumable by unit tests.
 
-No special build flags are required — any standard minimap2 build supports
-the --json-dump-dir option.
+No special build flags are required -- any standard minimap2 build
+supports the --json-dump-dir option.
+
+Arguments:
+  --ref PATH          Reference FASTA file (required)
+  --query PATH        Query FASTA file (required)
+  --output PATH       Output JSON file (required)
+  --minimap2 PATH     minimap2 binary (auto-detected from build tree if omitted)
+  -x, --preset NAME   minimap2 preset (e.g. map-ont, map-pb, map-hifi, sr)
+  --name TEXT         Test name (auto-generated from file names if omitted)
+  --description TEXT  Human-readable test description
+  --dry-run           Print combined JSON to stdout without writing file
+
+Output JSON schema:
+  {
+    "name": "...",
+    "description": "...",
+    "reference": "ref.fa",
+    "query": "query.fa",
+    "preset": "map-ont",
+    "queries": [
+      {
+        "query_name": "read1",
+        "seeds": [...],
+        "chains": [...],
+        "alignments": [
+          {
+            "query_name", "query_start", "query_end",
+            "target_name", "target_start", "target_end",
+            "strand", "mapq", "cigar", "score",
+            "y_position", "NM", "blen"
+          }
+        ]
+      }
+    ]
+  }
+
+Key behaviors:
+  - Auto-detects minimap2 binary in out/*/bin/ build tree
+  - Forces -t 1 -a for deterministic single-threaded output
+  - Combines per-query JSON files in natural sort order (read2 < read10)
+  - Extracts y-position from the r2 field of each chain anchor
+  - Alignment records include 13 fields from SAM output
 
 Usage:
     ./generate_test_data.py --ref reference.fa --query query.fa --output test_data.json
-    
+
     # Or with explicit minimap2 binary:
-    ./generate_test_data.py --ref reference.fa --query query.fa --output test_data.json \\
+    ./generate_test_data.py --ref reference.fa --query query.fa --output test_data.json \
         --minimap2 /path/to/minimap2
 """
 
@@ -50,6 +91,8 @@ import tempfile
 import shutil
 from pathlib import Path
 from typing import Dict, List, Optional
+
+from json_dump_utils import discover_query_names, load_stage_json
 
 
 def run_minimap2_json_dump(minimap2_bin: str, ref_path: str, query_path: str,
@@ -117,17 +160,8 @@ def parse_json_dump_dir(dump_dir: str) -> List[Dict]:
         ...
     ]
     """
-    seeds_dir = os.path.join(dump_dir, "seeds")
-    chains_dir = os.path.join(dump_dir, "chains")
-    alignments_dir = os.path.join(dump_dir, "alignments")
-    
     # Collect all query names from any subdirectory
-    query_names = set()
-    for subdir in [seeds_dir, chains_dir, alignments_dir]:
-        if os.path.isdir(subdir):
-            for fname in os.listdir(subdir):
-                if fname.endswith(".json"):
-                    query_names.add(fname[:-5])  # Strip .json
+    query_names = discover_query_names(dump_dir)
     
     # index_params extracted from the first seed JSON (minimap2 writes the
     # actual mi->k and mi->w used during indexing)
@@ -143,10 +177,8 @@ def parse_json_dump_dir(dump_dir: str) -> List[Dict]:
         }
         
         # Parse seeds
-        seed_file = os.path.join(seeds_dir, f"{qname}.json")
-        if os.path.isfile(seed_file):
-            with open(seed_file) as f:
-                seed_json = json.load(f)
+        seed_json = load_stage_json(dump_dir, "seeds", qname)
+        if seed_json is not None:
             # Extract index_params from the first seed file we encounter
             if index_params is None and "index_params" in seed_json:
                 index_params = seed_json["index_params"]
@@ -163,10 +195,8 @@ def parse_json_dump_dir(dump_dir: str) -> List[Dict]:
                 })
         
         # Parse chains
-        chain_file = os.path.join(chains_dir, f"{qname}.json")
-        if os.path.isfile(chain_file):
-            with open(chain_file) as f:
-                chain_json = json.load(f)
+        chain_json = load_stage_json(dump_dir, "chains", qname)
+        if chain_json is not None:
             for chain in chain_json.get("chains", []):
                 query_data["expected_chains"].append({
                     "score": int(chain["score"]),
@@ -178,10 +208,8 @@ def parse_json_dump_dir(dump_dir: str) -> List[Dict]:
                 })
         
         # Parse alignments
-        align_file = os.path.join(alignments_dir, f"{qname}.json")
-        if os.path.isfile(align_file):
-            with open(align_file) as f:
-                align_json = json.load(f)
+        align_json = load_stage_json(dump_dir, "alignments", qname)
+        if align_json is not None:
             for aln in align_json.get("alignments", []):
                 query_data["expected_alignments"].append({
                     "score": int(aln["score"]),

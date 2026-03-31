@@ -25,23 +25,63 @@
 """
 Minimap2 Stage Analyzer
 
-Analyzes CPU and GPU functions called in each pipeline stage:
-- Intel VTune (ITT): Identifies CPU functions
-- rocprofv3: Identifies GPU functions/kernels
-- Trace logs: Provides timing information (lightweight)
+Profiles the minimap2 pipeline by classifying CPU and GPU functions into
+6 stages: seeding, chaining, alignment, I/O, gpu_other, and other.
+Uses up to 3 profiling backends (each independently skippable):
+
+  - Intel VTune (ITT): CPU hotspot functions with time attribution
+  - rocprofv3: GPU kernels, HIP API calls, ROCTX markers
+  - Trace logs: Lightweight timing from spdlog trace output
+
+Pipeline stage classification is auto-discovered by scanning minimap2
+source code for MM_PROFILE_SEED/CHAIN/ALIGN/IO/GPU macros at runtime.
+
+Arguments:
+  -m, --minimap2 PATH    Path to minimap2 (auto-detected if omitted)
+  -o, --output DIR       Output directory for results
+  -f, --format FMT       Output format: text or json (default: text)
+  --no-vtune             Skip VTune profiling
+  --no-rocprof           Skip rocprofv3 GPU profiling
+  --no-trace             Skip trace log timing
+  --reuse-data           Reuse existing profiles from output dir (no re-run)
+  --min-duration US      Filter functions below this duration in us (default: 0)
+  mm_args                Minimap2 arguments (placed after -- separator)
+
+Prerequisites:
+  - Intel VTune (vtune) on PATH -- skipped gracefully if absent
+  - rocprofv3 on PATH -- skipped gracefully if absent
+  - minimap2 built with profile preset for trace logs
+  - ptrace capability required in containers (for VTune/rocprof)
+
+Output:
+  {output_dir}/analysis.json     Structured analysis (always saved)
+  {output_dir}/vtune_*/           VTune raw data
+  {output_dir}/rocprof_*/         rocprofv3 raw data
+  {output_dir}/trace.log          Trace timing log
+  stdout                          Text summary (if --format text)
+
+Key behaviors:
+  - Forces -t 1 and -a flags for reproducible single-threaded profiling
+  - Gracefully falls back if VTune or rocprofv3 are not installed
+  - Classifies GPU kernels by ROCTX marker context + name patterns
+  - Aggregates call counts and durations per function
+  - Filters out external library functions (spdlog, STL, system)
 
 Usage:
     python analyze_stages.py [options] -- <minimap2 args>
-    
+
 Examples:
     # CPU-only analysis
     python analyze_stages.py -- -ax map-ont ref.fa reads.fa
-    
+
     # With GPU chaining
     python analyze_stages.py -- -ax map-ont --gpu-chain --gpu-cfg gpu/gpu_config.json --gpu-align ref.fa reads.fa
-    
+
     # Skip VTune (rocprof + trace only)
     python analyze_stages.py --no-vtune -- -ax map-ont --gpu-chain --gpu-cfg gpu/gpu_config.json --gpu-align ref.fa reads.fa
+
+    # Reuse saved profiles, just regenerate analysis
+    python analyze_stages.py --reuse-data -o /tmp/mm2_analysis
 """
 
 import argparse
@@ -56,21 +96,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from stage_defs import PIPELINE_STAGES, PROFILE_MACRO_TO_STAGE
+
 # =============================================================================
 # Constants
 # =============================================================================
-
-# Pipeline stage names in display order
-PIPELINE_STAGES = ['seeding', 'io', 'chaining', 'alignment', 'gpu_other', 'other']
-
-# Macro name -> stage mapping
-PROFILE_MACRO_TO_STAGE = {
-    'MM_PROFILE_SEED': 'seeding',
-    'MM_PROFILE_CHAIN': 'chaining',
-    'MM_PROFILE_ALIGN': 'alignment',
-    'MM_PROFILE_IO': 'io',
-    'MM_PROFILE_GPU': 'gpu_other',
-}
 
 # Cache for discovered task-to-stage mapping
 _task_to_stage_cache: Optional[Dict[str, str]] = None

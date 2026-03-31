@@ -48,6 +48,7 @@ static std::atomic<bool> g_json_dump_enabled{false};
 static std::string g_json_dump_dir = "./mm2_json_dump";
 static std::mutex g_json_dump_dir_mutex;
 static std::atomic<bool> g_json_dump_initialized{false};
+static std::atomic<bool> g_json_dump_intermediates{false};
 
 namespace {
 
@@ -230,6 +231,14 @@ int mm_json_is_enabled(void) {
     return g_json_dump_enabled.load(std::memory_order_acquire) ? 1 : 0;
 }
 
+void mm_json_set_intermediates_enabled(int enable) {
+    g_json_dump_intermediates.store(enable != 0, std::memory_order_release);
+}
+
+int mm_json_intermediates_enabled(void) {
+    return g_json_dump_intermediates.load(std::memory_order_acquire) ? 1 : 0;
+}
+
 /**
  * Dump seeds - CLI compatible structure
  * 
@@ -247,7 +256,7 @@ int mm_json_is_enabled(void) {
  * }
  */
 int mm_json_dump_seeds(const char* qname, const chain_read_t* read, const mm_idx_t* mi) {
-    if (!g_json_dump_enabled.load(std::memory_order_acquire) || !qname || !read)
+    if (!g_json_dump_enabled.load(std::memory_order_acquire) || !g_json_dump_intermediates.load(std::memory_order_acquire) || !qname || !read)
         return 0;
     
     if (!g_json_dump_initialized.load(std::memory_order_acquire))
@@ -256,19 +265,40 @@ int mm_json_dump_seeds(const char* qname, const chain_read_t* read, const mm_idx
     cJSON* root = cJSON_CreateObject();
     if (!root) return -1;
     
-    /* CLI-compatible fields */
+    /* CLI-compatible fields — metadata first, then arrays (matches v224 ordering) */
     cJSON_AddStringToObject(root, "name", qname);
     cJSON_AddNumberToObject(root, "length", read->seq.qlen_sum);
+    cJSON_AddNumberToObject(root, "n_seg", read->n_seg);
     cJSON_AddNumberToObject(root, "n_seeds", static_cast<double>(read->n));
+    cJSON_AddNumberToObject(root, "n_mini_pos", read->n_mini_pos);
+    cJSON_AddNumberToObject(root, "rep_len", read->rep_len);
+    cJSON_AddNumberToObject(root, "n_minimizers", read->n_minimizers);
     
-    /* Seeds array - use string format for x,y to preserve uint64 precision */
-    cJSON* seeds_arr = cJSON_CreateArray();
-    if (read->a && read->n > 0) {
-        for (int64_t i = 0; i < read->n; i++) {
-            cJSON_AddItemToArray(seeds_arr, json_anchor(read->a[i].x, read->a[i].y));
+    /* Per-segment query lengths */
+    if (read->qlens && read->n_seg > 0) {
+        cJSON* qlens_arr = cJSON_CreateArray();
+        for (int i = 0; i < read->n_seg; i++) {
+            cJSON_AddItemToArray(qlens_arr, cJSON_CreateNumber(read->qlens[i]));
         }
+        cJSON_AddItemToObject(root, "qlens", qlens_arr);
     }
-    cJSON_AddItemToObject(root, "seeds", seeds_arr);
+    
+    /* Sequence prefixes (first 50bp per segment, matching debug output) */
+    if (read->qseqs && read->n_seg > 0) {
+        cJSON* seqs_arr = cJSON_CreateArray();
+        for (int i = 0; i < read->n_seg && i < 3; i++) {
+            if (read->qseqs[i]) {
+                char prefix[51];
+                int len = read->qlens ? read->qlens[i] : 0;
+                if (len < 0) len = 0;
+                if (len > 50) len = 50;
+                memcpy(prefix, read->qseqs[i], len);
+                prefix[len] = '\0';
+                cJSON_AddItemToArray(seqs_arr, cJSON_CreateString(prefix));
+            }
+        }
+        cJSON_AddItemToObject(root, "seq_prefixes", seqs_arr);
+    }
     
     /* Index parameters */
     if (mi) {
@@ -278,11 +308,15 @@ int mm_json_dump_seeds(const char* qname, const chain_read_t* read, const mm_idx
         cJSON_AddItemToObject(root, "index_params", idx_params);
     }
     
-    /* Extra debug info (beyond CLI structure) */
-    cJSON_AddNumberToObject(root, "n_seg", read->n_seg);
-    cJSON_AddNumberToObject(root, "rep_len", read->rep_len);
-    cJSON_AddNumberToObject(root, "n_mini_pos", read->n_mini_pos);
-    
+    /* Seeds array - use string format for x,y to preserve uint64 precision */
+    cJSON* seeds_arr = cJSON_CreateArray();
+    if (read->a && read->n > 0) {
+        for (int64_t i = 0; i < read->n; i++) {
+            cJSON_AddItemToArray(seeds_arr, json_anchor(read->a[i].x, read->a[i].y));
+        }
+    }
+    cJSON_AddItemToObject(root, "seeds", seeds_arr);
+
     /* Write to file */
     std::string safe_name = sanitize_filename(qname);
     std::string filepath = get_output_dir() + "/seeds/" + safe_name + ".json";
@@ -308,7 +342,7 @@ int mm_json_dump_seeds(const char* qname, const chain_read_t* read, const mm_idx
  * }
  */
 int mm_json_dump_chains(const char* qname, const chain_read_t* read, const mm_idx_t* mi) {
-    if (!g_json_dump_enabled.load(std::memory_order_acquire) || !qname || !read)
+    if (!g_json_dump_enabled.load(std::memory_order_acquire) || !g_json_dump_intermediates.load(std::memory_order_acquire) || !qname || !read)
         return 0;
     
     if (!g_json_dump_initialized.load(std::memory_order_acquire))
@@ -317,7 +351,7 @@ int mm_json_dump_chains(const char* qname, const chain_read_t* read, const mm_id
     cJSON* root = cJSON_CreateObject();
     if (!root) return -1;
     
-    /* CLI-compatible fields */
+    /* CLI-compatible fields — metadata first, then arrays (matches v224 ordering) */
     cJSON_AddStringToObject(root, "name", qname);
     cJSON_AddNumberToObject(root, "length", read->seq.qlen_sum);
     
@@ -330,6 +364,21 @@ int mm_json_dump_chains(const char* qname, const chain_read_t* read, const mm_id
         }
     }
     
+    cJSON_AddNumberToObject(root, "n_seeds", static_cast<double>(actual_n_anchors));
+    cJSON_AddNumberToObject(root, "n_chains", read->n_u);
+    cJSON_AddNumberToObject(root, "n_seg", read->n_seg);
+    cJSON_AddNumberToObject(root, "frag_gap", read->frag_gap);
+    cJSON_AddNumberToObject(root, "rep_len", read->rep_len);
+    cJSON_AddNumberToObject(root, "n_mini_pos", read->n_mini_pos);
+    
+    /* Index parameters */
+    if (mi) {
+        cJSON* idx_params = cJSON_CreateObject();
+        cJSON_AddNumberToObject(idx_params, "k", mi->k);
+        cJSON_AddNumberToObject(idx_params, "w", mi->w);
+        cJSON_AddItemToObject(root, "index_params", idx_params);
+    }
+    
     /* Seeds array - include all seeds that are part of chains */
     cJSON* seeds_arr = cJSON_CreateArray();
     if (read->a && actual_n_anchors > 0) {
@@ -338,7 +387,6 @@ int mm_json_dump_chains(const char* qname, const chain_read_t* read, const mm_id
         }
     }
     cJSON_AddItemToObject(root, "seeds", seeds_arr);
-    cJSON_AddNumberToObject(root, "n_seeds", static_cast<double>(actual_n_anchors));
     
     /* Chains array - CLI compatible format */
     cJSON* chains_arr = cJSON_CreateArray();
@@ -383,20 +431,7 @@ int mm_json_dump_chains(const char* qname, const chain_read_t* read, const mm_id
         }
     }
     cJSON_AddItemToObject(root, "chains", chains_arr);
-    cJSON_AddNumberToObject(root, "n_chains", read->n_u);
-    
-    /* Index parameters */
-    if (mi) {
-        cJSON* idx_params = cJSON_CreateObject();
-        cJSON_AddNumberToObject(idx_params, "k", mi->k);
-        cJSON_AddNumberToObject(idx_params, "w", mi->w);
-        cJSON_AddItemToObject(root, "index_params", idx_params);
-    }
-    
-    /* Extra debug info */
-    cJSON_AddNumberToObject(root, "n_seg", read->n_seg);
-    cJSON_AddNumberToObject(root, "frag_gap", read->frag_gap);
-    
+
     /* Write to file */
     std::string safe_name = sanitize_filename(qname);
     std::string filepath = get_output_dir() + "/chains/" + safe_name + ".json";
@@ -417,9 +452,9 @@ int mm_json_dump_chains(const char* qname, const chain_read_t* read, const mm_id
  *   "index_params": {"k": 15, "w": 10}
  * }
  */
-int mm_json_dump_alignments(const char* qname, int n_segs, const int* n_regs, 
-                            mm_reg1_t** regs, const mm_idx_t* mi) {
-    if (!g_json_dump_enabled.load(std::memory_order_acquire) || !qname || !n_regs || !regs)
+int mm_json_dump_alignments(const char* qname, int n_segs, int qlen_sum,
+                            const int* n_regs, mm_reg1_t** regs, const mm_idx_t* mi) {
+    if (!g_json_dump_enabled.load(std::memory_order_acquire) || !g_json_dump_intermediates.load(std::memory_order_acquire) || !qname || !n_regs || !regs)
         return 0;
     
     if (!g_json_dump_initialized.load(std::memory_order_acquire))
@@ -430,10 +465,26 @@ int mm_json_dump_alignments(const char* qname, int n_segs, const int* n_regs,
     
     /* CLI-compatible fields */
     cJSON_AddStringToObject(root, "name", qname);
+    cJSON_AddNumberToObject(root, "length", qlen_sum);
+    
+    /* Count total alignments for metadata */
+    int total_alignments = 0;
+    for (int s = 0; s < n_segs; s++) {
+        if (regs[s]) total_alignments += n_regs[s];
+    }
+    cJSON_AddNumberToObject(root, "n_alignments", total_alignments);
+    cJSON_AddNumberToObject(root, "n_segs", n_segs);
+    
+    /* Index parameters */
+    if (mi) {
+        cJSON* idx_params = cJSON_CreateObject();
+        cJSON_AddNumberToObject(idx_params, "k", mi->k);
+        cJSON_AddNumberToObject(idx_params, "w", mi->w);
+        cJSON_AddItemToObject(root, "index_params", idx_params);
+    }
     
     /* Flat alignments array (CLI style) - combine all segments */
     cJSON* alignments_arr = cJSON_CreateArray();
-    int total_alignments = 0;
     
     for (int s = 0; s < n_segs; s++) {
         if (regs[s]) {
@@ -482,23 +533,10 @@ int mm_json_dump_alignments(const char* qname, int n_segs, const int* n_regs,
                 }
                 
                 cJSON_AddItemToArray(alignments_arr, aln);
-                total_alignments++;
             }
         }
     }
     cJSON_AddItemToObject(root, "alignments", alignments_arr);
-    cJSON_AddNumberToObject(root, "n_alignments", total_alignments);
-    
-    /* Index parameters */
-    if (mi) {
-        cJSON* idx_params = cJSON_CreateObject();
-        cJSON_AddNumberToObject(idx_params, "k", mi->k);
-        cJSON_AddNumberToObject(idx_params, "w", mi->w);
-        cJSON_AddItemToObject(root, "index_params", idx_params);
-    }
-    
-    /* Extra debug info */
-    cJSON_AddNumberToObject(root, "n_segs", n_segs);
     
     /* Write to file */
     std::string safe_name = sanitize_filename(qname);
@@ -692,6 +730,10 @@ int mm_json_dump_timer_stats(const mm_timer_stats_t* ts,
     cJSON_AddNumberToObject(seed, "min_thread_batch_sec", ts->seed_min);
     cJSON_AddNumberToObject(seed, "max_thread_batch_sec", ts->seed_max);
     cJSON_AddNumberToObject(seed, "avg_thread_batch_sec", ts->seed_avg);
+    cJSON_AddNumberToObject(seed, "call_min_sec", ts->seed_call_min);
+    cJSON_AddNumberToObject(seed, "call_max_sec", ts->seed_call_max);
+    cJSON_AddNumberToObject(seed, "call_avg_sec", ts->seed_call_avg);
+    json_add_uint64(seed, "call_count", ts->seed_call_count);
     cJSON_AddItemToObject(stages, "seed", seed);
 
     cJSON* chain = cJSON_CreateObject();
@@ -700,6 +742,10 @@ int mm_json_dump_timer_stats(const mm_timer_stats_t* ts,
     cJSON_AddNumberToObject(chain, "min_thread_batch_sec", ts->chain_min);
     cJSON_AddNumberToObject(chain, "max_thread_batch_sec", ts->chain_max);
     cJSON_AddNumberToObject(chain, "avg_thread_batch_sec", ts->chain_avg);
+    cJSON_AddNumberToObject(chain, "call_min_sec", ts->chain_call_min);
+    cJSON_AddNumberToObject(chain, "call_max_sec", ts->chain_call_max);
+    cJSON_AddNumberToObject(chain, "call_avg_sec", ts->chain_call_avg);
+    json_add_uint64(chain, "call_count", ts->chain_call_count);
     cJSON_AddItemToObject(stages, "chain", chain);
 
     cJSON* align = cJSON_CreateObject();
@@ -708,6 +754,10 @@ int mm_json_dump_timer_stats(const mm_timer_stats_t* ts,
     cJSON_AddNumberToObject(align, "min_thread_batch_sec", ts->align_min);
     cJSON_AddNumberToObject(align, "max_thread_batch_sec", ts->align_max);
     cJSON_AddNumberToObject(align, "avg_thread_batch_sec", ts->align_avg);
+    cJSON_AddNumberToObject(align, "call_min_sec", ts->align_call_min);
+    cJSON_AddNumberToObject(align, "call_max_sec", ts->align_call_max);
+    cJSON_AddNumberToObject(align, "call_avg_sec", ts->align_call_avg);
+    json_add_uint64(align, "call_count", ts->align_call_count);
     cJSON_AddItemToObject(stages, "align", align);
 
     cJSON_AddItemToObject(root, "stages", stages);

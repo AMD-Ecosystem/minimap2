@@ -1166,7 +1166,7 @@ static mm_reg1_t* align_regs(const mm_mapopt_t* opt, const mm_idx_t* mi, void* k
  * Produces final output mappings with all metrics needed for SAM/PAF output.
  */
 void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
-    chain_read_t* read_, mm_reg1_t** regs, int* n_regs, double* t_align, void* km)
+    chain_read_t* read_, mm_reg1_t** regs, int* n_regs, mm_stage_timer_t* t_align, void* km)
 {
 	MM_PROFILE_ALIGN("mm_map_align");
 	
@@ -1254,7 +1254,7 @@ void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
 		if (n_segs == 2 && opt->pe_ori >= 0 && (opt->flag & MM_F_CIGAR))
 			mm_pair(km, max_chain_gap_ref, opt->pe_bonus, opt->a * 2 + opt->b, opt->a, qlens, n_regs, regs); // pairing
 	}
-	if (t_align) *t_align += realtime() - t1;
+	mm_stage_timer_record(t_align, realtime() - t1);
 
 #ifdef MM_DEBUG_ALIGN_VERBOSE
 	// Basic alignment summary (compile-time flag only - basic verbosity)
@@ -1276,7 +1276,7 @@ void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
 #endif
 
 	/* JSON dump for test data generation */
-	mm_json_dump_alignments(qname, n_segs, n_regs, regs, mi);
+	mm_json_dump_alignments(qname, n_segs, qlen_sum, n_regs, regs, mi);
 
 	kfree(km, a);
 	kfree(km, u);

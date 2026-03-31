@@ -22,10 +22,41 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-# Generate test data for all test/query combinations in multiple test suites
+# Generate test data for all test/query combinations in multiple test suites.
 # Automatically builds minimap2 using specified or default preset.
-# No special build flags are required — the script uses --json-dump-dir
+# No special build flags are required -- the script uses --json-dump-dir
 # to extract intermediate data (seeds, chains, alignments) as JSON.
+#
+# Usage:
+#   ./scripts/generate_all_test_data.sh [CMAKE_PRESET]
+#
+# Arguments:
+#   CMAKE_PRESET  CMake preset to build with (default: coverage)
+#                 Can also be set via CMAKE_PRESET environment variable.
+#
+# Environment Variables:
+#   CMAKE_PRESET      CMake preset override (default: coverage)
+#   TEST_SUITE_BASE   Base directory for test suites (default: test_suite)
+#
+# Prerequisites:
+#   - CMake (for cmake --preset / --build)
+#   - Python 3 (runs generate_test_data.py per pair)
+#   - Test suites under test_suite/ with t*.fa and q*.fa files
+#
+# Output:
+#   test_suite/{suite}/expected/{ref}_{query}.json for each matching pair
+#
+# Key behaviors:
+#   - Pairs only matching numbers: t0.fa <-> q0.fa, t1.fa <-> q1.fa, etc.
+#   - Shows [current/total] progress counter per suite
+#   - Exits on first error (set -e), prints error context
+#   - Skips suites with no .fa files (warning, not failure)
+#
+# Examples:
+#   ./scripts/generate_all_test_data.sh                  # coverage preset
+#   ./scripts/generate_all_test_data.sh test-cpu         # test-cpu preset
+#   CMAKE_PRESET=debug ./scripts/generate_all_test_data.sh
+#   TEST_SUITE_BASE=/custom/path ./scripts/generate_all_test_data.sh
 
 set -e
 

@@ -76,6 +76,7 @@ typedef struct chain_read_s {
 	/* Seeding outputs */
 	uint64_t* mini_pos;  /**< Minimizer positions */
 	int n_mini_pos;      /**< Number of minimizer positions */
+	int n_minimizers;    /**< Number of minimizers collected (mv.n) */
 
 	/* Seeding output, updated in chaining */
 	mm128_t* a;          /**< Array of anchors */

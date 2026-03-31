@@ -163,11 +163,36 @@ typedef struct {
 	uint64_t batch_size;
 } mm_idxopt_t;
 
+// Per-stage timer: tracks sum, per-call min/max, and call count
+typedef struct {
+    double sum;        // accumulated time across all calls
+    double call_min;   // minimum time for a single call
+    double call_max;   // maximum time for a single call
+    uint64_t call_count; // number of calls
+} mm_stage_timer_t;
+
+// Helper to record a single call's duration into a stage timer
+static inline void mm_stage_timer_record(mm_stage_timer_t *st, double dt) {
+    if (!st) return;
+    st->sum += dt;
+    if (st->call_count == 0 || dt < st->call_min) st->call_min = dt;
+    if (st->call_count == 0 || dt > st->call_max) st->call_max = dt;
+    st->call_count++;
+}
+
+// Helper to merge per-call stats from src into dst (call_min/max/count only, not sum)
+static inline void mm_stage_timer_merge_calls(mm_stage_timer_t *dst, const mm_stage_timer_t *src) {
+    if (!src || src->call_count == 0) return;
+    if (dst->call_count == 0 || src->call_min < dst->call_min) dst->call_min = src->call_min;
+    if (dst->call_count == 0 || src->call_max > dst->call_max) dst->call_max = src->call_max;
+    dst->call_count += src->call_count;
+}
+
 // Per-thread timing accumulators for seed/chain/align stages
 typedef struct {
-    double seed;
-    double chain;
-    double align;
+    mm_stage_timer_t seed;
+    mm_stage_timer_t chain;
+    mm_stage_timer_t align;
 } mm_tbuf_timers_t;
 
 // Consolidated run-level timing statistics for seed/chain/align stages.
@@ -177,12 +202,18 @@ typedef struct {
 //   *_min: minimum per-thread time observed within any batch over the run
 //   *_max: maximum per-thread time observed within any batch over the run
 //   *_avg: average per-thread time per batch over the run
+//   *_call_min/max/count: per-call (per-read) statistics across the entire run
 typedef struct {
     double seed_min, seed_max, seed_avg, seed_sum;
     double chain_min, chain_max, chain_avg, chain_sum;
     double align_min, align_max, align_avg, align_sum;
-	uint64_t batch_count;
-	uint64_t query_count;
+    uint64_t batch_count;
+    uint64_t query_count;
+    // Per-call (per-read) statistics
+    double seed_call_min, seed_call_max, seed_call_avg;
+    double chain_call_min, chain_call_max, chain_call_avg;
+    double align_call_min, align_call_max, align_call_avg;
+    uint64_t seed_call_count, chain_call_count, align_call_count;
 } mm_timer_stats_t;
 
 static inline void mm_timer_stats_init(mm_timer_stats_t *ts) {

@@ -474,17 +474,49 @@ watch -n 1 rocm-smi
 | `-p NUM` | Minimal peak to rescue | Increase for low coverage |
 | `--cs` | Output cs (short) tag | For pangenome alignments |
 | `--debug-log FILE` | Redirect debug output to FILE | For troubleshooting |
-| `--json-dump-dir DIR` | Dump intermediate data to JSON | For debugging/analysis with CLI tools |
+| `--json-dump-dir DIR` | Enable JSON dump and set output directory | Timer stats are always written; add `--json-dump-intermediates` for per-query data |
+| `--json-dump-intermediates` | Dump per-query seeds, chains, and alignments to JSON | Requires `--json-dump-dir`; produces files used by benchmark/comparison scripts |
 | `--lj-min-ratio NUM` | Long join min ratio | Ultra-long read optimization |
 
 ## <a name="env-vars"></a>Environment Variables
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `MM_JSON_DUMP_ENABLE` | Set to `1` or `true` to enable JSON dumping of intermediate pipeline data | Disabled |
+| `MM_JSON_DUMP_ENABLE` | Set to `1` or `true` to enable JSON dumping (equivalent to `--json-dump-dir`) | Disabled |
 | `MM_JSON_DUMP_DIR` | Output directory for JSON dump files | `./mm2_json_dump` |
 
 These variables provide an alternative to the `--json-dump-dir` command-line option for enabling debug data output.
+
+### JSON Dump Details
+
+The `--json-dump-dir` flag enables the JSON dump system and sets the output directory.
+By default only timer/stats summary is written. Add `--json-dump-intermediates` to
+also write per-query seed, chain, and alignment files.
+
+```bash
+# Timer stats only
+minimap2 -ax map-ont --json-dump-dir /tmp/dump ref.fa reads.fq > aln.sam
+
+# Timer stats + per-query intermediates
+minimap2 -ax map-ont --json-dump-dir /tmp/dump --json-dump-intermediates ref.fa reads.fq > aln.sam
+```
+
+**Output directory layout:**
+
+```
+<dump-dir>/
+  stats/
+    timer_summary.json        # Per-stage timing (seed/chain/align min/max/avg)
+  seeds/                       # Only with --json-dump-intermediates
+    <query_name>.json          # Per-query seed matches
+  chains/                      # Only with --json-dump-intermediates
+    <query_name>.json          # Per-query chains
+  alignments/                  # Only with --json-dump-intermediates
+    <query_name>.json          # Per-query alignments
+```
+
+The per-query JSON files are used by the benchmark and comparison scripts
+(see [scripts/README.md](scripts/README.md)).
 
 ## <a name="output"></a>Output Formats
 

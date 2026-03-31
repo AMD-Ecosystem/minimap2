@@ -24,6 +24,10 @@
 
 # Script to generate code coverage reports for minimap2
 #
+# Builds minimap2 with coverage instrumentation (GCC --coverage or Clang
+# -fprofile-instr-generate), runs CTest, then produces coverage reports
+# in HTML, XML (Cobertura), JSON, Markdown, and LCOV formats.
+#
 # Usage: ./scripts/coverage.sh [OPTIONS]
 #
 # Options:
@@ -33,6 +37,24 @@
 #   --compiler CC Use gcc or clang for coverage (default: gcc)
 #   --verbose     Show verbose output
 #   -h, --help    Show this help message
+#
+# Prerequisites:
+#   GCC toolchain:   gcc, gcov, gcovr >= 8.0 (pipx install gcovr)
+#   Clang toolchain: clang, llvm-cov, llvm-profdata, lcov_cobertura
+#
+# Output directory: out/coverage[-clang]/build/coverage/
+#   html/index.html  - Interactive HTML with annotated source
+#   coverage.xml     - Cobertura XML (CI/CD integration)
+#   coverage.json    - Structured JSON (gcovr or llvm-cov native)
+#   coverage.md      - Markdown summary table
+#   coverage.lcov    - LCOV tracefile (Clang only)
+#
+# Key behaviors:
+#   - Selects CMake preset coverage-gcc or coverage-clang automatically
+#   - Excludes GPU (.cu) files: HIP/ROCm lacks gcov/llvm-cov support
+#   - Verifies minimum gcovr/llvm-cov version before proceeding
+#   - Clang: merges .profraw files via llvm-profdata before reporting
+#   - Falls back gracefully if optional report formats fail
 
 set -e
 

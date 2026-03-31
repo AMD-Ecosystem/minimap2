@@ -121,7 +121,7 @@ typedef struct {
  * Thread safety: Thread-safe when each thread uses its own memory pool.
  */
 MM_SEED_API void mm_map_seed(const mm_idx_t *mi, const mm_mapopt_t *opt,
-                             chain_read_t *read_, double *t_seed, void *km);
+                             chain_read_t *read_, mm_stage_timer_t *t_seed, void *km);
 
 #ifdef __cplusplus
 }
