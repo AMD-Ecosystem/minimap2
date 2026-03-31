@@ -7,12 +7,10 @@ distributions (RHEL, Rocky Linux, CentOS, Fedora, SLES 15).
 
 - [Prerequisites](#prerequisites)
 - [Standard RPM (RHEL / Rocky / Fedora)](#standard-rpm-rhel--rocky--fedora)
-  - [CPU-only Package](#cpu-only-package)
   - [AMD GPU Package](#amd-gpu-package)
     - [Option A: ROCm Docker Image (Recommended)](#option-a-rocm-docker-image-recommended)
     - [Option B: Bare RHEL / Rocky 9](#option-b-bare-rhel--rocky-9)
 - [SLES 15 RPM](#sles-15-rpm)
-  - [CPU-only Package](#cpu-only-package-1)
   - [AMD GPU Package (SLES 15)](#amd-gpu-package-sles-15)
 - [Verifying the Installation](#verifying-the-installation)
 - [Uninstalling](#uninstalling)
@@ -29,21 +27,6 @@ distributions (RHEL, Rocky Linux, CentOS, Fedora, SLES 15).
 ---
 
 ## Standard RPM (RHEL / Rocky / Fedora)
-
-### CPU-only Package
-
-The CPU-only `.rpm` has no ROCm dependency:
-
-```bash
-# Fedora / RHEL 9+ / Rocky 9+
-sudo dnf install ./minimap2-*.rpm
-
-# RHEL 7 / CentOS 7
-sudo yum install ./minimap2-*.rpm
-
-# Direct install
-sudo rpm -ivh ./minimap2-*.rpm
-```
 
 ### AMD GPU Package
 
@@ -114,15 +97,6 @@ sudo dnf install -y ./amd-minimap2-*.rpm
 SLES 15 uses `zypper` as its package manager and has different package
 naming conventions (e.g. `libz1` instead of `zlib`).
 
-### CPU-only Package
-
-```bash
-sudo zypper install ./minimap2-*.rpm
-
-# Or direct install
-sudo rpm -ivh ./minimap2-*.rpm
-```
-
 ### AMD GPU Package (SLES 15)
 
 #### 1. Add the ROCm repository
@@ -154,7 +128,6 @@ sudo zypper install ./amd-minimap2-*.rpm
 ```bash
 # Check the installed package
 rpm -qi amd-minimap2      # AMD GPU build
-rpm -qi minimap2          # CPU-only build
 
 # Verify the binary runs
 minimap2 --version
