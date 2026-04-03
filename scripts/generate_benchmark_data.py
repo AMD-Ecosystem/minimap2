@@ -96,8 +96,12 @@ def run_minimap2(binary, ref, query, threads, outdir, preset=None,
     if extra_args:
         cmd += extra_args
     cmd += ["-a", str(ref), str(query)]
-    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL,
-                   stderr=subprocess.DEVNULL)
+    outdir_path = Path(outdir)
+    outdir_path.mkdir(parents=True, exist_ok=True)
+    stdout_file = outdir_path / "minimap2.stdout"
+    stderr_file = outdir_path / "minimap2.stderr"
+    with open(stdout_file, "w") as fout, open(stderr_file, "w") as ferr:
+        subprocess.run(cmd, check=True, stdout=fout, stderr=ferr)
 
 
 def collect_summaries(timing_dir, n_runs):
@@ -256,27 +260,28 @@ def main():
     # ── Step 2: Generate intermediates (single run) ────────────────────────
     inter_dir = outdir / "intermediates"
     print("=== Generating intermediate JSON (seeds/chains/alignments) ===")
-    if inter_dir.exists():
-        shutil.rmtree(inter_dir)
-    run_minimap2(
-        binary, args.ref, args.query, args.threads, inter_dir,
-        preset=args.preset, intermediates=True, extra_args=extra_mm2_args,
-    )
-    print(f"  Intermediates written to {inter_dir}")
-    print("  Files:")
-    for f in sorted(inter_dir.rglob("*.json")):
-        print(f"    {f}")
-    print()
+    if (inter_dir / "stats" / "timer_summary.json").exists():
+        print(f"  Intermediates already exist at {inter_dir}, skipping.")
+    else:
+        if inter_dir.exists():
+            shutil.rmtree(inter_dir)
+        run_minimap2(
+            binary, args.ref, args.query, args.threads, inter_dir,
+            preset=args.preset, intermediates=True, extra_args=extra_mm2_args,
+        )
+        print(f"  Intermediates written to {inter_dir}")
 
     # ── Step 3: Timing runs ────────────────────────────────────────────────
     timing_dir = outdir / "timing_runs"
-    if timing_dir.exists():
-        shutil.rmtree(timing_dir)
-    timing_dir.mkdir(parents=True)
+    timing_dir.mkdir(parents=True, exist_ok=True)
 
     print(f"=== Running {args.runs} timing iterations ===")
     for i in range(1, args.runs + 1):
         run_dir = timing_dir / f"run_{i}"
+        stat_file = run_dir / "stats" / "timer_summary.json"
+        if stat_file.exists():
+            print(f"  Run {i}/{args.runs} already has stats, skipping.")
+            continue
         run_minimap2(
             binary, args.ref, args.query, args.threads, run_dir,
             preset=args.preset, intermediates=False, extra_args=extra_mm2_args,

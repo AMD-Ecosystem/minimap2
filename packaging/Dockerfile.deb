@@ -82,6 +82,7 @@ RUN apt-get update && \
     apt-get install -y /tmp/amdgpu-install.deb && \
     rm /tmp/amdgpu-install.deb && \
     apt-get update && \
+    apt install -y rocm && \
     rm -rf /var/lib/apt/lists/*
 
 # Minimal Ubuntu images exclude man pages and docs via dpkg filters. Remove
