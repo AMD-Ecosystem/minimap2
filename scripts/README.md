@@ -34,6 +34,7 @@ preparing data for the minimap2 aligner.
 
 | Script | Purpose |
 |--------|---------|
+| [download_preset_data.py](#download_preset_datapy) | Download GRCh38 reference genome and representative HPRC datasets for each minimap2 preset |
 | [subset_queries.py](#subset_queriespy) | Count or extract a subset of reads from a FASTA/FASTQ file |
 
 ### Shared Modules
@@ -752,6 +753,99 @@ Reports are written to `out/coverage[-clang]/build/coverage/`:
 ---
 
 # Data Utilities
+
+## download_preset_data.py
+
+Download the GRCh38 reference genome and representative HPRC (Human Pangenome
+Reference Consortium) datasets for each minimap2 preset. Downloads the reference
+from NCBI FTP and read datasets from the HPRC S3 bucket, verifies SHA-256
+checksums, and optionally decompresses `.gz` files or converts BAM to FASTQ
+(requires `samtools`).
+
+### Supported Presets & Datasets
+
+| Preset | Dataset | Sample | Size |
+|--------|---------|--------|------|
+| `ref` | GRCh38 no-alt analysis set (reference genome) | — | ~833 MB compressed, ~3 GB decompressed |
+| `map-hifi` | PacBio HiFi reads | HG02486 | ~898 MB |
+| `map-pb` | PacBio CLR subreads (RS II) | HG002 | ~370 MB |
+| `map-ont` | Oxford Nanopore reads | NA18565 | ~973 MB |
+| `sr` | Illumina Hi-C paired-end reads (R1 + R2) | HG03098 | ~806 MB + ~920 MB |
+| `splice:hq` | PacBio IsoSeq/Kinnex FLNC | HG00097 | ~15 GB |
+| `asm5` | Assembly FASTA (paternal) | HG00438 | ~834 MB |
+
+### Prerequisites
+
+- Python 3.10+ (uses `X | None` union syntax)
+- `requests` and `tqdm` Python packages
+- `samtools` on PATH (required only for `map-ont` and `splice:hq` BAM→FASTQ conversion)
+
+### Usage
+
+```bash
+python3 scripts/download_preset_data.py [OPTIONS]
+```
+
+### Arguments
+
+| Argument | Default | Description |
+|----------|---------|-------------|
+| `--dest` | `/data/rocm-ls/minimap2/input` | Destination directory for downloaded files |
+| `--presets` | `all` | Comma-separated preset names to download, or `all` |
+| `--dry-run` | off | Show what would be downloaded without actually downloading |
+| `--verify` | off | Verify SHA-256 checksums of existing files |
+| `-q, --quiet` | off | Suppress example commands in output |
+
+### Output Directory Layout
+
+```
+<dest>/
+  ref.fa                                          # Decompressed reference genome
+  GCA_000001405.15_GRCh38_no_alt_analysis_set.fna.gz
+  map-hifi/
+    HG02486.m64076_200211_192227.dc.q20.fastq     # Decompressed
+  map-pb/
+    m141224_220915_42177.subreads.fasta            # Decompressed
+  map-ont/
+    10_10_23_R1041_HPRC_NA18565_1_*.bam
+    10_10_23_R1041_HPRC_NA18565_1_*.fastq          # BAM→FASTQ via samtools
+  sr/
+    SE5138_NWM047-3_S1_L002_R1_001.trimmed.fastq   # Decompressed
+    SE5138_NWM047-3_S1_L002_R2_001.trimmed.fastq   # Decompressed
+  splice/
+    HG00097.lymph.*.flnc.bam
+    HG00097.lymph.*.flnc.fastq                     # BAM→FASTQ via samtools
+  asm/
+    HG00438.paternal.f1_assembly_v2_genbank.fa      # Decompressed
+```
+
+### Features
+
+- **Resumable**: Skips files that are already downloaded or extracted
+- **Integrity checks**: SHA-256 verified on download; `--verify` re-checks existing files
+- **Post-processing**: Automatically decompresses `.gz` and converts BAM→FASTQ
+- **Example commands**: Prints ready-to-run `minimap2 -ax <preset>` commands after download
+
+### Examples
+
+```bash
+# Download all preset datasets to the default location
+python3 scripts/download_preset_data.py
+
+# Download only HiFi and ONT data to a custom directory
+python3 scripts/download_preset_data.py --presets map-hifi,map-ont --dest /data/input
+
+# Dry run to see what would be downloaded
+python3 scripts/download_preset_data.py --dry-run
+
+# Verify checksums of previously downloaded files
+python3 scripts/download_preset_data.py --verify
+
+# Download reference + short reads only, suppress example commands
+python3 scripts/download_preset_data.py --presets ref,sr --dest /data/input -q
+```
+
+---
 
 ## subset_queries.py
 
