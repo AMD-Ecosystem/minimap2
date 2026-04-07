@@ -79,6 +79,7 @@ import argparse
 import json
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple, Any
@@ -383,8 +384,9 @@ def compare_file(file1: Path, file2: Path, stage: str) -> ComparisonResult:
 
 def compare_directories(dir1: Path, dir2: Path, stages: List[str], 
                        read_filter: Optional[str] = None,
-                       verbose: bool = False) -> Dict[str, SummaryStats]:
-    """Compare all JSON files between two directories."""
+                       verbose: bool = False,
+                       max_workers: Optional[int] = None) -> Dict[str, SummaryStats]:
+    """Compare all JSON files between two directories using a thread pool."""
     stats = {stage: SummaryStats() for stage in stages}
     results = {stage: [] for stage in stages}
     
@@ -402,21 +404,33 @@ def compare_directories(dir1: Path, dir2: Path, stages: List[str],
         # Get all JSON files from both directories
         files1 = set(f.name for f in stage_dir1.glob("*.json"))
         files2 = set(f.name for f in stage_dir2.glob("*.json"))
-        all_files = files1 | files2
+        all_files = sorted(files1 | files2)
         
-        for filename in sorted(all_files):
-            # Apply read filter if specified
-            if read_filter and read_filter not in filename:
-                continue
+        # Filter files
+        if read_filter:
+            all_files = [f for f in all_files if read_filter in f]
+        
+        # Compare files in parallel using a thread pool
+        future_to_filename = {}
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            for filename in all_files:
+                file1 = stage_dir1 / filename
+                file2 = stage_dir2 / filename
+                future = executor.submit(compare_file, file1, file2, stage)
+                future_to_filename[future] = filename
             
-            file1 = stage_dir1 / filename
-            file2 = stage_dir2 / filename
-            
-            result = compare_file(file1, file2, stage)
+            # Collect results keyed by filename to preserve sorted order
+            result_map = {}
+            for future in as_completed(future_to_filename):
+                filename = future_to_filename[future]
+                result_map[filename] = future.result()
+        
+        # Process results in sorted order
+        for filename in all_files:
+            result = result_map[filename]
             stats[stage].add(result)
             results[stage].append(result)
             
-            # Print verbose output
             if verbose or not result.match:
                 print(str(result))
                 if verbose and result.differences:
