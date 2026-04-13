@@ -27,7 +27,7 @@ Shared pipeline stage definitions for minimap2 profiling scripts.
 
 Used by:
   - analyze_stages.py   (classifies functions into stages)
-  - compare_cpu_gpu.py  (compares stages between CPU and GPU runs)
+  - generate_profiling_report.py  (compares stages between CPU and GPU runs)
 """
 
 # Pipeline stage names in display order
