@@ -94,8 +94,9 @@ extern "C" void mm_log_init(int async_mode, const char* debug_file) {
         g_log_logger->set_level(spdlog::level::info);
 
         // mm_log_debug/trace/warn/error/gpu_info + mm_log_info: timestamped
+        // %t = thread id, used by analyze_stages.py TraceLogParser for per-thread profiling
         static constexpr const char* ts_pattern =
-            "[%Y-%m-%d %H:%M:%S.%e] [%^%l%$] [%s:%#] %v";
+            "[%Y-%m-%d %H:%M:%S.%e] [%^%l%$] [%t] [%s:%#] %v";
         g_debug_logger->set_pattern(ts_pattern);
 #ifdef MM_TRACE
         g_debug_logger->set_level(spdlog::level::trace);

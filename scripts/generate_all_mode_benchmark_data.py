@@ -57,8 +57,12 @@ Examples:
 import argparse
 import json
 import os
+import queue
+import re
 import subprocess
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -113,6 +117,21 @@ class Colors:
         cls.GREEN = cls.RED = cls.YELLOW = cls.BLUE = cls.BOLD = cls.NC = ''
 
 
+def detect_gpu_count() -> int:
+    """Detect the number of AMD GPUs available via rocm-smi."""
+    try:
+        result = subprocess.run(
+            ["rocm-smi", "-i"],
+            capture_output=True, text=True, timeout=10,
+        )
+        if result.returncode == 0:
+            gpus = set(re.findall(r'GPU\[(\d+)\]', result.stdout))
+            return len(gpus)
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        pass
+    return 0
+
+
 def print_header(msg: str):
     print(f"\n{Colors.BLUE}{Colors.BOLD}{'=' * 72}{Colors.NC}")
     print(f"{Colors.BLUE}{Colors.BOLD}{msg}{Colors.NC}")
@@ -148,10 +167,19 @@ def run_mode(
     skip_build: bool,
     gpu_cfg: Optional[str],
     extra_mm2_args: List[str],
+    gpu_id: Optional[int] = None,
 ) -> Optional[dict]:
     """Invoke generate_benchmark_data.py for a single mode, return avg JSON."""
     mode_dir = outdir / mode.name
     print_mode_header(f"{mode.name}: {mode.description}")
+
+    # Skip if averaged stats already exist
+    avg_path = mode_dir / "timer_summary_avg.json"
+    existing = load_avg_json(avg_path)
+    if existing is not None:
+        print(f"{Colors.GREEN}  SKIP – {avg_path} already exists "
+              f"(wall {existing.get('wall_time_sec', 0):.4f}s){Colors.NC}")
+        return existing
 
     cmd = [
         sys.executable, str(script),
@@ -179,19 +207,25 @@ def run_mode(
         cmd += ["--"]
         cmd += mm2_extra
 
-    print(f"  Command: {' '.join(cmd)}")
+    env = os.environ.copy()
+    gpu_label = ""
+    if gpu_id is not None:
+        env["HIP_VISIBLE_DEVICES"] = str(gpu_id)
+        gpu_label = f"  [GPU {gpu_id}]"
 
-    result = subprocess.run(cmd)
+    print(f"{gpu_label}  Command: {' '.join(cmd)}")
+
+    result = subprocess.run(cmd, env=env)
     if result.returncode != 0:
-        print(f"{Colors.RED}  FAILED (exit code {result.returncode}){Colors.NC}")
+        print(f"{Colors.RED}{gpu_label}  FAILED (exit code {result.returncode}){Colors.NC}")
         return None
 
     avg_path = mode_dir / "timer_summary_avg.json"
     avg = load_avg_json(avg_path)
     if avg is None:
-        print(f"{Colors.RED}  WARNING: {avg_path} not found{Colors.NC}")
+        print(f"{Colors.RED}{gpu_label}  WARNING: {avg_path} not found{Colors.NC}")
     else:
-        print(f"{Colors.GREEN}  OK – avg wall time: {avg.get('wall_time_sec', 0):.4f}s{Colors.NC}")
+        print(f"{Colors.GREEN}{gpu_label}  OK – avg wall time: {avg.get('wall_time_sec', 0):.4f}s{Colors.NC}")
     return avg
 
 
@@ -415,39 +449,110 @@ EXAMPLES:
         print("ERROR: No modes selected", file=sys.stderr)
         sys.exit(1)
 
+    # ── Detect GPUs ──
+    gpu_count = detect_gpu_count()
+    gpu_modes = [m for m in selected_modes if m.is_gpu]
+    cpu_modes = [m for m in selected_modes if not m.is_gpu]
+
+    if gpu_modes and gpu_count == 0:
+        print(f"{Colors.RED}WARNING: No GPUs detected but GPU modes requested.{Colors.NC}")
+        print(f"  GPU modes will still run but without HIP_VISIBLE_DEVICES assignment.")
+
     print_header("Minimap2 Multi-Mode Data Generation")
     print(f"  Reference:  {args.ref}")
     print(f"  Query:      {args.query}")
     print(f"  Threads:    {args.threads}")
     print(f"  Runs/mode:  {args.runs}")
     print(f"  Output:     {outdir}")
+    print(f"  GPUs:       {gpu_count}")
     print(f"  Modes:      {', '.join(m.name for m in selected_modes)}")
+    print(f"  CPU modes:  {', '.join(m.name for m in cpu_modes) or 'none'}")
+    print(f"  GPU modes:  {', '.join(m.name for m in gpu_modes) or 'none'}")
     if extra_mm2_args:
         print(f"  Extra args: {' '.join(extra_mm2_args)}")
     print()
 
-    # Run each mode — build only on the first mode, skip for the rest
-    results: Dict[str, Optional[dict]] = {}
-    built = args.skip_build
+    # ── Build step (sequential, before concurrent runs) ──
+    if not args.skip_build and not args.binary:
+        print_mode_header("Pre-build step")
+        build_dir = workspace_dir / "out" / args.build_preset / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
 
-    for m in selected_modes:
-        avg = run_mode(
-            m,
-            script=gen_script,
-            ref=args.ref,
-            query=args.query,
-            outdir=outdir,
-            n_runs=args.runs,
-            preset=args.preset,
-            build_preset=args.build_preset,
-            binary=args.binary,
-            skip_build=built,
-            gpu_cfg=args.gpu_cfg,
-            extra_mm2_args=extra_mm2_args,
+        rc = subprocess.run(
+            ["cmake", "--preset", args.build_preset],
+            cwd=str(workspace_dir),
+            capture_output=True, text=True,
         )
-        results[m.name] = avg
-        # After the first mode completes (which builds), skip build for the rest
-        built = True
+        if rc.returncode != 0:
+            lines = (rc.stdout + rc.stderr).strip().splitlines()
+            for line in lines[-5:]:
+                print(f"  {line}")
+            print(f"{Colors.RED}CMake configure failed{Colors.NC}", file=sys.stderr)
+            sys.exit(1)
+
+        rc = subprocess.run(
+            ["cmake", "--build", str(build_dir), "--target", "minimap2_tool",
+             f"-j{os.cpu_count()}"],
+            capture_output=True, text=True,
+        )
+        lines = (rc.stdout + rc.stderr).strip().splitlines()
+        for line in lines[-3:]:
+            print(f"  {line}")
+        if rc.returncode != 0:
+            print(f"{Colors.RED}Build failed{Colors.NC}", file=sys.stderr)
+            sys.exit(1)
+        print(f"{Colors.GREEN}  Build OK{Colors.NC}")
+        print()
+
+    # ── GPU ID pool — one GPU per mode at a time ──
+    gpu_pool: queue.Queue[int] = queue.Queue()
+    for i in range(gpu_count):
+        gpu_pool.put(i)
+
+    results: Dict[str, Optional[dict]] = {}
+    results_lock = threading.Lock()
+
+    def _run_one(mode: Mode) -> None:
+        """Run a single mode, acquiring a GPU from the pool if needed."""
+        gpu_id = None
+        if mode.is_gpu and gpu_count > 0:
+            gpu_id = gpu_pool.get()  # blocks until a GPU is free
+        try:
+            avg = run_mode(
+                mode,
+                script=gen_script,
+                ref=args.ref,
+                query=args.query,
+                outdir=outdir,
+                n_runs=args.runs,
+                preset=args.preset,
+                build_preset=args.build_preset,
+                binary=args.binary,
+                skip_build=True,  # already built above
+                gpu_cfg=args.gpu_cfg,
+                extra_mm2_args=extra_mm2_args,
+                gpu_id=gpu_id,
+            )
+            with results_lock:
+                results[mode.name] = avg
+        finally:
+            if gpu_id is not None:
+                gpu_pool.put(gpu_id)
+
+    # ── Run all modes concurrently ──
+    max_workers = len(selected_modes)
+    print_mode_header(f"Launching {len(selected_modes)} modes concurrently (max workers: {max_workers})")
+
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        futures = {executor.submit(_run_one, m): m for m in selected_modes}
+        for future in as_completed(futures):
+            mode = futures[future]
+            try:
+                future.result()
+            except Exception as e:
+                print(f"{Colors.RED}  {mode.name} raised: {e}{Colors.NC}")
+                with results_lock:
+                    results[mode.name] = None
 
     # Summary
     active = [m for m in selected_modes if m.name in results]

@@ -90,4 +90,10 @@ data/
 # Generated C from Cython
 mappy.c
 
+# Packages / containers
+*.deb
+*.rpm
+*.sif
+
+packages
 tmp

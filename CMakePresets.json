@@ -155,13 +155,14 @@
     {
       "name": "profile",
       "displayName": "Profile Build",
-      "description": "Optimized build with debug symbols and profiling instrumentation (ITT/ROCTX)",
+      "description": "Optimized build with debug symbols, profiling instrumentation (ITT/ROCTX), and GPU kernel resource-usage analysis",
       "inherits": "default",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
         "BUILD_TESTING": "ON",
         "ENABLE_PROFILING": "ON",
         "ENABLE_TRACE": "ON",
+        "DEBUG_MODE": "analyze",
         "GPU": "AMD"
       }
     },
