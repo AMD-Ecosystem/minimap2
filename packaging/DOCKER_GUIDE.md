@@ -10,8 +10,8 @@ Packaging files are located in the `packaging/` directory:
 | File | Build OS | Package | Test OS |
 |------|----------|---------|---------|
 | `Dockerfile.deb` | Ubuntu (jammy/noble) | `.deb` | Ubuntu |
-| `Dockerfile.rpm` | Rocky Linux (8/9/10) | `.rpm` | Rocky Linux |
-| `Dockerfile.sles` | openSUSE Leap 15.6 | `.rpm` (SLES) | openSUSE Leap |
+| `Dockerfile.rpm` | RHEL UBI (8/9/10) | `.rpm` | RHEL UBI |
+| `Dockerfile.sles` | SLES-compatible SUSE BCI 15.x | `.rpm` (SLES) | SLES-compatible SUSE BCI 15.x |
 | `minimap2.def` | — | Apptainer SIF | — |
 
 Each Dockerfile uses a **multi-stage build**:
@@ -55,20 +55,26 @@ docker build -f packaging/Dockerfile.deb \
 | `UBUNTU_CODENAME` | `noble` | Ubuntu release codename (`jammy` or `noble`) |
 | `ROCM_VERSION` | `7.2.1` | ROCm version |
 
-## Building the RPM Image (RHEL/Rocky)
+## Building the RPM Image (RHEL/UBI)
 
 ```bash
-# Rocky Linux 9 — default
+# RHEL UBI 9 — default
 docker build -f packaging/Dockerfile.rpm \
   --build-arg RHEL_VERSION=9 \
   --build-arg ROCM_VERSION=7.2.1 \
   -t minimap2-rpm-test .
 
-# Rocky Linux 8
+# RHEL UBI 8
 docker build -f packaging/Dockerfile.rpm \
   --build-arg RHEL_VERSION=8 \
   --build-arg ROCM_VERSION=7.2.1 \
   -t minimap2-rpm-test-el8 .
+
+# RHEL UBI 10
+docker build -f packaging/Dockerfile.rpm \
+  --build-arg RHEL_VERSION=10 \
+  --build-arg ROCM_VERSION=7.2.1 \
+  -t minimap2-rpm-test-el10 .
 ```
 
 ### RPM build arguments
@@ -78,12 +84,13 @@ docker build -f packaging/Dockerfile.rpm \
 | `RHEL_VERSION` | `9` | RHEL major version (`8`, `9`, or `10`) |
 | `ROCM_VERSION` | `7.2.1` | ROCm version |
 
-## Building the SLES RPM Image (openSUSE Leap / SLES 15)
+## Building the SLES RPM Image (SLES 15 / SUSE BCI)
 
 ```bash
-# openSUSE Leap 15.6 — default
+# SLES-compatible 15.7 — default
 docker build -f packaging/Dockerfile.sles \
-  --build-arg ROCM_VERSION=7.0.2 \
+  --build-arg SLES_VERSION=15.7 \
+  --build-arg ROCM_VERSION=7.2.1 \
   -t minimap2-sles-test .
 ```
 
@@ -91,8 +98,8 @@ docker build -f packaging/Dockerfile.sles \
 
 | Argument | Default | Description |
 |----------|---------|-------------|
-| `LEAP_VERSION` | `15.6` | openSUSE Leap base image version |
-| `ROCM_VERSION` | `7.0.2` | ROCm version (must have SLE packages at `repo.radeon.com`) |
+| `SLES_VERSION` | `15.7` | SLES-compatible SUSE 15.x base version |
+| `ROCM_VERSION` | `7.2.1` | ROCm version (must have SLE packages at `repo.radeon.com`) |
 
 ## Running the Image
 
