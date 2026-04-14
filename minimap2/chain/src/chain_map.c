@@ -92,8 +92,14 @@ void mm_map_chain(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	int is_splice = !!(opt->flag & MM_F_SPLICE);
 	int is_sr = !!(opt->flag & MM_F_SR);
 	mm128_v mv = {0, 0, 0};
+	int regenerated_mv = 0;
 	float chn_pen_gap, chn_pen_skip;
 	double t1 = realtime();
+
+	if (read_->minimizers_a && read_->minimizers_n > 0) {
+		mv.a = read_->minimizers_a;
+		mv.n = mv.m = (size_t)read_->minimizers_n;
+	}
 
 	// set max chaining gap on the query and the reference sequence
 	if (is_sr)
@@ -149,13 +155,25 @@ void mm_map_chain(const mm_idx_t* mi, const mm_mapopt_t* opt,
 			kfree(km, *a);
 			kfree(km, *u);
 			kfree(km, *mini_pos);
+			if (mv.a == NULL) {
+				// Fallback for paths that don't cache minimizers from seed stage.
+				mm_collect_minimizers(km, mi, n_segs, read_->qlens, read_->qseqs, opt->sdust_thres, &mv);
+				if (opt->q_occ_frac > 0.0f) mm_seed_mz_flt(km, &mv, opt->mid_occ, opt->q_occ_frac);
+				regenerated_mv = 1;
+			}
 			if (opt->flag & MM_F_HEAP_SORT)
 				*a = collect_seed_hits_heap(km, opt, opt->max_occ, mi, qname, &mv, *qlen_sum, n_a, rep_len, n_mini_pos, mini_pos);
 			else
 				*a = collect_seed_hits(km, opt, opt->max_occ, mi, qname, &mv, *qlen_sum, n_a, rep_len, n_mini_pos, mini_pos);
 			*a = mg_lchain_dp(max_chain_gap_ref, max_chain_gap_qry, opt->bw, opt->max_chain_skip, opt->max_chain_iter, opt->min_cnt, opt->min_chain_score,
 			    chn_pen_gap, chn_pen_skip, is_splice, n_segs, *n_a, *a, n_regs0, u, km);
-			kfree(km, mv.a);
+		}
+	}
+	if (mv.a) {
+		kfree(km, mv.a);
+		if (!regenerated_mv) {
+			read_->minimizers_a = NULL;
+			read_->minimizers_n = 0;
 		}
 	}
 	*frag_gap = max_chain_gap_ref;

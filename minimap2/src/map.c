@@ -51,6 +51,7 @@ static inline void free_read(chain_read_t* in, void* km)
 {
 	if (in->qseqs) kfree(km, in->qseqs);
 	if (in->qlens) kfree(km, in->qlens);
+	if (in->minimizers_a) kfree(km, in->minimizers_a);
 
 //DEBUG: for SCORE CHECK after chaining
 #if defined(DEBUG_CHECK) && 0
@@ -59,6 +60,7 @@ static inline void free_read(chain_read_t* in, void* km)
 	in->f = 0, in->p = 0;
 #endif
 	in->qseqs = 0, in->qlens = 0;
+	in->minimizers_a = 0, in->minimizers_n = 0;
 	in->a = 0, in->u = 0;
 }
 
