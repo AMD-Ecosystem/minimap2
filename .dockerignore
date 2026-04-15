@@ -1,3 +1,13 @@
+# CI-specific .dockerignore for Kaniko builds.
+# Based on the source repo's .dockerignore with two changes:
+#   1. Added .venv/ — broken symlinks crash Kaniko during COPY
+#   2. Removed test_suite/ and *.fa/*.fasta/*.fastq exclusions — needed
+#      for unit tests that run inside the build image
+
+# Python venv (may contain broken symlinks)
+.venv/
+.venv
+
 # Build artifacts
 build/
 build*/
@@ -6,13 +16,10 @@ out
 *.o
 *.a
 
-# Test data & results
+# Test results (not data)
 debug/
 *.sam
 *.paf
-*.fastq
-*.fasta
-*.fa
 *.tsv
 ctest_output*
 
@@ -37,9 +44,8 @@ deb_package/
 *.sif
 *.pdf
 
-# Packaging test images (not needed in build context)
+# Packaging / documentation (not needed in build context)
 packaging/
-test_suite/
 scripts/
 tex/
 docs/
