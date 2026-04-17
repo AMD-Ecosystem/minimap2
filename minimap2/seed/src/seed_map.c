@@ -173,6 +173,12 @@ void mm_map_seed(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	/* JSON dump for test data generation */
 	mm_json_dump_seeds(qname, read_, mi);
 
+	// Keep minimizers only for potential re-chaining; otherwise free now.
+	if (opt->max_occ > opt->mid_occ && *rep_len > 0 && !(opt->flag & MM_F_RMQ)) {
+		read_->minimizers_a = mv.a;
+		read_->minimizers_n = (int64_t)mv.n;
+		mv.a = NULL;
+	}
 	kfree(km, mv.a);
 
 	/* Update timer */

@@ -25,6 +25,7 @@
 #include <string.h>
 #include <errno.h>
 #include <signal.h>
+#include <stdint.h>
 #include "minimap.h"
 #include "map_priv.h"
 #include "ketopt.h"
@@ -177,6 +178,7 @@ int main(int argc, char *argv[])
 	mm_mapopt_t opt;
 	mm_idxopt_t ipt;
 	int i, c, n_threads = 3, n_parts, old_best_n = -1;
+	int max_chain_skip_user_set = 0;
 	char *fnw = 0, *rg = 0, *junc_bed = 0, *s, *alt_list = 0, *debug_log_file = 0;
 	int help_to_stdout = 0;
 	mm_idx_reader_t *idx_rdr;
@@ -261,7 +263,7 @@ int main(int argc, char *argv[])
 		else if (c == 303) mm_dbg_flag |= MM_DBG_NO_KALLOC; // --no-kalloc
 		else if (c == 304) mm_dbg_flag |= MM_DBG_PRINT_QNAME; // --print-qname
 		else if (c == 306) mm_dbg_flag |= MM_DBG_PRINT_QNAME | MM_DBG_PRINT_SEED, n_threads = 1; // --print-seed
-		else if (c == 307) opt.max_chain_skip = atoi(o.arg); // --max-chain-skip
+		else if (c == 307) max_chain_skip_user_set = 1, opt.max_chain_skip = atoi(o.arg); // --max-chain-skip
 		else if (c == 339) opt.max_chain_iter = atoi(o.arg); // --max-chain-iter
 		else if (c == 308) opt.min_ksw_len = atoi(o.arg); // --min-dp-len
 		else if (c == 309) mm_dbg_flag |= MM_DBG_PRINT_QNAME | MM_DBG_PRINT_ALN_SEQ, n_threads = 1; // --print-aln-seq
@@ -383,10 +385,6 @@ int main(int argc, char *argv[])
             mm_json_set_intermediates_enabled(1);
         }
     }
-	if (opt.flag & MM_F_SR) {
-        opt.max_chain_skip = INT32_MAX;
-    }
-
 	// Initialize JSON dump system (after command-line options are parsed)
 	// This reads MM_JSON_DUMP_ENABLE and MM_JSON_DUMP_DIR env vars if not set via --json-dump-dir
 	mm_json_dump_init();
@@ -395,6 +393,10 @@ int main(int argc, char *argv[])
     // The GPU implementations use global state that assumes single-threaded access.
     // Multi-threaded access causes race conditions and crashes.
 #if defined(MM_ENABLE_HIP)
+	if ((opt.flag & MM_F_GPU_CHAIN) && !max_chain_skip_user_set) {
+		// Keep legacy GPU-chaining behavior while preserving CPU parity when GPU is not requested.
+		opt.max_chain_skip = INT32_MAX;
+	}
     if ((opt.flag & MM_F_GPU_CHAIN) && n_threads > 1) {
         mm_log_warn("GPU chaining requires single-threaded mode. Setting -t 1.");
         n_threads = 1;
