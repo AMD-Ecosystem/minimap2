@@ -63,15 +63,16 @@ inline __device__ int32_t comput_sc(const int32_t ai_x, const int32_t ai_y, cons
     if (dq <= 0 || dq > max_dist_x) return INT32_MIN;
     const int32_t dr = ai_x - aj_x;
 
-    const bool same_strand = (sidi == sidj);
-    const bool diff_strand = !same_strand;
+    // Cache repeated comparisons for better performance
+    const bool same_seg = (sidi == sidj);  // same segment ID
+    const bool diff_seg = !same_seg;
     const bool dr_gt_dq = (dr > dq);
     const bool dr_eq_0 = (dr == 0);
 
-    if (same_strand && (dr_eq_0 || dq > max_dist_y)) return INT32_MIN;
+    if (same_seg && (dr_eq_0 || dq > max_dist_y)) return INT32_MIN;
     const int32_t dd = dr_gt_dq ? dr - dq : dq - dr;  // abs(dr - dq)
-    if (same_strand && dd > bw) return INT32_MIN;
-    if (n_seg > 1 && !is_cdna && same_strand && dr > max_dist_y) return INT32_MIN;
+    if (same_seg && dd > bw) return INT32_MIN;
+    if (n_seg > 1 && !is_cdna && same_seg && dr > max_dist_y) return INT32_MIN;
 
     const int32_t dg = dr < dq ? dr : dq;
     int32_t sc = q_span < dg ? q_span : dg;
@@ -80,10 +81,10 @@ inline __device__ int32_t comput_sc(const int32_t ai_x, const int32_t ai_y, cons
         float lin_pen, log_pen;
         lin_pen = chn_pen_gap * (float)dd + chn_pen_skip * (float)dg;
         log_pen = dd >= 1 ? cuda_mg_log2(dd + 1) : 0.0f;  // Match CPU mg_log2
-        if (is_cdna || diff_strand) {
-            if (diff_strand && dr_eq_0)
+        if (is_cdna || diff_seg) {
+            if (diff_seg && dr_eq_0)
                 ++sc;  // minor bonus for overlapping paired ends
-            else if (dr_gt_dq || diff_strand)
+            else if (dr_gt_dq || diff_seg)
                 sc -= (int)(lin_pen < log_pen ? lin_pen : log_pen);  // deletion or jump
             else
                 sc -= (int)(lin_pen + 0.5f * log_pen);
