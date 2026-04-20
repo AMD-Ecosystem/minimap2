@@ -62,22 +62,28 @@ inline __device__ int32_t comput_sc(const int32_t ai_x, const int32_t ai_y, cons
     const int32_t dq = ai_y - aj_y;
     if (dq <= 0 || dq > max_dist_x) return INT32_MIN;
     const int32_t dr = ai_x - aj_x;
-    if (sidi == sidj && (dr == 0 || dq > max_dist_y)) return INT32_MIN;
-    const int32_t dd = dr > dq ? dr - dq : dq - dr;  // abs(dr - dq)
-    if (sidi == sidj && dd > bw) return INT32_MIN;
-    if (n_seg > 1 && !is_cdna && sidi == sidj && dr > max_dist_y) return INT32_MIN;
-    
+
+    const bool same_strand = (sidi == sidj);
+    const bool diff_strand = !same_strand;
+    const bool dr_gt_dq = (dr > dq);
+    const bool dr_eq_0 = (dr == 0);
+
+    if (same_strand && (dr_eq_0 || dq > max_dist_y)) return INT32_MIN;
+    const int32_t dd = dr_gt_dq ? dr - dq : dq - dr;  // abs(dr - dq)
+    if (same_strand && dd > bw) return INT32_MIN;
+    if (n_seg > 1 && !is_cdna && same_strand && dr > max_dist_y) return INT32_MIN;
+
     const int32_t dg = dr < dq ? dr : dq;
     int32_t sc = q_span < dg ? q_span : dg;
-    
+
     if (dd || dg > q_span) {
         float lin_pen, log_pen;
         lin_pen = chn_pen_gap * (float)dd + chn_pen_skip * (float)dg;
         log_pen = dd >= 1 ? cuda_mg_log2(dd + 1) : 0.0f;  // Match CPU mg_log2
-        if (is_cdna || sidi != sidj) {
-            if (sidi != sidj && dr == 0)
+        if (is_cdna || diff_strand) {
+            if (diff_strand && dr_eq_0)
                 ++sc;  // minor bonus for overlapping paired ends
-            else if (dr > dq || sidi != sidj)
+            else if (dr_gt_dq || diff_strand)
                 sc -= (int)(lin_pen < log_pen ? lin_pen : log_pen);  // deletion or jump
             else
                 sc -= (int)(lin_pen + 0.5f * log_pen);
@@ -108,7 +114,6 @@ inline __device__ void compute_sc_seg_one_wf(const int32_t* anchors_x, const int
     for (size_t i=start_idx; i < end_idx; i++) {
         int32_t range_i = range[i];
 
-        // Hoist invariant loads outside inner loop
         const int32_t q_span_i = qspan[i];
         const int32_t anchors_x_i = anchors_x[i];
         const int32_t anchors_y_i = anchors_y[i];
