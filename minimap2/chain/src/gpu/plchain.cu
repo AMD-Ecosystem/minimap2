@@ -52,8 +52,7 @@ struct
 }
 comp;
 
-void pairsort(seg_t *sdata, unsigned *map, unsigned N){
-    std::pair<size_t,unsigned> elements[N];
+void pairsort(seg_t *sdata, unsigned *map, unsigned N, std::pair<size_t,unsigned> *elements){
     for (unsigned i = 0; i < N; ++i){
       elements[i].second = map[i];
       elements[i].first = sdata[i].end_idx - sdata[i].start_idx;
@@ -419,17 +418,19 @@ void plchain_cal_score_async(chain_read_t **reads_, int *n_read_, Misc misc, gpu
     cudaMemcpyAsync(&num_long_seg, w->dev_mem.d_long_seg_count, sizeof(unsigned int),
                 cudaMemcpyDeviceToHost, w->cudastream);
     cudaStreamSynchronize(w->cudastream);
-    seg_t* long_segs_og = (seg_t*)malloc(sizeof(seg_t) * num_long_seg);
+
+    // Use pre-allocated scratch buffers (sized to max_long_segs at init)
+    seg_t* long_segs_og = w->long_segs_scratch;
+    unsigned *map = w->map_scratch;
     cudaMemcpyAsync(long_segs_og, w->dev_mem.d_long_seg_og, sizeof(seg_t) * num_long_seg,
                 cudaMemcpyDeviceToHost, w->cudastream);
     cudaStreamSynchronize(w->cudastream);
 
     // step7: sort long segs in descent order
-    unsigned *map = new unsigned[num_long_seg];
     for (unsigned i = 0; i < num_long_seg; i++) {
         map[i] = i;
     }
-    pairsort(long_segs_og, map, num_long_seg);
+    pairsort(long_segs_og, map, num_long_seg, (std::pair<size_t,unsigned>*)w->sort_scratch);
     #ifdef DEBUG_VERBOSE
     auto last_length = long_segs_og[map[0]].end_idx - long_segs_og[map[0]].start_idx;
     for (int i = 1; i < num_long_seg; i++){
@@ -438,14 +439,10 @@ void plchain_cal_score_async(chain_read_t **reads_, int *n_read_, Misc misc, gpu
             mm_log_debug("Failed sort at: {} - {}", i, map[i]);
     }
     #endif // DEBUG_VERBOSE
-    free(long_segs_og);
 
-    // step8: copy map to device
-    cudaFree(w->dev_mem.d_map);
-    cudaMalloc(&w->dev_mem.d_map, sizeof(unsigned) * num_long_seg);
+    // step8: copy map to device (d_map is pre-allocated at init)
     cudaMemcpyAsync(w->dev_mem.d_map, map, sizeof(unsigned) * num_long_seg, cudaMemcpyHostToDevice, w->cudastream);
     cudaStreamSynchronize(w->cudastream);
-    free(map);
 
     cudaEventRecord(w->long_kernel_event, w->cudastream);
     plscore_async_long_forward_dp(&w->dev_mem, &w->cudastream);

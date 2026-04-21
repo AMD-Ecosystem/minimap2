@@ -133,6 +133,11 @@ typedef struct gpu_worker_t{
     cudaEvent_t short_kernel_start_event[MAX_MICRO_BATCH];
     cudaEvent_t short_kernel_stop_event[MAX_MICRO_BATCH];
     bool busy = false;
+    // Pre-allocated scratch buffers for long-seg sorting (sized to max_long_segs)
+    seg_t *long_segs_scratch;    // temp copy of long_seg_og from device
+    unsigned *map_scratch;       // sort-order index
+    void *sort_scratch;          // temp buffer for pairsort elements
+    size_t max_long_segs;        // capacity of scratch buffers
 #ifdef DEBUG_PRINT
     float kernel_mem_usage[MAX_MICRO_BATCH + 1];
     float kernel_throughput[MAX_MICRO_BATCH + 1];

@@ -122,8 +122,8 @@ void plmem_free_long_mem(longMemPtr *long_mem) {
 }
 
 void plmem_malloc_device_mem(deviceMemPtr *dev_mem, size_t anchor_per_batch, int range_grid_size, int num_cut){
-    // d_map is allocated per-batch in plchain_cal_score_async; init to NULL for safe cudaFree
-    dev_mem->d_map = NULL;
+    // d_map: sort-order index for long segments, pre-allocated to max possible count
+    cudaMalloc(&dev_mem->d_map, dev_mem->buffer_size_long / (score_kernel_config.long_seg_cutoff * score_kernel_config.cut_unit) * sizeof(unsigned));
     // data array
     cudaMalloc(&dev_mem->d_ax, anchor_per_batch * sizeof(int32_t));
     cudaMalloc(&dev_mem->d_ay, anchor_per_batch * sizeof(int32_t));
@@ -858,6 +858,12 @@ void plmem_stream_initialize(size_t *max_total_n_,
         plmem_malloc_long_mem(&w->long_mem, long_seg_buffer_size);
         plmem_malloc_device_mem(&w->dev_mem, max_anchors_stream,
                                 max_range_grid, max_num_cut);
+        // Pre-allocate scratch buffers for long-seg sorting
+        w->max_long_segs = long_seg_buffer_size / (score_kernel_config.long_seg_cutoff * score_kernel_config.cut_unit);
+        w->long_segs_scratch = (seg_t*)malloc(w->max_long_segs * sizeof(seg_t));
+        w->map_scratch = (unsigned*)malloc(w->max_long_segs * sizeof(unsigned));
+        // sort_scratch needs to hold max_long_segs pairs of (size_t, unsigned) — 16 bytes each
+        w->sort_scratch = malloc(w->max_long_segs * 16);
         cudaMemset(w->dev_mem.d_long_seg_count, 0, sizeof(unsigned int));
         cudaMemset(w->dev_mem.d_mid_seg_count, 0, sizeof(unsigned int));
         cudaMemset(w->dev_mem.d_total_n_long, 0, sizeof(size_t));
@@ -903,6 +909,9 @@ void plmem_stream_cleanup() {
         }
         plmem_free_long_mem(&w->long_mem);
         plmem_free_device_mem(&w->dev_mem);
+        free(w->long_segs_scratch);
+        free(w->map_scratch);
+        free(w->sort_scratch);
     }
     delete[] g_gpu_chain_ctx.workers;
     delete[] g_gpu_chain_ctx.thread_worker_map;
