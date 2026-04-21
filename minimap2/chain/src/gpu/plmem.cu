@@ -27,6 +27,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <assert.h>
+#include <utility>
 #include "plmem.cuh"
 #include "plrange.cuh"
 #include "plscore.cuh"
@@ -870,8 +871,7 @@ void plmem_stream_initialize(size_t *max_total_n_,
         w->max_long_segs = long_seg_buffer_size / (score_kernel_config.long_seg_cutoff * score_kernel_config.cut_unit);
         w->long_segs_scratch = (seg_t*)malloc(w->max_long_segs * sizeof(seg_t));
         w->map_scratch = (unsigned*)malloc(w->max_long_segs * sizeof(unsigned));
-        // sort_scratch needs to hold max_long_segs pairs of (size_t, unsigned) — 16 bytes each
-        w->sort_scratch = malloc(w->max_long_segs * 16);
+        w->sort_scratch = malloc(w->max_long_segs * sizeof(std::pair<size_t,unsigned>));
         cudaMemset(w->dev_mem.d_long_seg_count, 0, sizeof(unsigned int));
         cudaMemset(w->dev_mem.d_mid_seg_count, 0, sizeof(unsigned int));
         cudaMemset(w->dev_mem.d_total_n_long, 0, sizeof(size_t));

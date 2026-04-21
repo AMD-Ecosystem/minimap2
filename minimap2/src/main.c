@@ -397,14 +397,6 @@ int main(int argc, char *argv[])
 		// Keep legacy GPU-chaining behavior while preserving CPU parity when GPU is not requested.
 		opt.max_chain_skip = INT32_MAX;
 	}
-    // if ((opt.flag & MM_F_GPU_CHAIN) && n_threads > 1) {
-    //     mm_log_warn("GPU chaining requires single-threaded mode. Setting -t 1.");
-    //     n_threads = 1;
-    // }
-    // if ((opt.flag & MM_F_GPU_ALIGN) && n_threads > 1) {
-    //     mm_log_warn("GPU alignment requires single-threaded mode. Setting -t 1.");
-    //     n_threads = 1;
-    // }
 #endif
 
     if ((opt.flag & MM_F_SPLICE) && (opt.flag & MM_F_FRAG_MODE)) {

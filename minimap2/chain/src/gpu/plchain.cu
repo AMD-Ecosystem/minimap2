@@ -411,21 +411,18 @@ void plchain_cal_score_async(chain_read_t **reads_, int *n_read_, Misc misc, gpu
         mm_log_warn("Unable to fit reads {} - {} into a microbatch. Fall back to cpu chaining", read_start, n_read-1);
     }
 
-    // step6: copy back long_segs_og
-    // Stream is synced so device data is ready; use async copies on the per-thread
-    // stream to avoid serializing on the default stream across worker threads.
+    // step6: copy back long_segs_og and long_seg_count in one sync
     cudaStreamSynchronize(w->cudastream);
     unsigned int num_long_seg;
     cudaMemcpyAsync(&num_long_seg, w->dev_mem.d_long_seg_count, sizeof(unsigned int),
                 cudaMemcpyDeviceToHost, w->cudastream);
-    cudaStreamSynchronize(w->cudastream);
+    cudaStreamSynchronize(w->cudastream);  // need count before sizing the next copy
 
     // Use pre-allocated scratch buffers (sized to max_long_segs at init)
     seg_t* long_segs_og = w->long_segs_scratch;
     unsigned *map = w->map_scratch;
     cudaMemcpyAsync(long_segs_og, w->dev_mem.d_long_seg_og, sizeof(seg_t) * num_long_seg,
                 cudaMemcpyDeviceToHost, w->cudastream);
-    cudaStreamSynchronize(w->cudastream);
 
     // step7: sort long segs in descent order
     for (unsigned i = 0; i < num_long_seg; i++) {
@@ -433,17 +430,19 @@ void plchain_cal_score_async(chain_read_t **reads_, int *n_read_, Misc misc, gpu
     }
     pairsort(long_segs_og, map, num_long_seg, (std::pair<size_t,unsigned>*)w->sort_scratch);
     #ifdef DEBUG_VERBOSE
-    auto last_length = long_segs_og[map[0]].end_idx - long_segs_og[map[0]].start_idx;
-    for (int i = 1; i < num_long_seg; i++){
-        auto this_length = long_segs_og[map[i]].end_idx - long_segs_og[map[i]].start_idx;
-        if (this_length > last_length)
-            mm_log_debug("Failed sort at: {} - {}", i, map[i]);
+    if (num_long_seg > 0) {
+        auto last_length = long_segs_og[map[0]].end_idx - long_segs_og[map[0]].start_idx;
+        for (unsigned i = 1; i < num_long_seg; i++){
+            auto this_length = long_segs_og[map[i]].end_idx - long_segs_og[map[i]].start_idx;
+            if (this_length > last_length)
+                mm_log_debug("Failed sort at: {} - {}", i, map[i]);
+        }
     }
     #endif // DEBUG_VERBOSE
 
     // step8: copy map to device (d_map is pre-allocated at init)
+    // Sync once for both the long_segs_og D2H (step6) and map H2D transfers
     cudaMemcpyAsync(w->dev_mem.d_map, map, sizeof(unsigned) * num_long_seg, cudaMemcpyHostToDevice, w->cudastream);
-    cudaStreamSynchronize(w->cudastream);
 
     cudaEventRecord(w->long_kernel_event, w->cudastream);
     plscore_async_long_forward_dp(&w->dev_mem, &w->cudastream);
