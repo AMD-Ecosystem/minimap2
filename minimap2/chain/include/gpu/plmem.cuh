@@ -121,7 +121,7 @@ typedef struct {
     uint16_t *d_p_long;  // predecessor, size: buffer_size_long * sizeof(uint16_t)
 } deviceMemPtr;
 
-typedef struct stream_ptr_t{
+typedef struct gpu_worker_t{
     chain_read_t *reads;
     size_t n_read;
     hostMemPtr host_mems[MAX_MICRO_BATCH];
@@ -132,16 +132,20 @@ typedef struct stream_ptr_t{
     cudaEvent_t short_kernel_start_event[MAX_MICRO_BATCH];
     cudaEvent_t short_kernel_stop_event[MAX_MICRO_BATCH];
     bool busy = false;
-} stream_ptr_t;
+#ifdef DEBUG_PRINT
+    float kernel_mem_usage[MAX_MICRO_BATCH + 1];
+    float kernel_throughput[MAX_MICRO_BATCH + 1];
+#endif
+} gpu_worker_t;
 
-typedef struct gputSetup_t {
-    int num_stream;
-    stream_ptr_t *streams;
-    size_t max_anchors_stream, max_num_cut, long_seg_buffer_size_stream;
+typedef struct gpu_chain_ctx_t {
+    int n_workers;
+    gpu_worker_t *workers;
+    size_t max_anchors_per_worker, max_num_cut, long_seg_buffer_size;
     int max_range_grid;
-} streamSetup_t;
+} gpu_chain_ctx_t;
 
-extern streamSetup_t stream_setup;
+extern gpu_chain_ctx_t g_gpu_chain_ctx;
 
 /* memory management methods */
 // configuration parsing (file path -> config struct)
@@ -149,7 +153,7 @@ gpu_stream_config_t plmem_parse_stream_config(const char* gpu_config_file);
 
 // initialization and cleanup
 void plmem_initialize(size_t *max_total_n, int *max_read, int *min_n);
-void plmem_stream_initialize(size_t *max_total_n, int *max_read, int *min_n, const gpu_stream_config_t* config);
+void plmem_stream_initialize(size_t *max_total_n, int *max_read, int *min_n, const gpu_stream_config_t* config, int n_threads);
 void plmem_stream_cleanup();
 
 // alloc and free
@@ -165,11 +169,11 @@ void plmem_free_device_mem(deviceMemPtr *dev_mem);
 // data movement
 void plmem_reorg_input_arr(chain_read_t *reads, int n_read,
                            hostMemPtr *host_mem, range_kernel_config_t config);
-void plmem_async_h2d_memcpy(stream_ptr_t *stream_ptrs);
-void plmem_async_h2d_short_memcpy(stream_ptr_t *stream_ptrs, size_t uid);
+void plmem_async_h2d_memcpy(gpu_worker_t *worker);
+void plmem_async_h2d_short_memcpy(gpu_worker_t *worker, size_t uid);
 void plmem_sync_h2d_memcpy(hostMemPtr *host_mem, deviceMemPtr *dev_mem);
-void plmem_async_d2h_memcpy(stream_ptr_t *stream_ptrs);
-void plmem_async_d2h_short_memcpy(stream_ptr_t *stream_ptrs, size_t uid);
-void plmem_async_d2h_long_memcpy(stream_ptr_t *stream_ptrs);
+void plmem_async_d2h_memcpy(gpu_worker_t *worker);
+void plmem_async_d2h_short_memcpy(gpu_worker_t *worker, size_t uid);
+void plmem_async_d2h_long_memcpy(gpu_worker_t *worker);
 void plmem_sync_d2h_memcpy(hostMemPtr *host_mem, deviceMemPtr *dev_mem);
 #endif  // _PLMEM_CUH_

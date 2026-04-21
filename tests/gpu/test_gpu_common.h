@@ -58,7 +58,6 @@
 inline gpu_stream_config_t make_gpu_config() {
     gpu_stream_config_t c = {};
     // batch config
-    c.num_streams            = 1;
     c.min_n                  = 512;
     c.max_total_n            = 500000000;
     c.max_read               = 500000;
@@ -86,7 +85,7 @@ inline gpu_stream_config_t make_gpu_config() {
 /**
  * Global test environment for GPU init/teardown.
  * Registered once via ::testing::AddGlobalTestEnvironment so
- * init_stream_gpu and free_stream_gpu are called exactly once
+ * gpu_chain_init and gpu_chain_free are called exactly once
  * per test process, regardless of how many fixtures use the GPU.
  */
 class GpuEnvironment : public ::testing::Environment {
@@ -108,13 +107,13 @@ public:
         if (s_initialized) return;
         Misc misc = build_misc(mi, opt, 0, 1);
         gpu_stream_config_t config = make_gpu_config();
-        init_stream_gpu(&s_max_total_n, &s_max_reads, &s_min_n, &config, misc);
+        gpu_chain_init(&s_max_total_n, &s_max_reads, &s_min_n, &config, 1, misc);
         s_initialized = true;
     }
 
     void TearDown() override {
         if (s_initialized) {
-            free_stream_gpu(1);  // 1 thread
+            gpu_chain_free(1);  // 1 thread
             s_initialized = false;
         }
     }
@@ -133,8 +132,8 @@ inline bool GpuEnvironment::s_initialized = false;
 /**
  * Run GPU chaining on a batch of reads.
  * Mimics the streaming GPU chaining pipeline:
- *   1. Submit reads via chain_stream_gpu (launches async GPU work)
- *   2. Finish remaining batches via finish_stream_gpu
+ *   1. Submit reads via gpu_chain_submit (launches async GPU work)
+ *   2. Finish remaining batches via gpu_chain_finish
  *   3. Copy results back to caller's reads array
  */
 inline void runGpuChaining(const mm_idx_t* mi, const mm_mapopt_t* opt,
@@ -144,12 +143,12 @@ inline void runGpuChaining(const mm_idx_t* mi, const mm_mapopt_t* opt,
     int thread_id = 0;
 
     // Submit the batch for GPU chaining
-    chain_stream_gpu(mi, opt, &batch, &batch_size, thread_id, km);
+    gpu_chain_submit(mi, opt, &batch, &batch_size, thread_id, km);
 
     // Finish any remaining GPU work
     chain_read_t* out_reads = nullptr;
     int out_n = 0;
-    finish_stream_gpu(mi, opt, &out_reads, &out_n, thread_id, km);
+    gpu_chain_finish(mi, opt, &out_reads, &out_n, thread_id, km);
 
     // If finish returned results, copy chain data back to original reads
     if (out_reads && out_n > 0) {
@@ -250,7 +249,7 @@ protected:
         opt.flag |= MM_F_CIGAR;
         // GPU alignment (MM_F_GPU_ALIGN) has its own init path via the align
         // kernel — no need to call GpuEnvironment::ensureInitialized() here,
-        // which only initializes the GPU chaining stream (init_stream_gpu).
+        // which only initializes the GPU chaining stream (gpu_chain_init).
         opt.flag |= MM_F_GPU_ALIGN;
     }
 };

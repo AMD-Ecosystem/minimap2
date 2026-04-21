@@ -23,7 +23,7 @@
 /**
  * Custom main() for GPU tests.
  * Registers GpuEnvironment for global GPU init/teardown lifecycle,
- * ensuring init_stream_gpu and free_stream_gpu are called exactly once.
+ * ensuring gpu_chain_init and gpu_chain_free are called exactly once.
  */
 
 #include "test_gpu_common.h"

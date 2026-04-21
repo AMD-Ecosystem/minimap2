@@ -28,17 +28,17 @@
 #include "mm_log.h"
 
 #ifdef DEBUG_CHECK
-void planalyze_short_kernel(stream_ptr_t stream, int uid, float throughput[]){
-    cudaStreamSynchronize(stream.cudastream);
-    size_t total_n = stream.host_mems[uid].total_n;
-    chain_read_t* reads = stream.reads;
-    deviceMemPtr* dev_mem = &stream.dev_mem;
-    hostMemPtr* host_mem = &stream.host_mems[uid];
-    size_t cut_num = stream.host_mems[uid].cut_num;
+void planalyze_short_kernel(const gpu_worker_t *w, int uid, float throughput[]){
+    cudaStreamSynchronize(w->cudastream);
+    size_t total_n = w->host_mems[uid].total_n;
+    chain_read_t* reads = w->reads;
+    deviceMemPtr* dev_mem = const_cast<deviceMemPtr*>(&w->dev_mem);
+    hostMemPtr* host_mem = const_cast<hostMemPtr*>(&w->host_mems[uid]);
+    size_t cut_num = w->host_mems[uid].cut_num;
     unsigned int num_mid_seg, num_long_seg;
     cudaMemcpy(&num_mid_seg, dev_mem->d_mid_seg_count, sizeof(unsigned int),
         cudaMemcpyDeviceToHost);
-    num_long_seg = host_mem->long_segs_num[0] - (uid>0 ? stream.host_mems[uid-1].long_segs_num[0] : 0);
+    num_long_seg = host_mem->long_segs_num[0] - (uid>0 ? w->host_mems[uid-1].long_segs_num[0] : 0);
     cudaMemcpy(&num_long_seg, dev_mem->d_long_seg_count, sizeof(unsigned int),
         cudaMemcpyDeviceToHost);
 #ifdef DEBUG_VERBOSE
@@ -57,7 +57,7 @@ void planalyze_short_kernel(stream_ptr_t stream, int uid, float throughput[]){
                 cudaMemcpyDeviceToHost);
 
 
-    longMemPtr* long_mem = &stream.long_mem;
+    longMemPtr* long_mem = const_cast<longMemPtr*>(&w->long_mem);
     unsigned int num_aggregated_long_segs;
     cudaMemcpy(&num_aggregated_long_segs, dev_mem->d_long_seg_count, sizeof(unsigned int),
                 cudaMemcpyDeviceToHost);
@@ -65,7 +65,7 @@ void planalyze_short_kernel(stream_ptr_t stream, int uid, float throughput[]){
     mm_log_debug("aggreagated num of long segs {}, {}-{} belongs to this "
             "minibatch",
             num_aggregated_long_segs,
-            uid > 0 ? stream.host_mems[uid-1].long_segs_num[0] : 0,
+            uid > 0 ? w->host_mems[uid-1].long_segs_num[0] : 0,
             num_aggregated_long_segs);
 #endif // DEBUG_VERBOSE
 
@@ -80,7 +80,7 @@ void planalyze_short_kernel(stream_ptr_t stream, int uid, float throughput[]){
 
 // Calculate long segs total workload (sc pairs)
     size_t long_seg_sc_pairs = 0;
-    for(unsigned int segid = (uid>0 ? stream.host_mems[uid-1].long_segs_num[0] : 0); segid < num_aggregated_long_segs; segid++){
+    for(unsigned int segid = (uid>0 ? w->host_mems[uid-1].long_segs_num[0] : 0); segid < num_aggregated_long_segs; segid++){
         for (size_t i = long_segs[segid].start_idx; i < long_segs[segid].end_idx; i++)
             long_seg_sc_pairs += long_range[i];
     }
@@ -101,7 +101,7 @@ void planalyze_short_kernel(stream_ptr_t stream, int uid, float throughput[]){
 
     // calculate short kernel throughput
     float short_kernel_runtime_ms = 0;
-    cudaEventElapsedTime(&short_kernel_runtime_ms, stream.short_kernel_start_event[uid], stream.short_kernel_stop_event[uid]);
+    cudaEventElapsedTime(&short_kernel_runtime_ms, w->short_kernel_start_event[uid], w->short_kernel_stop_event[uid]);
     throughput[uid] = (total_sc_pairs - long_seg_sc_pairs) / short_kernel_runtime_ms / (float)1000;
 #ifdef DEBUG_VERBOSE
     mm_log_debug("Short Seg kernel #{} throughput: {:.2f} Mpairs/s", uid, throughput[uid]);
@@ -135,7 +135,7 @@ void planalyze_short_kernel(stream_ptr_t stream, int uid, float throughput[]){
 #if defined(DEBUG_VERBOSE) && 0
     int32_t* ax = (int32_t*) malloc(sizeof(int32_t) * dev_mem->buffer_size_long);
     cudaMemcpy(ax, dev_mem->d_ax_long, sizeof(int32_t) * dev_mem->buffer_size_long, cudaMemcpyDeviceToHost);
-    debug_print_segs(host_mem->long_segs, reads, host_mem->long_segs_num[0], stream.host_mems[uid].size);
+    debug_print_segs(host_mem->long_segs, reads, host_mem->long_segs_num[0], w->host_mems[uid].size);
     debug_check_anchors(host_mem->long_segs, host_mem->long_segs_num[0], ax, host_mem->ax);
 #endif
 
@@ -167,9 +167,9 @@ void planalyze_short_kernel(stream_ptr_t stream, int uid, float throughput[]){
 
 #ifdef DEBUG_CHECK
 
-void planalyze_long_kernel(stream_ptr_t stream, float* throughput){
-    deviceMemPtr* dev_mem = &stream.dev_mem;
-    longMemPtr* long_mem = &stream.long_mem;
+void planalyze_long_kernel(const gpu_worker_t *w, float* throughput){
+    deviceMemPtr* dev_mem = const_cast<deviceMemPtr*>(&w->dev_mem);
+    longMemPtr* long_mem = const_cast<longMemPtr*>(&w->long_mem);
 
     unsigned int num_long_seg = long_mem->total_long_segs_num[0];
 #ifdef DEBUG_VERBOSE
@@ -198,7 +198,7 @@ void planalyze_long_kernel(stream_ptr_t stream, float* throughput){
 
     // calculate long kernel throughput
     float long_kernel_runtime_ms = 0;
-    cudaEventElapsedTime(&long_kernel_runtime_ms, stream.long_kernel_event, stream.stopevent);
+    cudaEventElapsedTime(&long_kernel_runtime_ms, w->long_kernel_event, w->stopevent);
     float long_kernel_througput = long_seg_sc_pairs / long_kernel_runtime_ms / (float)1000;
 #ifdef DEBUG_VERBOSE
     mm_log_debug("Long Seg kernel throughput: {:.2f} Mpairs/s", long_kernel_througput);

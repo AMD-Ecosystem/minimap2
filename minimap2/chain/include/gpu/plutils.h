@@ -96,7 +96,6 @@ static inline Misc build_misc(const mm_idx_t *mi, const mm_mapopt_t *opt, const 
  * Can also be constructed directly (e.g. in tests) to avoid file I/O. */
 typedef struct {
     // batch config
-    int num_streams;
     int min_n;                    // queries with fewer anchors go to CPU
     size_t max_total_n;           // max anchors per micro batch (0 = auto-detect)
     int max_read;                 // max reads per micro batch (0 = auto-detect)
@@ -124,13 +123,13 @@ extern "C" {
 // configuration parsing (file path -> config struct)
 gpu_stream_config_t parse_gpu_config(const char *gpu_config_file);
 // initialization and cleanup
-void init_stream_gpu(size_t *max_total_n, int *max_reads,
-                     int *min_n, const gpu_stream_config_t *config, Misc misc);
-void finish_stream_gpu(const mm_idx_t *mi, const mm_mapopt_t *opt, chain_read_t **batches,
+void gpu_chain_init(size_t *max_total_n, int *max_reads,
+                     int *min_n, const gpu_stream_config_t *config, int n_threads, Misc misc);
+void gpu_chain_finish(const mm_idx_t *mi, const mm_mapopt_t *opt, chain_read_t **batches,
                         int *num_reads, int num_batch, void *km);  // for stream_gpu
-void free_stream_gpu(int n_threads); // for stream_gpu free pinned memory
+void gpu_chain_free(int n_threads); // for stream_gpu free pinned memory
 // chaining method
-void chain_stream_gpu(const mm_idx_t *mi, const mm_mapopt_t *opt, chain_read_t **in_arr_ptr, int *n_read_ptr, int thread_id, void* km);
+void gpu_chain_submit(const mm_idx_t *mi, const mm_mapopt_t *opt, chain_read_t **in_arr_ptr, int *n_read_ptr, int thread_id, void* km);
 
 /* <lchain.c> Chaining backtracking methods */
 uint64_t *mg_chain_backtrack(void *km, int64_t n, const int32_t *f,
