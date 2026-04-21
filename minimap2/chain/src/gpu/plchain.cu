@@ -210,8 +210,8 @@ int plchain_post_gpu_helper(gpu_chain_ctx_t *ctx, int wid, Misc misc, void* km){
 
 
     seg_t* long_segs = w->long_mem.long_segs_og_idx;
+    seg_t* long_segs_buf = w->long_mem.long_segs_buf_idx;
     size_t long_seg_idx = 0;
-    size_t long_i = 0;
     for (int uid = 0; uid < score_kernel_config.micro_batch; uid++) {
         if (w->host_mems[uid].size == 0) continue;
         // reorg long to each host mem ptr
@@ -219,10 +219,11 @@ int plchain_post_gpu_helper(gpu_chain_ctx_t *ctx, int wid, Misc misc, void* km){
         unsigned int long_segs_num = w->host_mems[uid].long_segs_num[0];
         size_t total_n_long_segs = 0;
         for (; long_seg_idx < long_segs_num; long_seg_idx++) {
+            size_t buf_i = long_segs_buf[long_seg_idx].start_idx;
             for (size_t i = long_segs[long_seg_idx].start_idx;
-                 i < long_segs[long_seg_idx].end_idx; i++, long_i++) {
-                w->host_mems[uid].f[i] = w->long_mem.f_long[long_i];
-                w->host_mems[uid].p[i] = w->long_mem.p_long[long_i];
+                 i < long_segs[long_seg_idx].end_idx; i++, buf_i++) {
+                w->host_mems[uid].f[i] = w->long_mem.f_long[buf_i];
+                w->host_mems[uid].p[i] = w->long_mem.p_long[buf_i];
             }
             total_n_long_segs += long_segs[long_seg_idx].end_idx - long_segs[long_seg_idx].start_idx;
         }

@@ -90,6 +90,7 @@ void plmem_malloc_long_mem(longMemPtr *long_mem, size_t buffer_size_long) {
 #endif
     // data array
     cudaMallocHost((void**)&long_mem->long_segs_og_idx, buffer_size_long / (score_kernel_config.long_seg_cutoff * score_kernel_config.cut_unit) * sizeof(seg_t));
+    cudaMallocHost((void**)&long_mem->long_segs_buf_idx, buffer_size_long / (score_kernel_config.long_seg_cutoff * score_kernel_config.cut_unit) * sizeof(seg_t));
     cudaMallocHost((void**)&long_mem->f_long, buffer_size_long * sizeof(int32_t));
     cudaMallocHost((void**)&long_mem->p_long, buffer_size_long * sizeof(uint16_t));
     cudaMallocHost((void**)&long_mem->total_long_segs_num, sizeof(unsigned int));
@@ -114,6 +115,7 @@ void plmem_free_host_mem(hostMemPtr *host_mem) {
 
 void plmem_free_long_mem(longMemPtr *long_mem) { 
     cudaFreeHost(long_mem->long_segs_og_idx);
+    cudaFreeHost(long_mem->long_segs_buf_idx);
     cudaFreeHost(long_mem->f_long);
     cudaFreeHost(long_mem->p_long);
     cudaFreeHost(long_mem->total_long_segs_num);
@@ -402,6 +404,9 @@ void plmem_async_d2h_memcpy(gpu_worker_t *worker) {
     cudaMemcpyAsync(long_mem->long_segs_og_idx, dev_mem->d_long_seg_og,
                     dev_mem->buffer_size_long / (score_kernel_config.long_seg_cutoff * score_kernel_config.cut_unit) * sizeof(seg_t),
                     cudaMemcpyDeviceToHost, *stream);
+    cudaMemcpyAsync(long_mem->long_segs_buf_idx, dev_mem->d_long_seg,
+                    dev_mem->buffer_size_long / (score_kernel_config.long_seg_cutoff * score_kernel_config.cut_unit) * sizeof(seg_t),
+                    cudaMemcpyDeviceToHost, *stream);
     cudaMemcpyAsync(host_mem->long_segs_num, dev_mem->d_long_seg_count,
                     sizeof(unsigned int), cudaMemcpyDeviceToHost, *stream);
     cudaMemcpyAsync(long_mem->f_long, dev_mem->d_f_long, sizeof(int32_t)*dev_mem->buffer_size_long,
@@ -455,6 +460,9 @@ void plmem_async_d2h_long_memcpy(gpu_worker_t *worker) {
     deviceMemPtr *dev_mem = &worker->dev_mem;
     cudaStream_t *stream = &worker->cudastream;
     cudaMemcpyAsync(long_mem->long_segs_og_idx, dev_mem->d_long_seg_og,
+                    dev_mem->buffer_size_long / (score_kernel_config.long_seg_cutoff * score_kernel_config.cut_unit) * sizeof(seg_t),
+                    cudaMemcpyDeviceToHost, *stream);
+    cudaMemcpyAsync(long_mem->long_segs_buf_idx, dev_mem->d_long_seg,
                     dev_mem->buffer_size_long / (score_kernel_config.long_seg_cutoff * score_kernel_config.cut_unit) * sizeof(seg_t),
                     cudaMemcpyDeviceToHost, *stream);
     // cudaMemcpyAsync(&long_mem->total_long_segs_num, dev_mem->d_long_seg_count,
