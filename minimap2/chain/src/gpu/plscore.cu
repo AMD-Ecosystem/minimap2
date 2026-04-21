@@ -62,22 +62,29 @@ inline __device__ int32_t comput_sc(const int32_t ai_x, const int32_t ai_y, cons
     const int32_t dq = ai_y - aj_y;
     if (dq <= 0 || dq > max_dist_x) return INT32_MIN;
     const int32_t dr = ai_x - aj_x;
-    if (sidi == sidj && (dr == 0 || dq > max_dist_y)) return INT32_MIN;
-    const int32_t dd = dr > dq ? dr - dq : dq - dr;  // abs(dr - dq)
-    if (sidi == sidj && dd > bw) return INT32_MIN;
-    if (n_seg > 1 && !is_cdna && sidi == sidj && dr > max_dist_y) return INT32_MIN;
-    
+
+    // Cache repeated comparisons for better performance
+    const bool same_seg = (sidi == sidj);  // same segment ID
+    const bool diff_seg = !same_seg;
+    const bool dr_gt_dq = (dr > dq);
+    const bool dr_eq_0 = (dr == 0);
+
+    if (same_seg && (dr_eq_0 || dq > max_dist_y)) return INT32_MIN;
+    const int32_t dd = dr_gt_dq ? dr - dq : dq - dr;  // abs(dr - dq)
+    if (same_seg && dd > bw) return INT32_MIN;
+    if (n_seg > 1 && !is_cdna && same_seg && dr > max_dist_y) return INT32_MIN;
+
     const int32_t dg = dr < dq ? dr : dq;
     int32_t sc = q_span < dg ? q_span : dg;
-    
+
     if (dd || dg > q_span) {
         float lin_pen, log_pen;
         lin_pen = chn_pen_gap * (float)dd + chn_pen_skip * (float)dg;
         log_pen = dd >= 1 ? cuda_mg_log2(dd + 1) : 0.0f;  // Match CPU mg_log2
-        if (is_cdna || sidi != sidj) {
-            if (sidi != sidj && dr == 0)
+        if (is_cdna || diff_seg) {
+            if (diff_seg && dr_eq_0)
                 ++sc;  // minor bonus for overlapping paired ends
-            else if (dr > dq || sidi != sidj)
+            else if (dr_gt_dq || diff_seg)
                 sc -= (int)(lin_pen < log_pen ? lin_pen : log_pen);  // deletion or jump
             else
                 sc -= (int)(lin_pen + 0.5f * log_pen);
@@ -91,7 +98,7 @@ inline __device__ int32_t comput_sc(const int32_t ai_x, const int32_t ai_y, cons
 
 /* arithmetic functions end */
 
-inline __device__ void compute_sc_seg_one_wf(const int32_t* anchors_x, const int32_t* anchors_y, const int8_t* sid, const uint8_t* qspan, const int32_t* range, 
+inline __device__ void compute_sc_seg_one_wf(const int32_t* anchors_x, const int32_t* anchors_y, const int8_t* sid, const uint8_t* qspan, const int32_t* range,
                     const size_t start_idx, const size_t end_idx,
                     int32_t* f, uint16_t* p
 ){
@@ -107,24 +114,33 @@ inline __device__ void compute_sc_seg_one_wf(const int32_t* anchors_x, const int
 #endif // USEHIP
     for (size_t i=start_idx; i < end_idx; i++) {
         int32_t range_i = range[i];
+
+        const int32_t q_span_i = qspan[i];
+        const int32_t anchors_x_i = anchors_x[i];
+        const int32_t anchors_y_i = anchors_y[i];
+        const int32_t sid_i = sid[i];
+        const int32_t f_i = f[i];
+
         for (int32_t j = tid; j < range_i; j += blockDim.x) {
-            int32_t q_span_j = qspan[i];  // q_span of anchor j (the source anchor)
+            // Compute i+j+1 once per iteration
+            const size_t idx_ij1 = i + j + 1;
+
             int32_t sc = comput_sc(
-                                anchors_x[i+j+1], 
-                                anchors_y[i+j+1], 
-                                anchors_x[i], 
-                                anchors_y[i],
-                                sid [i+j+1],
-                                sid [i],
-                                q_span_j,
-                                blk_misc.max_dist_x, blk_misc.max_dist_y, blk_misc.bw, blk_misc.chn_pen_gap, 
+                                anchors_x[idx_ij1],
+                                anchors_y[idx_ij1],
+                                anchors_x_i,
+                                anchors_y_i,
+                                sid[idx_ij1],
+                                sid_i,
+                                q_span_i,
+                                blk_misc.max_dist_x, blk_misc.max_dist_y, blk_misc.bw, blk_misc.chn_pen_gap,
                                 blk_misc.chn_pen_skip, blk_misc.is_cdna, blk_misc.n_seg);
             if (sc == INT32_MIN) continue;
-            sc += f[i];
-            int32_t init_score = qspan[i+j+1];  // initial score is q_span of target anchor
-            if (sc >= f[i+j+1] && sc != init_score) {
-                f[i+j+1] = sc;
-                p[i+j+1] = j+1;
+            sc += f_i;
+            int32_t init_score = qspan[idx_ij1];
+            if (sc >= f[idx_ij1] && sc != init_score) {
+                f[idx_ij1] = sc;
+                p[idx_ij1] = j+1;
             }
         }
 #ifndef USEHIP
@@ -134,7 +150,7 @@ inline __device__ void compute_sc_seg_one_wf(const int32_t* anchors_x, const int
 }
 
 
-inline __device__ void compute_sc_seg_multi_wf(const int32_t* anchors_x, const int32_t* anchors_y, const int8_t* sid, const uint8_t* qspan, const int32_t* range, 
+inline __device__ void compute_sc_seg_multi_wf(const int32_t* anchors_x, const int32_t* anchors_y, const int8_t* sid, const uint8_t* qspan, const int32_t* range,
                     const size_t start_idx, const size_t end_idx,
                     int32_t* f, uint16_t* p
 ){
@@ -148,24 +164,34 @@ inline __device__ void compute_sc_seg_multi_wf(const int32_t* anchors_x, const i
     __syncthreads();
     for (size_t i=start_idx; i < end_idx; i++) {
         int32_t range_i = range[i];
+
+        // Hoist invariant loads outside inner loop
+        const int32_t q_span_i = qspan[i];
+        const int32_t anchors_x_i = anchors_x[i];
+        const int32_t anchors_y_i = anchors_y[i];
+        const int32_t sid_i = sid[i];
+        const int32_t f_i = f[i];
+
         for (int32_t j = tid; j < range_i; j += blockDim.x) {
-            int32_t q_span_j = qspan[i];  // q_span of anchor j (the source anchor)
+            // Compute i+j+1 once per iteration
+            const size_t idx_ij1 = i + j + 1;
+
             int32_t sc = comput_sc(
-                                anchors_x[i+j+1], 
-                                anchors_y[i+j+1], 
-                                anchors_x[i], 
-                                anchors_y[i],
-                                sid [i+j+1],
-                                sid [i],
-                                q_span_j,
-                                blk_misc.max_dist_x, blk_misc.max_dist_y, blk_misc.bw, blk_misc.chn_pen_gap, 
+                                anchors_x[idx_ij1],
+                                anchors_y[idx_ij1],
+                                anchors_x_i,
+                                anchors_y_i,
+                                sid[idx_ij1],
+                                sid_i,
+                                q_span_i,
+                                blk_misc.max_dist_x, blk_misc.max_dist_y, blk_misc.bw, blk_misc.chn_pen_gap,
                                 blk_misc.chn_pen_skip, blk_misc.is_cdna, blk_misc.n_seg);
             if (sc == INT32_MIN) continue;
-            sc += f[i];
-            int32_t init_score = qspan[i+j+1];  // initial score is q_span of target anchor
-            if (sc >= f[i+j+1] && sc != init_score) {
-                f[i+j+1] = sc;
-                p[i+j+1] = j+1;
+            sc += f_i;
+            int32_t init_score = qspan[idx_ij1];
+            if (sc >= f[idx_ij1] && sc != init_score) {
+                f[idx_ij1] = sc;
+                p[idx_ij1] = j+1;
             }
         }
         __syncthreads();
