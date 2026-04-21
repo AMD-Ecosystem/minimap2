@@ -107,7 +107,7 @@ public:
         if (s_initialized) return;
         Misc misc = build_misc(mi, opt, 0, 1);
         gpu_stream_config_t config = make_gpu_config();
-        gpu_chain_init(&s_max_total_n, &s_max_reads, &s_min_n, &config, 1, misc);
+        gpu_chain_init(&s_max_total_n, &s_max_reads, &s_min_n, &config, 1, 0, misc);
         s_initialized = true;
     }
 

@@ -551,7 +551,7 @@ int main(int argc, char *argv[])
             gpu_stream_config_t gpu_config = parse_gpu_config(opt.gpu_config_file);
             gpu_chain_init(&opt.gpu_chain_max_anchors,
                             &opt.gpu_chain_max_reads, &opt.gpu_chain_min_n,
-                            &gpu_config, n_threads, misc);
+                            &gpu_config, n_threads, 0, misc);
         }
 #endif  // (MM_ENABLE_HIP)
 		ret = 0;

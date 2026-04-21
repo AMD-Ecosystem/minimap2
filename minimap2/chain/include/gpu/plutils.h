@@ -124,7 +124,7 @@ extern "C" {
 gpu_stream_config_t parse_gpu_config(const char *gpu_config_file);
 // initialization and cleanup
 void gpu_chain_init(size_t *max_total_n, int *max_reads,
-                     int *min_n, const gpu_stream_config_t *config, int n_threads, Misc misc);
+                     int *min_n, const gpu_stream_config_t *config, int n_threads, int n_gpu_workers, Misc misc);
 void gpu_chain_finish(const mm_idx_t *mi, const mm_mapopt_t *opt, chain_read_t **batches,
                         int *num_reads, int num_batch, void *km);  // for stream_gpu
 void gpu_chain_free(int n_threads); // for stream_gpu free pinned memory

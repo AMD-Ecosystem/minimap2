@@ -22,6 +22,7 @@
 
 #ifndef _PLMEM_CUH_
 #define _PLMEM_CUH_
+#include <pthread.h>
 #include "hipify.cuh"
 #include "plchain.h"
 #include "plutils.h"
@@ -143,6 +144,12 @@ typedef struct gpu_chain_ctx_t {
     gpu_worker_t *workers;
     size_t max_anchors_per_worker, max_num_cut, long_seg_buffer_size;
     int max_range_grid;
+
+    // Worker pool: n_threads threads share n_workers GPU workers
+    int n_threads;
+    int *thread_worker_map;    // [n_threads] tid -> wid, -1 = no worker assigned
+    pthread_mutex_t pool_mutex;
+    pthread_cond_t pool_cond;
 } gpu_chain_ctx_t;
 
 extern gpu_chain_ctx_t g_gpu_chain_ctx;
@@ -153,8 +160,12 @@ gpu_stream_config_t plmem_parse_stream_config(const char* gpu_config_file);
 
 // initialization and cleanup
 void plmem_initialize(size_t *max_total_n, int *max_read, int *min_n);
-void plmem_stream_initialize(size_t *max_total_n, int *max_read, int *min_n, const gpu_stream_config_t* config, int n_threads);
+void plmem_stream_initialize(size_t *max_total_n, int *max_read, int *min_n, const gpu_stream_config_t* config, int n_threads, int n_gpu_workers);
 void plmem_stream_cleanup();
+
+// Worker pool acquire/release
+int plmem_pool_acquire(gpu_chain_ctx_t *ctx, int tid);
+void plmem_pool_release(gpu_chain_ctx_t *ctx, int tid);
 
 // alloc and free
 void plmem_malloc_host_mem(hostMemPtr *host_mem, size_t anchor_per_batch,

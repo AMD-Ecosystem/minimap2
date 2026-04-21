@@ -186,36 +186,6 @@ void plchain_backtracking(hostMemPtr *host_mem, chain_read_t *reads, Misc misc, 
 ///////////         Stream Management    /////////////////////////////////
 //////////////////////////////////////////////////////////////////////////
 
-/**
- * Wait and find a free worker
- *  ctx:        [in] gpu chain context
- *  batchid:    [in]
- * RETURN
- *  worker index to schedule to
-*/
-int plchain_schedule_stream(const gpu_chain_ctx_t *ctx, const int batchid){
-    /* Haven't filled all the workers */
-    if (batchid < ctx->n_workers) {
-        return batchid;
-    }
-    
-    // wait until one worker is free
-    int wid = -1;
-    while(wid == -1){
-        for (int t = 0; t < ctx->n_workers; t++){
-            if (!cudaEventQuery(ctx->workers[t].stopevent)) {
-                wid = t;
-                // FIXME: unnecessary recreate?
-                cudaEventDestroy(ctx->workers[t].stopevent);
-                cudaEventCreate(&ctx->workers[t].stopevent);
-                cudaCheck();
-                break;
-            }
-        }
-    }
-    return wid;
-}
-
 
 /*
  * Accepts a worker that has already been synced, and finished processing a batch
@@ -324,8 +294,8 @@ int plchain_post_gpu_helper(gpu_chain_ctx_t *ctx, int wid, Misc misc, void* km){
  * 2. launch kernels (asynchornizely) for the input batch 
  */
 
-void plchain_cal_score_async(chain_read_t **reads_, int *n_read_, Misc misc, gpu_chain_ctx_t *ctx, int thread_id, void* km){
-    gpu_worker_t *w = &ctx->workers[thread_id];
+void plchain_cal_score_async(chain_read_t **reads_, int *n_read_, Misc misc, gpu_chain_ctx_t *ctx, int wid, void* km){
+    gpu_worker_t *w = &ctx->workers[wid];
     chain_read_t* reads = *reads_;
     *reads_ = NULL;
     int n_read = *n_read_;
@@ -334,7 +304,7 @@ void plchain_cal_score_async(chain_read_t **reads_, int *n_read_, Misc misc, gpu
     /* sync worker and process previous batch */
     if (w->busy) {
         cudaStreamSynchronize(w->cudastream);
-        *n_read_ = plchain_post_gpu_helper(ctx, thread_id, misc, km);
+        *n_read_ = plchain_post_gpu_helper(ctx, wid, misc, km);
         *reads_ = w->reads;
         w->busy = false;
     }
@@ -493,8 +463,8 @@ gpu_stream_config_t parse_gpu_config(const char *gpu_config_file) {
     return plmem_parse_stream_config(gpu_config_file);
 }
 
-void gpu_chain_init(size_t* total_n, int* max_reads, int *min_n, const gpu_stream_config_t *config, int n_threads, Misc misc) {
-    plmem_stream_initialize(total_n, max_reads, min_n, config, n_threads);
+void gpu_chain_init(size_t* total_n, int* max_reads, int *min_n, const gpu_stream_config_t *config, int n_threads, int n_gpu_workers, Misc misc) {
+    plmem_stream_initialize(total_n, max_reads, min_n, config, n_threads, n_gpu_workers);
     plrange_upload_misc(misc);
     plscore_upload_misc(misc);
 #ifdef DEBUG_PRINT
@@ -618,7 +588,10 @@ void gpu_chain_submit(const mm_idx_t *mi, const mm_mapopt_t *opt, chain_read_t *
     // GPU chaining uses DP algorithm; RMQ mode requires mg_lchain_rmq which is CPU-only
     assert(!(opt->flag & MM_F_RMQ));
     Misc misc = build_misc(mi, opt, 0, 1);
-    plchain_cal_score_async(in_arr_, n_read_, misc, &g_gpu_chain_ctx, thread_id, km);
+
+    // Acquire a GPU worker from the pool (blocks if none available)
+    int wid = plmem_pool_acquire(&g_gpu_chain_ctx, thread_id);
+    plchain_cal_score_async(in_arr_, n_read_, misc, &g_gpu_chain_ctx, wid, km);
     if (in_arr_) {
         int n_read = *n_read_;
         chain_read_t* out_arr = *in_arr_;
@@ -642,21 +615,25 @@ void gpu_chain_finish(const mm_idx_t *mi, const mm_mapopt_t *opt, chain_read_t**
     // GPU chaining uses DP algorithm; RMQ mode requires mg_lchain_rmq which is CPU-only
     assert(!(opt->flag & MM_F_RMQ));
     Misc misc = build_misc(mi, opt, 0, 1);
-    /* Sync all the pending batches + backtracking */
-    if (!g_gpu_chain_ctx.workers[t].busy) {
+
+    // Look up which worker this thread holds
+    int wid = g_gpu_chain_ctx.thread_worker_map[t];
+    if (wid < 0 || !g_gpu_chain_ctx.workers[wid].busy) {
         *reads_ = NULL;
         *n_read_ = 0;
+        // Release worker if held but not busy
+        if (wid >= 0) plmem_pool_release(&g_gpu_chain_ctx, t);
         return;
     }
 
     chain_read_t* reads;
     int n_read = 0;
-    cudaStreamSynchronize(g_gpu_chain_ctx.workers[t].cudastream);
+    cudaStreamSynchronize(g_gpu_chain_ctx.workers[wid].cudastream);
     cudaCheck();
 
-    n_read = plchain_post_gpu_helper(&g_gpu_chain_ctx, t, misc, km);
-    reads = g_gpu_chain_ctx.workers[t].reads;
-    g_gpu_chain_ctx.workers[t].busy = false;
+    n_read = plchain_post_gpu_helper(&g_gpu_chain_ctx, wid, misc, km);
+    reads = g_gpu_chain_ctx.workers[wid].reads;
+    g_gpu_chain_ctx.workers[wid].busy = false;
 
     for (int i = 0; i < n_read; i++) {
         post_chaining_helper(mi, opt, &reads[i], misc, km);
@@ -665,6 +642,8 @@ void gpu_chain_finish(const mm_idx_t *mi, const mm_mapopt_t *opt, chain_read_t**
     *reads_ = reads;
     *n_read_ = n_read;
 
+    // Release worker back to pool
+    plmem_pool_release(&g_gpu_chain_ctx, t);
 }
 
 

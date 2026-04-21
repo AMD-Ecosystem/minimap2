@@ -807,9 +807,11 @@ static void plmem_derive_batch_from_config(const gpu_stream_config_t* config,
 // initialize global gpu_chain_ctx from a config struct
 void plmem_stream_initialize(size_t *max_total_n_,
                              int *max_read_, int *min_anchors_,
-                             const gpu_stream_config_t* config, int n_threads) {
+                             const gpu_stream_config_t* config, int n_threads,
+                             int n_gpu_workers) {
 
-    int n_workers = n_threads;
+    int n_workers = n_gpu_workers > 0 ? n_gpu_workers : (n_threads > 1 ? 2 : 1);
+    if (n_workers > n_threads) n_workers = n_threads;  // no more workers than threads
     size_t max_anchors_stream, max_range_grid, max_num_cut, long_seg_buffer_size;
 
     plmem_apply_stream_config(config);
@@ -874,6 +876,16 @@ cudaMemGetInfo(&gpu_free_mem, &gpu_total_mem);
     g_gpu_chain_ctx.max_range_grid = max_range_grid;
     g_gpu_chain_ctx.max_num_cut = max_num_cut;
     g_gpu_chain_ctx.long_seg_buffer_size = long_seg_buffer_size;
+
+    // Initialize worker pool
+    g_gpu_chain_ctx.n_threads = n_threads;
+    g_gpu_chain_ctx.thread_worker_map = new int[n_threads];
+    for (int i = 0; i < n_threads; i++)
+        g_gpu_chain_ctx.thread_worker_map[i] = -1;
+    pthread_mutex_init(&g_gpu_chain_ctx.pool_mutex, NULL);
+    pthread_cond_init(&g_gpu_chain_ctx.pool_cond, NULL);
+
+    mm_log_info("[gpu] Worker pool: {} GPU workers for {} threads", n_workers, n_threads);
     cudaCheck();
 }
 
@@ -893,4 +905,55 @@ void plmem_stream_cleanup() {
         plmem_free_device_mem(&w->dev_mem);
     }
     delete[] g_gpu_chain_ctx.workers;
+    delete[] g_gpu_chain_ctx.thread_worker_map;
+    pthread_mutex_destroy(&g_gpu_chain_ctx.pool_mutex);
+    pthread_cond_destroy(&g_gpu_chain_ctx.pool_cond);
+}
+
+/**
+ * Acquire a GPU worker for the given thread.
+ * If the thread already holds a worker, returns it immediately.
+ * Otherwise blocks until a worker becomes available.
+ * Returns the worker index.
+ */
+int plmem_pool_acquire(gpu_chain_ctx_t *ctx, int tid) {
+    pthread_mutex_lock(&ctx->pool_mutex);
+
+    // Already holding a worker?
+    if (ctx->thread_worker_map[tid] >= 0) {
+        int wid = ctx->thread_worker_map[tid];
+        pthread_mutex_unlock(&ctx->pool_mutex);
+        return wid;
+    }
+
+    // Find a free worker (not assigned to any thread)
+    while (true) {
+        for (int w = 0; w < ctx->n_workers; w++) {
+            bool taken = false;
+            for (int t = 0; t < ctx->n_threads; t++) {
+                if (ctx->thread_worker_map[t] == w) {
+                    taken = true;
+                    break;
+                }
+            }
+            if (!taken) {
+                ctx->thread_worker_map[tid] = w;
+                pthread_mutex_unlock(&ctx->pool_mutex);
+                return w;
+            }
+        }
+        // No free worker — wait for one to be released
+        pthread_cond_wait(&ctx->pool_cond, &ctx->pool_mutex);
+    }
+}
+
+/**
+ * Release the GPU worker held by the given thread back to the pool.
+ * Signals waiting threads that a worker is available.
+ */
+void plmem_pool_release(gpu_chain_ctx_t *ctx, int tid) {
+    pthread_mutex_lock(&ctx->pool_mutex);
+    ctx->thread_worker_map[tid] = -1;
+    pthread_cond_signal(&ctx->pool_cond);
+    pthread_mutex_unlock(&ctx->pool_mutex);
 }
