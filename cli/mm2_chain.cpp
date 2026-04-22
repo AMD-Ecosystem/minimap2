@@ -385,9 +385,9 @@ int main(int argc, char* argv[])
 		// Build misc structure for GPU (using typical values for single query)
 		Misc misc = build_misc(mi, &opt, 0, 1);
 		gpu_stream_config_t gpu_config = parse_gpu_config(opt.gpu_config_file);
-		init_stream_gpu(&opt.gpu_chain_max_anchors,
+		gpu_chain_init(&opt.gpu_chain_max_anchors,
 		    &opt.gpu_chain_max_reads, &opt.gpu_chain_min_n,
-		    &gpu_config, misc);
+		    &gpu_config, 1, 0, misc);
 		mm_log_info("GPU initialized for chaining");
 	}
 #endif
@@ -401,7 +401,7 @@ int main(int argc, char* argv[])
 		mm_log_error("No queries found in input JSON");
 #ifdef MM_ENABLE_HIP
 		if (opt.flag & MM_F_GPU_CHAIN) {
-			free_stream_gpu(1);
+			gpu_chain_free(1);
 		}
 #endif
 		mm_idx_destroy(mi);
@@ -475,7 +475,7 @@ int main(int argc, char* argv[])
 		mm_log_error("Failed to write output file");
 #ifdef MM_ENABLE_HIP
 		if (opt.flag & MM_F_GPU_CHAIN) {
-			free_stream_gpu(1);
+			gpu_chain_free(1);
 		}
 #endif
 		mm_idx_destroy(mi);
@@ -488,7 +488,7 @@ int main(int argc, char* argv[])
 #ifdef MM_ENABLE_HIP
 	// Cleanup GPU resources
 	if (opt.flag & MM_F_GPU_CHAIN) {
-		free_stream_gpu(1); // Single thread for CLI tool
+		gpu_chain_free(1); // Single thread for CLI tool
 	}
 #endif
 

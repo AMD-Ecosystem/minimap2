@@ -23,7 +23,7 @@
 /**
  * GPU Chaining Unit Tests
  *
- * Tests for the GPU chaining pipeline (chain_stream_gpu).
+ * Tests for the GPU chaining pipeline (gpu_chain_submit).
  * Mirrors the CPU chaining tests in tests/core/test_map_chain.cpp,
  * comparing GPU chaining results against CPU chaining for correctness.
  *

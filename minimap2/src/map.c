@@ -823,7 +823,7 @@ static void process_chaining_batch_cpu(step_t* s, mm_batch_trbuf_t* batch, mm_st
 static int process_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_t* timer, int tid)
 {
 	mm_batch_trbuf_t kernel_batch = tr->acc_batch;
-	chain_stream_gpu(s->p->mi, s->p->opt, &kernel_batch.reads, &kernel_batch.count, tid, tr->launched_batch.km);
+	gpu_chain_submit(s->p->mi, s->p->opt, &kernel_batch.reads, &kernel_batch.count, tid, tr->launched_batch.km);
 
 	if (kernel_batch.reads) {
 		// GPU returned results - process any CPU fallback reads
@@ -877,7 +877,7 @@ static int process_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_
 static void finish_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_t* timer, int tid)
 {
 	mm_batch_trbuf_t kernel_batch;
-	finish_stream_gpu(s->p->mi, s->p->opt, &kernel_batch.reads, &kernel_batch.count, tid, tr->launched_batch.km);
+	gpu_chain_finish(s->p->mi, s->p->opt, &kernel_batch.reads, &kernel_batch.count, tid, tr->launched_batch.km);
 
 	// CPU fallback for reads that didn't fit in microbatch
 	for (; kernel_batch.count < tr->launched_batch.count; kernel_batch.count++) {

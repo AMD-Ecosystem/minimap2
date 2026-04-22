@@ -397,14 +397,6 @@ int main(int argc, char *argv[])
 		// Keep legacy GPU-chaining behavior while preserving CPU parity when GPU is not requested.
 		opt.max_chain_skip = INT32_MAX;
 	}
-    if ((opt.flag & MM_F_GPU_CHAIN) && n_threads > 1) {
-        mm_log_warn("GPU chaining requires single-threaded mode. Setting -t 1.");
-        n_threads = 1;
-    }
-    if ((opt.flag & MM_F_GPU_ALIGN) && n_threads > 1) {
-        mm_log_warn("GPU alignment requires single-threaded mode. Setting -t 1.");
-        n_threads = 1;
-    }
 #endif
 
     if ((opt.flag & MM_F_SPLICE) && (opt.flag & MM_F_FRAG_MODE)) {
@@ -549,9 +541,9 @@ int main(int argc, char *argv[])
             // TODO: make misc different for each read
             Misc misc = build_misc(mi, &opt, 0, 1);
             gpu_stream_config_t gpu_config = parse_gpu_config(opt.gpu_config_file);
-            init_stream_gpu(&opt.gpu_chain_max_anchors,
+            gpu_chain_init(&opt.gpu_chain_max_anchors,
                             &opt.gpu_chain_max_reads, &opt.gpu_chain_min_n,
-                            &gpu_config, misc);
+                            &gpu_config, n_threads, 0, misc);
         }
 #endif  // (MM_ENABLE_HIP)
 		ret = 0;
@@ -569,7 +561,7 @@ int main(int argc, char *argv[])
 			exit(EXIT_FAILURE);
 		}
 #if defined(MM_ENABLE_HIP)
-        free_stream_gpu(n_threads);
+        gpu_chain_free(n_threads);
 #endif  // (MM_ENABLE_HIP)
     }
 	n_parts = idx_rdr->n_parts;
