@@ -766,6 +766,7 @@ int mm_json_dump_timer_stats(const mm_timer_stats_t* ts,
     cJSON_AddNumberToObject(root, "avg_total_per_thread_per_batch_sec", per_batch_thread);
     cJSON_AddNumberToObject(root, "avg_total_per_query_sec", per_query);
     cJSON_AddNumberToObject(root, "approx_non_stage_overhead_sec", overhead);
+    json_add_uint64(root, "pool_reset_count", ts->pool_reset_count);
 
     std::string filepath = get_output_dir() + "/stats/timer_summary.json";
     int ret = write_json_file(filepath, root);

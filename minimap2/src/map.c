@@ -155,11 +155,12 @@ static void mm_trbuf_batch_reset(mm_batch_trbuf_t* batch_, int batch_max_reads, 
 			    last_read->seq.name, last_read->seq.qlen_sum, batch_->batchid, kmst.capacity, kmst.available, kmst.n_cores, kmst.largest);
 		assert(kmst.n_blocks == kmst.n_cores); // memory leak if not equal
 		assert(kmst.capacity == kmst.meta_size + kmst.available); // memory accounting error
-		if (kmst.largest > 1U << 28 || (opt->cap_kalloc > 0 && kmst.capacity > opt->cap_kalloc)) {
+		if ((opt->cap_kalloc_largest > 0 && kmst.largest > (size_t)opt->cap_kalloc_largest) || (opt->cap_kalloc > 0 && kmst.capacity > opt->cap_kalloc)) {
 			if (mm_dbg_flag & MM_DBG_PRINT_QNAME)
 				mm_log("[W::%s] reset thread-local memory after read %s", __func__, last_read->seq.name);
 			km_destroy(batch_->km);
 			batch_->km = km_init();
+			batch_->pool_reset_count++;
 		}
 	}
 
@@ -460,7 +461,14 @@ void mm_map_frag(const mm_idx_t* mi, int n_segs, const int* qlens, const char** 
 		MM_PROFILE_ALIGN("mm_map_align");
 		mm_map_align(mi, opt, &read, regs, n_regs, &b->timers.align, b->km);
 		MM_PROFILE_RANGE_POP();
+	} else {
+		// mm_map_align normally frees a, u, mini_pos. When it doesn't run,
+		// we must free any km-allocated fields to avoid pool leaks.
+		kfree(b->km, read.a);
+		kfree(b->km, read.u);
+		kfree(b->km, read.mini_pos);
 	}
+	kfree(b->km, read.minimizers_a);
 
 	// Memory pool management: check and reset if pool grows too large
 	if (b->km) {
@@ -469,17 +477,20 @@ void mm_map_frag(const mm_idx_t* mi, int n_segs, const int* qlens, const char** 
 		if (mm_dbg_flag & MM_DBG_PRINT_QNAME)
 			mm_log_debug("QM\t%s\t%d\tcap=%ld,nCore=%ld,largest=%ld", qname, read.seq.qlen_sum, kmst.capacity, kmst.n_cores, kmst.largest);
 		assert(kmst.n_blocks == kmst.n_cores); // memory leak if not equal
-		if (kmst.largest > 1U << 28 || (opt->cap_kalloc > 0 && kmst.capacity > opt->cap_kalloc)) {
+		if ((opt->cap_kalloc_largest > 0 && kmst.largest > (size_t)opt->cap_kalloc_largest) || (opt->cap_kalloc > 0 && kmst.capacity > opt->cap_kalloc)) {
 			if (mm_dbg_flag & MM_DBG_PRINT_QNAME)
 				mm_log("[W::%s] reset thread-local memory after read %s", __func__, qname);
 			km_destroy(b->km);
 			b->km = km_init();
+			b->pool_reset_count++;
 		}
 	}
 
 	// Accumulate per-read timers into opt->timer_stats for direct API callers
 	if (opt->timer_stats) {
 		mm_timer_stats_record_batch(opt->timer_stats, &b->timers, &b->timers, &b->timers, (uint64_t)n_segs, 1);
+		opt->timer_stats->pool_reset_count += b->pool_reset_count;
+		b->pool_reset_count = 0;
 		memset(&b->timers, 0, sizeof(mm_tbuf_timers_t));
 	}
 
@@ -634,6 +645,16 @@ static void mm_consolidate_timers(step_t* s, pipeline_t* p)
 	}
 
 	mm_timer_stats_record_batch(ts, &batch_sum, &batch_min, &batch_max, (uint64_t)s->n_seq, p->n_threads);
+
+	// Consolidate pool reset counts from per-thread batch buffers
+	for (int i = 0; i < p->n_threads; ++i) {
+		ts->pool_reset_count += s->trbuf[i]->acc_batch.pool_reset_count;
+		ts->pool_reset_count += s->trbuf[i]->pending_batch.pool_reset_count;
+		ts->pool_reset_count += s->trbuf[i]->launched_batch.pool_reset_count;
+		s->trbuf[i]->acc_batch.pool_reset_count = 0;
+		s->trbuf[i]->pending_batch.pool_reset_count = 0;
+		s->trbuf[i]->launched_batch.pool_reset_count = 0;
+	}
 
 	if (mm_dbg_flag & MM_DBG_PRINT_QNAME) {
 		const double inv_threads = 1.0 / (double)p->n_threads;

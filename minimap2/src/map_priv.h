@@ -65,6 +65,7 @@ struct mm_tbuf_s {
 	void* km;
 	int rep_len, frag_gap; // updated per read.
 	mm_tbuf_timers_t timers;
+	uint64_t pool_reset_count;
 }; // per thread
 
 // Forward declarations
@@ -97,6 +98,7 @@ typedef struct {
 	int count; // number of reads in the batch
 	size_t total_n; // total number of anchors in the batch
 	chain_read_t* reads; // array of reads
+	uint64_t pool_reset_count; // number of pool resets in this batch
 } mm_batch_trbuf_t;
 
 // Thread read buffer - 3-batch pipeline for overlapping seed/chain/align stages
