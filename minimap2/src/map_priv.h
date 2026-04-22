@@ -109,6 +109,7 @@ typedef struct {
 
 	mm_batch_trbuf_t pending_batch; // pending batch (ready for chaining)
 	int is_pending; // has pending batch
+	int flushed; // set after flush (i_in=-1) completes to prevent double-flush
 } mm_trbuf_t;
 
 // Pipeline step structure - data for one batch of sequences

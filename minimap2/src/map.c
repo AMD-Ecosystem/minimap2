@@ -1051,6 +1051,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 		mm_trbuf_is_full(tr, s);
 		MM_PROFILE_RANGE_POP();
 	} else {
+		if (tr->flushed) return; // already flushed; skip redundant flush
 		tr->is_full = 1; // Signal end of input
 	}
 
@@ -1113,6 +1114,9 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 			MM_PROFILE_RANGE_POP();
 		}
 	}
+
+	if (i_in == -1)
+		tr->flushed = 1;
 }
 
 /**
@@ -1221,7 +1225,9 @@ static void* worker_pipeline(void* shared, int step, void* in)
 		else
 			kt_for(p->n_threads, worker_for, in, ((step_t*)in)->n_frag);
 
-		// Flush any remaining reads in per-thread buffers so partial batches are processed
+		// Safety net: kt_for() already flushes in parallel (worker_for -1 per thread),
+		// but re-invoke here to catch any edge case. The flushed flag in trbuf
+		// ensures this is a no-op if the flush already completed.
 		for (int tid = 0; tid < p->n_threads; ++tid)
 			worker_for(in, -1, tid);
 		return in;
