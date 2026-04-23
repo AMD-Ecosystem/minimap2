@@ -66,11 +66,11 @@ The profiling instrumentation uses colors to distinguish pipeline stages:
 ### AMD rocprof (rocprofv3)
 
 ```bash
-# Basic profiling
-rocprofv3 --hip-trace --marker-trace ./minimap2 -a ref.fa reads.fa > out.sam
+# Basic profiling (note the required double dash before the application)
+rocprofv3 --hip-trace --marker-trace -- ./minimap2 -a ref.fa reads.fa > out.sam
 
-# View results
-rocprofv3 --output-format=json --output-directory=./results ...
+# View results (add '--' before the application if running a command)
+rocprofv3 --output-format json --output-directory ./results [other options] -- ./minimap2 -a ref.fa reads.fa
 ```
 
 ### Intel VTune

@@ -14,12 +14,16 @@ Packaging files are located in the `packaging/` directory:
 | `Dockerfile.sles` | SLES-compatible SUSE BCI 15.x | `.rpm` (SLES) | SLES-compatible SUSE BCI 15.x |
 | `minimap2.def` | — | Apptainer SIF | — |
 
-Each Dockerfile uses a **multi-stage build**:
+Each Dockerfile uses a **multi-stage build**. `Dockerfile.deb` has four stages:
 
-1. **builder** — Installs ROCm + build tools, compiles minimap2, generates the package
-2. **test** — Installs only the package on a clean distro image and runs smoke tests
+1. **rocm-base** — Shared ROCm repo setup + dpkg-exclude patches (cached across downstream stages)
+2. **builder** — Full SDK; compiles minimap2; produces the `.deb` and a CI artifact bundle (`.deb`, `version.txt`, `minimap2-tests.tar.gz`)
+3. **artifacts** — `scratch` stage used by CI (`buildctl --output type=local` / `docker build --output type=local`) to extract artifacts directly to the host; never produced by a plain `docker build` unless selected with `--target artifacts`
+4. **runtime** — Slim image; installs only the `.deb` and runs an assertive smoke test (verifies binaries, man pages, docs, shared library, GPU config)
 
-The test image contains:
+`Dockerfile.rpm` and `Dockerfile.sles` use a simpler **builder** → **test** two-stage layout. The DEB **builder** stage name matches, so `--target builder` works consistently across all three Dockerfiles.
+
+The runtime/test image contains:
 
 - `minimap2` — main aligner
 - `mm2_seed`, `mm2_chain`, `mm2_align` — staged mapping CLI tools
@@ -37,23 +41,28 @@ The test image contains:
 ```bash
 # Ubuntu 24.04 (Noble) — default
 docker build -f packaging/Dockerfile.deb \
-  --build-arg UBUNTU_CODENAME=noble \
+  --build-arg BASE_IMAGE=ubuntu:noble \
   --build-arg ROCM_VERSION=7.2.1 \
   -t minimap2-deb-test .
 
 # Ubuntu 22.04 (Jammy)
 docker build -f packaging/Dockerfile.deb \
-  --build-arg UBUNTU_CODENAME=jammy \
+  --build-arg BASE_IMAGE=ubuntu:jammy \
   --build-arg ROCM_VERSION=7.2.1 \
   -t minimap2-deb-test-jammy .
 ```
+
+The Ubuntu codename is derived automatically inside the image via `lsb_release -cs`,
+so you only need to pass the base image tag.
 
 ### DEB build arguments
 
 | Argument | Default | Description |
 |----------|---------|-------------|
-| `UBUNTU_CODENAME` | `noble` | Ubuntu release codename (`jammy` or `noble`) |
-| `ROCM_VERSION` | `7.2.1` | ROCm version |
+| `BASE_IMAGE` | `ubuntu:noble` | Ubuntu base image (e.g. `ubuntu:noble`, `ubuntu:jammy`) |
+| `ROCM_VERSION` | `7.2.1` | ROCm version (matching packages must exist at `repo.radeon.com`) |
+| `BUILD_TESTING` | `OFF` | `ON` builds the CTest tree shipped inside `minimap2-tests.tar.gz` (used by CI) |
+| `GPUARCH` | `gfx942;gfx950` | Semicolon-separated list of AMD GPU archs (MI300X/MI325X + MI350X/MI355X) |
 
 ## Building the RPM Image (RHEL/UBI)
 
@@ -83,6 +92,7 @@ docker build -f packaging/Dockerfile.rpm \
 |----------|---------|-------------|
 | `RHEL_VERSION` | `9` | RHEL major version (`8`, `9`, or `10`) |
 | `ROCM_VERSION` | `7.2.1` | ROCm version |
+| `GPUARCH` | `gfx942;gfx950` | Semicolon-separated list of AMD GPU archs (MI300X/MI325X + MI350X/MI355X) |
 
 ## Building the SLES RPM Image (SLES 15 / SUSE BCI)
 
@@ -100,6 +110,7 @@ docker build -f packaging/Dockerfile.sles \
 |----------|---------|-------------|
 | `SLES_VERSION` | `15.7` | SLES-compatible SUSE 15.x base version |
 | `ROCM_VERSION` | `7.2.1` | ROCm version (must have SLE packages at `repo.radeon.com`) |
+| `GPUARCH` | `gfx942;gfx950` | Semicolon-separated list of AMD GPU archs (MI300X/MI325X + MI350X/MI355X) |
 
 ## Running the Image
 
@@ -161,6 +172,13 @@ docker run --rm -v /path/to/data:/data minimap2-deb-test \
 
 ## Verifying the Image
 
+> The DEB `runtime` stage already runs an assertive smoke test during build:
+> it verifies `minimap2 --version`, that `mm2_seed` / `mm2_chain` / `mm2_align`
+> respond to `-h`, and that the `.deb` payload contains the expected man pages,
+> docs, shared library, and GPU config. A successful `docker build` therefore
+> implies these checks passed — the commands below are for manual
+> re-verification and for GPU checks that can only run on a real host.
+
 ```bash
 # Check version
 docker run --rm minimap2-deb-test minimap2 --version
@@ -176,13 +194,40 @@ docker run --rm minimap2-deb-test which minimap2 mm2_seed mm2_chain mm2_align
 
 ## Extracting Packages from Docker
 
-The build images contain the generated `.deb` / `.rpm` files in the builder
-stage. To copy them to the host without rebuilding:
+### DEB — BuildKit `artifacts` stage (recommended)
+
+`Dockerfile.deb` exposes a dedicated `scratch`-based `artifacts` stage that
+ships the `.deb`, `version.txt`, and `minimap2-tests.tar.gz`. This is how CI
+extracts artifacts, and it works locally too — no intermediate container
+needed:
 
 ```bash
-# Build the builder stage only, tagged for extraction
-docker build -f packaging/Dockerfile.deb --target builder -t minimap2-deb-builder .
-docker build -f packaging/Dockerfile.rpm --target builder -t minimap2-rpm-builder .
+DOCKER_BUILDKIT=1 docker build -f packaging/Dockerfile.deb \
+  --target artifacts \
+  --output type=local,dest=./out \
+  --build-arg BASE_IMAGE=ubuntu:noble \
+  --build-arg ROCM_VERSION=7.2.1 \
+  .
+
+ls ./out
+# amd-minimap2_<ver>_amd64.deb  version.txt  minimap2-tests.tar.gz
+```
+
+`BUILD_TESTING` is optional (default `OFF`). Pass `--build-arg BUILD_TESTING=ON`
+to populate the CTest tree inside `minimap2-tests.tar.gz` (this is what CI
+does); with `OFF` the tarball still ships with the source tree for
+reproducibility but omits the CTest metadata.
+
+### DEB / RPM / SLES — classic `docker cp` extraction
+
+The builder stages expose the generated packages at `/build/packages/`. To
+copy them to the host without rebuilding:
+
+```bash
+# Build only the builder stage, tagged for extraction. All three Dockerfiles
+# use the stage name `builder`.
+docker build -f packaging/Dockerfile.deb  --target builder -t minimap2-deb-builder  .
+docker build -f packaging/Dockerfile.rpm  --target builder -t minimap2-rpm-builder  .
 docker build -f packaging/Dockerfile.sles --target builder -t minimap2-sles-builder .
 
 # Create a temporary container and copy packages out
@@ -192,19 +237,11 @@ docker rm tmp-pkg
 ```
 
 Replace `minimap2-deb-builder` with `minimap2-rpm-builder` or
-`minimap2-sles-builder` as needed. The packages are at
-`/build/packages/` inside the builder stage.
+`minimap2-sles-builder` as needed.
 
-If the full test image is already built, you can also extract from it:
-
-```bash
-docker create --name tmp-pkg minimap2-rpm-test
-docker cp tmp-pkg:/tmp/ ./packages/    # .rpm is briefly in /tmp during test stage
-docker rm tmp-pkg
-```
-
-> **Note:** The test stage deletes the `.rpm`/`.deb` after install, so
-> extracting from the **builder** stage is the reliable method.
+> **Note:** The runtime/test stage deletes the `.rpm`/`.deb` after install,
+> so extracting from the **builder** stage (or, for DEB, the **artifacts**
+> stage above) is the reliable method.
 
 ## Docker run flags reference
 

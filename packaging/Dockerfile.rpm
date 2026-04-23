@@ -13,6 +13,13 @@
 #   docker run --rm --device=/dev/kfd --device=/dev/dri minimap2-rpm-test
 #
 # Supported RHEL_VERSION: 8, 9, 10
+#
+# Build args:
+#   RHEL_VERSION   8 | 9 | 10 (default 9)
+#   ROCM_VERSION   e.g. 7.2.1
+#   GPUARCH        Semicolon-separated list of AMD GPU archs, e.g.
+#                  "gfx942;gfx950". Defaults to "gfx942;gfx950"
+#                  (MI300X/MI325X + MI350X/MI355X).
 # =============================================================================
 
 ARG RHEL_VERSION=9
@@ -23,6 +30,7 @@ FROM registry.access.redhat.com/ubi${RHEL_VERSION}/ubi AS builder
 
 ARG RHEL_VERSION=9
 ARG ROCM_VERSION=7.2.1
+ARG GPUARCH=gfx942;gfx950
 
 # Install the AMD GPU / ROCm repo, EPEL, and enable CRB for ROCm dependencies.
 # The amdgpu-install RPM creates repo files using $releasever, which resolves to
@@ -60,7 +68,7 @@ WORKDIR /src
 RUN cmake -S . -B /build \
       -DCMAKE_BUILD_TYPE=Release \
       -DGPU=AMD \
-      -DGPUARCH="gfx942;gfx950" \
+      -DGPUARCH="${GPUARCH}" \
       -DBUILD_RPM_PACKAGE=ON \
       -DBUILD_EXTRA=OFF \
       -DBUILD_TESTING=OFF \

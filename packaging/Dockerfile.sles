@@ -11,6 +11,13 @@
 #     -t minimap2-sles-test .
 #
 #   docker run --rm --device=/dev/kfd --device=/dev/dri minimap2-sles-test
+#
+# Build args:
+#   SLES_VERSION   SLES-compatible SUSE BCI 15.x base (default 15.7)
+#   ROCM_VERSION   e.g. 7.2.1
+#   GPUARCH        Semicolon-separated list of AMD GPU archs, e.g.
+#                  "gfx942;gfx950". Defaults to "gfx942;gfx950"
+#                  (MI300X/MI325X + MI350X/MI355X).
 # =============================================================================
 
 ARG SLES_VERSION=15.7
@@ -21,6 +28,7 @@ FROM registry.suse.com/bci/bci-base:${SLES_VERSION} AS builder
 
 ARG SLES_VERSION
 ARG ROCM_VERSION
+ARG GPUARCH=gfx942;gfx950
 
 # Install the AMD GPU / ROCm repo via the amdgpu-install RPM, then install
 # build toolchain and ROCm HIP SDK.
@@ -45,7 +53,7 @@ WORKDIR /src
 RUN cmake -S . -B /build \
       -DCMAKE_BUILD_TYPE=Release \
       -DGPU=AMD \
-      -DGPUARCH="gfx942;gfx950" \
+      -DGPUARCH="${GPUARCH}" \
       -DBUILD_SLES_RPM_PACKAGE=ON \
       -DBUILD_EXTRA=OFF \
       -DBUILD_TESTING=OFF \
