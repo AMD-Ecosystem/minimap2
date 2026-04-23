@@ -118,6 +118,7 @@ static ko_longopt_t long_options[] = {
 	{ "rmq",            ko_optional_argument, 347 },
 	{ "qstrand",        ko_no_argument,       348 },
 	{ "cap-kalloc",     ko_required_argument, 349 },
+	{ "cap-kalloc-largest", ko_required_argument, 365 },
 	{ "q-occ-frac",     ko_required_argument, 350 },
 	{ "chain-skip-scale",ko_required_argument,351 },
 	{ "print-chains",   ko_no_argument,       352 },
@@ -297,6 +298,7 @@ int main(int argc, char *argv[])
 		else if (c == 346) opt.mask_len = mm_parse_num(o.arg); // --mask-len
 		else if (c == 348) opt.flag |= MM_F_QSTRAND | MM_F_NO_INV; // --qstrand
 		else if (c == 349) opt.cap_kalloc = mm_parse_num(o.arg); // --cap-kalloc
+		else if (c == 365) opt.cap_kalloc_largest = mm_parse_num(o.arg); // --cap-kalloc-largest
 		else if (c == 350) opt.q_occ_frac = atof(o.arg); // --q-occ-frac
 		else if (c == 352) mm_dbg_flag |= MM_DBG_PRINT_CHAIN; // --print-chains
 		else if (c == 353) opt.flag |= MM_F_NO_HASH_NAME; // --no-hash-name
@@ -611,6 +613,7 @@ int main(int argc, char *argv[])
 		mm_log_debug("----------------------------------------------------");
 		mm_log_debug("Batches processed = %llu", (unsigned long long)ts.batch_count);
 		mm_log_debug("Queries processed = %llu", (unsigned long long)ts.query_count);
+		mm_log_debug("Pool resets = %llu", (unsigned long long)ts.pool_reset_count);
 		mm_log_debug("Avg total per thread per batch = %.3f secs", per_batch_thread);
 		mm_log_debug("Avg total per query = %.6f secs", per_query);
 		mm_log_debug("Approx non-stage overhead (wall - stage/thread) = %.3f secs", overhead);

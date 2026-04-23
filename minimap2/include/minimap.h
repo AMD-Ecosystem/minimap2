@@ -214,6 +214,7 @@ typedef struct {
     double chain_call_min, chain_call_max, chain_call_avg;
     double align_call_min, align_call_max, align_call_avg;
     uint64_t seed_call_count, chain_call_count, align_call_count;
+    uint64_t pool_reset_count;
 } mm_timer_stats_t;
 
 static inline void mm_timer_stats_init(mm_timer_stats_t *ts) {
@@ -270,6 +271,7 @@ typedef struct {
 	int64_t mini_batch_size; // size of a batch of query bases to process in parallel
 	int64_t max_sw_mat;
 	int64_t cap_kalloc;
+	int64_t cap_kalloc_largest;
 
 	const char *split_prefix;
 

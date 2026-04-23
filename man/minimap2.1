@@ -436,7 +436,12 @@ Set 0 to disable [100m].
 .BI --cap-kalloc \ NUM
 Free thread-local kalloc memory reservoir if after the alignment the size of the reservoir above
 .IR NUM .
-Set 0 to disable [0].
+Set 0 to disable [1g].
+.TP
+.BI --cap-kalloc-largest \ NUM
+Free thread-local kalloc memory reservoir if the largest single allocation block exceeds
+.IR NUM .
+Set 0 to disable [256m].
 .SS Input/output options
 .TP 10
 .B -a

@@ -476,6 +476,8 @@ watch -n 1 rocm-smi
 | `--debug-log FILE` | Redirect debug output to FILE | For troubleshooting |
 | `--json-dump-dir DIR` | Enable JSON dump and set output directory | Timer stats are always written; add `--json-dump-intermediates` for per-query data |
 | `--json-dump-intermediates` | Dump per-query seeds, chains, and alignments to JSON | Requires `--json-dump-dir`; produces files used by benchmark/comparison scripts |
+| `--cap-kalloc NUM` | Free thread-local memory pool if total size exceeds NUM after alignment. Set 0 to disable [1g] | Reduce memory for many small reads |
+| `--cap-kalloc-largest NUM` | Free thread-local memory pool if largest allocation block exceeds NUM. Set 0 to disable [256m] | Tune pool reset frequency for large reads |
 | `--lj-min-ratio NUM` | Long join min ratio | Ultra-long read optimization |
 
 ## <a name="env-vars"></a>Environment Variables
