@@ -82,10 +82,12 @@ TEST_P(GpuAlignParamTest, VerifyAllAlignmentsVsCpuBaseline) {
     freeAlignmentResults(regs[0], n_regs[0]);
 }
 
+// VerifyAllAlignmentsVsCpuBaseline requires an alignment baseline to diff
+// against, so only instantiate the suite for datasets that have one.
 INSTANTIATE_TEST_SUITE_P(
     AllTestData,
     GpuAlignParamTest,
-    ::testing::ValuesIn(getAllTestData()),
+    ::testing::ValuesIn(getTestDataWithAlignments()),
     testDataNameGenerator
 );
 
@@ -356,10 +358,12 @@ TEST_P(GpuChainCpuAlignParamTest, VerifyGpuChainCpuAlignVsBaseline) {
     freeAlignmentResults(regs[0], n_regs[0]);
 }
 
+// GPU chain + CPU align needs both expected anchors (to seed through the GPU
+// chaining path) and expected alignments (as the final baseline).
 INSTANTIATE_TEST_SUITE_P(
     AllTestData,
     GpuChainCpuAlignParamTest,
-    ::testing::ValuesIn(getAllTestData()),
+    ::testing::ValuesIn(getTestDataWithAlignmentsAndAnchors()),
     testDataNameGenerator
 );
 
@@ -403,9 +407,11 @@ TEST_P(GpuFullPipelineParamTest, VerifyFullGpuPipelineVsCpuBaseline) {
     freeAlignmentResults(regs[0], n_regs[0]);
 }
 
+// Full GPU pipeline requires the same anchors + alignments baseline as the
+// GPU chain + CPU align pipeline above.
 INSTANTIATE_TEST_SUITE_P(
     AllTestData,
     GpuFullPipelineParamTest,
-    ::testing::ValuesIn(getAllTestData()),
+    ::testing::ValuesIn(getTestDataWithAlignmentsAndAnchors()),
     testDataNameGenerator
 );

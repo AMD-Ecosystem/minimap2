@@ -90,10 +90,12 @@ TEST_P(MapAlignParamTest, AlignRealSequence)
 	freeAlignmentResults(regs[0], n_regs[0]);
 }
 
+// AlignRealSequence is the only test in this fixture and requires expected
+// alignment baselines, so restrict instantiation to datasets that have them.
 INSTANTIATE_TEST_SUITE_P(
     AllTestData,
     MapAlignParamTest,
-    ::testing::ValuesIn(getAllTestData()),
+    ::testing::ValuesIn(getTestDataWithAlignments()),
     testDataNameGenerator);
 
 // ============================================================================

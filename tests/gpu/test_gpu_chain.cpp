@@ -111,10 +111,14 @@ TEST_P(GpuChainParamTest, VerifyAllChainsVsCpuBaseline) {
     verifyChains(read, tc, "GPU chain vs CPU baseline");
 }
 
+// Both GPU chain TEST_P cases compare against expected chains and anchors;
+// only instantiate for datasets that provide that baseline. Datasets that
+// have too few anchors for the GPU are still skipped at runtime since the
+// threshold comes from GpuEnvironment after initialization.
 INSTANTIATE_TEST_SUITE_P(
     AllTestData,
     GpuChainParamTest,
-    ::testing::ValuesIn(getAllTestData()),
+    ::testing::ValuesIn(getTestDataWithChains()),
     testDataNameGenerator
 );
 

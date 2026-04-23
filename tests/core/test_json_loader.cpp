@@ -222,7 +222,7 @@ TEST_F(JsonLoaderTest, LoadMtHumanOrangFromDirectory) {
         
         bool found_mt_human_orang = false;
         for (const auto* data : all_data) {
-            if (std::string(data->name) == "MT-human-vs-orang") {
+            if (std::string(data->name) == "MT_human_vs_orang") {
                 found_mt_human_orang = true;
                 
                 // Verify key properties
@@ -249,7 +249,7 @@ TEST_F(JsonLoaderTest, LoadMtHumanOrangFromDirectory) {
         }
         
         if (!found_mt_human_orang) {
-            GTEST_SKIP() << "MT-human-vs-orang test data not found in test suite";
+            GTEST_SKIP() << "MT_human_vs_orang test data not found in test suite";
         }
         
     } catch (const TestDataLoadError& e) {

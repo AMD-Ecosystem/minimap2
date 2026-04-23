@@ -174,10 +174,13 @@ TEST_P(MapChainParamTest, ChainPropertiesAndValidation)
 	}
 }
 
+// Both chain TEST_P cases are only meaningful when the dataset has expected
+// chains and anchors: ChainFromConstantAnchors asserts chain content matches,
+// and ChainPropertiesAndValidation is a trivial no-op without anchors.
 INSTANTIATE_TEST_SUITE_P(
     AllTestData,
     MapChainParamTest,
-    ::testing::ValuesIn(getAllTestData()),
+    ::testing::ValuesIn(getTestDataWithChains()),
     testDataNameGenerator);
 
 // ============================================================================
