@@ -645,12 +645,17 @@ void gpu_chain_finish(const mm_idx_t *mi, const mm_mapopt_t *opt, chain_read_t**
 
 
 void gpu_chain_free(int n_threads){
-    plmem_stream_cleanup();
-
-    size_t gpu_free_mem, gpu_total_mem;
-    cudaMemGetInfo(&gpu_free_mem, &gpu_total_mem);
+	(void)n_threads;
+	/* CPU-only runs never call gpu_chain_init(); skip HIP teardown and driver queries. */
+	if (g_gpu_chain_ctx.n_workers == 0)
+		return;
+	plmem_stream_cleanup();
 #ifdef DEBUG_PRINT
-        mm_gpu_log_info("GPU free mem: {:.2f} GB, total mem: {:.2f} GB (after cleanup)", (float)gpu_free_mem / OneG, (float)gpu_total_mem / OneG);
+	{
+		size_t gpu_free_mem = 0, gpu_total_mem = 0;
+		cudaMemGetInfo(&gpu_free_mem, &gpu_total_mem);
+		mm_gpu_log_info("GPU free mem: {:.2f} GB, total mem: {:.2f} GB (after cleanup)", (float)gpu_free_mem / OneG, (float)gpu_total_mem / OneG);
+	}
 #endif
 }
 
