@@ -47,4 +47,61 @@ inline std::vector<const MappingTestData*> getAllTestData() {
     return registry.getMappingTestDataPointers();
 }
 
+// ============================================================================
+// Filtered test data access
+//
+// Parameterized tests that validate against expected outputs should only be
+// instantiated for datasets that actually have those outputs, otherwise they
+// become noisy "Skipped" entries in the test report. The helpers below filter
+// the registry at parameterization time so skipped cases are never registered.
+// ============================================================================
+
+/**
+ * Get test data entries that have expected anchors.
+ */
+inline std::vector<const MappingTestData*> getTestDataWithAnchors() {
+    std::vector<const MappingTestData*> result;
+    for (auto* td : getAllTestData()) {
+        if (td && td->hasAnchors()) result.push_back(td);
+    }
+    return result;
+}
+
+/**
+ * Get test data entries that have both expected chains and anchors.
+ * Chain-stage parameterized tests require both: anchors drive the pipeline and
+ * chains are compared against the expected baseline.
+ */
+inline std::vector<const MappingTestData*> getTestDataWithChains() {
+    std::vector<const MappingTestData*> result;
+    for (auto* td : getAllTestData()) {
+        if (td && td->hasChains() && td->hasAnchors()) result.push_back(td);
+    }
+    return result;
+}
+
+/**
+ * Get test data entries that have expected alignments.
+ */
+inline std::vector<const MappingTestData*> getTestDataWithAlignments() {
+    std::vector<const MappingTestData*> result;
+    for (auto* td : getAllTestData()) {
+        if (td && td->hasAlignments()) result.push_back(td);
+    }
+    return result;
+}
+
+/**
+ * Get test data entries that have both expected alignments and anchors.
+ * Used by tests that exercise a GPU/CPU pipeline starting from seeding and
+ * compare the final alignment against the baseline.
+ */
+inline std::vector<const MappingTestData*> getTestDataWithAlignmentsAndAnchors() {
+    std::vector<const MappingTestData*> result;
+    for (auto* td : getAllTestData()) {
+        if (td && td->hasAlignments() && td->hasAnchors()) result.push_back(td);
+    }
+    return result;
+}
+
 #endif // TEST_DATA_H

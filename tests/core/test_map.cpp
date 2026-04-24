@@ -160,10 +160,13 @@ TEST_P(MapParamTest, VerifyCpuOutput) {
     verifyAlignments(result.regs(), result.size(), tc, "mm_map");
 }
 
+// Both BasicMapping and VerifyCpuOutput require expected alignments, so only
+// instantiate the suite for datasets that actually have them. This keeps the
+// no-op cases out of the test report instead of reporting them as "Skipped".
 INSTANTIATE_TEST_SUITE_P(
     AllTestData,
     MapParamTest,
-    ::testing::ValuesIn(getAllTestData()),
+    ::testing::ValuesIn(getTestDataWithAlignments()),
     testDataNameGenerator
 );
 

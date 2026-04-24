@@ -1,14 +1,11 @@
 {
     "name": "minimap2_devenv",
-    "initializeCommand": "export HOST_UID=$(id -u) && export HOST_GID=$(id -g)",
     "build": {
         "context": "..",
         "dockerfile": "Dockerfile",
         "args": {
             "BASE_IMAGE": "rocm/dev-ubuntu-24.04:7.2-complete",
-            "USERNAME": "${localEnv:USER}",
-            "USER_UID": "${localEnv:HOST_UID}",
-            "USER_GID": "${localEnv:HOST_GID}"
+            "USERNAME": "${localEnv:USER}"
         }
     },
     "runArgs": [
@@ -24,7 +21,9 @@
         "--security-opt",
         "apparmor=unconfined",
         "--privileged",
-        "--shm-size=128G"
+        "--shm-size=128G",
+        "--env-file",
+        ".devcontainer/devcontainer.env"
     ],
     "containerEnv": {
         "ROCM_PATH": "/opt/rocm"
@@ -40,16 +39,6 @@
         {
             "source": "${localEnv:HOME}/.ssh",
             "target": "/home/${localEnv:USER}/.ssh",
-            "type": "bind"
-        },
-        {
-            "source": "/scratch/users/${localEnv:USER}/",
-            "target": "/data/${localEnv:USER}/",
-            "type": "bind"
-        },
-        {
-            "source": "/scratch/users/rocm-ls/",
-            "target": "/data/rocm-ls/",
             "type": "bind"
         }
     ],
