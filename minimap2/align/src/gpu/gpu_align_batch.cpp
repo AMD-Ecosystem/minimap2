@@ -355,11 +355,15 @@ struct GpuWorker {
 
 		/* Zero the working buffers; qseq_rev and tseq were already
 		 * zero-padded in AlignTask(), so a single memcpy of the full
-		 * rounded length is sufficient. */
+		 * rounded length is sufficient.
+		 * p must be zeroed because the buffer is reused across alignments;
+		 * stale traceback bits cause ksw_backtrack_with_gpu to follow the
+		 * wrong path when the current alignment is shorter than the prior. */
 		hipMemsetAsync(dev.s, 0, r.tlen_rounded, dev.stream);
 		hipMemsetAsync(dev.H, 0,
 		    (size_t)r.tlen_rounded * sizeof(int32_t), dev.stream);
 		hipMemsetAsync(dev.ez_d, 0, sizeof(ksw_extz_t), dev.stream);
+		if (dev.p) hipMemsetAsync(dev.p, 0, r.p_bytes, dev.stream);
 		hipMemcpyAsync(dev.qseq_d, r.qseq_rev.data(), r.qlen_rounded,
 		    hipMemcpyHostToDevice, dev.stream);
 		hipMemcpyAsync(dev.tseq_d, r.tseq.data(), r.tlen_rounded,

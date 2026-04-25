@@ -183,8 +183,8 @@ __global__ void ksw_extd2_gpu(// void *km,
 				const int tid = t + threadIdx.x;
 				if (tid < iter){
 					const uint8_t tmp = target[tid] == query[qlen - 1 - r + tid] ? sc_mch : sc_mis;
-					uint8_t mask = target[tid] == m1 ? 1 : 0;
-					mask *= (query[qlen - 1 - r + tid] == m1 ? 1 : 0);
+					/* CPU uses OR: sc_N if either base is the wildcard (m1). */
+					uint8_t mask = (target[tid] == m1) | (query[qlen - 1 - r + tid] == m1);
 					s[tid] = mask ? sc_N : tmp;
 				}
 				
@@ -208,144 +208,142 @@ __global__ void ksw_extd2_gpu(// void *km,
 		assert(en_ - st_ + 1 <= n_col_);
 
 		if (!with_cigar) { // score only
-			
+
 			int8_t x1_local = x1, x21_local = x21, v1_local = v1;
 
 			for (int t = st; t <= en; t += blockDim.x) {
 
 				const int tid = threadIdx.x + t;
-				
+				const int last_lane = (en - t < blockDim.x - 1) ? (en - t) : (blockDim.x - 1);
+
 				if (tid <= en){
 
-					int8_t x_val = x[tid];
-					int8_t x2_val = x2[tid];
-					int8_t v_val = v[tid];
+					/* Read prior-diagonal boundary values BEFORE any writes.
+					 * Thread 0 of the next chunk needs x[r-1][t+last_lane],
+					 * x2[r-1][t+last_lane], v[r-1][t+last_lane] — the values
+					 * that will be overwritten below. */
+					int8_t x_bnd  = __shfl(x[tid],  last_lane);
+					int8_t x2_bnd = __shfl(x2[tid], last_lane);
+					int8_t v_bnd  = __shfl(v[tid],  last_lane);
 
-					int8_t xt1 = __shfl_up(x_val, 1);
-					int8_t vt1 = __shfl_up(v_val, 1);
-					int8_t x2t1 = __shfl_up(x2_val, 1);
+					int8_t xt1  = threadIdx.x == 0 ? x1_local  : x[tid - 1];
+					int8_t x2t1 = threadIdx.x == 0 ? x21_local : x2[tid - 1];
+					int8_t vt1  = threadIdx.x == 0 ? v1_local  : v[tid - 1];
 
-					if(threadIdx.x == 0){
-						xt1 = x1_local;
-						x1_local  = x[tid + blockDim.x - 1];
-						x2t1 = x21_local;
-						x21_local = x2[tid + blockDim.x - 1];
-						vt1 = v1_local;
-						v1_local = v[tid + blockDim.x - 1];
-					}
-						
-					int8_t a = xt1 + vt1;										
-					int8_t ut = u[tid]; 									
-					int8_t b = y[tid] + ut; 							
-					
-					int8_t z = s[tid];							
-					
-					int8_t a2 = x2t1 + vt1; 							
-					int8_t b2 = y2[tid] + ut;				
+					int8_t a = xt1 + vt1;
+					int8_t ut = u[tid];
+					int8_t b = y[tid] + ut;
+
+					int8_t z = s[tid];
+
+					int8_t a2 = x2t1 + vt1;
+					int8_t b2 = y2[tid] + ut;
 					z = z > a ? z : a;
 					z = z > b ? z : b;
 					z = z > a2 ? z : a2;
 					z = z > b2 ? z : b2;
 					z = z < sc_mch ? z : sc_mch;
-					u[tid] = z - vt1; 		
-					v[tid] = z - ut;  		
-					a = a - (z - q);   		
-					b = b - (z - q);   		
-					a2 = a2 - (z - q2);   	
-					b2 = b2 - (z - q2);   	
-					x[tid]  = (a > 0 ? a : 0) - qe;
-					y[tid]  = (b > 0 ? b : 0) - qe;
-					x2[tid] = (a2 > 0 ? a2 : 0) - qe2;
+					u[tid] = z - vt1;
+					int8_t v_new = z - ut;
+					v[tid] = v_new;
+					a = a - (z - q);
+					b = b - (z - q);
+					a2 = a2 - (z - q2);
+					b2 = b2 - (z - q2);
+					int8_t x_new  = (a > 0 ? a : 0) - qe;
+					int8_t y_new  = (b > 0 ? b : 0) - qe;
+					int8_t x2_new = (a2 > 0 ? a2 : 0) - qe2;
+					x[tid]  = x_new;
+					y[tid]  = y_new;
+					x2[tid] = x2_new;
 					y2[tid] = (b2 > 0 ? b2 : 0) - qe2;
-					
+
+					/* Carry prior-diagonal boundary values for thread 0 of next chunk. */
+					x1_local  = x_bnd;
+					x21_local = x2_bnd;
+					v1_local  = v_bnd;
 				}
-				
+
 			}
 
 			__syncthreads();
 
 		} else if (!(flag&KSW_EZ_RIGHT)) { /* gap left-alignment */
-			// std::cout<<"Gap left-alignment first"<<std::endl;
-			// printf("Gap left-alignment first\n");
-			
-			// int8_t* const pr = p + ((size_t)r * n_col_ - st_)*16; // __m128i *pr = p + (size_t)r * n_col_ - st_;
 			const size_t size = (size_t)r * n_col_ * 16 - st;
 			off[r] = st, off_end[r] = en;
 
 			int8_t x1_local = x1, x21_local = x21, v1_local = v1;
-			
+
 			for (int t = st; t <= en; t += blockDim.x) {
 
 				const int tid = threadIdx.x + t;
+				const int last_lane = (en - t < blockDim.x - 1) ? (en - t) : (blockDim.x - 1);
 
 				if (tid <= en){
 
-					int8_t x_val = x[tid];
-					int8_t x2_val = x2[tid];
-					int8_t v_val = v[tid];
+					/* Read prior-diagonal boundary values BEFORE any writes. */
+					int8_t x_bnd  = __shfl(x[tid],  last_lane);
+					int8_t x2_bnd = __shfl(x2[tid], last_lane);
+					int8_t v_bnd  = __shfl(v[tid],  last_lane);
 
-					int8_t xt1 = __shfl_up(x_val, 1);
-					int8_t vt1 = __shfl_up(v_val, 1);
-					int8_t x2t1 = __shfl_up(x2_val, 1);
+					int8_t xt1  = threadIdx.x == 0 ? x1_local  : x[tid - 1];
+					int8_t x2t1 = threadIdx.x == 0 ? x21_local : x2[tid - 1];
+					int8_t vt1  = threadIdx.x == 0 ? v1_local  : v[tid - 1];
 
-					if(threadIdx.x == 0){
-						xt1 = x1_local;
-						x1_local  = x[tid + blockDim.x - 1];
-						x2t1 = x21_local;
-						x21_local = x2[tid + blockDim.x - 1];
-						vt1 = v1_local;
-						v1_local = v[tid + blockDim.x - 1];
-					}
-				
-					int8_t a = xt1 + vt1;										
-					int8_t ut = u[tid]; 									
-					int8_t b = y[tid] + ut; 							
-					
-					int8_t z = s[tid];							
-					
-					int8_t a2 = x2t1 + vt1; 							
+					int8_t a = xt1 + vt1;
+					int8_t ut = u[tid];
+					int8_t b = y[tid] + ut;
+
+					int8_t z = s[tid];
+
+					int8_t a2 = x2t1 + vt1;
 					int8_t b2 = y2[tid] + ut;
-				
-					int8_t d = a > z ? 1 : 0; 		
-					
+
+					int8_t d = a > z ? 1 : 0;
+
 					z = z > a ? z : a;
-					d = b > z ? 2 : d; 	
+					d = b > z ? 2 : d;
 					z = z > b ? z : b;
-					d = a2 > z ? 3 : d; 	
+					d = a2 > z ? 3 : d;
 					z = z > a2 ? z : a2;
-					d = b2 > z ? 4 : d; 	
+					d = b2 > z ? 4 : d;
 					z = z > b2 ? z : b2;
 					z = z < sc_mch ? z : sc_mch;
 
 					u[tid] = z - vt1;
-					v[tid] = z - ut; 
+					int8_t v_new = z - ut;
+					v[tid] = v_new;
 
-					a = a - (z - q);   									
-					b = b - (z - q);   
-					a2 = a2 - (z - q2);   						
-					b2 = b2 - (z - q2);   						
+					a = a - (z - q);
+					b = b - (z - q);
+					a2 = a2 - (z - q2);
+					b2 = b2 - (z - q2);
 
-					x[tid] = (a > 0 ? a : 0)  - qe;
-					d |= a > 0 ? 0x08 : 0; // set the bitmask for CIGAR
-					y[tid] = (b > 0 ? b : 0) - qe;
-					d |= b > 0 ? 0x10 : 0; // set the bitmask for CIGAR
-					x2[tid] = (a2 > 0 ? a2 : 0) - qe2;
-					d |= a2 > 0 ? 0x20 : 0; // set the bitmask for CIGAR
+					int8_t x_new  = (a > 0 ? a : 0) - qe;
+					int8_t x2_new = (a2 > 0 ? a2 : 0) - qe2;
+
+					x[tid]  = x_new;
+					d |= a > 0 ? 0x08 : 0;
+					y[tid]  = (b > 0 ? b : 0) - qe;
+					d |= b > 0 ? 0x10 : 0;
+					x2[tid] = x2_new;
+					d |= a2 > 0 ? 0x20 : 0;
 					y2[tid] = (b2 > 0 ? b2 : 0) - qe2;
-					d |= b2 > 0 ? 0x40 : 0; // set the bitmask for CIGAR
+					d |= b2 > 0 ? 0x40 : 0;
 
-					p[size + tid] = d; 
+					p[size + tid] = d;
 
-
+					/* Carry prior-diagonal boundary values for thread 0 of next chunk. */
+					x1_local  = x_bnd;
+					x21_local = x2_bnd;
+					v1_local  = v_bnd;
 				}
-				
+
 			}
 
 			__syncthreads();
 
 		} else { /* gap right-alignment */
-			// std::cout<<"Gap right-alignment first"<<std::endl;
-			// printf("Gap right-alignment first\n");
 			const size_t size = (size_t)r * (n_col_*16) - st;
 			off[r] = st, off_end[r] = en;
 
@@ -354,65 +352,67 @@ __global__ void ksw_extd2_gpu(// void *km,
 			for (int t = st; t <= en; t += blockDim.x) {
 
 				const int tid = threadIdx.x + t;
+				const int last_lane = (en - t < blockDim.x - 1) ? (en - t) : (blockDim.x - 1);
 
 				if (tid <= en){
 
-					const int8_t x_val = x[tid];
-					const int8_t x2_val = x2[tid];
-					const int8_t v_val = v[tid];
+					/* Read prior-diagonal boundary values BEFORE any writes. */
+					int8_t x_bnd  = __shfl(x[tid],  last_lane);
+					int8_t x2_bnd = __shfl(x2[tid], last_lane);
+					int8_t v_bnd  = __shfl(v[tid],  last_lane);
 
-					int8_t xt1 = __shfl_up(x_val, 1);
-					int8_t vt1 = __shfl_up(v_val, 1);
-					int8_t x2t1 = __shfl_up(x2_val, 1);
+					int8_t xt1  = threadIdx.x == 0 ? x1_local  : x[tid - 1];
+					int8_t x2t1 = threadIdx.x == 0 ? x21_local : x2[tid - 1];
+					int8_t vt1  = threadIdx.x == 0 ? v1_local  : v[tid - 1];
 
-					if(threadIdx.x == 0){
-						xt1 = x1_local;
-						x1_local  = x[tid + blockDim.x - 1];
-						x2t1 = x21_local;
-						x21_local = x2[tid + blockDim.x - 1];
-						vt1 = v1_local;
-						v1_local = v[tid + blockDim.x - 1];
-					}
+					int8_t a = xt1 + vt1;
+					int8_t ut = u[tid];
+					int8_t b = y[tid] + ut;
 
-					int8_t a = xt1 + vt1;										
-					int8_t ut = u[tid]; 									
-					int8_t b = y[tid] + ut; 							
-					
-					int8_t z = s[tid];							
-					
-					int8_t a2 = x2t1 + vt1; 							
+					int8_t z = s[tid];
+
+					int8_t a2 = x2t1 + vt1;
 					int8_t b2 = y2[tid] + ut;
-				
+
 					int8_t d;
 
-					d = z > a ? 0 : 1; 		
+					d = z > a ? 0 : 1;
 					z = z > a ? z : a;
-					d = z > b ? d : 2; 	
+					d = z > b ? d : 2;
 					z = z > b ? z : b;
-					d = z > a2 ? d : 3; 	
+					d = z > a2 ? d : 3;
 					z = z > a2 ? z : a2;
-					d = z > b2 ? d : 4; 	
+					d = z > b2 ? d : 4;
 					z = z > b2 ? z : b2;
 					z = z < sc_mch ? z : sc_mch;
 
 					u[tid] = z - vt1;
-					v[tid] = z - ut; 
+					int8_t v_new = z - ut;
+					v[tid] = v_new;
 
-					a = a - (z - q);   									
-					b = b - (z - q);   													
-					a2 = a2 - (z - q2);   						
-					b2 = b2 - (z - q2);   						
+					a = a - (z - q);
+					b = b - (z - q);
+					a2 = a2 - (z - q2);
+					b2 = b2 - (z - q2);
 
-					x[tid] = (a >= 0 ? a : 0)  - qe;
-					d |= a >= 0 ? 0x08 : 0; // set the bitmask for CIGAR (gap-right: >= 0)
-					y[tid] = (b >= 0 ? b : 0) - qe;
-					d |= b >= 0 ? 0x10 : 0; // set the bitmask for CIGAR (gap-right: >= 0)
-					x2[tid] = (a2 >= 0 ? a2 : 0) - qe2;
-					d |= a2 >= 0 ? 0x20 : 0; // set the bitmask for CIGAR (gap-right: >= 0)
+					int8_t x_new  = (a >= 0 ? a : 0) - qe;
+					int8_t x2_new = (a2 >= 0 ? a2 : 0) - qe2;
+
+					x[tid]  = x_new;
+					d |= a >= 0 ? 0x08 : 0;
+					y[tid]  = (b >= 0 ? b : 0) - qe;
+					d |= b >= 0 ? 0x10 : 0;
+					x2[tid] = x2_new;
+					d |= a2 >= 0 ? 0x20 : 0;
 					y2[tid] = (b2 >= 0 ? b2 : 0) - qe2;
-					d |= b2 >= 0 ? 0x40 : 0; // set the bitmask for CIGAR (gap-right: >= 0)
+					d |= b2 >= 0 ? 0x40 : 0;
 
-					p[size + tid] = d; 
+					p[size + tid] = d;
+
+					/* Carry prior-diagonal boundary values for thread 0 of next chunk. */
+					x1_local  = x_bnd;
+					x21_local = x2_bnd;
+					v1_local  = v_bnd;
 				}
 			}
 
@@ -516,9 +516,8 @@ __global__ void ksw_extd2_gpu(// void *km,
 
 		}
 		last_st = st, last_en = en;
-		//for (t = st0; t <= en0; ++t) printf("(%d,%d)\t(%d,%d,%d,%d)\t%d\n", r, t, ((int8_t*)u)[t], ((int8_t*)v)[t], ((int8_t*)x)[t], ((int8_t*)y)[t], H[t]); // for debugging
 	}
-	
+
 	// kfree(km, mem);
 	// if (!approx_max) kfree(km, H);
 	// if (with_cigar) { // backtrack
@@ -698,8 +697,8 @@ __global__ void ksw_extd2_gpu( // void *km,
 				const int tid = t + threadIdx.x;
 				if (tid < iter){
 					const uint8_t tmp = target[tid] == query[qlen - 1 - r + tid] ? sc_mch : sc_mis;
-					uint8_t mask = target[tid] == m1 ? 1 : 0;
-					mask *= (query[qlen - 1 - r + tid] == m1 ? 1 : 0);
+					/* CPU uses OR: sc_N if either base is the wildcard (m1). */
+					uint8_t mask = (target[tid] == m1) | (query[qlen - 1 - r + tid] == m1);
 					s[tid] = mask ? sc_N : tmp;
 				}	
 			}
