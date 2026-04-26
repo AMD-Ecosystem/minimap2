@@ -44,6 +44,18 @@ void ksw_extd2_gpu_batch_wrapper(void *km, int qlen, const uint8_t *query,
                                   int w, int zdrop, int end_bonus,
                                   int flag, ksw_extz_t *ez);
 void ksw_extd2_gpu_batch_flush(void);
+
+/* Option A — multialign batch API (gpu_align_batch.cpp) */
+void ksw_extd2_gpu_multialign_init_batch(int8_t q, int8_t e,
+                                          int8_t q2, int8_t e2,
+                                          const int8_t *mat,
+                                          int zdrop, int end_bonus);
+void ksw_extd2_gpu_multialign_submit(void *km, int qlen, const uint8_t *query,
+                                      int tlen, const uint8_t *target,
+                                      int w, ksw_extz_t *ez);
+int  ksw_extd2_gpu_multialign_run(int flag);
+const ksw_extz_t *ksw_extd2_gpu_multialign_results(void);
+void ksw_extd2_gpu_multialign_reset(void);
 #endif
 
 static void ksw_gen_simple_mat(int m, int8_t *mat, int8_t a, int8_t b, int8_t sc_ambi)
@@ -783,6 +795,115 @@ static void mm_align1(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int 
 	re1 = rs, qe1 = qs;
 	assert(qs1 >= 0 && rs1 >= 0);
 
+#ifdef HAVE_GPU_ALIGNMENT
+	/* GPU multialign batch path: dual-affine gapped alignment only.
+	 * Pre-scan gap list, batch-launch single kernel, serial second pass for z-drop. */
+	if ((opt->flag & MM_F_GPU_ALIGN) && !is_sr && opt->q != opt->q2) {
+		struct GapMeta { int32_t rs, qs, re, qe; int bw1, a_idx; };
+		/* Upper bound: cnt1 anchors can yield at most cnt1-1 gaps. */
+		struct GapMeta *gmeta = (struct GapMeta*)kmalloc(km, cnt1 * sizeof(*gmeta));
+		ksw_extz_t *ez_arr   = (ksw_extz_t*)kcalloc(km, cnt1, sizeof(ksw_extz_t));
+		int *zdrop_codes     = (int*)kcalloc(km, cnt1, sizeof(int));
+		int n_gaps = 0;
+
+		/* Submit all qualifying gaps; sequences copied inside submit(). */
+		ksw_extd2_gpu_multialign_init_batch(opt->q, opt->e, opt->q2, opt->e2,
+		                                    mat, opt->zdrop, -1);
+		{ int32_t rs2 = rs, qs2 = qs;
+		  for (i = 1; i < cnt1; ++i) {
+			if ((a[as1+i].y & (MM_SEED_IGNORE|MM_SEED_TANDEM)) && i != cnt1-1) continue;
+			mm_adjust_minier(mi, qseq0, &a[as1+i], &re, &qe);
+			re1 = re; qe1 = qe;
+			if (i == cnt1-1 || (a[as1+i].y&MM_SEED_LONG_JOIN) ||
+			    (qe-qs2 >= opt->min_ksw_len && re-rs2 >= opt->min_ksw_len)) {
+				int bw1 = bw_long;
+				if (a[as1+i].y & MM_SEED_LONG_JOIN)
+					bw1 = qe-qs2 > re-rs2 ? qe-qs2 : re-rs2;
+				if (opt->flag & MM_F_QSTRAND) {
+					qseq = &qseq0[0][qs2];
+					mm_idx_getseq2(mi, rev, rid, rs2, re, tseq);
+				} else {
+					qseq = &qseq0[rev][qs2];
+					mm_idx_getseq(mi, rid, rs2, re, tseq);
+				}
+				gmeta[n_gaps].rs = rs2; gmeta[n_gaps].qs = qs2;
+				gmeta[n_gaps].re = re;  gmeta[n_gaps].qe = qe;
+				gmeta[n_gaps].bw1 = bw1; gmeta[n_gaps].a_idx = i;
+				ksw_extd2_gpu_multialign_submit(km, qe-qs2, qseq, re-rs2, tseq, bw1, &ez_arr[n_gaps]);
+				n_gaps++;
+				rs2 = re; qs2 = qe;
+			}
+		  }
+		}
+
+		if (n_gaps > 0 && ksw_extd2_gpu_multialign_run(extra_flag | KSW_EZ_APPROX_MAX) > 0) {
+			ksw_extd2_gpu_multialign_reset();
+
+			/* Z-drop check; serial second pass only for triggered gaps (rare). */
+			{ int g;
+			  for (g = 0; g < n_gaps; g++) {
+				struct GapMeta *gm = &gmeta[g];
+				if (opt->flag & MM_F_QSTRAND) {
+					qseq = &qseq0[0][gm->qs];
+					mm_idx_getseq2(mi, rev, rid, gm->rs, gm->re, tseq);
+				} else {
+					qseq = &qseq0[rev][gm->qs];
+					mm_idx_getseq(mi, rid, gm->rs, gm->re, tseq);
+				}
+				mm_idx_bed_junc(mi, rid, gm->rs, gm->re, junc);
+				zdrop_codes[g] = mm_test_zdrop(km, opt, qseq, tseq,
+				                               ez_arr[g].n_cigar, ez_arr[g].cigar, mat);
+				if (zdrop_codes[g] != 0) {
+					int zdrop2 = zdrop_codes[g] == 2 ? opt->zdrop_inv : opt->zdrop;
+					ksw_extd2_gpu_batch_wrapper(km, gm->qe-gm->qs, qseq,
+					                            gm->re-gm->rs, tseq, 5, mat,
+					                            opt->q, opt->e, opt->q2, opt->e2,
+					                            gm->bw1, zdrop2, -1, extra_flag, &ez_arr[g]);
+				}
+			  }
+			}
+
+			/* CIGAR accumulation and z-drop early-exit handling. */
+			{ int g;
+			  for (g = 0; g < n_gaps; g++) {
+				struct GapMeta *gm = &gmeta[g];
+				ksw_extz_t *ez_g  = &ez_arr[g];
+				int j;
+
+				if (ez_g->n_cigar > 0)
+					mm_append_cigar(r, ez_g->n_cigar, ez_g->cigar);
+				if (ez_g->zdropped) {
+					if (!r->p) {
+						uint32_t capacity = sizeof(mm_extra_t)/4;
+						kroundup32(capacity);
+						r->p = (mm_extra_t*)calloc(capacity, 4);
+						r->p->capacity = capacity;
+					}
+					for (j = gm->a_idx - 1; j >= 0; --j)
+						if ((int32_t)a[as1+j].x <= gm->rs + ez_g->max_t) break;
+					dropped = 1;
+					if (j < 0) j = 0;
+					r->p->dp_score += ez_g->max;
+					re1 = gm->rs + (ez_g->max_t + 1);
+					qe1 = gm->qs + (ez_g->max_q + 1);
+					if (cnt1 - (j + 1) >= opt->min_cnt) {
+						mm_split_reg(r, r2, as1 + j + 1 - r->as, qlen, a, !!(opt->flag&MM_F_QSTRAND));
+						if (zdrop_codes[g] == 2) r2->split_inv = 1;
+					}
+					break;
+				} else {
+					r->p->dp_score += ez_g->score;
+					re1 = gm->re; qe1 = gm->qe;
+				}
+			  }
+			}
+		}
+
+		kfree(km, gmeta);
+		kfree(km, ez_arr);
+		kfree(km, zdrop_codes);
+	} else
+#endif /* HAVE_GPU_ALIGNMENT */
 	for (i = is_sr? cnt1 - 1 : 1; i < cnt1; ++i) { // gap filling
 		if ((a[as1+i].y & (MM_SEED_IGNORE|MM_SEED_TANDEM)) && i != cnt1 - 1) continue;
 		if (is_sr && !(mi->flag & MM_I_HPC)) {
