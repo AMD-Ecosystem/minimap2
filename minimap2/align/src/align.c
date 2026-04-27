@@ -839,8 +839,12 @@ static void mm_align1(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int 
 		if (n_gaps > 0 && ksw_extd2_gpu_multialign_run(extra_flag | KSW_EZ_APPROX_MAX) > 0) {
 			ksw_extd2_gpu_multialign_reset();
 
-			/* Z-drop check; serial second pass only for triggered gaps (rare). */
-			{ int g;
+			/* Z-drop check: test all gaps, batch second passes by zdrop type.
+			 * zdrop_code==1 → normal zdrop; zdrop_code==2 → inversion zdrop (rare).
+			 * Each group is launched as one ksw_extd2_gpu_multialign kernel call. */
+			{ int g, n_sp1 = 0;
+			  ksw_extd2_gpu_multialign_init_batch(opt->q, opt->e, opt->q2, opt->e2,
+			                                      mat, opt->zdrop, -1);
 			  for (g = 0; g < n_gaps; g++) {
 				struct GapMeta *gm = &gmeta[g];
 				if (opt->flag & MM_F_QSTRAND) {
@@ -853,14 +857,43 @@ static void mm_align1(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi, int 
 				mm_idx_bed_junc(mi, rid, gm->rs, gm->re, junc);
 				zdrop_codes[g] = mm_test_zdrop(km, opt, qseq, tseq,
 				                               ez_arr[g].n_cigar, ez_arr[g].cigar, mat);
-				if (zdrop_codes[g] != 0) {
-					int zdrop2 = zdrop_codes[g] == 2 ? opt->zdrop_inv : opt->zdrop;
-					ksw_extd2_gpu_batch_wrapper(km, gm->qe-gm->qs, qseq,
-					                            gm->re-gm->rs, tseq, 5, mat,
-					                            opt->q, opt->e, opt->q2, opt->e2,
-					                            gm->bw1, zdrop2, -1, extra_flag, &ez_arr[g]);
+				if (zdrop_codes[g] == 1) {
+					if (ez_arr[g].n_cigar > 0) {
+						kfree(km, ez_arr[g].cigar);
+						ez_arr[g].cigar = NULL; ez_arr[g].n_cigar = 0; ez_arr[g].m_cigar = 0;
+					}
+					ksw_extd2_gpu_multialign_submit(km, gm->qe-gm->qs, qseq,
+					                                gm->re-gm->rs, tseq, gm->bw1, &ez_arr[g]);
+					n_sp1++;
 				}
 			  }
+			  if (n_sp1 > 0) ksw_extd2_gpu_multialign_run(extra_flag);
+
+			  /* Inversion zdrop (code==2) — separate batch with zdrop_inv threshold. */
+			  { int n_sp2 = 0;
+			    ksw_extd2_gpu_multialign_init_batch(opt->q, opt->e, opt->q2, opt->e2,
+			                                        mat, opt->zdrop_inv, -1);
+			    for (g = 0; g < n_gaps; g++) {
+				  if (zdrop_codes[g] != 2) continue;
+				  struct GapMeta *gm = &gmeta[g];
+				  if (opt->flag & MM_F_QSTRAND) {
+					  qseq = &qseq0[0][gm->qs];
+					  mm_idx_getseq2(mi, rev, rid, gm->rs, gm->re, tseq);
+				  } else {
+					  qseq = &qseq0[rev][gm->qs];
+					  mm_idx_getseq(mi, rid, gm->rs, gm->re, tseq);
+				  }
+				  if (ez_arr[g].n_cigar > 0) {
+					  kfree(km, ez_arr[g].cigar);
+					  ez_arr[g].cigar = NULL; ez_arr[g].n_cigar = 0; ez_arr[g].m_cigar = 0;
+				  }
+				  ksw_extd2_gpu_multialign_submit(km, gm->qe-gm->qs, qseq,
+				                                  gm->re-gm->rs, tseq, gm->bw1, &ez_arr[g]);
+				  n_sp2++;
+			    }
+			    if (n_sp2 > 0) ksw_extd2_gpu_multialign_run(extra_flag);
+			  }
+			  ksw_extd2_gpu_multialign_reset();
 			}
 
 			/* CIGAR accumulation and z-drop early-exit handling. */
