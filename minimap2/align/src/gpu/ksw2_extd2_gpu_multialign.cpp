@@ -505,7 +505,7 @@ __global__ __attribute__((amdgpu_waves_per_eu(5,8))) void ksw_extd2_gpu_multiali
 		
 		} else if (!(flag&KSW_EZ_RIGHT)) { /* gap left-alignment */
 
-			int row_offset = ((r * n_col_)>>4) - st;
+			int row_offset = ((r * n_col_)<<4) - st;
 			
 			for (int t = st; t <= en; t += SEGMENT_SIZE) {
 				
@@ -599,11 +599,14 @@ __global__ __attribute__((amdgpu_waves_per_eu(5,8))) void ksw_extd2_gpu_multiali
 					max_H_local = tmp ? H_val : max_H_local;
 					max_t_local = tmp ? global_idx : max_t_local;
 					H_local[idx] = H_val;
-					
-					d = a > 0 ? 0x08 : 0;
-					d = b > 0 ? 0x10 : 0;
-					d = a2 > 0 ? 0x20 : 0;
-					d = b2 > 0 ? 0x40 : 0;
+
+					/* NOTE: d is already correctly set above (lines 573-584).
+					 * The gap-continuation flag bits (0x08..0x40) must be ORed in,
+					 * not assigned with =.  Store them here. */
+					d |= a > 0 ? 0x08 : 0;
+					d |= b > 0 ? 0x10 : 0;
+					d |= a2 > 0 ? 0x20 : 0;
+					d |= b2 > 0 ? 0x40 : 0;
 
 					ut = z - vt1;
 					x_val = (a > 0 ? a : 0) - (qe);
@@ -653,7 +656,7 @@ __global__ __attribute__((amdgpu_waves_per_eu(5,8))) void ksw_extd2_gpu_multiali
 
 		} else { /* gap right-alignment */
 
-			int row_offset = ((r * n_col_)>>4) - st;
+			int row_offset = ((r * n_col_)<<4) - st;
 
 			for (int t = st; t <= en; t += SEGMENT_SIZE) {
 
@@ -735,10 +738,10 @@ __global__ __attribute__((amdgpu_waves_per_eu(5,8))) void ksw_extd2_gpu_multiali
 					a2 = a2 - (z - q2);   						
 					b2 = b2 - (z - q2);   		
 					
-					d = a > 0 ? 0x08 : 0;
-					d = b > 0 ? 0x10 : 0;
-					d = a2 > 0 ? 0x20 : 0;
-					d = b2 > 0 ? 0x40 : 0;
+					d |= a > 0 ? 0x08 : 0;
+					d |= b > 0 ? 0x10 : 0;
+					d |= a2 > 0 ? 0x20 : 0;
+					d |= b2 > 0 ? 0x40 : 0;
 
 					H_val += z - ut;
 					H_local[idx] = H_val;

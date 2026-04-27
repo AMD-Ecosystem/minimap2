@@ -583,3 +583,39 @@ TEST_F(GpuAlignRegressionTest, PBufferReuseDoesNotCorruptSubsequentAlignment) {
         }
     }
 }
+
+// Regression test: multi-gap batch alignment (AIOSS-4683 Option A).
+// Single kernel per mm_align1 call must produce same result as CPU and be deterministic.
+TEST_F(GpuAlignRegressionTest, MultiGapBatchMatchesCpuAndIsDeterministic) {
+    const mm_bseq1_t& seq = getPrimaryQuery();
+    if (seq.l_seq < 100) GTEST_SKIP() << "Query too short for multi-gap regression";
+    mm_mapopt_t cpu_opt = cpuOpt();
+    int cpu_score = 0, cpu_qs = -1, cpu_qe = -1, cpu_n = 0;
+    {
+        ScopedMemPool km;
+        chain_read_t r = createRead("multigap_cpu", seq.seq, km, seq.l_seq);
+        mm_reg1_t* regs = nullptr;
+        runAlignWithOpt(cpu_opt, r, &regs, &cpu_n, km);
+        if (cpu_n > 0) { cpu_score = regs[0].score; cpu_qs = regs[0].qs; cpu_qe = regs[0].qe; }
+        freeAlignmentResults(regs, cpu_n);
+    }
+    if (cpu_n == 0) GTEST_SKIP() << "No CPU alignments — cannot validate GPU batch";
+    int gpu_score[2] = {}, gpu_qs[2] = {}, gpu_qe[2] = {}, gpu_n[2] = {};
+    for (int rep = 0; rep < 2; rep++) {
+        ScopedMemPool km;
+        chain_read_t r = createRead("multigap_gpu", seq.seq, km, seq.l_seq);
+        mm_reg1_t* regs = nullptr;
+        runAlignWithOpt(opt, r, &regs, &gpu_n[rep], km);
+        if (gpu_n[rep] > 0) { gpu_score[rep] = regs[0].score; gpu_qs[rep] = regs[0].qs; gpu_qe[rep] = regs[0].qe; }
+        freeAlignmentResults(regs, gpu_n[rep]);
+    }
+    EXPECT_EQ(gpu_n[0], cpu_n) << "GPU alignment count must match CPU";
+    if (gpu_n[0] > 0) {
+        EXPECT_EQ(gpu_score[0], cpu_score) << "GPU primary score must match CPU (multi-gap batch)";
+        EXPECT_EQ(gpu_qs[0], cpu_qs) << "GPU query start must match CPU";
+        EXPECT_EQ(gpu_qe[0], cpu_qe) << "GPU query end must match CPU";
+        EXPECT_EQ(gpu_score[1], gpu_score[0]) << "GPU batch result must be deterministic";
+        EXPECT_EQ(gpu_qs[1], gpu_qs[0]) << "GPU query start must be deterministic";
+        EXPECT_EQ(gpu_qe[1], gpu_qe[0]) << "GPU query end must be deterministic";
+    }
+}
