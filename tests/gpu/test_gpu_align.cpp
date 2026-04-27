@@ -415,3 +415,171 @@ INSTANTIATE_TEST_SUITE_P(
     ::testing::ValuesIn(getTestDataWithAlignmentsAndAnchors()),
     testDataNameGenerator
 );
+
+// ============================================================================
+// Regression tests
+//
+// Each test is self-contained: it derives the sequence from the representative
+// dataset already loaded by GpuAlignBehavioralTest and creates its own reads
+// inline, so no additional FASTA files or JSON fixtures are required.
+// ============================================================================
+
+class GpuAlignRegressionTest : public GpuAlignBehavioralTest {
+protected:
+    // Run the seed->chain->align pipeline with an explicitly supplied opt,
+    // bypassing the fixture's this->opt (which has MM_F_GPU_ALIGN set).
+    void runAlignWithOpt(const mm_mapopt_t& run_opt, chain_read_t& read,
+                         mm_reg1_t** regs, int* n_regs, void* km) {
+        mm_map_seed(mi, &run_opt, &read, &tbuf->timers.seed, km);
+        mm_map_chain(mi, &run_opt, &read, &tbuf->timers.chain, km);
+        mm_map_align(mi, &run_opt, &read, regs, n_regs, &tbuf->timers.align, km);
+    }
+
+    // CPU-opt: identical to fixture opt but with GPU_ALIGN flag cleared.
+    mm_mapopt_t cpuOpt() const {
+        mm_mapopt_t o = opt;
+        o.flag &= ~MM_F_GPU_ALIGN;
+        return o;
+    }
+};
+
+// Regression test: sc_N wildcard mask must use OR, not AND.
+//
+// Bug (present from first GPU kernel commit, Dec 2025):
+//   GPU kernel computed sc_N substitution score only when BOTH target and
+//   query bases were the wildcard m1 (AND logic). CPU uses OR: sc_N whenever
+//   EITHER base is the wildcard. This caused a 3-point score difference per
+//   wildcard position, which could accumulate to trigger a false z-drop on
+//   the first pass of mm_align1's two-pass logic, splitting one contiguous
+//   alignment into spurious supplementary records.
+//
+// Reproducer (1% map-hifi, read m64076_200211_192227/657093/ccs):
+//   CPU: 15909M169I2632M3D2030M  AS:i:19931  NM:i:372  (1 record)
+//   GPU: 15909M4831S (zd:i:1) + 16267H2443M3D2030M (zd:i:2)  (2 records)
+//
+// This test injects N characters at interior positions of the MT-orang query
+// (which has no N), then verifies that GPU and CPU produce the same number
+// of alignments and the same primary score.
+TEST_F(GpuAlignRegressionTest, ScNWildcardMaskMatchesCpu) {
+    const mm_bseq1_t& seq = getPrimaryQuery();
+    if (seq.l_seq < 500) GTEST_SKIP() << "Query too short for sc_N regression";
+
+    // Inject N at interior positions 200..219 (query has no N naturally).
+    // N encodes to the wildcard value (4) via seq_nt4_table; target (MT-human)
+    // has no N at these reference positions, so only one side is wildcard.
+    std::string query_with_n(seq.seq, seq.l_seq);
+    for (int i = 200; i < 220; i++) query_with_n[i] = 'N';
+
+    mm_mapopt_t cpu_opt = cpuOpt();
+
+    // CPU alignment
+    ScopedMemPool km_cpu;
+    chain_read_t cpu_read = createRead("scn_cpu", query_with_n.c_str(), km_cpu,
+                                       query_with_n.size());
+    mm_reg1_t* cpu_regs = nullptr;
+    int cpu_n = 0;
+    runAlignWithOpt(cpu_opt, cpu_read, &cpu_regs, &cpu_n, km_cpu);
+
+    // GPU alignment
+    ScopedMemPool km_gpu;
+    chain_read_t gpu_read = createRead("scn_gpu", query_with_n.c_str(), km_gpu,
+                                       query_with_n.size());
+    mm_reg1_t* gpu_regs = nullptr;
+    int gpu_n = 0;
+    runAlignWithOpt(opt, gpu_read, &gpu_regs, &gpu_n, km_gpu);
+
+    ASSERT_GT(cpu_n, 0) << "CPU should produce at least one alignment";
+    EXPECT_EQ(gpu_n, cpu_n)
+        << "GPU should produce the same number of alignments as CPU "
+           "(spurious z-drop split indicates AND-vs-OR sc_N mask bug)";
+    if (gpu_n > 0) {
+        EXPECT_EQ(gpu_regs[0].score, cpu_regs[0].score)
+            << "GPU primary alignment score must match CPU for query with N bases";
+        EXPECT_EQ(gpu_regs[0].qs, cpu_regs[0].qs) << "query start must match";
+        EXPECT_EQ(gpu_regs[0].qe, cpu_regs[0].qe) << "query end must match";
+    }
+
+    freeAlignmentResults(cpu_regs, cpu_n);
+    freeAlignmentResults(gpu_regs, gpu_n);
+}
+
+// Regression test: p-buffer must be zeroed between alignments.
+//
+// Bug (AIOSS-4672): GpuWorker reused its device p-buffer across alignments
+// without zeroing it first. When a shorter alignment followed a longer one
+// on the same worker, ksw_backtrack_with_gpu read stale traceback bits from
+// the previous (longer) alignment's p-buffer tail, producing a corrupt CIGAR
+// and a wrong alignment score.
+//
+// Fix: hipMemsetAsync(dev.p, 0, r.p_bytes, dev.stream) before each kernel
+// launch in GpuWorker::run() (gpu_align_batch.cpp).
+//
+// This test runs a long alignment followed by a short alignment through the
+// GPU align path (same worker pool, high probability of buffer reuse), then
+// checks that both scores match the CPU reference.
+TEST_F(GpuAlignRegressionTest, PBufferReuseDoesNotCorruptSubsequentAlignment) {
+    const mm_bseq1_t& seq = getPrimaryQuery();
+    if (seq.l_seq < 200) GTEST_SKIP() << "Query too short for p-buffer regression";
+
+    std::string long_q(seq.seq, seq.l_seq);
+    // Short query: first quarter of the sequence — guaranteed shorter p-buffer.
+    std::string short_q(seq.seq, seq.l_seq / 4);
+
+    mm_mapopt_t cpu_opt = cpuOpt();
+
+    // CPU reference scores
+    int cpu_long_score = 0, cpu_short_score = 0;
+    {
+        ScopedMemPool km;
+        chain_read_t r = createRead("pbuf_long_cpu", long_q.c_str(), km, long_q.size());
+        mm_reg1_t* regs = nullptr; int n = 0;
+        runAlignWithOpt(cpu_opt, r, &regs, &n, km);
+        if (n > 0) cpu_long_score = regs[0].score;
+        freeAlignmentResults(regs, n);
+    }
+    {
+        ScopedMemPool km;
+        chain_read_t r = createRead("pbuf_short_cpu", short_q.c_str(), km, short_q.size());
+        mm_reg1_t* regs = nullptr; int n = 0;
+        runAlignWithOpt(cpu_opt, r, &regs, &n, km);
+        if (n > 0) cpu_short_score = regs[0].score;
+        freeAlignmentResults(regs, n);
+    }
+
+    // GPU: run long first, then short. With N_GPU_WORKERS=4 and sequential
+    // submission, workers are assigned round-robin; repeating 5 times ensures
+    // each worker sees at least one (long, short) pair.
+    std::vector<int> gpu_long_scores, gpu_short_scores;
+    for (int rep = 0; rep < 5; rep++) {
+        {
+            ScopedMemPool km;
+            chain_read_t r = createRead("pbuf_long_gpu", long_q.c_str(), km, long_q.size());
+            mm_reg1_t* regs = nullptr; int n = 0;
+            runAlignWithOpt(opt, r, &regs, &n, km);
+            gpu_long_scores.push_back(n > 0 ? regs[0].score : 0);
+            freeAlignmentResults(regs, n);
+        }
+        {
+            ScopedMemPool km;
+            chain_read_t r = createRead("pbuf_short_gpu", short_q.c_str(), km, short_q.size());
+            mm_reg1_t* regs = nullptr; int n = 0;
+            runAlignWithOpt(opt, r, &regs, &n, km);
+            gpu_short_scores.push_back(n > 0 ? regs[0].score : 0);
+            freeAlignmentResults(regs, n);
+        }
+    }
+
+    if (cpu_long_score > 0) {
+        for (int i = 0; i < 5; i++) {
+            EXPECT_EQ(gpu_long_scores[i], cpu_long_score)
+                << "Long GPU alignment score should match CPU (rep " << i << ")";
+        }
+    }
+    if (cpu_short_score > 0) {
+        for (int i = 0; i < 5; i++) {
+            EXPECT_EQ(gpu_short_scores[i], cpu_short_score)
+                << "Short GPU alignment after long should match CPU "
+                   "(stale p-buffer bits would corrupt backtracking) (rep " << i << ")";
+        }
+    }
+}

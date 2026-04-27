@@ -34,6 +34,18 @@
 #include "mm_profiler.h"
 #include "mm_json_dump.h"
 
+#ifdef HAVE_GPU_ALIGNMENT
+/* Forward declarations for batched GPU alignment dispatcher (gpu_align_batch.cpp) */
+void ksw_extd2_gpu_batch_wrapper(void *km, int qlen, const uint8_t *query,
+                                  int tlen, const uint8_t *target,
+                                  int8_t m, const int8_t *mat,
+                                  int8_t gapo, int8_t gape,
+                                  int8_t gapo2, int8_t gape2,
+                                  int w, int zdrop, int end_bonus,
+                                  int flag, ksw_extz_t *ez);
+void ksw_extd2_gpu_batch_flush(void);
+#endif
+
 static void ksw_gen_simple_mat(int m, int8_t *mat, int8_t a, int8_t b, int8_t sc_ambi)
 {
 	int i, j;
@@ -371,7 +383,7 @@ static void mm_align_pair(void *km, const mm_mapopt_t *opt, int qlen, const uint
 #ifdef HAVE_GPU_ALIGNMENT
 		if (opt->flag & MM_F_GPU_ALIGN) {
 			// printf("calling extd2_gpu kernel\n");
-			ksw_extd2_gpu_wrapper(km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, opt->q2, opt->e2, w, zdrop, end_bonus, flag, ez);
+			ksw_extd2_gpu_batch_wrapper(km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, opt->q2, opt->e2, w, zdrop, end_bonus, flag, ez);
 		} else
 #endif
 		{
@@ -1137,6 +1149,10 @@ static mm_reg1_t* align_regs(const mm_mapopt_t* opt, const mm_idx_t* mi, void* k
 		return regs;
 	}
 	regs = mm_align_skeleton(km, opt, mi, qlen, seq, n_regs, regs, a); // this calls mm_filter_regs()
+#ifdef HAVE_GPU_ALIGNMENT
+	if (opt->flag & MM_F_GPU_ALIGN)
+		ksw_extd2_gpu_batch_flush();
+#endif
 	if (!(opt->flag & MM_F_ALL_CHAINS)) { // don't choose primary mapping(s)
 		mm_set_parent(km, opt->mask_level, opt->mask_len, *n_regs, regs, opt->a * 2 + opt->b, opt->flag & MM_F_HARD_MLEVEL, opt->alt_drop);
 		mm_select_sub(km, opt->pri_ratio, mi->k * 2, opt->best_n, 0, opt->max_gap * 0.8, n_regs, regs);
