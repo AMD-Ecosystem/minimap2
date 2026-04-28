@@ -97,33 +97,32 @@ __global__ void ksw_extd2_gpu(
  * Sequence data and DP arrays are stored contiguously; prefix-sum arrays
  * (_ps_d) give each block its slice offset. */
 __launch_bounds__(64, 1)
-__global__ __attribute__((amdgpu_waves_per_eu(5, 8)))
-void ksw_extd2_gpu_multialign(
-    int8_t* __restrict__ const u_d,
-    int8_t* __restrict__ const v_d,
-    int8_t* __restrict__ const x_d,
-    int8_t* __restrict__ const y_d,
-    int8_t* __restrict__ const x2_d,
-    int8_t* __restrict__ const y2_d,
-    uint8_t* __restrict__ const p_d,
-    int32_t* __restrict__ const H_d,
-    int* __restrict__ const off_d,
-    int* __restrict__ const off_end_d,
-    const int* __restrict__ const qlen_d,
-    const uint8_t* __restrict__ const query_d,
-    const int* __restrict__ const tlen_d,
-    const uint8_t* __restrict__ const target_d,
-    const int8_t* const mat_d,
-    const int8_t q, const int8_t e,
-    const int8_t q2, const int8_t e2,
-    const int w_d, const int zdrop,
-    const int end_bonus, const int flag,
-    ksw_extz_t* __restrict__ const ez_d,
-    const uint32_t* __restrict__ const tlen_ps_d,
-    const uint32_t* __restrict__ const qlen_ps_d,
-    const uint32_t* __restrict__ const p_ps_d,
-    const uint32_t* __restrict__ const off_ps_d,
-    const int8_t min_sc);
+    __global__ __attribute__((amdgpu_waves_per_eu(5, 8))) void ksw_extd2_gpu_multialign(
+	int8_t* __restrict__ const u_d,
+	int8_t* __restrict__ const v_d,
+	int8_t* __restrict__ const x_d,
+	int8_t* __restrict__ const y_d,
+	int8_t* __restrict__ const x2_d,
+	int8_t* __restrict__ const y2_d,
+	uint8_t* __restrict__ const p_d,
+	int32_t* __restrict__ const H_d,
+	int* __restrict__ const off_d,
+	int* __restrict__ const off_end_d,
+	const int* __restrict__ const qlen_d,
+	const uint8_t* __restrict__ const query_d,
+	const int* __restrict__ const tlen_d,
+	const uint8_t* __restrict__ const target_d,
+	const int8_t* const mat_d,
+	const int8_t q, const int8_t e,
+	const int8_t q2, const int8_t e2,
+	const int w_d, const int zdrop,
+	const int end_bonus, const int flag,
+	ksw_extz_t* __restrict__ const ez_d,
+	const uint32_t* __restrict__ const tlen_ps_d,
+	const uint32_t* __restrict__ const qlen_ps_d,
+	const uint32_t* __restrict__ const p_ps_d,
+	const uint32_t* __restrict__ const off_ps_d,
+	const int8_t min_sc);
 
 /* Number of GPU worker threads in the pool. */
 static constexpr int N_GPU_WORKERS = 4;
@@ -151,8 +150,8 @@ struct GapJob {
 	int tlen_rounded; /* ceil(tlen/16)*16 */
 	int qlen_rounded; /* ceil(qlen/16)*16 */
 	int n_col_;
-	size_t p_bytes;   /* ((qlen+tlen-1)*n_col_+1)*16 */
-	int n_diag;       /* qlen + tlen - 1 */
+	size_t p_bytes; /* ((qlen+tlen-1)*n_col_+1)*16 */
+	int n_diag; /* qlen + tlen - 1 */
 
 	/* Output ez written by the caller after D2H. */
 	ksw_extz_t* ez;
@@ -229,15 +228,15 @@ struct MultialignBatch {
 
 	/* Capacities in bytes — all must be members so grow_buf skips realloc. */
 	size_t cap_query = 0, cap_target = 0;
-	size_t cap_dp = 0;   /* tlen_rounded bytes for u/v/x/y/x2/y2 */
+	size_t cap_dp = 0; /* tlen_rounded bytes for u/v/x/y/x2/y2 */
 	size_t cap_v = 0, cap_x = 0, cap_y = 0, cap_x2 = 0, cap_y2 = 0;
 	size_t cap_H = 0;
 	size_t cap_p = 0;
-	size_t cap_off = 0, cap_offe = 0;  /* n_diag * sizeof(int) */
+	size_t cap_off = 0, cap_offe = 0; /* n_diag * sizeof(int) */
 	size_t cap_meta = 0, cap_tlen = 0; /* N * sizeof(int) for qlen_d/tlen_d */
-	size_t cap_ps = 0;                 /* N * sizeof(uint32_t) for tlen_ps */
+	size_t cap_ps = 0; /* N * sizeof(uint32_t) for tlen_ps */
 	size_t cap_qps = 0, cap_pps = 0, cap_ops = 0;
-	size_t cap_ez = 0;   /* N * sizeof(ksw_extz_t) */
+	size_t cap_ez = 0; /* N * sizeof(ksw_extz_t) */
 
 	bool init()
 	{
@@ -264,48 +263,59 @@ struct MultialignBatch {
 	    size_t n_jobs)
 	{
 		/* Sequence buffers. */
-		if (!grow_buf((void**)&query_d,  total_q,  cap_query))  return false;
-		if (!grow_buf((void**)&target_d, total_t,  cap_target)) return false;
+		if (!grow_buf((void**)&query_d, total_q, cap_query)) return false;
+		if (!grow_buf((void**)&target_d, total_t, cap_target)) return false;
 
 		/* DP working arrays — each needs total_dp bytes. */
-		if (!grow_buf((void**)&u_d,  total_dp, cap_dp))  return false;
-		if (!grow_buf((void**)&v_d,  total_dp, cap_v))   return false;
-		if (!grow_buf((void**)&x_d,  total_dp, cap_x))   return false;
-		if (!grow_buf((void**)&y_d,  total_dp, cap_y))   return false;
-		if (!grow_buf((void**)&x2_d, total_dp, cap_x2))  return false;
-		if (!grow_buf((void**)&y2_d, total_dp, cap_y2))  return false;
+		if (!grow_buf((void**)&u_d, total_dp, cap_dp)) return false;
+		if (!grow_buf((void**)&v_d, total_dp, cap_v)) return false;
+		if (!grow_buf((void**)&x_d, total_dp, cap_x)) return false;
+		if (!grow_buf((void**)&y_d, total_dp, cap_y)) return false;
+		if (!grow_buf((void**)&x2_d, total_dp, cap_x2)) return false;
+		if (!grow_buf((void**)&y2_d, total_dp, cap_y2)) return false;
 
-		if (!grow_buf((void**)&H_d,       total_H,   cap_H))    return false;
-		if (!grow_buf((void**)&p_d,       total_p,   cap_p))    return false;
-		if (!grow_buf((void**)&off_d,     total_off, cap_off))  return false;
+		if (!grow_buf((void**)&H_d, total_H, cap_H)) return false;
+		if (!grow_buf((void**)&p_d, total_p, cap_p)) return false;
+		if (!grow_buf((void**)&off_d, total_off, cap_off)) return false;
 		if (!grow_buf((void**)&off_end_d, total_off, cap_offe)) return false;
 
 		/* Per-alignment scalar arrays (qlen, tlen, prefix sums, ez). */
-		const size_t meta  = n_jobs * sizeof(int);
-		const size_t ps    = n_jobs * sizeof(uint32_t);
+		const size_t meta = n_jobs * sizeof(int);
+		const size_t ps = n_jobs * sizeof(uint32_t);
 		const size_t ez_sz = n_jobs * sizeof(ksw_extz_t);
 
-		if (!grow_buf((void**)&qlen_d,    meta,  cap_meta)) return false;
-		if (!grow_buf((void**)&tlen_d,    meta,  cap_tlen)) return false;
-		if (!grow_buf((void**)&tlen_ps_d, ps,    cap_ps))   return false;
-		if (!grow_buf((void**)&qlen_ps_d, ps,    cap_qps))  return false;
-		if (!grow_buf((void**)&p_ps_d,    ps,    cap_pps))  return false;
-		if (!grow_buf((void**)&off_ps_d,  ps,    cap_ops))  return false;
-		if (!grow_buf((void**)&ez_d,      ez_sz, cap_ez))   return false;
+		if (!grow_buf((void**)&qlen_d, meta, cap_meta)) return false;
+		if (!grow_buf((void**)&tlen_d, meta, cap_tlen)) return false;
+		if (!grow_buf((void**)&tlen_ps_d, ps, cap_ps)) return false;
+		if (!grow_buf((void**)&qlen_ps_d, ps, cap_qps)) return false;
+		if (!grow_buf((void**)&p_ps_d, ps, cap_pps)) return false;
+		if (!grow_buf((void**)&off_ps_d, ps, cap_ops)) return false;
+		if (!grow_buf((void**)&ez_d, ez_sz, cap_ez)) return false;
 		return true;
 	}
 
 	void free_all()
 	{
-		hipFree(query_d); hipFree(target_d);
-		hipFree(u_d); hipFree(v_d); hipFree(x_d);
-		hipFree(y_d); hipFree(x2_d); hipFree(y2_d);
-		hipFree(H_d); hipFree(p_d);
-		hipFree(off_d); hipFree(off_end_d);
-		hipFree(qlen_d); hipFree(tlen_d);
-		hipFree(tlen_ps_d); hipFree(qlen_ps_d);
-		hipFree(p_ps_d); hipFree(off_ps_d);
-		hipFree(ez_d); hipFree(mat_d);
+		hipFree(query_d);
+		hipFree(target_d);
+		hipFree(u_d);
+		hipFree(v_d);
+		hipFree(x_d);
+		hipFree(y_d);
+		hipFree(x2_d);
+		hipFree(y2_d);
+		hipFree(H_d);
+		hipFree(p_d);
+		hipFree(off_d);
+		hipFree(off_end_d);
+		hipFree(qlen_d);
+		hipFree(tlen_d);
+		hipFree(tlen_ps_d);
+		hipFree(qlen_ps_d);
+		hipFree(p_ps_d);
+		hipFree(off_ps_d);
+		hipFree(ez_d);
+		hipFree(mat_d);
 		if (stream) hipStreamDestroy(stream);
 		*this = MultialignBatch{};
 	}
@@ -792,8 +802,12 @@ void ksw_extd2_gpu_multialign_init_batch(
 {
 	MultialignBatch& b = tl_batch;
 	b.jobs.clear();
-	b.q = q; b.e = e; b.q2 = q2; b.e2 = e2;
-	b.zdrop = zdrop; b.end_bonus = end_bonus;
+	b.q = q;
+	b.e = e;
+	b.q2 = q2;
+	b.e2 = e2;
+	b.zdrop = zdrop;
+	b.end_bonus = end_bonus;
 	memcpy(b.mat, mat, 25);
 }
 
@@ -819,7 +833,7 @@ int ksw_extd2_gpu_multialign_run(int flag)
 	/* ---- Compute prefix sums and total buffer sizes ---- */
 	std::vector<uint32_t> h_tlen_ps(N), h_qlen_ps(N);
 	std::vector<uint32_t> h_p_ps(N), h_off_ps(N);
-	std::vector<int>      h_tlen(N), h_qlen(N);
+	std::vector<int> h_tlen(N), h_qlen(N);
 
 	size_t total_t = 0, total_q = 0, total_dp = 0;
 	size_t total_H = 0, total_p = 0, total_off = 0;
@@ -835,14 +849,14 @@ int ksw_extd2_gpu_multialign_run(int flag)
 		h_tlen_ps[i] = (uint32_t)total_t;
 		h_qlen_ps[i] = (uint32_t)total_q;
 		/* off_ps_d is int* element count (kernel: off_d + offset_o_ps). */
-		h_off_ps[i]  = (uint32_t)total_off_elems;
-		h_tlen[i]    = j.tlen;
-		h_qlen[i]    = j.qlen;
-		total_t        += j.tlen_rounded;
-		total_q        += j.qlen_rounded;
-		total_dp       += j.tlen_rounded;
-		total_H        += (size_t)j.tlen_rounded * sizeof(int32_t);
-		total_off      += (size_t)j.n_diag * sizeof(int);
+		h_off_ps[i] = (uint32_t)total_off_elems;
+		h_tlen[i] = j.tlen;
+		h_qlen[i] = j.qlen;
+		total_t += j.tlen_rounded;
+		total_q += j.qlen_rounded;
+		total_dp += j.tlen_rounded;
+		total_H += (size_t)j.tlen_rounded * sizeof(int32_t);
+		total_off += (size_t)j.n_diag * sizeof(int);
 		total_off_elems += (size_t)j.n_diag;
 		if (j.w > max_w) max_w = j.w;
 	}
@@ -863,32 +877,32 @@ int ksw_extd2_gpu_multialign_run(int flag)
 	}
 
 	/* ---- H2D: interleaved memcpyAsync per job ---- */
-	hipMemsetAsync(b.u_d,  0, total_dp, b.stream);
-	hipMemsetAsync(b.v_d,  0, total_dp, b.stream);
-	hipMemsetAsync(b.x_d,  0, total_dp, b.stream);
-	hipMemsetAsync(b.y_d,  0, total_dp, b.stream);
+	hipMemsetAsync(b.u_d, 0, total_dp, b.stream);
+	hipMemsetAsync(b.v_d, 0, total_dp, b.stream);
+	hipMemsetAsync(b.x_d, 0, total_dp, b.stream);
+	hipMemsetAsync(b.y_d, 0, total_dp, b.stream);
 	hipMemsetAsync(b.x2_d, 0, total_dp, b.stream);
 	hipMemsetAsync(b.y2_d, 0, total_dp, b.stream);
-	hipMemsetAsync(b.H_d,  0, total_H,  b.stream);
+	hipMemsetAsync(b.H_d, 0, total_H, b.stream);
 	hipMemsetAsync(b.ez_d, 0, (size_t)N * sizeof(ksw_extz_t), b.stream);
 	if (!(flag & KSW_EZ_SCORE_ONLY))
 		hipMemsetAsync(b.p_d, 0, total_p, b.stream);
 
 	for (int i = 0; i < N; i++) {
 		const GapJob& j = b.jobs[i];
-		hipMemcpyAsync(b.query_d  + h_qlen_ps[i], j.qseq_rev.data(),
+		hipMemcpyAsync(b.query_d + h_qlen_ps[i], j.qseq_rev.data(),
 		    j.qlen_rounded, hipMemcpyHostToDevice, b.stream);
 		hipMemcpyAsync(b.target_d + h_tlen_ps[i], j.tseq.data(),
 		    j.tlen_rounded, hipMemcpyHostToDevice, b.stream);
 	}
 
-	hipMemcpyAsync(b.qlen_d,    h_qlen.data(),    (size_t)N * sizeof(int),      hipMemcpyHostToDevice, b.stream);
-	hipMemcpyAsync(b.tlen_d,    h_tlen.data(),    (size_t)N * sizeof(int),      hipMemcpyHostToDevice, b.stream);
+	hipMemcpyAsync(b.qlen_d, h_qlen.data(), (size_t)N * sizeof(int), hipMemcpyHostToDevice, b.stream);
+	hipMemcpyAsync(b.tlen_d, h_tlen.data(), (size_t)N * sizeof(int), hipMemcpyHostToDevice, b.stream);
 	hipMemcpyAsync(b.tlen_ps_d, h_tlen_ps.data(), (size_t)N * sizeof(uint32_t), hipMemcpyHostToDevice, b.stream);
 	hipMemcpyAsync(b.qlen_ps_d, h_qlen_ps.data(), (size_t)N * sizeof(uint32_t), hipMemcpyHostToDevice, b.stream);
-	hipMemcpyAsync(b.p_ps_d,    h_p_ps.data(),    (size_t)N * sizeof(uint32_t), hipMemcpyHostToDevice, b.stream);
-	hipMemcpyAsync(b.off_ps_d,  h_off_ps.data(),  (size_t)N * sizeof(uint32_t), hipMemcpyHostToDevice, b.stream);
-	hipMemcpyAsync(b.mat_d,     b.mat,            25,                            hipMemcpyHostToDevice, b.stream);
+	hipMemcpyAsync(b.p_ps_d, h_p_ps.data(), (size_t)N * sizeof(uint32_t), hipMemcpyHostToDevice, b.stream);
+	hipMemcpyAsync(b.off_ps_d, h_off_ps.data(), (size_t)N * sizeof(uint32_t), hipMemcpyHostToDevice, b.stream);
+	hipMemcpyAsync(b.mat_d, b.mat, 25, hipMemcpyHostToDevice, b.stream);
 
 	/* ---- Compute min_sc = min element of mat (5x5 scoring matrix) ---- */
 	int8_t min_sc = b.mat[0];
@@ -929,21 +943,21 @@ int ksw_extd2_gpu_multialign_run(int flag)
 	const bool need_cigar = !(flag & KSW_EZ_SCORE_ONLY);
 
 	for (int i = 0; i < N; i++) {
-		const GapJob& j   = b.jobs[i];
+		const GapJob& j = b.jobs[i];
 		const ksw_extz_t& src = b.ez_host[i];
-		ksw_extz_t* dst   = j.ez;
+		ksw_extz_t* dst = j.ez;
 
-		dst->max      = src.max;
+		dst->max = src.max;
 		dst->zdropped = src.zdropped;
-		dst->max_q    = src.max_q;
-		dst->max_t    = src.max_t;
-		dst->mqe      = src.mqe;
-		dst->mqe_t    = src.mqe_t;
-		dst->mte      = src.mte;
-		dst->mte_q    = src.mte_q;
-		dst->score    = src.score;
+		dst->max_q = src.max_q;
+		dst->max_t = src.max_t;
+		dst->mqe = src.mqe;
+		dst->mqe_t = src.mqe_t;
+		dst->mte = src.mte;
+		dst->mte_q = src.mte_q;
+		dst->score = src.score;
 		dst->reach_end = src.reach_end;
-		dst->n_cigar  = 0;
+		dst->n_cigar = 0;
 
 		if (!need_cigar) continue;
 
@@ -952,13 +966,13 @@ int ksw_extd2_gpu_multialign_run(int flag)
 		int nc_p = (j.qlen < j.tlen) ? j.qlen : j.tlen;
 		nc_p = ((nc_p < max_w + 1 ? nc_p : max_w + 1) + 15) / 16 + 1;
 		const size_t p_bytes = (((size_t)(j.qlen + j.tlen - 1)) * nc_p + 1) * 16;
-		const int    n_diag  = j.n_diag;
+		const int n_diag = j.n_diag;
 		std::vector<int8_t> h_p(p_bytes);
-		std::vector<int>    h_off(n_diag), h_off_end(n_diag);
+		std::vector<int> h_off(n_diag), h_off_end(n_diag);
 
 		/* p_ps is in bytes (uint8_t* arithmetic); off_ps is in int elements. */
-		uint8_t* p_slice   = b.p_d     + h_p_ps[i];
-		int* off_slice     = b.off_d     + h_off_ps[i];
+		uint8_t* p_slice = b.p_d + h_p_ps[i];
+		int* off_slice = b.off_d + h_off_ps[i];
 		int* off_end_slice = b.off_end_d + h_off_ps[i];
 
 		if (hipMemcpy(h_p.data(), p_slice,
@@ -972,12 +986,12 @@ int ksw_extd2_gpu_multialign_run(int flag)
 
 		const int rev_cigar = !!(flag & KSW_EZ_REV_CIGAR);
 		const uint8_t* p_host = (const uint8_t*)h_p.data();
-		const int* off  = h_off.data();
+		const int* off = h_off.data();
 		const int* offe = h_off_end.data();
 		/* ncol must match what the kernel computed using max_w. */
 		int nc_bt = (j.qlen < j.tlen) ? j.qlen : j.tlen;
 		nc_bt = ((nc_bt < max_w + 1 ? nc_bt : max_w + 1) + 15) / 16 + 1;
-		const int ncol  = nc_bt * 16;
+		const int ncol = nc_bt * 16;
 
 		if (!dst->zdropped && !(flag & KSW_EZ_EXTZ_ONLY)) {
 			ksw_backtrack_with_gpu(j.km, 1, rev_cigar, 0,
