@@ -178,6 +178,17 @@
       }
     },
     {
+      "name": "release-gfx950",
+      "displayName": "Release Build (gfx950)",
+      "description": "Optimized release build for gfx950 architecture (MI355X)",
+      "inherits": "default",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "GPU": "AMD",
+        "GPUARCH": "gfx950"
+      }
+    },
+    {
       "name": "test-cpu",
       "displayName": "Test CPU",
       "description": "CPU build with unit tests enabled",
@@ -343,6 +354,11 @@
     {
       "name": "release-gfx942",
       "configurePreset": "release-gfx942",
+      "jobs": 0
+    },
+    {
+      "name": "release-gfx950",
+      "configurePreset": "release-gfx950",
       "jobs": 0
     },
     {
