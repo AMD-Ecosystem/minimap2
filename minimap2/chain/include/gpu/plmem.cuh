@@ -145,7 +145,7 @@ typedef struct gpu_worker_t{
 #endif
 } gpu_worker_t;
 
-typedef struct gpu_chain_ctx_t {
+typedef struct mm_gpu_chain_ctx_s {
     int n_workers;
     gpu_worker_t *workers;
     size_t max_anchors_per_worker, max_num_cut, long_seg_buffer_size;
@@ -184,7 +184,8 @@ void plmem_malloc_device_mem(deviceMemPtr *dev_mem, size_t anchor_per_batch,
 void plmem_free_device_mem(deviceMemPtr *dev_mem);
 
 // data movement
-void plmem_reorg_input_arr(chain_read_t *reads, int n_read,
+void plmem_reorg_input_arr(const gpu_chain_ctx_t *ctx,
+                           chain_read_t *reads, int n_read,
                            hostMemPtr *host_mem, range_kernel_config_t config);
 void plmem_async_h2d_memcpy(gpu_worker_t *worker);
 void plmem_async_h2d_short_memcpy(gpu_worker_t *worker, size_t uid);

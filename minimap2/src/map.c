@@ -843,6 +843,9 @@ static void process_chaining_batch_cpu(step_t* s, mm_batch_trbuf_t* batch, mm_st
  */
 static int process_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_t* timer, int tid)
 {
+	const double t_start = realtime();
+	const uint64_t n_reads = (uint64_t)tr->launched_batch.count;  // reads chained on this call (0 on the first call before the pipeline is filled)
+
 	mm_batch_trbuf_t kernel_batch = tr->acc_batch;
 	gpu_chain_submit(s->p->mi, s->p->opt, &kernel_batch.reads, &kernel_batch.count, tid, tr->launched_batch.km);
 
@@ -882,7 +885,11 @@ static int process_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_
 
 	tr->is_full = 0;
 	tr->has_launched = 1;
-	return kernel_batch.reads ? 1 : 0;
+
+	const int gpu_returned_results = kernel_batch.reads ? 1 : 0;
+	mm_stage_timer_record_batch(timer, realtime() - t_start,
+	                            gpu_returned_results ? n_reads : 0);
+	return gpu_returned_results;
 }
 
 /**
@@ -897,6 +904,9 @@ static int process_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_
  */
 static void finish_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_t* timer, int tid)
 {
+	const double t_start = realtime();
+	const uint64_t n_reads = (uint64_t)tr->launched_batch.count;
+
 	mm_batch_trbuf_t kernel_batch;
 	gpu_chain_finish(s->p->mi, s->p->opt, &kernel_batch.reads, &kernel_batch.count, tid, tr->launched_batch.km);
 
@@ -915,6 +925,8 @@ static void finish_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_
 			                    &tr->launched_batch.reads[i], s->p->mi);
 		}
 	}
+
+	mm_stage_timer_record_batch(timer, realtime() - t_start, n_reads);
 
 	// Final rotation
 	kernel_batch = tr->launched_batch;
@@ -1079,21 +1091,18 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 	// ========== Phase 2: Chaining ==========
 	while (tr->is_full || (i_in == -1 && tr->has_launched)) {
 		MM_PROFILE_CHAIN("worker_chain");
-		double t1 = 0.0;
-		int track_chain_wall_time = 0;
 
 		if (tr->is_full) {
 #ifdef MM_ENABLE_HIP
 			if ((s->p->opt->flag & MM_F_GPU_CHAIN) && !(s->p->opt->flag & MM_F_RMQ)) {
-				// GPU chaining path
-				track_chain_wall_time = 1;
-				t1 = realtime();
+				// GPU chaining path: helper records its own batch timing
+				// (sum + per-batch call_count/min/max) into b->timers.chain.
 				MM_PROFILE_CHAIN("gpu_chain_batch");
 				process_chaining_batch_gpu(s, tr, &b->timers.chain, tid);
 				MM_PROFILE_RANGE_POP();
 			} else {
 #endif
-				// CPU chaining path
+				// CPU chaining path: per-read timing is recorded inside mm_map_chain.
 				process_chaining_batch_cpu(s, &tr->acc_batch, &b->timers.chain);
 
 				// Rotate batches
@@ -1106,18 +1115,14 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 #ifdef MM_ENABLE_HIP
 			}
 		} else if ((s->p->opt->flag & MM_F_GPU_CHAIN) && !(s->p->opt->flag & MM_F_RMQ)) {
-			// Finish GPU chaining at end of input
+			// Finish GPU chaining at end of input: helper records its own batch timing.
 			assert(i_in == -1 && tr->has_launched);
-			track_chain_wall_time = 1;
-			t1 = realtime();
 			MM_PROFILE_CHAIN("gpu_chain_finish");
 			finish_chaining_batch_gpu(s, tr, &b->timers.chain, tid);
 			MM_PROFILE_RANGE_POP();
 #endif
 		}
 
-		if (track_chain_wall_time)
-			b->timers.chain.sum += realtime() - t1;
 		MM_PROFILE_RANGE_POP();
 
 		// ========== Phase 3: Alignment ==========

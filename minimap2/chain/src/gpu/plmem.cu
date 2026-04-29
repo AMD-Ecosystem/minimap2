@@ -210,8 +210,10 @@ void plmem_free_device_mem(deviceMemPtr *dev_mem) {
  * Output
  *  *host_mem   populate host_mem
 */
-void plmem_reorg_input_arr(chain_read_t *reads, int n_read,
+void plmem_reorg_input_arr(const gpu_chain_ctx_t *ctx,
+                           chain_read_t *reads, int n_read,
                            hostMemPtr *host_mem, range_kernel_config_t config) {
+    (void)ctx;  // ctx threading is mechanical for this commit; kernel configs move onto ctx in a later commit
     size_t total_n = 0, cut_num = 0;
     size_t griddim = 0;
 

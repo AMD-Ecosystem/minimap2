@@ -33,9 +33,9 @@ extern "C"{
 #define MM_QSPAN 15 
 
 void plscore_upload_misc(Misc misc);
-void plscore_async_naive_forward_dp(deviceMemPtr* dev_mem, cudaStream_t* stream);
-void plscore_async_short_mid_forward_dp(deviceMemPtr* dev_mem,cudaStream_t* stream);
-void plscore_async_long_forward_dp(deviceMemPtr* dev_mem,cudaStream_t* stream);
+void plscore_async_naive_forward_dp(const gpu_chain_ctx_t *ctx, deviceMemPtr* dev_mem, cudaStream_t* stream);
+void plscore_async_short_mid_forward_dp(const gpu_chain_ctx_t *ctx, deviceMemPtr* dev_mem,cudaStream_t* stream);
+void plscore_async_long_forward_dp(const gpu_chain_ctx_t *ctx, deviceMemPtr* dev_mem,cudaStream_t* stream);
 
 extern score_kernel_config_t score_kernel_config;
 

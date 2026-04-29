@@ -514,7 +514,8 @@ void plscore_upload_misc(Misc input_misc) {
     cudaCheck();
 }
 
-void plscore_async_short_mid_forward_dp(deviceMemPtr* dev_mem, cudaStream_t* stream) {
+void plscore_async_short_mid_forward_dp(const gpu_chain_ctx_t *ctx, deviceMemPtr* dev_mem, cudaStream_t* stream) {
+    (void)ctx;  // ctx threading is mechanical for this commit; kernel configs move onto ctx in a later commit
     size_t total_n = dev_mem->total_n;
     size_t cut_num = dev_mem->num_cut;
     
@@ -594,7 +595,8 @@ void plscore_async_short_mid_forward_dp(deviceMemPtr* dev_mem, cudaStream_t* str
     cudaCheck();
 }
 
-void plscore_async_long_forward_dp(deviceMemPtr* dev_mem, cudaStream_t* stream) {
+void plscore_async_long_forward_dp(const gpu_chain_ctx_t *ctx, deviceMemPtr* dev_mem, cudaStream_t* stream) {
+    (void)ctx;
     size_t total_n = dev_mem->total_n;
     size_t cut_num = dev_mem->num_cut;
     size_t buffer_size_long = dev_mem->buffer_size_long;
@@ -624,8 +626,10 @@ void plscore_async_long_forward_dp(deviceMemPtr* dev_mem, cudaStream_t* stream) 
     cudaCheck();
 }
 
-void plscore_async_naive_forward_dp(deviceMemPtr* dev_mem,
+void plscore_async_naive_forward_dp(const gpu_chain_ctx_t *ctx,
+                                    deviceMemPtr* dev_mem,
                                     cudaStream_t* stream) {
+    (void)ctx;
     size_t total_n = dev_mem->total_n;
     size_t cut_num = dev_mem->num_cut;
     dim3 DimBlock(score_kernel_config.long_blockdim, 1, 1);

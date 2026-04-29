@@ -379,7 +379,7 @@ void plchain_cal_score_async(chain_read_t **reads_, int *n_read_, Misc misc, gpu
         // work on micro batch
         MM_PROFILE_CHAIN("reorg");
         // step1: reorg input
-        plmem_reorg_input_arr(reads + read_start, read_end - read_start,
+        plmem_reorg_input_arr(ctx, reads + read_start, read_end - read_start,
                           &w->host_mems[uid], range_kernel_config);
         // step2: copy to device
         MM_PROFILE_RANGE_POP(); // reorg
@@ -388,9 +388,9 @@ void plchain_cal_score_async(chain_read_t **reads_, int *n_read_, Misc misc, gpu
 #ifdef DEBUG_PRINT
         cudaEventRecord(w->short_kernel_start_event[uid], w->cudastream);
 #endif // DEBUG_PRINT
-        plrange_async_range_selection(&w->dev_mem, &w->cudastream);
+        plrange_async_range_selection(ctx, &w->dev_mem, &w->cudastream);
         // step4: score generation for short and mid segs
-        plscore_async_short_mid_forward_dp(&w->dev_mem, &w->cudastream);
+        plscore_async_short_mid_forward_dp(ctx, &w->dev_mem, &w->cudastream);
 #ifdef DEBUG_PRINT
         cudaEventRecord(w->short_kernel_stop_event[uid], w->cudastream);
 #endif // DEBUG_PRINT
@@ -445,7 +445,7 @@ void plchain_cal_score_async(chain_read_t **reads_, int *n_read_, Misc misc, gpu
     cudaMemcpyAsync(w->dev_mem.d_map, map, sizeof(unsigned) * num_long_seg, cudaMemcpyHostToDevice, w->cudastream);
 
     cudaEventRecord(w->long_kernel_event, w->cudastream);
-    plscore_async_long_forward_dp(&w->dev_mem, &w->cudastream);
+    plscore_async_long_forward_dp(ctx, &w->dev_mem, &w->cudastream);
     cudaEventRecord(w->stopevent, w->cudastream);
     plmem_async_d2h_long_memcpy(w);
     w->busy = true;

@@ -261,7 +261,8 @@ void plrange_upload_misc(Misc misc){
     cudaCheck();
 }
 
-void plrange_async_range_selection(deviceMemPtr* dev_mem, cudaStream_t* stream) {
+void plrange_async_range_selection(const gpu_chain_ctx_t *ctx, deviceMemPtr* dev_mem, cudaStream_t* stream) {
+    (void)ctx;  // ctx threading is mechanical for this commit; kernel configs move onto ctx in a later commit
     size_t total_n = dev_mem->total_n, cut_num = dev_mem->num_cut;
     int griddim = dev_mem->griddim;
     

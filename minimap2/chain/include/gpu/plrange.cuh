@@ -34,7 +34,7 @@ typedef __int32_t int32_t;
 
 /* functions declaration */
 void plrange_upload_misc(Misc misc);
-void plrange_async_range_selection(deviceMemPtr* device_mem_ptr, cudaStream_t* stream);
+void plrange_async_range_selection(const gpu_chain_ctx_t *ctx, deviceMemPtr* device_mem_ptr, cudaStream_t* stream);
 void plrange_sync_range_selection(deviceMemPtr* dev_mem, Misc misc);
 
 extern range_kernel_config_t range_kernel_config;
