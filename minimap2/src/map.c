@@ -404,14 +404,11 @@ static void mm_timer_stats_record_batch(mm_timer_stats_t *ts,
  * This is the main entry point for mapping a sequence with optional paired-end support.
  * Handles memory management and error checking across all stages.
  */
-/* Ctx-aware twin. The single-read path is currently CPU-only; gpu_chain is
- * accepted for API uniformity (so callers with a hoisted ctx can pass
- * &run_ctx->gpu_chain everywhere) but ignored. Routing per-read calls
- * through GPU chaining is a future change that will not affect this
- * signature. */
-void mm_map_frag_ctx(const mm_idx_t* mi, int n_segs, const int* qlens, const char** seqs, int* n_regs, mm_reg1_t** regs, mm_tbuf_t* b, const mm_mapopt_t* opt, const char* qname, mm_gpu_chain_ctx_t* gpu_chain)
+/* Single-read path: always CPU seed/chain/align. Per-read GPU chaining is
+ * not implemented; library callers that need GPU chaining should use
+ * mm_map_file_ctx / mm_map_file_frag_ctx (the multi-read pipeline). */
+void mm_map_frag(const mm_idx_t* mi, int n_segs, const int* qlens, const char** seqs, int* n_regs, mm_reg1_t** regs, mm_tbuf_t* b, const mm_mapopt_t* opt, const char* qname)
 {
-	(void)gpu_chain;  // intentionally unused -- see docblock above
 	int i, qlen_sum = 0;
 	chain_read_t read;
 
@@ -506,48 +503,13 @@ void mm_map_frag_ctx(const mm_idx_t* mi, int n_segs, const int* qlens, const cha
 }
 
 /**
- * mm_map: Convenience wrapper for single-sequence mapping
- * @param mi minimap2 index
- * @param qlen query length
- * @param seq query sequence
- * @param n_regs output number of mappings
- * @param b thread buffer
- * @param opt mapping options
- * @param qname query name
- * @return array of mapping regions
- *
- * Simplified entry point for mapping a single sequence.
- * Simply calls mm_map_frag() with n_segs=1.
+ * mm_map: Convenience wrapper for single-sequence mapping. Forwards to
+ * mm_map_frag with n_segs=1.
  */
-/* Ctx-aware twin. Forwards to mm_map_frag_ctx. */
-mm_reg1_t* mm_map_ctx(const mm_idx_t* mi, int qlen, const char* seq, int* n_regs, mm_tbuf_t* b, const mm_mapopt_t* opt, const char* qname, mm_gpu_chain_ctx_t* gpu_chain)
-{
-	mm_reg1_t* regs;
-	mm_map_frag_ctx(mi, 1, &qlen, &seq, n_regs, &regs, b, opt, qname, gpu_chain);
-	return regs;
-}
-
-/* Public ABI wrappers (mm_map / mm_map_frag): unchanged signatures from
- * minimap.h. They unconditionally call mm_gpu_chain_ctx_create + the _ctx
- * twin + mm_gpu_chain_ctx_destroy. When MM_F_GPU_CHAIN is unset, create
- * returns NULL and destroy is a no-op, so the wrapper cost is two cheap
- * function calls on the CPU-only path.
- *
- * Per-read library users in tight loops should hoist their own ctx via
- * mm_gpu_chain_ctx_create() and call mm_map_ctx / mm_map_frag_ctx directly
- * to avoid the create/destroy churn. */
-void mm_map_frag(const mm_idx_t* mi, int n_segs, const int* qlens, const char** seqs, int* n_regs, mm_reg1_t** regs, mm_tbuf_t* b, const mm_mapopt_t* opt, const char* qname)
-{
-	mm_gpu_chain_ctx_t* ctx = mm_gpu_chain_ctx_create(opt, /*n_threads=*/1);
-	mm_map_frag_ctx(mi, n_segs, qlens, seqs, n_regs, regs, b, opt, qname, ctx);
-	mm_gpu_chain_ctx_destroy(ctx);
-}
-
 mm_reg1_t* mm_map(const mm_idx_t* mi, int qlen, const char* seq, int* n_regs, mm_tbuf_t* b, const mm_mapopt_t* opt, const char* qname)
 {
-	mm_gpu_chain_ctx_t* ctx = mm_gpu_chain_ctx_create(opt, /*n_threads=*/1);
-	mm_reg1_t* regs = mm_map_ctx(mi, qlen, seq, n_regs, b, opt, qname, ctx);
-	mm_gpu_chain_ctx_destroy(ctx);
+	mm_reg1_t* regs;
+	mm_map_frag(mi, 1, &qlen, &seq, n_regs, &regs, b, opt, qname);
 	return regs;
 }
 

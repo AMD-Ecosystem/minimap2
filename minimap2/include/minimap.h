@@ -478,65 +478,35 @@ int mm_map_file(const mm_idx_t *idx, const char *fn, const mm_mapopt_t *opt, int
 
 int mm_map_file_frag(const mm_idx_t *idx, int n_segs, const char **fn, const mm_mapopt_t *opt, int n_threads);
 
-/* ============================================================================
- * GPU chaining context
- *
- * Opaque handle for a GPU chaining context. The real definition lives in
- * internal headers (minimap2/chain/include/gpu/plmem.cuh); external callers
- * see only a forward-declared pointer type.
+/* GPU chaining context: opaque handle. Real definition in
+ * minimap2/chain/include/gpu/plmem.cuh.
  *
  * Lifecycle:
  *   mm_gpu_chain_ctx_t *ctx = mm_gpu_chain_ctx_create(&opt, n_threads);
- *   ... pass ctx into one or more mm_map*_ctx() calls ...
+ *   ... pass ctx into one or more mm_map_file*_ctx() calls ...
  *   mm_gpu_chain_ctx_destroy(ctx);
  *
- * mm_gpu_chain_ctx_create returns NULL when:
- *   - (opt->flag & MM_F_GPU_CHAIN) is unset, or
- *   - the build is CPU-only (no MM_ENABLE_HIP), or
- *   - GPU init failed.
+ * mm_gpu_chain_ctx_create returns NULL when MM_F_GPU_CHAIN is unset, the
+ * build is CPU-only, opt->gpu_config_file is unreadable, or GPU init failed.
+ * mm_gpu_chain_ctx_destroy is NULL-safe; passing NULL ctx into a
+ * mm_map_file*_ctx() call runs the CPU chain path.
  *
- * Passing NULL into any mm_map*_ctx() call means "no GPU chain context for
- * this call" -- the function runs the CPU chain path. mm_gpu_chain_ctx_destroy
- * is NULL-safe. The intent is to let library users hoist the ctx to a scope
- * that wraps many mm_map_file*() calls (e.g. one ctx for the whole process,
- * created before the index-read loop).
- *
- * Deliberately does NOT take an mm_idx_t: the ctx is index-independent so it
- * can be reused across mm_idx_reader_read() parts. The chaining Misc
- * parameters (which depend on mi + opt) are uploaded lazily on the first
- * gpu_chain_submit via the per-device constant-memory cache.
- * ============================================================================ */
+ * The ctx is index-independent so it can be reused across
+ * mm_idx_reader_read() parts. Per-read GPU chaining is not implemented, so
+ * mm_map / mm_map_frag have no _ctx variant. */
 struct mm_gpu_chain_ctx_s;
 typedef struct mm_gpu_chain_ctx_s mm_gpu_chain_ctx_t;
 
 mm_gpu_chain_ctx_t *mm_gpu_chain_ctx_create (const mm_mapopt_t *opt, int n_threads);
 void                mm_gpu_chain_ctx_destroy(mm_gpu_chain_ctx_t *ctx);
 
-/* Ctx-aware twins of the four existing map entry points. The non-_ctx versions
- * remain unchanged (byte-for-byte) and now delegate to these via thin
- * create / call / destroy wrappers; existing callers see no behavior change.
- *
- * mm_map_ctx / mm_map_frag_ctx (single-read entry points) accept the ctx for
- * API forward-compatibility but currently route every call through the CPU
- * seed/chain/align path -- per-read GPU chaining is not implemented today.
- * Use mm_map_file_ctx / mm_map_file_frag_ctx (the multi-read pipeline) to
- * actually exercise GPU chaining. */
-mm_reg1_t *mm_map_ctx          (const mm_idx_t *mi, int l_seq, const char *seq,
-                                int *n_regs, mm_tbuf_t *b,
-                                const mm_mapopt_t *opt, const char *name,
-                                mm_gpu_chain_ctx_t *gpu_chain);
-void       mm_map_frag_ctx     (const mm_idx_t *mi, int n_segs,
-                                const int *qlens, const char **seqs,
-                                int *n_regs, mm_reg1_t **regs, mm_tbuf_t *b,
-                                const mm_mapopt_t *opt, const char *qname,
-                                mm_gpu_chain_ctx_t *gpu_chain);
-int        mm_map_file_ctx     (const mm_idx_t *idx, const char *fn,
-                                const mm_mapopt_t *opt, int n_threads,
-                                mm_gpu_chain_ctx_t *gpu_chain);
-int        mm_map_file_frag_ctx(const mm_idx_t *idx, int n_segs,
-                                const char **fn, const mm_mapopt_t *opt,
-                                int n_threads,
-                                mm_gpu_chain_ctx_t *gpu_chain);
+int mm_map_file_ctx     (const mm_idx_t *idx, const char *fn,
+                         const mm_mapopt_t *opt, int n_threads,
+                         mm_gpu_chain_ctx_t *gpu_chain);
+int mm_map_file_frag_ctx(const mm_idx_t *idx, int n_segs,
+                         const char **fn, const mm_mapopt_t *opt,
+                         int n_threads,
+                         mm_gpu_chain_ctx_t *gpu_chain);
 
 /**
  * Generate the cs tag (new in 2.12)
