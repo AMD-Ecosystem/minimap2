@@ -169,21 +169,34 @@ int    gpu_chain_ctx_n_threads  (const gpu_chain_ctx_t *ctx);
 
 /* Per-device constant-memory upload + cache. See plconst.cu for details.
  *
- * gpu_chain_apply_constants:
- *   - Always acquires the per-device mutex (g_const_mu[ctx->device_id]).
- *   - On cache HIT (parameters already match what's resident on the device),
- *     releases the mutex internally and returns false. No GPU mutation
- *     happened; concurrent cache-hit submits proceed in parallel.
- *   - On cache MISS, performs cudaMemcpyToSymbol for every relevant
- *     __constant__ / Misc field, updates the cache, and returns true with
- *     the mutex STILL HELD. The caller must keep the lock until all kernel
- *     launches in this submit have been queued (specifically through the
- *     final cudaEventRecord(w->stopevent, w->cudastream)) to guarantee
- *     in-flight kernels see the right constants. After that, the caller
- *     must call gpu_chain_release_constants(ctx). Compile with
- *     -DMM_GPU_CHAIN_CONST_CACHE=0 to disable the cache (every submit
- *     uploads under the same lock).
- *   - NULL ctx -> no-op, returns false.
+ * gpu_chain_apply_constants(ctx, misc):
+ *   Acquires the per-device reader-writer lock and ensures the device-side
+ *   __constant__ memory matches `misc` (plus the cutoff fields read off ctx).
+ *   The lock is RETAINED on return so the caller's subsequent kernel launches
+ *   are protected from concurrent constant uploads on the same device.
+ *
+ *   Behaviour:
+ *     - NULL ctx -> no lock taken; returns false.
+ *     - Cache HIT (params already resident): read lock acquired and held;
+ *       returns true. Concurrent same-params submitters all hold the read
+ *       lock simultaneously and queue their kernels in parallel.
+ *     - Cache MISS: write lock acquired, cudaMemcpyToSymbol for every
+ *       relevant field, cache updated, write lock held; returns true.
+ *
+ *   In ALL non-NULL cases the caller MUST call gpu_chain_release_constants
+ *   AFTER plchain_cal_score_async has finished queueing kernels (which
+ *   ends with cudaEventRecord(w->stopevent, w->cudastream)). The HIT path
+ *   holds the lock across queueing too because plchain_cal_score_async
+ *   includes host-blocking cudaStreamSynchronize calls during which a
+ *   concurrent miss-upload from another ctx with different params could
+ *   otherwise overwrite the constants before our long kernel is queued.
+ *
+ *   Compile with -DMM_GPU_CHAIN_CONST_CACHE=0 to disable the read-lock
+ *   fast path (every submit takes the write path under the rwlock).
+ *
+ * gpu_chain_release_constants(ctx):
+ *   Releases whichever side of the rwlock was acquired by apply_constants.
+ *   pthread_rwlock_unlock handles both readers and writers; no state needed.
  *
  * mm_gpu_chain_const_upload_count: process-wide atomic counter of
  *   miss-path uploads since process start; used by tests.
@@ -193,7 +206,9 @@ void gpu_chain_release_constants(const gpu_chain_ctx_t *ctx);
 uint64_t mm_gpu_chain_const_upload_count(void);
 
 /* Maximum number of concurrent CUDA/HIP devices supported by the per-device
- * cache + mutex array. Asserted at gpu_chain_init time. */
+ * cache + rwlock array. Asserted at gpu_chain_init time. The static
+ * PTHREAD_RWLOCK_INITIALIZER list in plconst.cu is sized to this constant;
+ * extend the list there if you raise this. */
 #ifndef MM_MAX_DEVICES
 #define MM_MAX_DEVICES 16
 #endif

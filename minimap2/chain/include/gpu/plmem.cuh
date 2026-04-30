@@ -230,7 +230,7 @@ void plmem_free_device_mem(deviceMemPtr *dev_mem);
 // data movement
 void plmem_reorg_input_arr(const gpu_chain_ctx_t *ctx,
                            chain_read_t *reads, int n_read,
-                           hostMemPtr *host_mem, range_kernel_config_t config);
+                           hostMemPtr *host_mem);
 void plmem_async_h2d_memcpy(gpu_worker_t *worker);
 void plmem_async_h2d_short_memcpy(gpu_worker_t *worker, size_t uid);
 void plmem_sync_h2d_memcpy(hostMemPtr *host_mem, deviceMemPtr *dev_mem);

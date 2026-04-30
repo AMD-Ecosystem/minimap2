@@ -388,7 +388,7 @@ void plchain_cal_score_async(chain_read_t **reads_, int *n_read_, Misc misc, gpu
         MM_PROFILE_CHAIN("reorg");
         // step1: reorg input
         plmem_reorg_input_arr(ctx, reads + read_start, read_end - read_start,
-                          &w->host_mems[uid], ctx->range_config);
+                          &w->host_mems[uid]);
         // step2: copy to device
         MM_PROFILE_RANGE_POP(); // reorg
         plmem_async_h2d_short_memcpy(w, uid);
@@ -618,27 +618,24 @@ void gpu_chain_submit(gpu_chain_ctx_t *ctx, const mm_idx_t *mi, const mm_mapopt_
     // Acquire a GPU worker from the pool BEFORE taking the per-device
     // const-mem lock. Pool acquisition can block waiting for another thread
     // to release a worker; holding the const-mem lock during that wait would
-    // needlessly serialize unrelated ctxs on the same device. The const-mem
-    // window must be as short as possible.
+    // needlessly serialize unrelated ctxs on the same device.
     int wid = plmem_pool_acquire(ctx, thread_id);
 
-    // Lazily push the chaining constants into device __constant__ memory.
-    // On cache hit (same params already resident) this drops the per-device
-    // lock immediately; concurrent same-param submits do not contend. On
-    // miss the lock is held across the upload AND the kernel launches below,
-    // then released after plchain_cal_score_async finishes queueing work
-    // onto the worker stream. See plconst.cu for the full rationale.
-    const bool uploaded = gpu_chain_apply_constants(ctx, misc);
+    // Acquire the per-device __constant__-memory lock for the duration of
+    // our kernel-queueing window. apply_constants returns true with EITHER
+    // a read lock (cache hit) or a write lock (cache miss + upload) held;
+    // the read-lock fast path lets concurrent same-params submits queue
+    // kernels in parallel. The lock window must extend through
+    // plchain_cal_score_async because that function ends with the long-DP
+    // kernel launch which reads __constant__ misc; if a different-params
+    // writer raced in during the host-blocking cudaStreamSynchronize calls
+    // inside, our long kernel would observe their constants instead of
+    // ours. See plconst.cu for the full rationale.
+    const bool const_lock_held = gpu_chain_apply_constants(ctx, misc);
 
     plchain_cal_score_async(in_arr_, n_read_, misc, ctx, wid, km);
 
-    // Release the per-device const-mem lock now that all kernel launches
-    // that read these constants have been queued (plchain_cal_score_async
-    // records w->stopevent on the stream as its last action). Any later
-    // submit on a different ctx that needs different constants will block
-    // here; cudaMemcpyToSymbol's default-stream sync covers the in-flight
-    // kernels we just queued.
-    if (uploaded) gpu_chain_release_constants(ctx);
+    if (const_lock_held) gpu_chain_release_constants(ctx);
 
     if (in_arr_) {
         int n_read = *n_read_;

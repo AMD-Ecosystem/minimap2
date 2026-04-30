@@ -384,7 +384,16 @@ int main(int argc, char* argv[])
 	 * without #ifdef gates around destroy). The former three
 	 * gpu_chain_free sites collapse into the same destroy. */
 	mm_gpu_chain_ctx_t* gpu_chain = mm_gpu_chain_ctx_create(&opt, /*n_threads=*/1);
-	if (gpu_chain) mm_log_info("GPU initialized for chaining");
+	if (gpu_chain) {
+		mm_log_info("GPU initialized for chaining");
+	} else if (opt.flag & MM_F_GPU_CHAIN) {
+		/* User asked for --gpu-chain but ctx creation returned NULL. Likely
+		 * causes: empty/missing --gpu-cfg path, CPU-only build (no
+		 * MM_ENABLE_HIP), or GPU init failure inside the chain library.
+		 * Warn loudly so the user knows they're silently on the CPU path. */
+		mm_log_warn("GPU chaining requested (--gpu-chain) but ctx init returned NULL; "
+		            "falling back to CPU. Check --gpu-cfg path and that this is a GPU-enabled build.");
+	}
 
 	/* Create output JSON */
 	JsonGuard output_json(create_chain_output_json(input_json, &opt, mi));

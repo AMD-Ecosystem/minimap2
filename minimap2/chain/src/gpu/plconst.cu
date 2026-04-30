@@ -37,27 +37,45 @@
  *
  *   1. Serialize cudaMemcpyToSymbol for any given device when the values
  *      actually change.
- *   2. Skip the upload entirely (and not contend) when the values already
- *      match what's resident on the device.
+ *   2. Skip the upload entirely when the values already match what's resident
+ *      on the device.
+ *   3. Allow multiple concurrent submits with matching constants to queue
+ *      their kernels in parallel (the multi-worker single-ctx case is the
+ *      hot path on real workloads).
  *
- * Strategy: a per-device mutex + per-device "last known good" cache keyed
- * by the six fields above. On cache hit, drop the lock immediately. On
- * cache miss, upload and leave the lock held; the caller releases it after
- * all kernel launches in this submit have been queued (through the final
- * cudaEventRecord on the worker's stop event). That keeps the lock window
- * tiny on the fast path while still ensuring correctness on the slow path,
- * because GPU kernel launches are queued asynchronously -- a second
- * mismatched submitter can race in and overwrite __constant__ memory before
- * the first submit's kernels actually execute.
+ * Strategy: per-device READER-WRITER lock + per-device "last known good"
+ * cache keyed by the six fields above. Cache HIT takes the read lock; cache
+ * MISS takes the write lock + uploads. In BOTH cases the lock is held across
+ * the caller's kernel-queueing window (until gpu_chain_submit calls
+ * gpu_chain_release_constants after plchain_cal_score_async returns).
+ *
+ * Why hold the lock through the queue window even on HIT?
+ *   gpu_chain_submit -> plchain_cal_score_async asynchronously enqueues many
+ *   ops onto the worker stream and includes two host-blocking
+ *   cudaStreamSynchronize calls in the middle (it has to read num_long_seg
+ *   off the device before sizing the next copy). During those blocking syncs
+ *   another host thread can drive a MISS upload from a different ctx with
+ *   different params; legacy-default-stream sync ensures any kernels we have
+ *   ALREADY queued drain before the upload runs (those are correct), but
+ *   kernels we queue AFTERWARD -- specifically plscore_async_long_forward_dp
+ *   at the tail of plchain_cal_score_async -- would read the just-uploaded
+ *   constants instead of ours. Holding a read lock for the duration of our
+ *   queueing window blocks any concurrent writer from racing in.
+ *
+ * Why a reader-writer lock and not a plain mutex?
+ *   In the common case (single ctx, multiple GPU workers, identical Misc
+ *   across all submits) every call HITs and proceeds in parallel with the
+ *   others under the read lock. A plain mutex would serialize all those
+ *   concurrent same-params HITs and undo the multi-worker pool.
  *
  * The cache is a process-wide singleton (keyed by device id), NOT a member
  * of gpu_chain_ctx_t, because the device-side __constant__ memory itself is
  * a process/device singleton; multiple ctxs on the same device must
  * coordinate on that single physical copy.
  *
- * Disable via -DMM_GPU_CHAIN_CONST_CACHE=0 (every submit uploads under the
- * lock). Tests inspect mm_gpu_chain_const_upload_count() to assert
- * cache-hit behaviour.
+ * Disable via -DMM_GPU_CHAIN_CONST_CACHE=0 (every submit takes the write
+ * path under the rwlock, with no fast-path read-lock branch). Tests inspect
+ * mm_gpu_chain_const_upload_count() to assert miss-path upload behaviour.
  */
 
 #include "plchain.h"
@@ -70,7 +88,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
-#include <mutex>
+#include <pthread.h>
 
 namespace {
 
@@ -82,9 +100,25 @@ struct gpu_const_cache_t {
     int  cut_check_anchors = 0;        // plrange __constant__
 };
 
-// Per-device mutex + cache. MM_MAX_DEVICES (16 by default) is enough for any
-// single-node setup; gpu_chain_init asserts ctx->device_id is in range.
-std::mutex          g_const_mu[MM_MAX_DEVICES];
+// Per-device reader-writer lock + cache. MM_MAX_DEVICES (16 by default) is
+// enough for any single-node setup; gpu_chain_init asserts ctx->device_id is
+// in range. PTHREAD_RWLOCK_INITIALIZER gives us static init with no setup
+// hook needed; pthread is already pulled in by plmem.cuh for the worker pool
+// mutex, so this introduces no new dependency.
+pthread_rwlock_t    g_const_rwlock[MM_MAX_DEVICES] = {
+    /* 16 * */ PTHREAD_RWLOCK_INITIALIZER, PTHREAD_RWLOCK_INITIALIZER,
+    PTHREAD_RWLOCK_INITIALIZER, PTHREAD_RWLOCK_INITIALIZER,
+    PTHREAD_RWLOCK_INITIALIZER, PTHREAD_RWLOCK_INITIALIZER,
+    PTHREAD_RWLOCK_INITIALIZER, PTHREAD_RWLOCK_INITIALIZER,
+    PTHREAD_RWLOCK_INITIALIZER, PTHREAD_RWLOCK_INITIALIZER,
+    PTHREAD_RWLOCK_INITIALIZER, PTHREAD_RWLOCK_INITIALIZER,
+    PTHREAD_RWLOCK_INITIALIZER, PTHREAD_RWLOCK_INITIALIZER,
+    PTHREAD_RWLOCK_INITIALIZER, PTHREAD_RWLOCK_INITIALIZER,
+};
+static_assert(MM_MAX_DEVICES == 16,
+              "g_const_rwlock initializer assumes MM_MAX_DEVICES == 16; "
+              "extend the brace-init list if you change this.");
+
 gpu_const_cache_t   g_const_cache[MM_MAX_DEVICES];
 
 // Process-wide atomic counter of miss-path uploads. Exposed via
@@ -135,21 +169,39 @@ bool gpu_chain_apply_constants(const gpu_chain_ctx_t *ctx, Misc misc) {
     const int mid_seg_cutoff    = ctx->score_config.mid_seg_cutoff;
     const int cut_check_anchors = ctx->range_config.cut_check_anchors;
 
-    g_const_mu[dev].lock();
+#if MM_GPU_CHAIN_CONST_CACHE
+    // Fast path: try a read lock first. If the cache matches, KEEP the read
+    // lock held and return; concurrent same-params readers all hold the read
+    // lock simultaneously and queue their kernels in parallel. The caller
+    // (gpu_chain_submit) releases the read lock after plchain_cal_score_async
+    // finishes queueing.
+    pthread_rwlock_rdlock(&g_const_rwlock[dev]);
+    if (cache_matches(g_const_cache[dev], misc, long_seg_cutoff,
+                      mid_seg_cutoff, cut_check_anchors)) {
+        return true;  // read lock held; caller must release
+    }
+    // Cache miss under read lock. pthread does NOT support atomic
+    // shared->exclusive upgrade, so we drop the read lock and re-acquire as
+    // writer. Another thread may upload our exact params during the gap; we
+    // re-check under the write lock to avoid a redundant upload.
+    pthread_rwlock_unlock(&g_const_rwlock[dev]);
+#endif
+
+    // Slow path: take the write lock, optionally re-check, upload if still
+    // mismatched. The write lock STAYS HELD on return; caller releases after
+    // queueing kernels. Concurrent readers/writers block until that release.
+    pthread_rwlock_wrlock(&g_const_rwlock[dev]);
 
 #if MM_GPU_CHAIN_CONST_CACHE
     if (cache_matches(g_const_cache[dev], misc, long_seg_cutoff,
                       mid_seg_cutoff, cut_check_anchors)) {
-        // Fast path: identical constants are already resident. Drop the lock
-        // immediately; concurrent cache-hit submits can run in parallel.
-        g_const_mu[dev].unlock();
-        return false;
+        // Another thread uploaded our exact params during the read->write
+        // gap. No upload needed; keep the write lock held so the caller's
+        // kernel-queueing window is still protected from the next writer.
+        return true;
     }
 #endif
 
-    // Slow path: upload all six fields under the lock. The lock STAYS HELD
-    // on return; the caller (gpu_chain_submit) releases it after the kernel
-    // launches that read these constants have been queued.
     plscore_upload_misc(ctx, misc);
     plrange_upload_misc(ctx, misc);
 
@@ -163,7 +215,9 @@ void gpu_chain_release_constants(const gpu_chain_ctx_t *ctx) {
     if (ctx == NULL) return;
     const int dev = ctx->device_id;
     if (dev < 0 || dev >= MM_MAX_DEVICES) return;
-    g_const_mu[dev].unlock();
+    // pthread_rwlock_unlock works for both read and write holders, so we do
+    // not need to track which kind of lock we acquired in apply_constants.
+    pthread_rwlock_unlock(&g_const_rwlock[dev]);
 }
 
 uint64_t mm_gpu_chain_const_upload_count(void) {

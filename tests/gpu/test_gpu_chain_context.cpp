@@ -700,3 +700,119 @@ TEST_F(GpuChainContextLifecycleTest, Concurrent_MultiWorker_Stress) {
     gpu_chain_free(ctxA, 4); gpu_chain_dealloc(ctxA);
     gpu_chain_free(ctxB, 4); gpu_chain_dealloc(ctxB);
 }
+
+// =============================================================================
+// Concurrent_HitDuringMiss
+//
+// Regression test for the const-mem cache race that the per-device rwlock in
+// plconst.cu is designed to prevent.
+//
+// Scenario: two ctxs (A, B) on the same device with DIFFERENT Misc params
+// run concurrent submits in a tight loop. After the first submit, every
+// subsequent submit sees a cache that holds the OTHER ctx's params, so each
+// submit alternates HIT/MISS depending on which thread happened to win the
+// last race. With the rwlock in place every kernel-queueing window is
+// protected so outputs are deterministic; the long-DP kernel
+// (plscore_async_long_forward_dp at the tail of plchain_cal_score_async) can
+// only ever observe its own ctx's constants.
+//
+// Without the rwlock fix (legacy behaviour where the HIT path drops the lock
+// immediately) a thread holding a HIT can have its long kernel observe the
+// constants uploaded by a concurrent MISS submitter, because:
+//
+//   1. T_hit drops the lock, enters plchain_cal_score_async, queues short
+//      kernels K1..Kn on its worker stream.
+//   2. plchain_cal_score_async then host-blocks on cudaStreamSynchronize to
+//      read num_long_seg back.
+//   3. During that block T_miss takes the (now-free) lock, uploads its own
+//      params via cudaMemcpyToSymbol on the legacy NULL stream. NULL-stream
+//      sync drains T_hit's already-queued short kernels (which read the
+//      correct constants), then flips constants to T_miss's params.
+//   4. T_hit unblocks, enqueues plscore_async_long_forward_dp on its worker
+//      stream. The long kernel reads __constant__ misc -- which is now
+//      T_miss's misc, not T_hit's. T_hit's chain results for long segments
+//      are corrupted.
+//
+// We catch this by capturing each ctx's serial-reference output upfront and
+// asserting every concurrent submit's output matches its own ctx's serial
+// reference. With enough iterations the race triggers reliably without the
+// fix; with the rwlock fix all iterations match.
+//
+// GTEST_SKIP under MM_GPU_CHAIN_CONST_CACHE=0 only because the cache is the
+// fast-path branch we want to exercise; the slow-path behaviour is already
+// covered by Concurrent_DifferentParams.
+// =============================================================================
+TEST_F(GpuChainContextLifecycleTest, Concurrent_HitDuringMiss) {
+#if !MM_GPU_CHAIN_CONST_CACHE
+    GTEST_SKIP() << "Cache disabled at build time; HIT path is not exercised.";
+#endif
+    const MappingTestData& tc = getTestData();
+    if (tc.n_expected_anchors == 0) GTEST_SKIP() << "no anchors";
+
+    gpu_chain_ctx_t* ctxA = gpu_chain_alloc();
+    gpu_chain_ctx_t* ctxB = gpu_chain_alloc();
+    ASSERT_NE(ctxA, nullptr);
+    ASSERT_NE(ctxB, nullptr);
+    gpu_stream_config_t cfg = make_small_gpu_config();
+    gpu_chain_init(ctxA, &cfg, /*n_threads=*/1, /*n_gpu_workers=*/1);
+    gpu_chain_init(ctxB, &cfg, /*n_threads=*/1, /*n_gpu_workers=*/1);
+
+    if (tc.n_expected_anchors < (size_t)gpu_chain_ctx_min_n(ctxA)) {
+        gpu_chain_free(ctxA, 1); gpu_chain_dealloc(ctxA);
+        gpu_chain_free(ctxB, 1); gpu_chain_dealloc(ctxB);
+        GTEST_SKIP() << "Dataset too small";
+    }
+
+    // Two opts with DIFFERENT max_gap -> different misc.max_dist_x /
+    // misc.max_iter -> chain results for long segments diverge.
+    mm_mapopt_t optA = opt;
+    mm_mapopt_t optB = opt;
+    optA.max_gap = (opt.max_gap > 1000 ? opt.max_gap / 2 : opt.max_gap * 2);
+    optB.max_gap = (opt.max_gap > 1000 ? opt.max_gap / 4 : opt.max_gap * 4);
+
+    auto run_one = [&](gpu_chain_ctx_t* ctx, const mm_mapopt_t* o) -> int {
+        ScopedMemPool km;
+        chain_read_t read = createMinimalRead(getQueryName(), getQueryLen(), km);
+        populateAnchorsFromConstants(read, km, tc);
+        runGpuChainingWithCtxTid(ctx, mi, o, &read, /*tid=*/0, km);
+        return read.n_u;
+    };
+
+    // Capture serial reference for each ctx (these can't race with anything).
+    const int ref_nuA = run_one(ctxA, &optA);
+    const int ref_nuB = run_one(ctxB, &optB);
+    ASSERT_GT(ref_nuA, 0) << "serial reference for ctxA produced no chains";
+    ASSERT_GT(ref_nuB, 0) << "serial reference for ctxB produced no chains";
+
+    // Stress loop. Each iteration spawns one ctxA and one ctxB submit
+    // concurrently, with the cache holding whichever params won the previous
+    // race. After the warmup iteration this means every iteration has one
+    // HIT and one MISS interleaved -- exactly the racy mixed cohort.
+    constexpr int N_ITER = 32;
+    std::vector<int> nuA(N_ITER, 0), nuB(N_ITER, 0);
+
+    for (int it = 0; it < N_ITER; it++) {
+        std::thread tA([&]{ nuA[it] = run_one(ctxA, &optA); });
+        std::thread tB([&]{ nuB[it] = run_one(ctxB, &optB); });
+        tA.join();
+        tB.join();
+    }
+
+    // EVERY concurrent submit must produce the same chains as its own ctx's
+    // serial reference. Without the rwlock fix, some ctxA submits would have
+    // their long kernel read ctxB's constants (and vice versa), producing a
+    // wrong n_u; this expectation would fire on those iterations.
+    for (int it = 0; it < N_ITER; it++) {
+        EXPECT_EQ(nuA[it], ref_nuA)
+            << "ctxA iteration " << it << " produced n_u=" << nuA[it]
+            << " (expected " << ref_nuA << "); likely a const-mem race "
+            << "where ctxB's MISS upload corrupted ctxA's long kernel.";
+        EXPECT_EQ(nuB[it], ref_nuB)
+            << "ctxB iteration " << it << " produced n_u=" << nuB[it]
+            << " (expected " << ref_nuB << "); likely a const-mem race "
+            << "where ctxA's MISS upload corrupted ctxB's long kernel.";
+    }
+
+    gpu_chain_free(ctxA, 1); gpu_chain_dealloc(ctxA);
+    gpu_chain_free(ctxB, 1); gpu_chain_dealloc(ctxB);
+}
