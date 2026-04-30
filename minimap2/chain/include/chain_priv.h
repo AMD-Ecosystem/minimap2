@@ -131,6 +131,23 @@ mm128_t *mg_lchain_rmq(int max_dist, int max_dist_inner, int bw, int max_chn_ski
 void mm_map_chain(const mm_idx_t* mi, const mm_mapopt_t* opt,
     chain_read_t* read_, mm_stage_timer_t* t_chain, void* km);
 
+/* GPU chain context getters used by the mapping pipeline (map.c) to size
+ * per-thread batches without dereferencing chain-internal struct fields.
+ * Declared here -- not in chain/include/gpu/plutils.h, which is HIP-only --
+ * because map.c calls gpu_chain_ctx_min_n unconditionally regardless of
+ * MM_ENABLE_HIP. The HIP build resolves these to the real implementations
+ * in plchain.cu; CPU-only builds resolve them to the 0-returning stubs in
+ * chain_ctx.c. Using the public opaque type mm_gpu_chain_ctx_t (from
+ * minimap.h) so map.c needs no chain-internal headers at all.
+ *
+ * The chain library's own TUs (plchain.cu, etc.) include both this header
+ * and plutils.h; plutils.h declares the same functions with the equivalent
+ * gpu_chain_ctx_t typedef (which aliases the same struct as
+ * mm_gpu_chain_ctx_t), so the two declarations are compatible. */
+size_t gpu_chain_ctx_max_anchors(const mm_gpu_chain_ctx_t* ctx);
+int    gpu_chain_ctx_max_reads  (const mm_gpu_chain_ctx_t* ctx);
+int    gpu_chain_ctx_min_n      (const mm_gpu_chain_ctx_t* ctx);
+
 #ifdef __cplusplus
 }
 #endif

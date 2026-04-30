@@ -149,26 +149,12 @@ typedef struct step_s {
 // minimap.h). main.c calls this so the process-scope GPU chain ctx covers the
 // post-loop split-merge phase too. The non-_ctx mm_split_merge in splitidx.h
 // is rewritten as a thin wrapper that passes NULL.
+//
+// The gpu_chain_ctx_* getters used by init_step() are declared in
+// chain_priv.h (included above), which is the right home for chain-internal
+// API the mapping pipeline needs to call regardless of MM_ENABLE_HIP.
 int mm_split_merge_ctx(int n_segs, const char** fn, const mm_mapopt_t* opt,
                        int n_split_idx, mm_gpu_chain_ctx_t* gpu_chain);
-
-// Chain ctx getters. Declared here (not just in chain/include/gpu/plutils.h)
-// because map.c calls gpu_chain_ctx_min_n unconditionally regardless of
-// MM_ENABLE_HIP. The HIP build resolves these to the real implementations in
-// plchain.cu; CPU-only builds resolve them to the 0-returning stubs in
-// chain_ctx.c. Using mm_gpu_chain_ctx_t here (the public opaque type from
-// minimap.h) so map.c needs no chain-internal headers. extern "C" matches
-// the C linkage used by the plutils.h declaration to avoid linkage clashes
-// when the same TU includes both headers (e.g. C++ test code).
-#ifdef __cplusplus
-extern "C" {
-#endif
-size_t gpu_chain_ctx_max_anchors(const mm_gpu_chain_ctx_t* ctx);
-int    gpu_chain_ctx_max_reads  (const mm_gpu_chain_ctx_t* ctx);
-int    gpu_chain_ctx_min_n      (const mm_gpu_chain_ctx_t* ctx);
-#ifdef __cplusplus
-}
-#endif
 
 // Helper to record a batch of n_calls into a stage timer when only the
 // aggregate batch wall time is available (e.g. GPU-batched stages that lack
