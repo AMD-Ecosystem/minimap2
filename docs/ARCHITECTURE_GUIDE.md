@@ -209,13 +209,15 @@ minimap2 uses a **three-level memory hierarchy** to minimize allocation overhead
     handle reusable across many `mm_idx_reader_read()` parts.
   - `mm_gpu_chain_ctx_destroy(ctx)` — `NULL`-safe.
 - Map APIs:
-  - `mm_map_file*` / `mm_map*` (existing) wrap `create → _ctx → destroy`,
-    so existing callers see no behavior change.
-  - `mm_map_file*_ctx` / `mm_map*_ctx` (new) accept a caller-owned ctx,
-    letting library users hoist creation to a scope wrapping many
+  - `mm_map_file*` (existing) wrap `create → _ctx → destroy`, so existing
+    callers see no behavior change.
+  - `mm_map_file_ctx` / `mm_map_file_frag_ctx` (new) accept a caller-owned
+    ctx, letting library users hoist creation to a scope wrapping many
     mapping calls. `main.c` and `cli/mm2_chain.cpp` do exactly this so
     multi-part indices stop paying the ~9.5 s, ~35 GB pinned-mem
     `gpu_chain_init` cost per part.
+  - `mm_map` / `mm_map_frag` have no `_ctx` variant: per-read GPU
+    chaining is not implemented.
 - Constant-memory uploads (`misc`, `long_seg_cutoff`, etc.) are pushed
   lazily on the first `gpu_chain_submit` and serialized through a
   per-device cache so concurrent ctxs on the same device do not race

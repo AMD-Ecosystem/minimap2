@@ -55,6 +55,10 @@ mm_gpu_chain_ctx_t *mm_gpu_chain_ctx_create(const mm_mapopt_t *opt, int n_thread
 {
 	if (opt == NULL) return NULL;
 	if (!(opt->flag & MM_F_GPU_CHAIN)) return NULL;
+	/* Match mm_map_file_frag_ctx's pipeline-width clamp so the worker pool
+	 * (sized to n_threads) cannot end up smaller than the threads that will
+	 * call into it. */
+	if (n_threads < 1) n_threads = 1;
 #ifdef MM_ENABLE_HIP
 	/* opt->gpu_config_file is a non-owning const char * (see minimap.h).
 	 * NULL or empty string both mean "GPU chain not configured" -- treat

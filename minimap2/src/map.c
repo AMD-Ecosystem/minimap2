@@ -839,7 +839,10 @@ static void process_chaining_batch_cpu(step_t* s, mm_batch_trbuf_t* batch, mm_st
 static int process_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_t* timer, int tid)
 {
 	const double t_start = realtime();
-	const uint64_t n_reads = (uint64_t)tr->launched_batch.count;  // reads chained on this call (0 on the first call before the pipeline is filled)
+	/* Snapshot before the rotation below moves acc_batch elsewhere. Used as
+	 * n_calls so sum/count stays meaningful on the first submit (when
+	 * launched_batch is still empty). */
+	const uint64_t n_submitted = (uint64_t)tr->acc_batch.count;
 
 	mm_batch_trbuf_t kernel_batch = tr->acc_batch;
 	gpu_chain_submit(s->p->gpu_chain, s->p->mi, s->p->opt, &kernel_batch.reads, &kernel_batch.count, tid, tr->launched_batch.km);
@@ -882,8 +885,10 @@ static int process_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_
 	tr->has_launched = 1;
 
 	const int gpu_returned_results = kernel_batch.reads ? 1 : 0;
-	mm_stage_timer_record_batch(timer, realtime() - t_start,
-	                            gpu_returned_results ? n_reads : 0);
+	/* Skip empty submissions (e.g. end-of-input flush of an already-drained
+	 * acc_batch) so sum doesn't grow without bumping count. */
+	if (n_submitted > 0)
+		mm_stage_timer_record_batch(timer, realtime() - t_start, n_submitted);
 	return gpu_returned_results;
 }
 

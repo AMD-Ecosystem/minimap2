@@ -488,12 +488,14 @@ int mm_map_file_frag(const mm_idx_t *idx, int n_segs, const char **fn, const mm_
  *
  * mm_gpu_chain_ctx_create returns NULL when MM_F_GPU_CHAIN is unset, the
  * build is CPU-only, opt->gpu_config_file is unreadable, or GPU init failed.
+ * n_threads <= 0 is clamped to 1 to match mm_map_file_frag_ctx's pipeline
+ * width clamp.
  * mm_gpu_chain_ctx_destroy is NULL-safe; passing NULL ctx into a
  * mm_map_file*_ctx() call runs the CPU chain path.
  *
  * The ctx is index-independent so it can be reused across
- * mm_idx_reader_read() parts. Per-read GPU chaining is not implemented, so
- * mm_map / mm_map_frag have no _ctx variant. */
+ * mm_idx_reader_read() parts. mm_map / mm_map_frag have no _ctx variant
+ * because per-read GPU chaining is not implemented. */
 struct mm_gpu_chain_ctx_s;
 typedef struct mm_gpu_chain_ctx_s mm_gpu_chain_ctx_t;
 
