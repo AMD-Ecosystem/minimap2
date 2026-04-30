@@ -220,13 +220,20 @@ int plchain_post_gpu_helper(gpu_chain_ctx_t *ctx, int wid, Misc misc, void* km){
         unsigned int long_segs_num = w->host_mems[uid].long_segs_num[0];
         size_t total_n_long_segs = 0;
         for (; long_seg_idx < long_segs_num; long_seg_idx++) {
-            size_t buf_i = long_segs_buf[long_seg_idx].start_idx;
-            for (size_t i = long_segs[long_seg_idx].start_idx;
-                 i < long_segs[long_seg_idx].end_idx; i++, buf_i++) {
-                w->host_mems[uid].f[i] = w->long_mem.f_long[buf_i];
-                w->host_mems[uid].p[i] = w->long_mem.p_long[buf_i];
-            }
-            total_n_long_segs += long_segs[long_seg_idx].end_idx - long_segs[long_seg_idx].start_idx;
+            // The per-segment copies of f[] (int32_t) and p[] (uint16_t) are
+            // contiguous in both source and destination, so a pair of memcpy
+            // calls is functionally equivalent to the per-element loop and
+            // lets libc apply SIMD / streaming-store optimisations on long
+            // segments (which can hold thousands of anchors).
+            const size_t seg_len = long_segs[long_seg_idx].end_idx -
+                                   long_segs[long_seg_idx].start_idx;
+            const size_t dst = long_segs[long_seg_idx].start_idx;
+            const size_t src = long_segs_buf[long_seg_idx].start_idx;
+            memcpy(&w->host_mems[uid].f[dst], &w->long_mem.f_long[src],
+                   seg_len * sizeof(int32_t));
+            memcpy(&w->host_mems[uid].p[dst], &w->long_mem.p_long[src],
+                   seg_len * sizeof(uint16_t));
+            total_n_long_segs += seg_len;
         }
 
         // backtrack after p/f is copied
