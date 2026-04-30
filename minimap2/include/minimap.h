@@ -275,10 +275,6 @@ typedef struct {
 
 	const char *split_prefix;
 
-	/* gpu batch parameters */
-    int gpu_chain_max_reads;
-    size_t gpu_chain_max_anchors;
-    int gpu_chain_min_n;
 	char gpu_config_file[1024];
 
 	mm_timer_stats_t *timer_stats; // optional timing statistics (NULL to skip)
