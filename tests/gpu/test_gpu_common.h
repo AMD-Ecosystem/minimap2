@@ -84,9 +84,23 @@ inline gpu_stream_config_t make_gpu_config() {
 
 /**
  * Global test environment for GPU init/teardown.
+ *
  * Registered once via ::testing::AddGlobalTestEnvironment so
- * gpu_chain_init and gpu_chain_free are called exactly once
- * per test process, regardless of how many fixtures use the GPU.
+ * gpu_chain_init and gpu_chain_free are called exactly once per
+ * test process, regardless of how many fixtures use the GPU.
+ *
+ * Owns a heap-allocated default gpu_chain_ctx_t (s_default_ctx) that
+ * the legacy GPU tests (test_gpu_chain.cpp, test_gpu_align.cpp) share
+ * via runGpuChaining(). The newer per-test-owned ctx pattern (used by
+ * test_gpu_chain_context.cpp) bypasses this singleton entirely; both
+ * coexist on the same device through the per-device const-mem cache.
+ *
+ * The default ctx used to live as a process-wide static
+ * (s_default_chain_ctx) inside the chain library itself, exposed
+ * via gpu_chain_default_ctx(). It is now scoped to test code because
+ * production code (main.c, cli/mm2_chain.cpp, map.c) creates its own
+ * ctx through mm_gpu_chain_ctx_create() and the static singleton has
+ * no remaining production callers.
  */
 class GpuEnvironment : public ::testing::Environment {
 public:
@@ -94,6 +108,9 @@ public:
     static int s_max_reads;
     static int s_min_n;
     static bool s_initialized;
+    // Heap-allocated default ctx, owned by this environment. Allocated
+    // in ensureInitialized(), freed in TearDown(). NULL before init.
+    static gpu_chain_ctx_t* s_default_ctx;
 
     void SetUp() override {
         // Actual GPU init is deferred to ensureInitialized() which needs an index.
@@ -107,19 +124,22 @@ public:
         if (s_initialized) return;
         (void)mi; (void)opt;  // Misc is uploaded lazily on first submit;
                               // init no longer needs it.
+        s_default_ctx = gpu_chain_alloc();
         gpu_stream_config_t config = make_gpu_config();
-        gpu_chain_init(gpu_chain_default_ctx(), &config, 1, 0);
+        gpu_chain_init(s_default_ctx, &config, 1, 0);
         // Mirror the resolved batch sizing into the static vars existing tests
         // read; gpu_chain_init no longer writes back to mm_mapopt_t.
-        s_max_total_n = gpu_chain_ctx_max_anchors(gpu_chain_default_ctx());
-        s_max_reads   = gpu_chain_ctx_max_reads(gpu_chain_default_ctx());
-        s_min_n       = gpu_chain_ctx_min_n(gpu_chain_default_ctx());
+        s_max_total_n = gpu_chain_ctx_max_anchors(s_default_ctx);
+        s_max_reads   = gpu_chain_ctx_max_reads(s_default_ctx);
+        s_min_n       = gpu_chain_ctx_min_n(s_default_ctx);
         s_initialized = true;
     }
 
     void TearDown() override {
         if (s_initialized) {
-            gpu_chain_free(gpu_chain_default_ctx(), 1);  // 1 thread
+            gpu_chain_free(s_default_ctx, 1);  // 1 thread
+            gpu_chain_dealloc(s_default_ctx);
+            s_default_ctx = nullptr;
             s_initialized = false;
         }
     }
@@ -130,6 +150,7 @@ inline size_t GpuEnvironment::s_max_total_n = 0;
 inline int GpuEnvironment::s_max_reads = 0;
 inline int GpuEnvironment::s_min_n = 0;
 inline bool GpuEnvironment::s_initialized = false;
+inline gpu_chain_ctx_t* GpuEnvironment::s_default_ctx = nullptr;
 
 // ============================================================================
 // Shared GPU chaining helper
@@ -149,12 +170,12 @@ inline void runGpuChaining(const mm_idx_t* mi, const mm_mapopt_t* opt,
     int thread_id = 0;
 
     // Submit the batch for GPU chaining
-    gpu_chain_submit(gpu_chain_default_ctx(), mi, opt, &batch, &batch_size, thread_id, km);
+    gpu_chain_submit(GpuEnvironment::s_default_ctx, mi, opt, &batch, &batch_size, thread_id, km);
 
     // Finish any remaining GPU work
     chain_read_t* out_reads = nullptr;
     int out_n = 0;
-    gpu_chain_finish(gpu_chain_default_ctx(), mi, opt, &out_reads, &out_n, thread_id, km);
+    gpu_chain_finish(GpuEnvironment::s_default_ctx, mi, opt, &out_reads, &out_n, thread_id, km);
 
     // If finish returned results, copy chain data back to original reads
     if (out_reads && out_n > 0) {

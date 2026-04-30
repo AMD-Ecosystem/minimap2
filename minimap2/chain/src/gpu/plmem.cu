@@ -504,8 +504,9 @@ void plmem_sync_d2h_memcpy(hostMemPtr *host_mem, deviceMemPtr *dev_mem){
 }
 
 //////////////////// Initialization and Cleanup ////////////////////////
-// The former extern g_gpu_chain_ctx has been retired; storage is now a
-// file-local static inside plchain.cu, exposed via gpu_chain_default_ctx().
+// The former extern g_gpu_chain_ctx has been retired. All callers now
+// own their gpu_chain_ctx_t (production code via mm_gpu_chain_ctx_create,
+// tests via GpuEnvironment::s_default_ctx in test_gpu_common.h).
 
 #include "cJSON.h"
 cJSON *plmem_parse_gpu_config(const char filename[]){

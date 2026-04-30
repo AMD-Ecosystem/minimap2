@@ -468,18 +468,6 @@ gpu_stream_config_t parse_gpu_config(const char *gpu_config_file) {
     return plmem_parse_stream_config(gpu_config_file);
 }
 
-// Process-wide default GPU chaining context.
-// Storage lives here (no longer extern in plmem.cu) and is hidden behind
-// the gpu_chain_default_ctx() accessor so non-chain TUs (main.c, mm2_chain.cpp,
-// map.c, tests) no longer reference a public extern symbol.
-// Subsequent commits introduce caller-owned contexts; this static will be
-// retired once all call sites have switched to mm_gpu_chain_ctx_create().
-static gpu_chain_ctx_t s_default_chain_ctx;
-
-extern "C" gpu_chain_ctx_t *gpu_chain_default_ctx(void) {
-    return &s_default_chain_ctx;
-}
-
 /* Heap allocator for gpu_chain_ctx_t. Implemented here because C callers
  * (map.c) cannot sizeof the struct (plmem.cuh pulls in hip/hip_runtime.h
  * for cudaDeviceProp / pthread types). zero-init matches the assumption

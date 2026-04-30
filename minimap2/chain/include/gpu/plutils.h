@@ -125,14 +125,6 @@ extern "C" {
  * Real definition lives in plmem.cuh; non-chain TUs see only the typedef. */
 typedef struct mm_gpu_chain_ctx_s gpu_chain_ctx_t;
 
-/* Process-wide default GPU chaining context.
- *
- * Single static instance owned by plchain.cu. Retained for callers that
- * predate the per-call ctx (mm2_chain.cpp tool, GpuEnvironment test fixture).
- * Per-call ctxs created by mm_gpu_chain_ctx_create do NOT use this; they
- * heap-allocate a fresh struct via gpu_chain_alloc(). */
-gpu_chain_ctx_t *gpu_chain_default_ctx(void);
-
 /* Heap allocate / free a zeroed gpu_chain_ctx_t. Used by
  * mm_gpu_chain_ctx_create (in C-only map.c, which cannot sizeof the
  * opaque struct because cudaDeviceProp / pthread_* live in HIP-only
