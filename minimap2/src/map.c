@@ -1127,7 +1127,20 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 
 		if (tr->is_full) {
 #ifdef MM_ENABLE_HIP
-			if ((s->p->opt->flag & MM_F_GPU_CHAIN) && !(s->p->opt->flag & MM_F_RMQ)) {
+			/* Take the GPU branch only when MM_F_GPU_CHAIN is set AND a real
+			 * GPU chain ctx is available. mm_gpu_chain_ctx_create returns
+			 * NULL on CPU-only builds, when MM_F_GPU_CHAIN is unset, when
+			 * --gpu-cfg is missing/empty/unreadable, or on GPU init failure;
+			 * library users can also pass NULL into the *_ctx() entry points.
+			 * Without this gate, an MM_F_GPU_CHAIN flag with a NULL ctx
+			 * routes through process_chaining_batch_gpu / finish_chaining_batch_gpu
+			 * which delegate to gpu_chain_submit / gpu_chain_finish; those
+			 * are NULL-safe and return (NULL, 0), but the surrounding
+			 * CPU-fallback loop then dereferences kernel_batch.reads (NULL)
+			 * and segfaults. Falling through to the CPU path here is the
+			 * documented behaviour of the *_ctx() API (NULL ctx -> CPU). */
+			if ((s->p->opt->flag & MM_F_GPU_CHAIN) && !(s->p->opt->flag & MM_F_RMQ)
+			    && s->p->gpu_chain != NULL) {
 				// GPU chaining path: helper records its own batch timing
 				// (sum + per-batch call_count/min/max) into b->timers.chain.
 				MM_PROFILE_CHAIN("gpu_chain_batch");
@@ -1147,7 +1160,8 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 				tr->is_pending = 1;
 #ifdef MM_ENABLE_HIP
 			}
-		} else if ((s->p->opt->flag & MM_F_GPU_CHAIN) && !(s->p->opt->flag & MM_F_RMQ)) {
+		} else if ((s->p->opt->flag & MM_F_GPU_CHAIN) && !(s->p->opt->flag & MM_F_RMQ)
+		           && s->p->gpu_chain != NULL) {
 			// Finish GPU chaining at end of input: helper records its own batch timing.
 			assert(i_in == -1 && tr->has_launched);
 			MM_PROFILE_CHAIN("gpu_chain_finish");
@@ -1537,11 +1551,3 @@ int mm_split_merge(int n_segs, const char** fn, const mm_mapopt_t* opt, int n_sp
 {
 	return mm_split_merge_ctx(n_segs, fn, opt, n_split_idx, /*gpu_chain=*/NULL);
 }
-
-/* mm_gpu_chain_ctx_create / mm_gpu_chain_ctx_destroy live in
- * minimap2/chain/src/chain_ctx.c. They depend only on chain-internal
- * helpers (gpu_chain_alloc / _init / _free / _dealloc and parse_gpu_config)
- * and have no map.c dependencies. The expectation is that a future
- * minimap2-wide run context will replace this lifecycle entirely; keeping
- * the impl in mm2_chain means map.c does not need to change when that
- * lands. */

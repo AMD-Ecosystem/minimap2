@@ -321,14 +321,11 @@ int main(int argc, char* argv[])
 			mm_log_warn("GPU chaining is not compatible with RMQ algorithm. GPU will be disabled.");
 		} else {
 			opt.flag |= MM_F_GPU_CHAIN;
-			// Set GPU config file path
-			if (gpu_config_path) {
-				strncpy(opt.gpu_config_file, gpu_config_path, sizeof(opt.gpu_config_file) - 1);
-				opt.gpu_config_file[sizeof(opt.gpu_config_file) - 1] = '\0';
-			} else {
-				// Use default
-				strncpy(opt.gpu_config_file, "gpu_config.json", sizeof(opt.gpu_config_file) - 1);
-			}
+			/* opt.gpu_config_file is a non-owning const char *.
+			 * gpu_config_path comes from argv (lives until process exit);
+			 * the literal default has static storage. Either is safe to
+			 * store as a pointer with no strncpy boilerplate. */
+			opt.gpu_config_file = gpu_config_path ? gpu_config_path : "gpu_config.json";
 			mm_log_info("GPU chaining enabled with config: {}", opt.gpu_config_file);
 		}
 	}

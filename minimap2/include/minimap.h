@@ -275,7 +275,7 @@ typedef struct {
 
 	const char *split_prefix;
 
-	char gpu_config_file[1024];
+	const char *gpu_config_file; // GPU stream-config JSON path; NULL or "" means unset
 
 	mm_timer_stats_t *timer_stats; // optional timing statistics (NULL to skip)
 } mm_mapopt_t;

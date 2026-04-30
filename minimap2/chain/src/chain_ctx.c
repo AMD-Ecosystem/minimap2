@@ -40,8 +40,10 @@
  */
 
 #include <stddef.h>
+#include <stdio.h>
 
 #include "minimap.h"
+#include "mm_log.h"
 /* plutils.h provides the gpu_chain_ctx_t typedef, the create/init/free
  * helpers, and the *_ctx_* getter declarations. The functions it declares
  * are implemented in plchain.cu (HIP-only); on CPU-only builds we never
@@ -54,12 +56,34 @@ mm_gpu_chain_ctx_t *mm_gpu_chain_ctx_create(const mm_mapopt_t *opt, int n_thread
 	if (opt == NULL) return NULL;
 	if (!(opt->flag & MM_F_GPU_CHAIN)) return NULL;
 #ifdef MM_ENABLE_HIP
-	/* parse_gpu_config exit(1)s on a missing/empty file path. Treat that
-	 * case as "GPU chain not really configured, fall through to CPU" rather
-	 * than aborting the process -- callers (and unit tests) that forget to
-	 * set opt->gpu_config_file would otherwise see an opaque crash. */
+	/* opt->gpu_config_file is a non-owning const char * (see minimap.h).
+	 * NULL or empty string both mean "GPU chain not configured" -- treat
+	 * that as a clean CPU fallback rather than letting parse_gpu_config
+	 * exit(1) deeper in the stack. */
 	if (opt->gpu_config_file == NULL || opt->gpu_config_file[0] == '\0')
 		return NULL;
+
+	/* Pre-check that the file is openable for reading. parse_gpu_config
+	 * (via plmem_parse_gpu_config in plmem.cu) calls exit(1) on fopen
+	 * failure, which is unacceptable for a library entry point that is
+	 * documented to return NULL on failure. The fopen+fclose probe converts
+	 * the common "wrong/missing path" case into a NULL return with a clear
+	 * warning. JSON parse errors in the body of the file still reach the
+	 * legacy exit(1) path inside plmem_parse_gpu_config; fixing that
+	 * properly requires teaching the parser to return error codes and is
+	 * out of scope here, but the readability check covers the most common
+	 * library-user mistake (forgot to set the path, wrong path, no read
+	 * permission). */
+	{
+		FILE *probe = fopen(opt->gpu_config_file, "rb");
+		if (probe == NULL) {
+			mm_log_warn("mm_gpu_chain_ctx_create: cannot open --gpu-cfg "
+			            "'%s'; falling back to CPU chaining",
+			            opt->gpu_config_file);
+			return NULL;
+		}
+		fclose(probe);
+	}
 
 	/* Heap-allocate via gpu_chain_alloc; the struct (plmem.cuh) pulls in
 	 * cudaDeviceProp / pthread types and is intentionally opaque to

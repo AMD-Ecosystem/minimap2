@@ -187,9 +187,10 @@ protected:
     void SetUp() override {
         GpuBehavioralFixture::SetUp();
         opt.flag |= MM_F_GPU_CHAIN;
-        std::strncpy(opt.gpu_config_file, TEST_GPU_CONFIG_FILE,
-                     sizeof(opt.gpu_config_file) - 1);
-        opt.gpu_config_file[sizeof(opt.gpu_config_file) - 1] = '\0';
+        /* opt.gpu_config_file is a non-owning const char *; TEST_GPU_CONFIG_FILE
+         * is a string literal injected via target_compile_definitions, so its
+         * lifetime is the whole process. */
+        opt.gpu_config_file = TEST_GPU_CONFIG_FILE;
     }
 };
 

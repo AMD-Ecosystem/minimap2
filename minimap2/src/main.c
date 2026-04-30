@@ -372,7 +372,12 @@ int main(int argc, char *argv[])
 		else if (c == 360) {
 			opt.flag |= MM_F_GPU_CHAIN; // use gpu for chaining
 		} else if (c == 361) {
-			strcpy(opt.gpu_config_file, o.arg);
+			/* --gpu-cfg=<path>. Store the argv pointer directly: argv[]
+			 * lives until process exit, and opt.gpu_config_file is now a
+			 * non-owning pointer. Replaces a previous strcpy of o.arg into
+			 * a fixed 1024-byte buffer, which was a stack-buffer overflow
+			 * for any --gpu-cfg path longer than 1023 bytes. */
+			opt.gpu_config_file = o.arg;
 		} else if (c == 362) {
 			opt.flag |= MM_F_GPU_ALIGN; // use gpu for alignment
 		}

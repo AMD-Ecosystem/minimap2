@@ -87,6 +87,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstdlib>  // std::abort
 #include <cstring>
 #include <pthread.h>
 
