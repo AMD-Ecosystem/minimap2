@@ -169,6 +169,12 @@ size_t gpu_chain_ctx_max_anchors(const gpu_chain_ctx_t *ctx);
 int    gpu_chain_ctx_max_reads  (const gpu_chain_ctx_t *ctx);
 int    gpu_chain_ctx_min_n      (const gpu_chain_ctx_t *ctx);
 
+// Pool dimensions resolved by plmem_stream_initialize -- exposed for tests
+// that exercise the worker pool with explicit n_threads / n_gpu_workers and
+// want to assert the values stuck. NULL ctx returns 0.
+int    gpu_chain_ctx_n_workers  (const gpu_chain_ctx_t *ctx);
+int    gpu_chain_ctx_n_threads  (const gpu_chain_ctx_t *ctx);
+
 /* Per-device constant-memory upload + cache. See plconst.cu for details.
  *
  * gpu_chain_apply_constants:

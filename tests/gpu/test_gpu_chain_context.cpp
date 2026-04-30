@@ -77,6 +77,43 @@ void runGpuChainingWithCtx(mm_gpu_chain_ctx_t* ctx,
     }
 }
 
+// Same as runGpuChainingWithCtx but uses an explicit thread id (tid). The
+// concurrency tests below need each std::thread to pass its own tid into the
+// worker-pool acquire / release path so the per-ctx thread_worker_map stays
+// consistent. tid must be < ctx->n_threads.
+void runGpuChainingWithCtxTid(gpu_chain_ctx_t* ctx,
+                              const mm_idx_t* mi, const mm_mapopt_t* opt,
+                              chain_read_t* read, int tid, void* km) {
+    chain_read_t* batch = read;
+    int n = 1;
+    gpu_chain_submit(ctx, mi, opt, &batch, &n, tid, km);
+
+    chain_read_t* out = nullptr;
+    int out_n = 0;
+    gpu_chain_finish(ctx, mi, opt, &out, &out_n, tid, km);
+
+    if (out && out_n > 0) {
+        read->n_u      = out[0].n_u;
+        read->u        = out[0].u;
+        read->a        = out[0].a;
+        read->n        = out[0].n;
+        read->frag_gap = out[0].frag_gap;
+        read->rep_len  = out[0].rep_len;
+    }
+}
+
+// Smaller per-worker batch sizes than make_gpu_config() so that the
+// multi-worker / multi-ctx stress tests can run several workers at once
+// without exhausting GPU memory. The test data has at most a few thousand
+// anchors per query, so 5M/worker is generous.
+inline gpu_stream_config_t make_small_gpu_config() {
+    gpu_stream_config_t c = make_gpu_config();
+    c.max_total_n          = 5000000;   // anchors per micro batch
+    c.max_read             = 5000;      // reads per micro batch
+    c.long_seg_buffer_size = 1000000;
+    return c;
+}
+
 }  // namespace
 
 // =============================================================================
@@ -345,4 +382,321 @@ TEST_F(GpuChainContextLifecycleTest, RmqFlag_DoesNotInvalidateCtx) {
     }
 
     mm_gpu_chain_ctx_destroy(ctx);
+}
+
+// =============================================================================
+// SingleCtx_MultiThread_SameCtx
+//
+// One ctx with n_threads=2, n_gpu_workers=0 (auto -> 2 workers). Two threads
+// share the ctx with distinct tids (0 and 1) and submit + finish concurrently.
+// With one worker per thread there is no pool contention; this test verifies
+// the basic multi-thread acquire/release path and that two simultaneous
+// submits on independent workers produce correct output.
+// =============================================================================
+TEST_F(GpuChainContextLifecycleTest, SingleCtx_MultiThread_SameCtx) {
+    const MappingTestData& tc = getTestData();
+    if (tc.n_expected_anchors == 0) GTEST_SKIP() << "no anchors";
+
+    gpu_chain_ctx_t* ctx = gpu_chain_alloc();
+    ASSERT_NE(ctx, nullptr);
+    gpu_stream_config_t cfg = make_small_gpu_config();
+    gpu_chain_init(ctx, &cfg, /*n_threads=*/2, /*n_gpu_workers=*/0);
+
+    if (tc.n_expected_anchors < (size_t)gpu_chain_ctx_min_n(ctx)) {
+        gpu_chain_free(ctx, 2);
+        gpu_chain_dealloc(ctx);
+        GTEST_SKIP() << "Dataset too small for GPU chaining";
+    }
+
+    auto worker_fn = [&](int tid, int* out_nu) {
+        ScopedMemPool km;
+        chain_read_t read = createMinimalRead(getQueryName(), getQueryLen(), km);
+        populateAnchorsFromConstants(read, km, tc);
+        runGpuChainingWithCtxTid(ctx, mi, &opt, &read, tid, km);
+        *out_nu = read.n_u;
+    };
+
+    int nu0 = 0, nu1 = 0;
+    std::thread t0(worker_fn, 0, &nu0);
+    std::thread t1(worker_fn, 1, &nu1);
+    t0.join();
+    t1.join();
+
+    EXPECT_GT(nu0, 0) << "thread 0 should produce chains";
+    EXPECT_GT(nu1, 0) << "thread 1 should produce chains";
+    // Same input data on both threads -> same number of chains.
+    EXPECT_EQ(nu0, nu1) << "concurrent threads on the same input must agree";
+
+    gpu_chain_free(ctx, 2);
+    gpu_chain_dealloc(ctx);
+}
+
+// =============================================================================
+// SingleCtx_MultiWorker_Saturated
+//
+// One ctx with n_threads=4 and explicit n_gpu_workers=4. Four threads submit
+// concurrently; every thread immediately gets its own worker (saturated, no
+// pthread_cond_wait wait). Verifies the full-fanout path through the per-ctx
+// worker pool: no double-acquire, no deadlock, all four threads return real
+// chains, and ctx->n_workers really is 4.
+// =============================================================================
+TEST_F(GpuChainContextLifecycleTest, SingleCtx_MultiWorker_Saturated) {
+    const MappingTestData& tc = getTestData();
+    if (tc.n_expected_anchors == 0) GTEST_SKIP() << "no anchors";
+
+    gpu_chain_ctx_t* ctx = gpu_chain_alloc();
+    ASSERT_NE(ctx, nullptr);
+    gpu_stream_config_t cfg = make_small_gpu_config();
+    gpu_chain_init(ctx, &cfg, /*n_threads=*/4, /*n_gpu_workers=*/4);
+
+    EXPECT_EQ(gpu_chain_ctx_n_workers(ctx), 4) << "explicit n_gpu_workers=4 should stick";
+
+    if (tc.n_expected_anchors < (size_t)gpu_chain_ctx_min_n(ctx)) {
+        gpu_chain_free(ctx, 4);
+        gpu_chain_dealloc(ctx);
+        GTEST_SKIP() << "Dataset too small for GPU chaining";
+    }
+
+    constexpr int N = 4;
+    std::vector<int> nu(N, 0);
+
+    auto worker_fn = [&](int tid) {
+        ScopedMemPool km;
+        chain_read_t read = createMinimalRead(getQueryName(), getQueryLen(), km);
+        populateAnchorsFromConstants(read, km, tc);
+        runGpuChainingWithCtxTid(ctx, mi, &opt, &read, tid, km);
+        nu[tid] = read.n_u;
+    };
+
+    std::vector<std::thread> threads;
+    threads.reserve(N);
+    for (int i = 0; i < N; i++) threads.emplace_back(worker_fn, i);
+    for (auto& t : threads) t.join();
+
+    int expected = nu[0];
+    EXPECT_GT(expected, 0) << "thread 0 should produce chains";
+    for (int i = 1; i < N; i++) {
+        EXPECT_EQ(nu[i], expected)
+            << "thread " << i << " disagrees on n_u (concurrency bug?)";
+    }
+
+    gpu_chain_free(ctx, 4);
+    gpu_chain_dealloc(ctx);
+}
+
+// =============================================================================
+// SingleCtx_MoreThreadsThanWorkers
+//
+// n_threads=4 but n_gpu_workers=2. Four threads submit concurrently; two get
+// workers immediately, the other two block on pthread_cond_wait until the
+// first two release. Verifies the over-subscription path: cond signalling,
+// no double-acquire under release, and final output correctness even when
+// half the submits queued behind the lock.
+// =============================================================================
+TEST_F(GpuChainContextLifecycleTest, SingleCtx_MoreThreadsThanWorkers) {
+    const MappingTestData& tc = getTestData();
+    if (tc.n_expected_anchors == 0) GTEST_SKIP() << "no anchors";
+
+    gpu_chain_ctx_t* ctx = gpu_chain_alloc();
+    ASSERT_NE(ctx, nullptr);
+    gpu_stream_config_t cfg = make_small_gpu_config();
+    gpu_chain_init(ctx, &cfg, /*n_threads=*/4, /*n_gpu_workers=*/2);
+
+    EXPECT_EQ(gpu_chain_ctx_n_workers(ctx), 2);
+    EXPECT_EQ(gpu_chain_ctx_n_threads(ctx), 4);
+
+    if (tc.n_expected_anchors < (size_t)gpu_chain_ctx_min_n(ctx)) {
+        gpu_chain_free(ctx, 4);
+        gpu_chain_dealloc(ctx);
+        GTEST_SKIP() << "Dataset too small for GPU chaining";
+    }
+
+    constexpr int N = 4;
+    std::vector<int> nu(N, 0);
+
+    auto worker_fn = [&](int tid) {
+        ScopedMemPool km;
+        chain_read_t read = createMinimalRead(getQueryName(), getQueryLen(), km);
+        populateAnchorsFromConstants(read, km, tc);
+        runGpuChainingWithCtxTid(ctx, mi, &opt, &read, tid, km);
+        nu[tid] = read.n_u;
+    };
+
+    std::vector<std::thread> threads;
+    threads.reserve(N);
+    for (int i = 0; i < N; i++) threads.emplace_back(worker_fn, i);
+    for (auto& t : threads) t.join();
+
+    int expected = nu[0];
+    EXPECT_GT(expected, 0);
+    for (int i = 1; i < N; i++) {
+        EXPECT_EQ(nu[i], expected)
+            << "thread " << i << " (over-subscribed pool) produced wrong n_u";
+    }
+
+    gpu_chain_free(ctx, 4);
+    gpu_chain_dealloc(ctx);
+}
+
+// =============================================================================
+// Concurrent_DifferentParams
+//
+// Two ctxs, each with n_gpu_workers=2, submitting concurrently with DIFFERENT
+// Misc parameters (different opt->max_gap -> different misc.max_dist_x). The
+// per-device const-mem cache must invalidate when the parameters differ; the
+// upload counter MUST advance by at least 2 across the test (one for ctxA's
+// first submit, one for ctxB's first submit -- they may interleave more, but
+// no fewer than two cache misses are possible). Outputs must still be
+// correct because each miss is serialized around its own kernel-launch
+// window via the per-device mutex.
+// =============================================================================
+TEST_F(GpuChainContextLifecycleTest, Concurrent_DifferentParams) {
+#if !MM_GPU_CHAIN_CONST_CACHE
+    GTEST_SKIP() << "Cache disabled at build time; upload-counter assertion meaningless.";
+#endif
+    const MappingTestData& tc = getTestData();
+    if (tc.n_expected_anchors == 0) GTEST_SKIP() << "no anchors";
+
+    gpu_chain_ctx_t* ctxA = gpu_chain_alloc();
+    gpu_chain_ctx_t* ctxB = gpu_chain_alloc();
+    ASSERT_NE(ctxA, nullptr);
+    ASSERT_NE(ctxB, nullptr);
+    gpu_stream_config_t cfg = make_small_gpu_config();
+    gpu_chain_init(ctxA, &cfg, /*n_threads=*/1, /*n_gpu_workers=*/2);
+    gpu_chain_init(ctxB, &cfg, /*n_threads=*/1, /*n_gpu_workers=*/2);
+
+    if (tc.n_expected_anchors < (size_t)gpu_chain_ctx_min_n(ctxA)) {
+        gpu_chain_free(ctxA, 1); gpu_chain_dealloc(ctxA);
+        gpu_chain_free(ctxB, 1); gpu_chain_dealloc(ctxB);
+        GTEST_SKIP() << "Dataset too small";
+    }
+
+    // ctxA and ctxB each use a copy of opt with DIFFERENT max_gap values, both
+    // distinct from `opt.max_gap` itself. The third sentinel value below is
+    // also distinct from both -- it primes the cache to a state that neither
+    // optA nor optB matches, so when the two ctxs submit they BOTH miss.
+    // Without the sentinel primer, prior tests in the same process may have
+    // already left the cache holding `opt.max_gap`'s Misc; ctxA would then
+    // hit and we'd only see one upload from this test.
+    mm_mapopt_t optA = opt;
+    mm_mapopt_t optB = opt;
+    optA.max_gap = (opt.max_gap > 1000 ? opt.max_gap / 2 : opt.max_gap * 2);
+    optB.max_gap = (opt.max_gap > 1000 ? opt.max_gap / 4 : opt.max_gap * 4);
+    mm_mapopt_t opt_sentinel = opt;
+    opt_sentinel.max_gap = (opt.max_gap > 1000 ? opt.max_gap / 8 : opt.max_gap * 8);
+
+    // Prime the cache with a sentinel set of params that neither A nor B
+    // matches. Both subsequent submits are then guaranteed cache misses.
+    {
+        ScopedMemPool km;
+        chain_read_t read = createMinimalRead(getQueryName(), getQueryLen(), km);
+        populateAnchorsFromConstants(read, km, tc);
+        runGpuChainingWithCtxTid(ctxA, mi, &opt_sentinel, &read, /*tid=*/0, km);
+    }
+
+    const uint64_t before = mm_gpu_chain_const_upload_count();
+
+    auto run = [&](gpu_chain_ctx_t* ctx, const mm_mapopt_t* o, int* out_nu) {
+        ScopedMemPool km;
+        chain_read_t read = createMinimalRead(getQueryName(), getQueryLen(), km);
+        populateAnchorsFromConstants(read, km, tc);
+        runGpuChainingWithCtxTid(ctx, mi, o, &read, /*tid=*/0, km);
+        *out_nu = read.n_u;
+    };
+
+    int nuA = 0, nuB = 0;
+    std::thread tA(run, ctxA, &optA, &nuA);
+    std::thread tB(run, ctxB, &optB, &nuB);
+    tA.join();
+    tB.join();
+
+    const uint64_t after = mm_gpu_chain_const_upload_count();
+    const uint64_t delta = after - before;
+    EXPECT_GE(delta, 2u)
+        << "different Misc on two ctxs (with cache primed to a third state) "
+        << "must produce >= 2 cache-miss uploads (observed delta=" << delta << ")";
+
+    EXPECT_GT(nuA, 0) << "ctxA produced no chains";
+    EXPECT_GT(nuB, 0) << "ctxB produced no chains";
+
+    gpu_chain_free(ctxA, 1); gpu_chain_dealloc(ctxA);
+    gpu_chain_free(ctxB, 1); gpu_chain_dealloc(ctxB);
+}
+
+// =============================================================================
+// Concurrent_MultiWorker_Stress
+//
+// 2 ctxs * 4 workers/ctx, each ctx fed by 4 threads = 8 total in-flight
+// submits worst case. Identical Misc/configs across all submits. Verifies:
+//   - no deadlocks (test joins cleanly)
+//   - the per-device const-mem cache absorbs the load: upload counter delta
+//     must be at most 1 across the entire test (only the very first submit
+//     should miss; everyone else hits the warm cache).
+//   - all 8 results agree on n_u (same input, same params -> same output).
+// =============================================================================
+TEST_F(GpuChainContextLifecycleTest, Concurrent_MultiWorker_Stress) {
+#if !MM_GPU_CHAIN_CONST_CACHE
+    GTEST_SKIP() << "Cache disabled at build time; upload-counter assertion meaningless.";
+#endif
+    const MappingTestData& tc = getTestData();
+    if (tc.n_expected_anchors == 0) GTEST_SKIP() << "no anchors";
+
+    gpu_chain_ctx_t* ctxA = gpu_chain_alloc();
+    gpu_chain_ctx_t* ctxB = gpu_chain_alloc();
+    ASSERT_NE(ctxA, nullptr);
+    ASSERT_NE(ctxB, nullptr);
+    gpu_stream_config_t cfg = make_small_gpu_config();
+    gpu_chain_init(ctxA, &cfg, /*n_threads=*/4, /*n_gpu_workers=*/4);
+    gpu_chain_init(ctxB, &cfg, /*n_threads=*/4, /*n_gpu_workers=*/4);
+
+    if (tc.n_expected_anchors < (size_t)gpu_chain_ctx_min_n(ctxA)) {
+        gpu_chain_free(ctxA, 4); gpu_chain_dealloc(ctxA);
+        gpu_chain_free(ctxB, 4); gpu_chain_dealloc(ctxB);
+        GTEST_SKIP() << "Dataset too small";
+    }
+
+    constexpr int N = 4;  // threads per ctx
+    std::vector<int> nuA(N, 0), nuB(N, 0);
+
+    // Warm the cache once with the same params before snapshotting the
+    // counter, so the >= 2 ctxs concurrent below cannot also be the very
+    // first submit ever (which would be an unavoidable miss).
+    {
+        ScopedMemPool km;
+        chain_read_t read = createMinimalRead(getQueryName(), getQueryLen(), km);
+        populateAnchorsFromConstants(read, km, tc);
+        runGpuChainingWithCtxTid(ctxA, mi, &opt, &read, /*tid=*/0, km);
+    }
+
+    const uint64_t before = mm_gpu_chain_const_upload_count();
+
+    auto worker_fn = [&](gpu_chain_ctx_t* ctx, int tid, std::vector<int>& dst) {
+        ScopedMemPool km;
+        chain_read_t read = createMinimalRead(getQueryName(), getQueryLen(), km);
+        populateAnchorsFromConstants(read, km, tc);
+        runGpuChainingWithCtxTid(ctx, mi, &opt, &read, tid, km);
+        dst[tid] = read.n_u;
+    };
+
+    std::vector<std::thread> threads;
+    threads.reserve(2 * N);
+    for (int i = 0; i < N; i++) threads.emplace_back(worker_fn, ctxA, i, std::ref(nuA));
+    for (int i = 0; i < N; i++) threads.emplace_back(worker_fn, ctxB, i, std::ref(nuB));
+    for (auto& t : threads) t.join();
+
+    const uint64_t after = mm_gpu_chain_const_upload_count();
+    const uint64_t delta = after - before;
+    EXPECT_LE(delta, 1u)
+        << "warmed cache + identical params -> at most 1 upload across all "
+        << "concurrent submits (observed delta=" << delta << ")";
+
+    int expected = nuA[0];
+    EXPECT_GT(expected, 0);
+    for (int i = 0; i < N; i++) {
+        EXPECT_EQ(nuA[i], expected) << "ctxA tid=" << i << " disagrees";
+        EXPECT_EQ(nuB[i], expected) << "ctxB tid=" << i << " disagrees";
+    }
+
+    gpu_chain_free(ctxA, 4); gpu_chain_dealloc(ctxA);
+    gpu_chain_free(ctxB, 4); gpu_chain_dealloc(ctxB);
 }

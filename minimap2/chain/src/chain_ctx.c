@@ -102,4 +102,6 @@ void mm_gpu_chain_ctx_destroy(mm_gpu_chain_ctx_t *ctx)
 size_t gpu_chain_ctx_max_anchors(const gpu_chain_ctx_t *ctx) { (void)ctx; return 0; }
 int    gpu_chain_ctx_max_reads  (const gpu_chain_ctx_t *ctx) { (void)ctx; return 0; }
 int    gpu_chain_ctx_min_n      (const gpu_chain_ctx_t *ctx) { (void)ctx; return 0; }
+int    gpu_chain_ctx_n_workers  (const gpu_chain_ctx_t *ctx) { (void)ctx; return 0; }
+int    gpu_chain_ctx_n_threads  (const gpu_chain_ctx_t *ctx) { (void)ctx; return 0; }
 #endif

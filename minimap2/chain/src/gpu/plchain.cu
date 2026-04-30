@@ -733,6 +733,12 @@ extern "C" int gpu_chain_ctx_max_reads(const gpu_chain_ctx_t *ctx) {
 extern "C" int gpu_chain_ctx_min_n(const gpu_chain_ctx_t *ctx) {
     return ctx ? ctx->min_n_anchors : 0;
 }
+extern "C" int gpu_chain_ctx_n_workers(const gpu_chain_ctx_t *ctx) {
+    return ctx ? ctx->n_workers : 0;
+}
+extern "C" int gpu_chain_ctx_n_threads(const gpu_chain_ctx_t *ctx) {
+    return ctx ? ctx->n_threads : 0;
+}
 
 #ifdef __cplusplus
 } // extern "C"
