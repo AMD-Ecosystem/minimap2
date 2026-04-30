@@ -203,7 +203,7 @@ void planalyze_long_kernel(const gpu_worker_t *w, float* throughput){
 #ifdef DEBUG_VERBOSE
     mm_log_debug("Long Seg kernel throughput: {:.2f} Mpairs/s", long_kernel_througput);
 #endif // DEBUG_VERBOSE
-    throughput[score_kernel_config.micro_batch] = long_kernel_througput;
+    throughput[w->parent_ctx->score_config.micro_batch] = long_kernel_througput;
 
 // Check range w.r.t input (MAKE SURE INPUT RANGE EXISTS)
 #if defined(DEBUG_VERBOSE) && 0

@@ -243,76 +243,51 @@ extern "C" {
 #endif
 
 /* host functions begin */
-range_kernel_config_t range_kernel_config;
+// range_kernel_config global removed in commit 4 (AIOSS-4546); configs now
+// live on each gpu_chain_ctx_t (ctx->range_config).
 
-void plrange_upload_misc(Misc misc){
+void plrange_upload_misc(const gpu_chain_ctx_t *ctx, Misc misc){
 #ifdef USEHIP
     hipMemcpyToSymbol(HIP_SYMBOL(d_max_dist_x), &misc.max_dist_x, sizeof(int));
     hipMemcpyToSymbol(HIP_SYMBOL(d_max_iter), &misc.max_iter, sizeof(int));
     hipMemcpyToSymbol(HIP_SYMBOL(d_cut_check_anchors),
-                      &range_kernel_config.cut_check_anchors, sizeof(int));
+                      &ctx->range_config.cut_check_anchors, sizeof(int));
 #else
     cudaCheck();
     cudaMemcpyToSymbol(d_max_dist_x, &misc.max_dist_x, sizeof(int));
     cudaMemcpyToSymbol(d_max_iter, &misc.max_iter, sizeof(int));
     cudaMemcpyToSymbol(d_cut_check_anchors,
-                       &range_kernel_config.cut_check_anchors, sizeof(int));
+                       &ctx->range_config.cut_check_anchors, sizeof(int));
 #endif  // USEHIP
     cudaCheck();
 }
 
 void plrange_async_range_selection(const gpu_chain_ctx_t *ctx, deviceMemPtr* dev_mem, cudaStream_t* stream) {
-    (void)ctx;  // ctx threading is mechanical for this commit; kernel configs move onto ctx in a later commit
     size_t total_n = dev_mem->total_n, cut_num = dev_mem->num_cut;
     int griddim = dev_mem->griddim;
-    
+
     // Skip kernel launch if no work to do
     if (griddim == 0 || total_n == 0) {
         return;
     }
-    
-    dim3 DimBlock(range_kernel_config.blockdim, 1, 1);
+
+    dim3 DimBlock(ctx->range_config.blockdim, 1, 1);
     dim3 DimGrid(griddim, 1, 1);
 
     // Run kernel
     range_selection_kernel_binary<<<DimGrid, DimBlock, 0, *stream>>>(
         dev_mem->d_ax, dev_mem->d_xrev, dev_mem->d_start_idx, dev_mem->d_read_end_idx,
-        dev_mem->d_range, dev_mem->d_cut, dev_mem->d_cut_start_idx, total_n, range_kernel_config);
+        dev_mem->d_range, dev_mem->d_cut, dev_mem->d_cut_start_idx, total_n, ctx->range_config);
     cudaCheck();
 #ifdef DEBUG_PRINT
     // fprintf(stderr, "[Info] %s (%s:%d): Batch total_n %lu, Range Kernel Launched, grid %d cut %d\n", __func__, __FILE__, __LINE__, total_n, DimGrid.x, cut_num);
 #endif
+    (void)cut_num;
 }
 
-void plrange_sync_range_selection(deviceMemPtr *dev_mem, Misc misc) {
-    size_t total_n = dev_mem->total_n, cut_num = dev_mem->num_cut;
-    int griddim = dev_mem->griddim;
-    
-    // Skip kernel launch if no work to do
-    if (griddim == 0 || total_n == 0) {
-        return;
-    }
-    
-    dim3 DimBlock(range_kernel_config.blockdim, 1, 1);
-    dim3 DimGrid(griddim,1,1);
-
-    plrange_upload_misc(misc);
-
-    // Run kernel
-#ifdef DEBUG_PRINT
-        mm_log_debug("{} ({}:{}): Grim Dim: {} Cut: {} Anchors: {}", __func__, __FILE__, __LINE__, DimGrid.x,
-                cut_num, total_n);
-#endif
-    range_selection_kernel_binary<<<DimGrid, DimBlock>>>(
-        dev_mem->d_ax, dev_mem->d_xrev, dev_mem->d_start_idx, dev_mem->d_read_end_idx,
-        dev_mem->d_range, dev_mem->d_cut, dev_mem->d_cut_start_idx, total_n, range_kernel_config);
-    cudaCheck();
-    cudaDeviceSynchronize();
-    cudaCheck();
-#ifdef DEBUG_PRINT
-    mm_log_debug("{}: range calculation success", __func__);
-#endif
-}
+// plrange_sync_range_selection removed in commit 4 (AIOSS-4546): legacy
+// non-streaming path with no callers; referenced the removed range_kernel_config
+// global.
 
 #ifdef __cplusplus
 }

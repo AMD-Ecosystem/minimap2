@@ -33,11 +33,12 @@ extern "C" {
 typedef __int32_t int32_t;
 
 /* functions declaration */
-void plrange_upload_misc(Misc misc);
+void plrange_upload_misc(const gpu_chain_ctx_t *ctx, Misc misc);
 void plrange_async_range_selection(const gpu_chain_ctx_t *ctx, deviceMemPtr* device_mem_ptr, cudaStream_t* stream);
-void plrange_sync_range_selection(deviceMemPtr* dev_mem, Misc misc);
+// plrange_sync_range_selection removed in commit 4 (AIOSS-4546).
 
-extern range_kernel_config_t range_kernel_config;
+// range_kernel_config global removed in commit 4 (AIOSS-4546); kernel configs
+// now live on each gpu_chain_ctx_t (ctx->range_config).
 
 
 #ifdef __cplusplus

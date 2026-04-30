@@ -29,6 +29,7 @@
 #include "hip/hip_runtime.h"
 #define     cudaDeviceProp                  hipDeviceProp_t
 #define     cudaGetDeviceProperties         hipGetDeviceProperties
+#define     cudaGetDevice                   hipGetDevice
 #define     cudaMalloc                      hipMalloc
 #define     cudaMallocAsync                 hipMallocAsync
 #define     cudaMemcpy                      hipMemcpy

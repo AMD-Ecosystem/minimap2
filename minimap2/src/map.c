@@ -278,7 +278,11 @@ static step_t* init_step(pipeline_t* p)
 			}
 		s->batch_max_anchors = SIZE_MAX;
 		s->batch_max_reads = N_ACCUM;
-		s->gpu_min_n = s->p->opt->gpu_chain_min_n;
+		// Read the resolved min_n from the chain ctx instead of mm_mapopt_t,
+		// which is no longer mutated by gpu_chain_init (commit 4 AIOSS-4546).
+		// gpu_chain_ctx_min_n() returns 0 when GPU chain is not initialized,
+		// matching the previous default.
+		s->gpu_min_n = gpu_chain_ctx_min_n(gpu_chain_default_ctx());
 		s->trbuf = (mm_trbuf_t**)calloc(s->p->n_threads, sizeof(mm_trbuf_t*));
 		for (int i = 0; i < s->p->n_threads; ++i)
 			s->trbuf[i] = mm_trbuf_init(s->batch_max_reads, s->p->opt);
@@ -847,7 +851,7 @@ static int process_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_
 	const uint64_t n_reads = (uint64_t)tr->launched_batch.count;  // reads chained on this call (0 on the first call before the pipeline is filled)
 
 	mm_batch_trbuf_t kernel_batch = tr->acc_batch;
-	gpu_chain_submit(s->p->mi, s->p->opt, &kernel_batch.reads, &kernel_batch.count, tid, tr->launched_batch.km);
+	gpu_chain_submit(gpu_chain_default_ctx(), s->p->mi, s->p->opt, &kernel_batch.reads, &kernel_batch.count, tid, tr->launched_batch.km);
 
 	if (kernel_batch.reads) {
 		// GPU returned results - process any CPU fallback reads
@@ -908,7 +912,7 @@ static void finish_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_
 	const uint64_t n_reads = (uint64_t)tr->launched_batch.count;
 
 	mm_batch_trbuf_t kernel_batch;
-	gpu_chain_finish(s->p->mi, s->p->opt, &kernel_batch.reads, &kernel_batch.count, tid, tr->launched_batch.km);
+	gpu_chain_finish(gpu_chain_default_ctx(), s->p->mi, s->p->opt, &kernel_batch.reads, &kernel_batch.count, tid, tr->launched_batch.km);
 
 	// CPU fallback for reads that didn't fit in microbatch
 	for (; kernel_batch.count < tr->launched_batch.count; kernel_batch.count++) {

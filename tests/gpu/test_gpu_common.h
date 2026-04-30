@@ -107,13 +107,18 @@ public:
         if (s_initialized) return;
         Misc misc = build_misc(mi, opt, 0, 1);
         gpu_stream_config_t config = make_gpu_config();
-        gpu_chain_init(&s_max_total_n, &s_max_reads, &s_min_n, &config, 1, 0, misc);
+        gpu_chain_init(gpu_chain_default_ctx(), &config, 1, 0, misc);
+        // Mirror the resolved batch sizing into the static vars existing tests
+        // read; gpu_chain_init no longer writes back to mm_mapopt_t.
+        s_max_total_n = gpu_chain_ctx_max_anchors(gpu_chain_default_ctx());
+        s_max_reads   = gpu_chain_ctx_max_reads(gpu_chain_default_ctx());
+        s_min_n       = gpu_chain_ctx_min_n(gpu_chain_default_ctx());
         s_initialized = true;
     }
 
     void TearDown() override {
         if (s_initialized) {
-            gpu_chain_free(1);  // 1 thread
+            gpu_chain_free(gpu_chain_default_ctx(), 1);  // 1 thread
             s_initialized = false;
         }
     }
@@ -143,12 +148,12 @@ inline void runGpuChaining(const mm_idx_t* mi, const mm_mapopt_t* opt,
     int thread_id = 0;
 
     // Submit the batch for GPU chaining
-    gpu_chain_submit(mi, opt, &batch, &batch_size, thread_id, km);
+    gpu_chain_submit(gpu_chain_default_ctx(), mi, opt, &batch, &batch_size, thread_id, km);
 
     // Finish any remaining GPU work
     chain_read_t* out_reads = nullptr;
     int out_n = 0;
-    gpu_chain_finish(mi, opt, &out_reads, &out_n, thread_id, km);
+    gpu_chain_finish(gpu_chain_default_ctx(), mi, opt, &out_reads, &out_n, thread_id, km);
 
     // If finish returned results, copy chain data back to original reads
     if (out_reads && out_n > 0) {

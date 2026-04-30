@@ -120,16 +120,81 @@ typedef struct {
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
+
+/* Opaque GPU chaining context handle.
+ * Real definition lives in plmem.cuh; non-chain TUs see only the typedef. */
+typedef struct mm_gpu_chain_ctx_s gpu_chain_ctx_t;
+
+/* Process-wide default GPU chaining context.
+ *
+ * Single static instance owned by plchain.cu. Returned for callers (main.c,
+ * mm2_chain.cpp, map.c, tests) that previously relied on the deleted
+ * g_gpu_chain_ctx extern symbol. Subsequent commits introduce caller-owned
+ * contexts via mm_gpu_chain_ctx_create / pipeline_t.gpu_chain, after which
+ * this accessor will be retired.
+ *
+ * The pointer is valid for the entire process lifetime. The ctx is in a
+ * zeroed state until gpu_chain_init() populates it; gpu_chain_free() returns
+ * it to a zeroed state. */
+gpu_chain_ctx_t *gpu_chain_default_ctx(void);
+
 // configuration parsing (file path -> config struct)
 gpu_stream_config_t parse_gpu_config(const char *gpu_config_file);
 // initialization and cleanup
-void gpu_chain_init(size_t *max_total_n, int *max_reads,
-                     int *min_n, const gpu_stream_config_t *config, int n_threads, int n_gpu_workers, Misc misc);
-void gpu_chain_finish(const mm_idx_t *mi, const mm_mapopt_t *opt, chain_read_t **batches,
+//
+// gpu_chain_init now owns the post-derivation batch sizing on the ctx; the
+// previous size_t*/int*/int* out-parameters that wrote back into
+// mm_mapopt_t::gpu_chain_* are gone. Callers that need those values read them
+// via the getters below (gpu_chain_ctx_max_anchors / _max_reads / _min_n).
+void gpu_chain_init(gpu_chain_ctx_t *ctx, const gpu_stream_config_t *config,
+                    int n_threads, int n_gpu_workers, Misc misc);
+void gpu_chain_finish(gpu_chain_ctx_t *ctx, const mm_idx_t *mi, const mm_mapopt_t *opt, chain_read_t **batches,
                         int *num_reads, int num_batch, void *km);  // for stream_gpu
-void gpu_chain_free(int n_threads); // for stream_gpu free pinned memory
+void gpu_chain_free(gpu_chain_ctx_t *ctx, int n_threads); // for stream_gpu free pinned memory
 // chaining method
-void gpu_chain_submit(const mm_idx_t *mi, const mm_mapopt_t *opt, chain_read_t **in_arr_ptr, int *n_read_ptr, int thread_id, void* km);
+void gpu_chain_submit(gpu_chain_ctx_t *ctx, const mm_idx_t *mi, const mm_mapopt_t *opt, chain_read_t **in_arr_ptr, int *n_read_ptr, int thread_id, void* km);
+
+// Internal getters used by map.c so the chaining pipeline can size per-thread
+// batches without touching mm_mapopt_t::gpu_chain_* (which gpu_chain_init no
+// longer writes). NULL ctx returns 0 (CPU-only fast path).
+size_t gpu_chain_ctx_max_anchors(const gpu_chain_ctx_t *ctx);
+int    gpu_chain_ctx_max_reads  (const gpu_chain_ctx_t *ctx);
+int    gpu_chain_ctx_min_n      (const gpu_chain_ctx_t *ctx);
+
+/* Per-device constant-memory upload + cache. See plconst.cu for details.
+ *
+ * gpu_chain_apply_constants:
+ *   - Always acquires the per-device mutex (g_const_mu[ctx->device_id]).
+ *   - On cache HIT (parameters already match what's resident on the device),
+ *     releases the mutex internally and returns false. No GPU mutation
+ *     happened; concurrent cache-hit submits proceed in parallel.
+ *   - On cache MISS, performs cudaMemcpyToSymbol for every relevant
+ *     __constant__ / Misc field, updates the cache, and returns true with
+ *     the mutex STILL HELD. The caller must keep the lock until all kernel
+ *     launches in this submit have been queued (specifically through the
+ *     final cudaEventRecord(w->stopevent, w->cudastream)) to guarantee
+ *     in-flight kernels see the right constants. After that, the caller
+ *     must call gpu_chain_release_constants(ctx). Compile with
+ *     -DMM_GPU_CHAIN_CONST_CACHE=0 to disable the cache (every submit
+ *     uploads under the same lock).
+ *   - NULL ctx -> no-op, returns false.
+ *
+ * mm_gpu_chain_const_upload_count: process-wide atomic counter of
+ *   miss-path uploads since process start; used by tests.
+ */
+bool gpu_chain_apply_constants(const gpu_chain_ctx_t *ctx, Misc misc);
+void gpu_chain_release_constants(const gpu_chain_ctx_t *ctx);
+uint64_t mm_gpu_chain_const_upload_count(void);
+
+/* Maximum number of concurrent CUDA/HIP devices supported by the per-device
+ * cache + mutex array. Asserted at gpu_chain_init time. */
+#ifndef MM_MAX_DEVICES
+#define MM_MAX_DEVICES 16
+#endif
+
+#ifndef MM_GPU_CHAIN_CONST_CACHE
+#define MM_GPU_CHAIN_CONST_CACHE 1
+#endif
 
 /* <lchain.c> Chaining backtracking methods */
 uint64_t *mg_chain_backtrack(void *km, int64_t n, const int32_t *f,

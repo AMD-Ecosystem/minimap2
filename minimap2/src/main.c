@@ -543,9 +543,11 @@ int main(int argc, char *argv[])
             // TODO: make misc different for each read
             Misc misc = build_misc(mi, &opt, 0, 1);
             gpu_stream_config_t gpu_config = parse_gpu_config(opt.gpu_config_file);
-            gpu_chain_init(&opt.gpu_chain_max_anchors,
-                            &opt.gpu_chain_max_reads, &opt.gpu_chain_min_n,
+            gpu_chain_init(gpu_chain_default_ctx(),
                             &gpu_config, n_threads, 0, misc);
+            // mm_mapopt_t::gpu_chain_max_anchors / _max_reads / _min_n are no
+            // longer mutated by gpu_chain_init; map.c reads the resolved values
+            // via the gpu_chain_ctx_* getters in plutils.h.
         }
 #endif  // (MM_ENABLE_HIP)
 		ret = 0;
@@ -563,7 +565,7 @@ int main(int argc, char *argv[])
 			exit(EXIT_FAILURE);
 		}
 #if defined(MM_ENABLE_HIP)
-        gpu_chain_free(n_threads);
+        gpu_chain_free(gpu_chain_default_ctx(), n_threads);
 #endif  // (MM_ENABLE_HIP)
     }
 	n_parts = idx_rdr->n_parts;
