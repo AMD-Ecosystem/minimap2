@@ -76,12 +76,10 @@ namespace {
 
 struct gpu_const_cache_t {
     bool valid = false;
-    Misc misc;
-    int  long_seg_cutoff   = 0;
-    int  mid_seg_cutoff    = 0;
-    int  max_dist_x        = 0;
-    int  max_iter          = 0;
-    int  cut_check_anchors = 0;
+    Misc misc;                         // covers max_dist_x / max_iter / etc.
+    int  long_seg_cutoff   = 0;        // plscore __constant__
+    int  mid_seg_cutoff    = 0;        // plscore __constant__
+    int  cut_check_anchors = 0;        // plrange __constant__
 };
 
 // Per-device mutex + cache. MM_MAX_DEVICES (16 by default) is enough for any
@@ -103,12 +101,9 @@ inline bool cache_matches(const gpu_const_cache_t &c,
     if (c.long_seg_cutoff   != long_seg_cutoff)   return false;
     if (c.mid_seg_cutoff    != mid_seg_cutoff)    return false;
     if (c.cut_check_anchors != cut_check_anchors) return false;
-    if (c.max_dist_x        != misc.max_dist_x)   return false;
-    if (c.max_iter          != misc.max_iter)     return false;
-    // Misc has additional fields (bw, min_cnt, min_score, chn_pen_*, etc.) that
-    // are also pushed via the misc symbol; compare by value to catch them all.
-    if (std::memcmp(&c.misc, &misc, sizeof(Misc)) != 0) return false;
-    return true;
+    // misc.max_dist_x / max_iter are part of Misc and covered by memcmp,
+    // so we don't compare them separately.
+    return std::memcmp(&c.misc, &misc, sizeof(Misc)) == 0;
 }
 
 inline void cache_store(gpu_const_cache_t &c,
@@ -121,8 +116,6 @@ inline void cache_store(gpu_const_cache_t &c,
     c.long_seg_cutoff   = long_seg_cutoff;
     c.mid_seg_cutoff    = mid_seg_cutoff;
     c.cut_check_anchors = cut_check_anchors;
-    c.max_dist_x = misc.max_dist_x;
-    c.max_iter   = misc.max_iter;
 }
 
 }  // anonymous namespace

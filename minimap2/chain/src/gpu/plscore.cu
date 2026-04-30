@@ -37,7 +37,7 @@ Parallel chaining helper functions with CUDA
 __constant__ Misc misc;
 __constant__ int long_seg_cutoff;
 __constant__ int mid_seg_cutoff;
-// __device__ curr_long_segid removed in commit 5 (AIOSS-4546). The work-
+// The former __device__ curr_long_segid global has been retired. The work-
 // stealing counter is now per-worker (deviceMemPtr::d_long_segid), zeroed
 // via cudaMemsetAsync before each long-kernel launch. score_generation_long_map
 // adds gridDim.x to its atomic returns to recover the original "start at
@@ -505,8 +505,8 @@ __global__ void score_generation_naive(int32_t* anchors_x, int32_t* anchors_y, i
 /* kernels end */
 
 /* host functions begin */
-// score_kernel_config global removed in commit 4 (AIOSS-4546); configs now
-// live on each gpu_chain_ctx_t (ctx->score_config).
+// score_kernel_config global has been retired; configs now live on each
+// gpu_chain_ctx_t (ctx->score_config).
 
 void plscore_upload_misc(const gpu_chain_ctx_t *ctx, Misc input_misc) {
 #ifdef USEHIP

@@ -504,7 +504,7 @@ void plmem_sync_d2h_memcpy(hostMemPtr *host_mem, deviceMemPtr *dev_mem){
 }
 
 //////////////////// Initialization and Cleanup ////////////////////////
-// g_gpu_chain_ctx removed in commit 3 (AIOSS-4546); storage is now a
+// The former extern g_gpu_chain_ctx has been retired; storage is now a
 // file-local static inside plchain.cu, exposed via gpu_chain_default_ctx().
 
 #include "cJSON.h"
@@ -569,9 +569,9 @@ void plmem_config_stream(const gpu_chain_ctx_t *ctx,
     }
 }
 
-// plmem_initialize / plmem_config_kernels / plmem_config_batch removed in
-// commit 4 (AIOSS-4546). They were the legacy non-streaming init path which
-// referenced the now-removed file-scope globals score_kernel_config /
+// plmem_initialize / plmem_config_kernels / plmem_config_batch have been
+// retired. They were the legacy non-streaming init path which referenced
+// the now-removed file-scope globals score_kernel_config /
 // range_kernel_config and was never called by any caller after the streaming
 // pipeline became the default.
 #if 0  // legacy init disabled: kept here as a comment for archaeology.

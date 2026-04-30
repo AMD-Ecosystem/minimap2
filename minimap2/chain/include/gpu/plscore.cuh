@@ -37,8 +37,8 @@ void plscore_async_naive_forward_dp(const gpu_chain_ctx_t *ctx, deviceMemPtr* de
 void plscore_async_short_mid_forward_dp(const gpu_chain_ctx_t *ctx, deviceMemPtr* dev_mem,cudaStream_t* stream);
 void plscore_async_long_forward_dp(const gpu_chain_ctx_t *ctx, deviceMemPtr* dev_mem,cudaStream_t* stream);
 
-// score_kernel_config global removed in commit 4 (AIOSS-4546); kernel configs
-// now live on each gpu_chain_ctx_t (ctx->score_config). Host-side kernel
+// score_kernel_config global has been retired; kernel configs now live on
+// each gpu_chain_ctx_t (ctx->score_config). Host-side kernel
 // launchers read the config via ctx (passed in or via worker->parent_ctx).
 
 #ifdef __cplusplus

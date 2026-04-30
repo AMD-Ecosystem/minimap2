@@ -501,6 +501,17 @@ int main(int argc, char *argv[])
 	}
 	if (opt.best_n == 0 && (opt.flag&MM_F_CIGAR) && mm_verbose >= 2)
 		mm_log("[WARNING]\033[1;31m `-N 0' reduces alignment accuracy. Please use --secondary=no to suppress secondary alignments.\033[0m");
+
+	/* Hoist the GPU chaining context to process scope: gpu_chain_init/free
+	 * used to run once per index part inside the loop below -- on multi-part
+	 * indices that meant rebuilding the GPU worker pool, pinned host
+	 * buffers, device buffers and stream/event objects every part.
+	 * mm_gpu_chain_ctx_create returns NULL on the CPU-only path (or if
+	 * MM_F_GPU_CHAIN is unset), in which case all the mm_map_file*_ctx()
+	 * calls below run the CPU chain unchanged. The same ctx is also passed
+	 * into mm_split_merge_ctx after the loop. */
+	mm_gpu_chain_ctx_t *gpu_chain = mm_gpu_chain_ctx_create(&opt, n_threads);
+
 	while ((mi = mm_idx_reader_read(idx_rdr, n_threads)) != 0) {
 		int ret;
 		if ((opt.flag & MM_F_CIGAR) && (mi->flag & MM_I_NO_SEQ)) {
@@ -537,42 +548,31 @@ int main(int argc, char *argv[])
 			mm_idx_destroy(mi);
 			continue; // no query files
 		}
-#if defined(MM_ENABLE_HIP)
-        // initialize gpu
-        if (opt.flag & MM_F_GPU_CHAIN) {
-            // TODO: make misc different for each read
-            Misc misc = build_misc(mi, &opt, 0, 1);
-            gpu_stream_config_t gpu_config = parse_gpu_config(opt.gpu_config_file);
-            gpu_chain_init(gpu_chain_default_ctx(),
-                            &gpu_config, n_threads, 0, misc);
-            // mm_mapopt_t::gpu_chain_max_anchors / _max_reads / _min_n are no
-            // longer mutated by gpu_chain_init; map.c reads the resolved values
-            // via the gpu_chain_ctx_* getters in plutils.h.
-        }
-#endif  // (MM_ENABLE_HIP)
+		/* The hoisted gpu_chain ctx is reused for every index part now;
+		 * no per-part HIP init/teardown. */
 		ret = 0;
 		if (!(opt.flag & MM_F_FRAG_MODE)) {
 			for (i = o.ind + 1; i < argc; ++i) {
-				ret = mm_map_file(mi, argv[i], &opt, n_threads);
+				ret = mm_map_file_ctx(mi, argv[i], &opt, n_threads, gpu_chain);
 				if (ret < 0) break;
 			}
 		} else {
-			ret = mm_map_file_frag(mi, argc - (o.ind + 1), (const char**)&argv[o.ind + 1], &opt, n_threads);
+			ret = mm_map_file_frag_ctx(mi, argc - (o.ind + 1), (const char**)&argv[o.ind + 1], &opt, n_threads, gpu_chain);
 		}
 		mm_idx_destroy(mi);
 		if (ret < 0) {
 			mm_log("ERROR: failed to map the query file");
 			exit(EXIT_FAILURE);
 		}
-#if defined(MM_ENABLE_HIP)
-        gpu_chain_free(gpu_chain_default_ctx(), n_threads);
-#endif  // (MM_ENABLE_HIP)
     }
 	n_parts = idx_rdr->n_parts;
 	mm_idx_reader_close(idx_rdr);
 
 	if (opt.split_prefix)
-		mm_split_merge(argc - (o.ind + 1), (const char**)&argv[o.ind + 1], &opt, n_parts);
+		mm_split_merge_ctx(argc - (o.ind + 1), (const char**)&argv[o.ind + 1], &opt, n_parts, gpu_chain);
+
+	/* Tear down the process-scope GPU chain ctx after split-merge runs. */
+	mm_gpu_chain_ctx_destroy(gpu_chain);
 
 	if (fflush(stdout) == EOF) {
 		mm_log("[ERROR] failed to write the results: %s", strerror(errno));

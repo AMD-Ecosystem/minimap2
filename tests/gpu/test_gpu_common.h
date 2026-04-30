@@ -105,9 +105,10 @@ public:
      */
     static void ensureInitialized(const mm_idx_t* mi, const mm_mapopt_t* opt) {
         if (s_initialized) return;
-        Misc misc = build_misc(mi, opt, 0, 1);
+        (void)mi; (void)opt;  // Misc is uploaded lazily on first submit;
+                              // init no longer needs it.
         gpu_stream_config_t config = make_gpu_config();
-        gpu_chain_init(gpu_chain_default_ctx(), &config, 1, 0, misc);
+        gpu_chain_init(gpu_chain_default_ctx(), &config, 1, 0);
         // Mirror the resolved batch sizing into the static vars existing tests
         // read; gpu_chain_init no longer writes back to mm_mapopt_t.
         s_max_total_n = gpu_chain_ctx_max_anchors(gpu_chain_default_ctx());

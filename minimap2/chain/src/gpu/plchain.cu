@@ -21,6 +21,7 @@
 // SOFTWARE.
 
 #include <assert.h>
+#include <cstdlib>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -461,7 +462,7 @@ gpu_stream_config_t parse_gpu_config(const char *gpu_config_file) {
 }
 
 // Process-wide default GPU chaining context.
-// Storage moved here from plmem.cu in commit 3 (AIOSS-4546). Hidden behind
+// Storage lives here (no longer extern in plmem.cu) and is hidden behind
 // the gpu_chain_default_ctx() accessor so non-chain TUs (main.c, mm2_chain.cpp,
 // map.c, tests) no longer reference a public extern symbol.
 // Subsequent commits introduce caller-owned contexts; this static will be
@@ -472,12 +473,20 @@ extern "C" gpu_chain_ctx_t *gpu_chain_default_ctx(void) {
     return &s_default_chain_ctx;
 }
 
+/* Heap allocator for gpu_chain_ctx_t. Implemented here because C callers
+ * (map.c) cannot sizeof the struct (plmem.cuh pulls in hip/hip_runtime.h
+ * for cudaDeviceProp / pthread types). zero-init matches the assumption
+ * that gpu_chain_free()/_dealloc()/uninit ctx are interchangeable empty states. */
+extern "C" gpu_chain_ctx_t *gpu_chain_alloc(void) {
+    return (gpu_chain_ctx_t *)std::calloc(1, sizeof(gpu_chain_ctx_t));
+}
+
+extern "C" void gpu_chain_dealloc(gpu_chain_ctx_t *ctx) {
+    std::free(ctx);
+}
+
 void gpu_chain_init(gpu_chain_ctx_t *ctx, const gpu_stream_config_t *config,
-                    int n_threads, int n_gpu_workers, Misc misc) {
-    (void)misc;  // misc is now uploaded lazily by gpu_chain_apply_constants
-                 // on the first gpu_chain_submit; init no longer touches
-                 // device __constant__ memory at all. This is what lets
-                 // main.c create the ctx once before any mm_idx_t is loaded.
+                    int n_threads, int n_gpu_workers) {
     assert(ctx != NULL);
     // No more writes to mm_mapopt_t::gpu_chain_*; the resolved batch sizing is
     // captured directly on the ctx (max_anchors_per_batch / max_reads_per_batch /
@@ -611,22 +620,29 @@ void gpu_chain_submit(gpu_chain_ctx_t *ctx, const mm_idx_t *mi, const mm_mapopt_
     assert(!(opt->flag & MM_F_RMQ));
     Misc misc = build_misc(mi, opt, 0, 1);
 
+    // Acquire a GPU worker from the pool BEFORE taking the per-device
+    // const-mem lock. Pool acquisition can block waiting for another thread
+    // to release a worker; holding the const-mem lock during that wait would
+    // needlessly serialize unrelated ctxs on the same device. The const-mem
+    // window must be as short as possible.
+    int wid = plmem_pool_acquire(ctx, thread_id);
+
     // Lazily push the chaining constants into device __constant__ memory.
     // On cache hit (same params already resident) this drops the per-device
-    // lock immediately; concurrent same-param submits do not contend.
-    // On miss the lock is held across the upload AND the kernel launches
-    // below, then released after plchain_cal_score_async finishes queueing
-    // work onto the worker stream. See plconst.cu for the full rationale.
+    // lock immediately; concurrent same-param submits do not contend. On
+    // miss the lock is held across the upload AND the kernel launches below,
+    // then released after plchain_cal_score_async finishes queueing work
+    // onto the worker stream. See plconst.cu for the full rationale.
     const bool uploaded = gpu_chain_apply_constants(ctx, misc);
 
-    // Acquire a GPU worker from the pool (blocks if none available)
-    int wid = plmem_pool_acquire(ctx, thread_id);
     plchain_cal_score_async(in_arr_, n_read_, misc, ctx, wid, km);
 
-    // Release the per-device const-mem lock now that all kernel launches that
-    // read these constants have been queued (plchain_cal_score_async records
-    // w->stopevent on the stream as its last action). Any later submit on a
-    // different ctx that needs different constants will block here.
+    // Release the per-device const-mem lock now that all kernel launches
+    // that read these constants have been queued (plchain_cal_score_async
+    // records w->stopevent on the stream as its last action). Any later
+    // submit on a different ctx that needs different constants will block
+    // here; cudaMemcpyToSymbol's default-stream sync covers the in-flight
+    // kernels we just queued.
     if (uploaded) gpu_chain_release_constants(ctx);
 
     if (in_arr_) {

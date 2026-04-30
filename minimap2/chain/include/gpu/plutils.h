@@ -127,16 +127,20 @@ typedef struct mm_gpu_chain_ctx_s gpu_chain_ctx_t;
 
 /* Process-wide default GPU chaining context.
  *
- * Single static instance owned by plchain.cu. Returned for callers (main.c,
- * mm2_chain.cpp, map.c, tests) that previously relied on the deleted
- * g_gpu_chain_ctx extern symbol. Subsequent commits introduce caller-owned
- * contexts via mm_gpu_chain_ctx_create / pipeline_t.gpu_chain, after which
- * this accessor will be retired.
- *
- * The pointer is valid for the entire process lifetime. The ctx is in a
- * zeroed state until gpu_chain_init() populates it; gpu_chain_free() returns
- * it to a zeroed state. */
+ * Single static instance owned by plchain.cu. Retained for callers that
+ * predate the per-call ctx (mm2_chain.cpp tool, GpuEnvironment test fixture).
+ * Per-call ctxs created by mm_gpu_chain_ctx_create do NOT use this; they
+ * heap-allocate a fresh struct via gpu_chain_alloc(). */
 gpu_chain_ctx_t *gpu_chain_default_ctx(void);
+
+/* Heap allocate / free a zeroed gpu_chain_ctx_t. Used by
+ * mm_gpu_chain_ctx_create (in C-only map.c, which cannot sizeof the
+ * opaque struct because cudaDeviceProp / pthread_* live in HIP-only
+ * headers). gpu_chain_init must be called before the ctx is used;
+ * gpu_chain_free returns it to a zeroed state, after which gpu_chain_dealloc
+ * frees the struct itself. dealloc is NULL-safe. */
+gpu_chain_ctx_t *gpu_chain_alloc(void);
+void             gpu_chain_dealloc(gpu_chain_ctx_t *ctx);
 
 // configuration parsing (file path -> config struct)
 gpu_stream_config_t parse_gpu_config(const char *gpu_config_file);
@@ -146,8 +150,12 @@ gpu_stream_config_t parse_gpu_config(const char *gpu_config_file);
 // previous size_t*/int*/int* out-parameters that wrote back into
 // mm_mapopt_t::gpu_chain_* are gone. Callers that need those values read them
 // via the getters below (gpu_chain_ctx_max_anchors / _max_reads / _min_n).
+//
+// init no longer touches device __constant__ memory; the chaining Misc
+// parameters are uploaded lazily on the first gpu_chain_submit via the
+// per-device cache, so init does not need a Misc argument at all.
 void gpu_chain_init(gpu_chain_ctx_t *ctx, const gpu_stream_config_t *config,
-                    int n_threads, int n_gpu_workers, Misc misc);
+                    int n_threads, int n_gpu_workers);
 void gpu_chain_finish(gpu_chain_ctx_t *ctx, const mm_idx_t *mi, const mm_mapopt_t *opt, chain_read_t **batches,
                         int *num_reads, int num_batch, void *km);  // for stream_gpu
 void gpu_chain_free(gpu_chain_ctx_t *ctx, int n_threads); // for stream_gpu free pinned memory

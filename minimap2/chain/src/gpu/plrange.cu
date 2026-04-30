@@ -243,8 +243,8 @@ extern "C" {
 #endif
 
 /* host functions begin */
-// range_kernel_config global removed in commit 4 (AIOSS-4546); configs now
-// live on each gpu_chain_ctx_t (ctx->range_config).
+// range_kernel_config global has been retired; configs now live on each
+// gpu_chain_ctx_t (ctx->range_config).
 
 void plrange_upload_misc(const gpu_chain_ctx_t *ctx, Misc misc){
 #ifdef USEHIP
@@ -285,8 +285,8 @@ void plrange_async_range_selection(const gpu_chain_ctx_t *ctx, deviceMemPtr* dev
     (void)cut_num;
 }
 
-// plrange_sync_range_selection removed in commit 4 (AIOSS-4546): legacy
-// non-streaming path with no callers; referenced the removed range_kernel_config
+// plrange_sync_range_selection has been retired: legacy non-streaming
+// path with no callers; it referenced the removed range_kernel_config
 // global.
 
 #ifdef __cplusplus
