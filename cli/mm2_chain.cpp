@@ -45,9 +45,7 @@ extern "C" {
 #include "chain_read.h"
 #include "minimap.h" /* Include before mm2_chain.h for typedefs */
 #include "mm2_chain.h"
-#ifdef MM_ENABLE_HIP
-#include "gpu/plutils.h"
-#endif
+#include "chain_priv.h"
 }
 
 // Apply preset configurations for chaining
@@ -383,8 +381,8 @@ int main(int argc, char* argv[])
 	 * one destroy at every exit path (NULL-safe so the CPU-only build works
 	 * without #ifdef gates around destroy). The former three
 	 * gpu_chain_free sites collapse into the same destroy. */
-	mm_gpu_chain_ctx_t* gpu_chain = mm_gpu_chain_ctx_create(&opt, /*n_threads=*/1);
-	if (gpu_chain) {
+	mm_chain_ctx_t* chain_ctx = mm_chain_ctx_create(&opt, /*n_threads=*/1);
+	if (chain_ctx && chain_ctx->gpu_chain) {
 		mm_log_info("GPU initialized for chaining");
 	} else if (opt.flag & MM_F_GPU_CHAIN) {
 		/* User asked for --gpu-chain but ctx creation returned NULL. Likely
@@ -402,7 +400,7 @@ int main(int argc, char* argv[])
 	cJSON* input_queries = cJSON_GetObjectItem(input_json, "queries");
 	if (!input_queries) {
 		mm_log_error("No queries found in input JSON");
-		mm_gpu_chain_ctx_destroy(gpu_chain);
+		mm_chain_ctx_destroy(chain_ctx);
 		mm_idx_destroy(mi);
 		return 1;
 	}
@@ -472,7 +470,7 @@ int main(int argc, char* argv[])
 	/* Write output */
 	if (json_write_file(output_path, output_json) != 0) {
 		mm_log_error("Failed to write output file");
-		mm_gpu_chain_ctx_destroy(gpu_chain);
+		mm_chain_ctx_destroy(chain_ctx);
 		mm_idx_destroy(mi);
 		return 1;
 	}
@@ -480,7 +478,7 @@ int main(int argc, char* argv[])
 	mm_log_info("Chaining complete. Processed {} queries, found {} chains.",
 	    n_queries, n_chains_total);
 
-	mm_gpu_chain_ctx_destroy(gpu_chain);
+	mm_chain_ctx_destroy(chain_ctx);
 	mm_idx_destroy(mi);
 	mm_logger_destroy(logger);
 	return 0;

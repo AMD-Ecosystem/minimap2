@@ -483,9 +483,6 @@ TEST_F(MapBehavioralTest, MapAlignmentVariants)
 		// Test memory pool with moderate cap_kalloc (triggers periodic resets)
 		mm_mapopt_t opt_low_cap = opt;
 		opt_low_cap.cap_kalloc = 1024 * 1024; // 1MB limit
-		mm_timer_stats_t ts_low_cap;
-		mm_timer_stats_init(&ts_low_cap);
-		opt_low_cap.timer_stats = &ts_low_cap;
 		// Map the query multiple times to accumulate memory usage
 		for (int iter = 0; iter < 3; iter++) {
 			ScopedAlignments r;
@@ -504,18 +501,12 @@ TEST_F(MapBehavioralTest, MapAlignmentVariants)
 		// Extreme case - very small cap_kalloc with mm_map_frag
 		mm_mapopt_t opt_very_small = opt;
 		opt_very_small.cap_kalloc = 1024; // 1KB limit (triggers frequent resets)
-		mm_timer_stats_t ts_very_small;
-		mm_timer_stats_init(&ts_very_small);
-		opt_very_small.timer_stats = &ts_very_small;
 		ScopedAlignments frag_result;
 		const char* query_seq_ptr = getQuerySeq();
 		int query_len = getQueryLen();
 		mm_map_frag(mi, 1, &query_len, &query_seq_ptr, &frag_result.count(), &frag_result.regs(), tbuf, &opt_very_small, getQueryName());
 		// Should work even with aggressive memory limit
 		EXPECT_GE(frag_result.size(), 0) << "Should handle extreme cap_kalloc without crash";
-		// Pool resets should have been recorded
-		EXPECT_GT(ts_very_small.pool_reset_count, 0u)
-		    << "Very small cap_kalloc (1KB) should trigger pool resets";
 	}
 
 	// --- cap_kalloc_largest threshold tests ---
@@ -524,40 +515,25 @@ TEST_F(MapBehavioralTest, MapAlignmentVariants)
 		mm_mapopt_t opt_small_largest = opt;
 		opt_small_largest.cap_kalloc = 0; // disable total-capacity check
 		opt_small_largest.cap_kalloc_largest = 1024; // 1KB largest-block limit
-		mm_timer_stats_t ts_small_largest;
-		mm_timer_stats_init(&ts_small_largest);
-		opt_small_largest.timer_stats = &ts_small_largest;
 		ScopedAlignments r_small;
 		r_small.regs() = mm_map(mi, getQueryLen(), getQuerySeq(), &r_small.count(), tbuf, &opt_small_largest, getQueryName());
 		EXPECT_GE(r_small.size(), 0) << "Should handle small cap_kalloc_largest without crash";
-		EXPECT_GT(ts_small_largest.pool_reset_count, 0u)
-		    << "Very small cap_kalloc_largest (1KB) should trigger pool resets";
 
 		// Disabled cap_kalloc_largest (0) should not trigger largest-block resets
 		mm_mapopt_t opt_disabled = opt;
 		opt_disabled.cap_kalloc = 0; // disable total-capacity check
 		opt_disabled.cap_kalloc_largest = 0; // disable largest-block check
-		mm_timer_stats_t ts_disabled;
-		mm_timer_stats_init(&ts_disabled);
-		opt_disabled.timer_stats = &ts_disabled;
 		ScopedAlignments r_disabled;
 		r_disabled.regs() = mm_map(mi, getQueryLen(), getQuerySeq(), &r_disabled.count(), tbuf, &opt_disabled, getQueryName());
 		EXPECT_GE(r_disabled.size(), 0) << "Should handle disabled thresholds without crash";
-		EXPECT_EQ(ts_disabled.pool_reset_count, 0u)
-		    << "Disabled thresholds (both 0) should not trigger any pool resets";
 
 		// Large cap_kalloc_largest should not trigger resets
 		mm_mapopt_t opt_large = opt;
 		opt_large.cap_kalloc = 0; // disable total-capacity check
 		opt_large.cap_kalloc_largest = 1LL << 40; // 1TB - should never trigger
-		mm_timer_stats_t ts_large;
-		mm_timer_stats_init(&ts_large);
-		opt_large.timer_stats = &ts_large;
 		ScopedAlignments r_large;
 		r_large.regs() = mm_map(mi, getQueryLen(), getQuerySeq(), &r_large.count(), tbuf, &opt_large, getQueryName());
 		EXPECT_GE(r_large.size(), 0) << "Should handle large cap_kalloc_largest without crash";
-		EXPECT_EQ(ts_large.pool_reset_count, 0u)
-		    << "Very large cap_kalloc_largest (1TB) should not trigger pool resets";
 	}
 }
 

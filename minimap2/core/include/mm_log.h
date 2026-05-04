@@ -24,24 +24,19 @@
 #define MM_LOG_H
 
 #include <stdint.h>
+#include "minimap.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 /* ============================================================================
- * Logger struct — function-pointer-based dispatch
+ * Logger helpers — thread-local plumbing and logging macros
  *
- * Lifecycle:
- *   mm_logger_create()  — heap-allocate a logger (spdlog-backed).
- *                          Each call generates unique spdlog logger names
- *                          (keyed by thread-id + monotonic counter) so
- *                          multiple loggers may coexist without collisions.
- *   mm_logger_destroy() — flush, deregister spdlog loggers, and free.
- *
- * The first logger created via mm_logger_create() is remembered as the
- * "active" logger.  mm_get_default_logger() returns it (or NULL if none
- * exists yet).
+ * The mm_logger_t struct is defined in minimap.h so that library users can
+ * provide custom implementations.  This header adds the internal
+ * thread-local binding, the format helper, and the convenience macros
+ * used throughout the minimap2 codebase.
  *
  * Thread-local override:
  *   mm_set_tl_logger(lg) — bind `lg` to the calling thread.  A diagnostic
@@ -51,7 +46,7 @@ extern "C" {
  *   mm_tl_logger()       — return the thread-local logger if set,
  *                           otherwise fall back to the active logger.
  *                           If neither exists, a sync fallback logger is
- *                           created automatically and a warning is emitted.
+ *                           created automatically.
  *                           This function never returns NULL.
  *
  * All logging macros (mm_log, mm_print, mm_log_debug, …) call
@@ -60,25 +55,6 @@ extern "C" {
  * mm_set_tl_logger() once after creating or obtaining their logger so
  * that every function on that thread automatically uses it.
  * ============================================================================ */
-
-typedef struct mm_logger_s {
-	void (*print)(struct mm_logger_s* self, const char* message);
-	void (*log)(struct mm_logger_s* self, const char* message);
-	void (*log_trace)(struct mm_logger_s* self, const char* file, int line,
-	    const char* func, const char* message);
-	void (*log_debug)(struct mm_logger_s* self, const char* file, int line,
-	    const char* func, const char* message);
-	void (*log_info)(struct mm_logger_s* self, const char* file, int line,
-	    const char* func, const char* message);
-	void (*log_warn)(struct mm_logger_s* self, const char* file, int line,
-	    const char* func, const char* message);
-	void (*log_error)(struct mm_logger_s* self, const char* file, int line,
-	    const char* func, const char* message);
-	void (*flush)(struct mm_logger_s* self);
-} mm_logger_t;
-
-mm_logger_t* mm_logger_create(int async_mode, const char* debug_file);
-void mm_logger_destroy(mm_logger_t* logger);
 
 mm_logger_t* mm_get_default_logger(void);
 

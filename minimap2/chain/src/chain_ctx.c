@@ -26,7 +26,7 @@
  * Public mm_gpu_chain_ctx_t lifecycle. Lives in the chain library because
  * the implementation depends only on chain-internal helpers
  * (gpu_chain_alloc / _init / _free / _dealloc and parse_gpu_config from
- * plutils.h / plchain.cu); it does not touch anything in minimap2/src.
+ * plchain.h / plchain.cu); it does not touch anything in minimap2/src.
  *
  * map.c keeps the public ABI exposed via minimap.h (the non-_ctx wrappers
  * call into here), but does not own the chain ctx lifecycle. When a future
@@ -41,15 +41,12 @@
 
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #include "minimap.h"
 #include "mm_log.h"
-/* plutils.h provides the gpu_chain_ctx_t typedef, the create/init/free
- * helpers, and the *_ctx_* getter declarations. The functions it declares
- * are implemented in plchain.cu (HIP-only); on CPU-only builds we never
- * call them (mm_gpu_chain_ctx_create returns NULL early), and the CPU
- * stubs at the bottom of this file provide the getters that map.c needs. */
-#include "gpu/plutils.h"
+#include "chain_priv.h"
+#include "gpu/plchain.h"
 
 mm_gpu_chain_ctx_t* mm_gpu_chain_ctx_create(const mm_mapopt_t* opt, int n_threads)
 {
@@ -119,7 +116,7 @@ void mm_gpu_chain_ctx_destroy(mm_gpu_chain_ctx_t* ctx)
 }
 
 #ifndef MM_ENABLE_HIP
-/* CPU-only stubs for the chain ctx getters declared in plutils.h.
+/* CPU-only stubs for the chain ctx getters declared in plchain.h.
  *
  * On a CPU-only build the chain library's GPU sources (plchain.cu, where the
  * real getters live) are not compiled, so callers in map.c (which calls
@@ -153,3 +150,18 @@ int gpu_chain_ctx_n_threads(const gpu_chain_ctx_t* ctx)
 	return 0;
 }
 #endif
+
+mm_chain_ctx_t* mm_chain_ctx_create(const mm_mapopt_t* opt, int n_threads)
+{
+	mm_chain_ctx_t* ctx = (mm_chain_ctx_t*)calloc(1, sizeof(mm_chain_ctx_t));
+	if (!ctx) return NULL;
+	ctx->gpu_chain = mm_gpu_chain_ctx_create(opt, n_threads);
+	return ctx;
+}
+
+void mm_chain_ctx_destroy(mm_chain_ctx_t* ctx)
+{
+	if (!ctx) return;
+	mm_gpu_chain_ctx_destroy(ctx->gpu_chain);
+	free(ctx);
+}
