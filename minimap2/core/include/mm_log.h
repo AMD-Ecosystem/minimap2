@@ -166,6 +166,11 @@ const char* mm_log_format(const char* fmt, ...);
 		mm_logger_t* _lg = mm_tl_logger(); \
 		_lg->print(_lg, mm_log_format(fmt, ##__VA_ARGS__)); \
 	} while (0)
+#define mm_print_str(s) \
+	do { \
+		mm_logger_t* _lg = mm_tl_logger(); \
+		_lg->print(_lg, (s)); \
+	} while (0)
 #define mm_log(fmt, ...) \
 	do { \
 		mm_logger_t* _lg = mm_tl_logger(); \

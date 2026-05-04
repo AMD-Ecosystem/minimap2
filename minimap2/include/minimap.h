@@ -544,6 +544,7 @@ typedef struct mm_mapctx_s {
 
 mm_mapctx_t* mm_mapctx_create(mm_logger_t* logger, const mm_mapopt_t* opt, int n_threads);
 void mm_mapctx_destroy(mm_mapctx_t* ctx);
+void mm_mapctx_reset(mm_mapctx_t* ctx);
 
 int mm_map_file_ctx(const mm_idx_t* idx, const char* fn,
     const mm_mapopt_t* opt, int n_threads,
