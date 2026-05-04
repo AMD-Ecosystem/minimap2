@@ -27,6 +27,13 @@ int mm_verbose = 1;
 int mm_dbg_flag = 0;
 double mm_realtime0;
 
+double realtime(void);
+
+__attribute__((constructor)) static void mm_init_realtime0(void)
+{
+	mm_realtime0 = realtime();
+}
+
 #if defined(WIN32) || defined(_WIN32)
 #include <windows.h>
 

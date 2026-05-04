@@ -36,6 +36,7 @@
 #include "minimap.h"
 #include "bseq.h"
 #include "kseq.h"
+#include "core_ctx.h"
 
 /* Core headers */
 #include "misc.h"
@@ -96,6 +97,11 @@ typedef struct pipeline_s {
 	// type because the internal gpu_chain_ctx_t typedef lives in plutils.h
 	// (HIP-only); the two are compatible at pointer level.
 	mm_gpu_chain_ctx_t* gpu_chain;
+
+	// Core context threaded from the public mm_map*_ctx entry points.
+	// Carries the per-run logger, verbose/dbg_flag overrides, and JSON
+	// dump config. NULL when called from the legacy non-_ctx wrappers.
+	mm_core_ctx_t* core_ctx;
 } pipeline_t;
 
 
@@ -154,7 +160,7 @@ typedef struct step_s {
 // chain_priv.h (included above), which is the right home for chain-internal
 // API the mapping pipeline needs to call regardless of MM_ENABLE_HIP.
 int mm_split_merge_ctx(int n_segs, const char** fn, const mm_mapopt_t* opt,
-    int n_split_idx, mm_gpu_chain_ctx_t* gpu_chain);
+    int n_split_idx, mm_core_ctx_t* core_ctx, mm_gpu_chain_ctx_t* gpu_chain);
 
 // Helper to record a batch of n_calls into a stage timer when only the
 // aggregate batch wall time is available (e.g. GPU-batched stages that lack

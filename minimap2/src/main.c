@@ -26,28 +26,39 @@
 #include <errno.h>
 #include <signal.h>
 #include <stdint.h>
+#include <unistd.h>
 #include "minimap.h"
 #include "map_priv.h"
 #include "ketopt.h"
 #include "mm_log.h"
 #include "mm_json_dump.h"
+#include "core_ctx.h"
 
 #if defined(MM_ENABLE_HIP)
 
 #include "gpu/plutils.h"
 #endif // (MM_ENABLE_HIP)
 
-// Signal handler to flush logs before termination
+static volatile sig_atomic_t s_signal_received = 0;
+static mm_logger_t* s_signal_logger;
+
 static void signal_handler(int sig)
 {
-	mm_log_shutdown();
-	// Re-raise the signal with default handler to get proper exit behavior
+	s_signal_received = sig;
+	const char msg[] = "\n[minimap2] caught signal, shutting down...\n";
+	(void)!write(STDERR_FILENO, msg, sizeof(msg) - 1);
 	signal(sig, SIG_DFL);
 	raise(sig);
 }
 
+static void atexit_flush_logger(void)
+{
+	if (s_signal_logger) s_signal_logger->flush(s_signal_logger);
+}
+
 static void setup_signal_handlers(void)
 {
+	atexit(atexit_flush_logger);
 	signal(SIGTERM, signal_handler);
 	signal(SIGINT, signal_handler);
 	signal(SIGABRT, signal_handler);
@@ -195,14 +206,15 @@ int main(int argc, char* argv[])
 
 	mm_verbose = 3;
 	liftrlimit();
-	mm_realtime0 = realtime();
 	mm_set_opt(0, &ipt, &opt);
 	mm_timer_stats_t ts;
 	mm_timer_stats_init(&ts);
 	opt.timer_stats = &ts;
 
 	// Initialize async logging system (will be re-initialized if --debug-log is provided)
-	mm_log_init(1, NULL); // 1 = async mode, NULL = stderr for debug
+	mm_logger_t* logger = mm_logger_create(1, NULL); // 1 = async mode, NULL = stderr for debug
+	mm_set_tl_logger(logger);
+	s_signal_logger = logger;
 	setup_signal_handlers(); // Flush logs on SIGTERM, SIGINT, SIGABRT
 
 	while ((c = ketopt(&o, argc, argv, 1, opt_str, long_options)) >= 0) { // test command line options and apply option -x/preset first
@@ -511,14 +523,17 @@ int main(int argc, char* argv[])
 
 	// Re-initialize logging if --debug-log was provided
 	if (debug_log_file) {
-		mm_log_shutdown(); // Shutdown existing loggers
-		mm_log_init(1, debug_log_file); // Re-init with file output
+		mm_set_tl_logger(NULL);
+		mm_logger_destroy(logger);
+		logger = mm_logger_create(1, debug_log_file);
+		mm_set_tl_logger(logger);
+		s_signal_logger = logger;
 	}
 
 	if (argc == o.ind || help_to_stdout) {
 #define help_out(fmt, ...) \
 	do { \
-		mm_logger_t* _lg = mm_get_default_logger(); \
+		mm_logger_t* _lg = mm_tl_logger(); \
 		const char* _msg = mm_log_format(fmt, ##__VA_ARGS__); \
 		if (help_to_stdout) \
 			_lg->print(_lg, _msg); \
@@ -615,6 +630,7 @@ int main(int argc, char* argv[])
 	 * calls below run the CPU chain unchanged. The same ctx is also passed
 	 * into mm_split_merge_ctx after the loop. */
 	mm_gpu_chain_ctx_t* gpu_chain = mm_gpu_chain_ctx_create(&opt, n_threads);
+	mm_core_ctx_t* core_ctx = mm_core_ctx_create(logger);
 
 	while ((mi = mm_idx_reader_read(idx_rdr, n_threads)) != 0) {
 		int ret;
@@ -657,11 +673,11 @@ int main(int argc, char* argv[])
 		ret = 0;
 		if (!(opt.flag & MM_F_FRAG_MODE)) {
 			for (i = o.ind + 1; i < argc; ++i) {
-				ret = mm_map_file_ctx(mi, argv[i], &opt, n_threads, gpu_chain);
+				ret = mm_map_file_ctx(mi, argv[i], &opt, n_threads, core_ctx, gpu_chain);
 				if (ret < 0) break;
 			}
 		} else {
-			ret = mm_map_file_frag_ctx(mi, argc - (o.ind + 1), (const char**)&argv[o.ind + 1], &opt, n_threads, gpu_chain);
+			ret = mm_map_file_frag_ctx(mi, argc - (o.ind + 1), (const char**)&argv[o.ind + 1], &opt, n_threads, core_ctx, gpu_chain);
 		}
 		mm_idx_destroy(mi);
 		if (ret < 0) {
@@ -673,9 +689,8 @@ int main(int argc, char* argv[])
 	mm_idx_reader_close(idx_rdr);
 
 	if (opt.split_prefix)
-		mm_split_merge_ctx(argc - (o.ind + 1), (const char**)&argv[o.ind + 1], &opt, n_parts, gpu_chain);
+		mm_split_merge_ctx(argc - (o.ind + 1), (const char**)&argv[o.ind + 1], &opt, n_parts, core_ctx, gpu_chain);
 
-	/* Tear down the process-scope GPU chain ctx after split-merge runs. */
 	mm_gpu_chain_ctx_destroy(gpu_chain);
 
 	if (fflush(stdout) == EOF) {
@@ -727,7 +742,8 @@ int main(int argc, char* argv[])
 	}
 
 	// Shutdown logging system and flush buffers
-	mm_log_shutdown();
+	mm_core_ctx_destroy(core_ctx);
+	mm_logger_destroy(logger);
 
 	return 0;
 }

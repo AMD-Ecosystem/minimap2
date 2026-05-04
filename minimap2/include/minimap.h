@@ -507,15 +507,20 @@ int mm_map_file_frag(const mm_idx_t* idx, int n_segs, const char** fn, const mm_
 struct mm_gpu_chain_ctx_s;
 typedef struct mm_gpu_chain_ctx_s mm_gpu_chain_ctx_t;
 
+struct mm_core_ctx_s;
+typedef struct mm_core_ctx_s mm_core_ctx_t;
+
 mm_gpu_chain_ctx_t* mm_gpu_chain_ctx_create(const mm_mapopt_t* opt, int n_threads);
 void mm_gpu_chain_ctx_destroy(mm_gpu_chain_ctx_t* ctx);
 
 int mm_map_file_ctx(const mm_idx_t* idx, const char* fn,
     const mm_mapopt_t* opt, int n_threads,
+    mm_core_ctx_t* core_ctx,
     mm_gpu_chain_ctx_t* gpu_chain);
 int mm_map_file_frag_ctx(const mm_idx_t* idx, int n_segs,
     const char** fn, const mm_mapopt_t* opt,
     int n_threads,
+    mm_core_ctx_t* core_ctx,
     mm_gpu_chain_ctx_t* gpu_chain);
 
 /**

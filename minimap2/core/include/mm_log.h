@@ -31,6 +31,34 @@ extern "C" {
 
 /* ============================================================================
  * Logger struct — function-pointer-based dispatch
+ *
+ * Lifecycle:
+ *   mm_logger_create()  — heap-allocate a logger (spdlog-backed).
+ *                          Each call generates unique spdlog logger names
+ *                          (keyed by thread-id + monotonic counter) so
+ *                          multiple loggers may coexist without collisions.
+ *   mm_logger_destroy() — flush, deregister spdlog loggers, and free.
+ *
+ * The first logger created via mm_logger_create() is remembered as the
+ * "active" logger.  mm_get_default_logger() returns it (or NULL if none
+ * exists yet).
+ *
+ * Thread-local override:
+ *   mm_set_tl_logger(lg) — bind `lg` to the calling thread.  A diagnostic
+ *                           message is printed to stderr if the thread
+ *                           already had a different logger bound (indicates
+ *                           an unexpected double-set).
+ *   mm_tl_logger()       — return the thread-local logger if set,
+ *                           otherwise fall back to the active logger.
+ *                           If neither exists, a sync fallback logger is
+ *                           created automatically and a warning is emitted.
+ *                           This function never returns NULL.
+ *
+ * All logging macros (mm_log, mm_print, mm_log_debug, …) call
+ * mm_tl_logger() internally, so callers never pass a logger explicitly.
+ * Entry points (main(), worker callbacks, CLI main()) should call
+ * mm_set_tl_logger() once after creating or obtaining their logger so
+ * that every function on that thread automatically uses it.
  * ============================================================================ */
 
 typedef struct mm_logger_s {
@@ -49,15 +77,13 @@ typedef struct mm_logger_s {
 	void (*flush)(struct mm_logger_s* self);
 } mm_logger_t;
 
+mm_logger_t* mm_logger_create(int async_mode, const char* debug_file);
+void mm_logger_destroy(mm_logger_t* logger);
+
 mm_logger_t* mm_get_default_logger(void);
 
-/* ============================================================================
- * Logging system lifecycle
- * ============================================================================ */
-
-void mm_log_init(int async_mode, const char* debug_file);
-void mm_log_shutdown(void);
-void mm_log_flush(void);
+void mm_set_tl_logger(mm_logger_t* logger);
+mm_logger_t* mm_tl_logger(void);
 
 /* ---- printf-style format helper (returns thread-local buffer) ---- */
 const char* mm_log_format(const char* fmt, ...);
@@ -70,7 +96,7 @@ const char* mm_log_format(const char* fmt, ...);
 
 #define mm_log_debug(...) \
 	do { \
-		auto* _lg = mm_get_default_logger(); \
+		mm_logger_t* _lg = mm_tl_logger(); \
 		_lg->log_debug(_lg, __FILE__, __LINE__, \
 		    static_cast<const char*>(__FUNCTION__), \
 		    fmt::format(__VA_ARGS__).c_str()); \
@@ -78,7 +104,7 @@ const char* mm_log_format(const char* fmt, ...);
 
 #define mm_log_trace(...) \
 	do { \
-		auto* _lg = mm_get_default_logger(); \
+		mm_logger_t* _lg = mm_tl_logger(); \
 		_lg->log_trace(_lg, __FILE__, __LINE__, \
 		    static_cast<const char*>(__FUNCTION__), \
 		    fmt::format(__VA_ARGS__).c_str()); \
@@ -86,7 +112,7 @@ const char* mm_log_format(const char* fmt, ...);
 
 #define mm_log_info(...) \
 	do { \
-		auto* _lg = mm_get_default_logger(); \
+		mm_logger_t* _lg = mm_tl_logger(); \
 		_lg->log_info(_lg, __FILE__, __LINE__, \
 		    static_cast<const char*>(__FUNCTION__), \
 		    fmt::format(__VA_ARGS__).c_str()); \
@@ -94,7 +120,7 @@ const char* mm_log_format(const char* fmt, ...);
 
 #define mm_log_warn(...) \
 	do { \
-		auto* _lg = mm_get_default_logger(); \
+		mm_logger_t* _lg = mm_tl_logger(); \
 		_lg->log_warn(_lg, __FILE__, __LINE__, \
 		    static_cast<const char*>(__FUNCTION__), \
 		    fmt::format(__VA_ARGS__).c_str()); \
@@ -102,7 +128,7 @@ const char* mm_log_format(const char* fmt, ...);
 
 #define mm_log_error(...) \
 	do { \
-		auto* _lg = mm_get_default_logger(); \
+		mm_logger_t* _lg = mm_tl_logger(); \
 		_lg->log_error(_lg, __FILE__, __LINE__, \
 		    static_cast<const char*>(__FUNCTION__), \
 		    fmt::format(__VA_ARGS__).c_str()); \
@@ -110,7 +136,7 @@ const char* mm_log_format(const char* fmt, ...);
 
 #define mm_gpu_log_info(...) \
 	do { \
-		auto* _lg = mm_get_default_logger(); \
+		mm_logger_t* _lg = mm_tl_logger(); \
 		_lg->log_debug(_lg, __FILE__, __LINE__, \
 		    static_cast<const char*>(__FUNCTION__), \
 		    fmt::format(__VA_ARGS__).c_str()); \
@@ -121,37 +147,37 @@ const char* mm_log_format(const char* fmt, ...);
 
 #define mm_log_debug(fmt, ...) \
 	do { \
-		mm_logger_t* _lg = mm_get_default_logger(); \
+		mm_logger_t* _lg = mm_tl_logger(); \
 		_lg->log_debug(_lg, __FILE__, __LINE__, __FUNCTION__, \
 		    mm_log_format(fmt, ##__VA_ARGS__)); \
 	} while (0)
 #define mm_log_trace(fmt, ...) \
 	do { \
-		mm_logger_t* _lg = mm_get_default_logger(); \
+		mm_logger_t* _lg = mm_tl_logger(); \
 		_lg->log_trace(_lg, __FILE__, __LINE__, __FUNCTION__, \
 		    mm_log_format(fmt, ##__VA_ARGS__)); \
 	} while (0)
 #define mm_log_info(fmt, ...) \
 	do { \
-		mm_logger_t* _lg = mm_get_default_logger(); \
+		mm_logger_t* _lg = mm_tl_logger(); \
 		_lg->log_info(_lg, __FILE__, __LINE__, __FUNCTION__, \
 		    mm_log_format(fmt, ##__VA_ARGS__)); \
 	} while (0)
 #define mm_log_warn(fmt, ...) \
 	do { \
-		mm_logger_t* _lg = mm_get_default_logger(); \
+		mm_logger_t* _lg = mm_tl_logger(); \
 		_lg->log_warn(_lg, __FILE__, __LINE__, __FUNCTION__, \
 		    mm_log_format(fmt, ##__VA_ARGS__)); \
 	} while (0)
 #define mm_log_error(fmt, ...) \
 	do { \
-		mm_logger_t* _lg = mm_get_default_logger(); \
+		mm_logger_t* _lg = mm_tl_logger(); \
 		_lg->log_error(_lg, __FILE__, __LINE__, __FUNCTION__, \
 		    mm_log_format(fmt, ##__VA_ARGS__)); \
 	} while (0)
 #define mm_gpu_log_info(fmt, ...) \
 	do { \
-		mm_logger_t* _lg = mm_get_default_logger(); \
+		mm_logger_t* _lg = mm_tl_logger(); \
 		_lg->log_debug(_lg, __FILE__, __LINE__, __FUNCTION__, \
 		    mm_log_format(fmt, ##__VA_ARGS__)); \
 	} while (0)
@@ -161,12 +187,12 @@ const char* mm_log_format(const char* fmt, ...);
 /* ---- mm_print / mm_log: shared by C and C++ ---- */
 #define mm_print(fmt, ...) \
 	do { \
-		mm_logger_t* _lg = mm_get_default_logger(); \
+		mm_logger_t* _lg = mm_tl_logger(); \
 		_lg->print(_lg, mm_log_format(fmt, ##__VA_ARGS__)); \
 	} while (0)
 #define mm_log(fmt, ...) \
 	do { \
-		mm_logger_t* _lg = mm_get_default_logger(); \
+		mm_logger_t* _lg = mm_tl_logger(); \
 		_lg->log(_lg, mm_log_format(fmt, ##__VA_ARGS__)); \
 	} while (0)
 

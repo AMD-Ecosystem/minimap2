@@ -210,6 +210,9 @@ static void print_usage(const char* prog)
 
 int main(int argc, char* argv[])
 {
+	mm_logger_t* logger = mm_logger_create(0, NULL);
+	mm_set_tl_logger(logger);
+
 	int k = 15, w = 10;
 	const char* chains_path = NULL;
 	const char* output_path = NULL;
@@ -455,5 +458,6 @@ int main(int argc, char* argv[])
 	}
 
 	mm_log_info("Alignment complete. Processed {} queries.", ctx.n_seqs);
+	mm_logger_destroy(logger);
 	return 0;
 }

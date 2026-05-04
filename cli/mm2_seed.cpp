@@ -105,6 +105,9 @@ static void print_usage(const char* prog)
 
 int main(int argc, char* argv[])
 {
+	mm_logger_t* logger = mm_logger_create(0, NULL);
+	mm_set_tl_logger(logger);
+
 	int k = 15, w = 10;
 	int sdust_thres = DEFAULT_SDUST_THRES;
 	int max_occ_override = -1; // -1 means auto-compute from index
@@ -299,5 +302,6 @@ int main(int argc, char* argv[])
 	free_queries(seqs, n_seqs);
 	mm_idx_destroy(mi);
 
+	mm_logger_destroy(logger);
 	return 0;
 }

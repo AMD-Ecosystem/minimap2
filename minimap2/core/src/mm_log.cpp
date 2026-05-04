@@ -29,6 +29,10 @@
 #include <cstdarg>
 #include <string>
 #include <type_traits>
+#include <atomic>
+#include <thread>
+#include <mutex>
+#include <sstream>
 
 // Format a printf-style va_list into a std::string without truncation.
 static std::string vformat(const char* fmt, va_list args)
@@ -184,7 +188,16 @@ class mm_default_logger : public mm_logger_t
 			if (async_mode)
 				spdlog::init_thread_pool(8192, 1);
 
-			auto make_logger = [&](const char* name,
+			static std::atomic<uint64_t> id_gen{0};
+			uint64_t id = id_gen.fetch_add(1, std::memory_order_relaxed);
+			auto tid = std::this_thread::get_id();
+			auto uname = [&](const char* base) {
+				std::ostringstream os;
+				os << base << "_" << tid << "_" << id;
+				return os.str();
+			};
+
+			auto make_logger = [&](const std::string& name,
 					       const std::shared_ptr<spdlog::sinks::sink>& sink)
 			    -> std::shared_ptr<spdlog::logger> {
 				if (async_mode)
@@ -194,10 +207,10 @@ class mm_default_logger : public mm_logger_t
 				return std::make_shared<spdlog::logger>(name, sink);
 			};
 
-			print_logger_ = make_logger("print", print_sink);
-			log_logger_ = make_logger("log", log_sink);
-			debug_logger_ = make_logger("debug", debug_sink);
-			info_logger_ = make_logger("info", info_sink);
+			print_logger_ = make_logger(uname("print"), print_sink);
+			log_logger_ = make_logger(uname("log"), log_sink);
+			debug_logger_ = make_logger(uname("debug"), debug_sink);
+			info_logger_ = make_logger(uname("info"), info_sink);
 
 			print_logger_->set_pattern("%v");
 			print_logger_->set_level(spdlog::level::info);
@@ -233,7 +246,10 @@ class mm_default_logger : public mm_logger_t
 	void shutdown()
 	{
 		flush_impl(this);
-		spdlog::shutdown();
+		if (print_logger_) spdlog::drop(print_logger_->name());
+		if (log_logger_) spdlog::drop(log_logger_->name());
+		if (debug_logger_) spdlog::drop(debug_logger_->name());
+		if (info_logger_) spdlog::drop(info_logger_->name());
 		print_logger_ = nullptr;
 		log_logger_ = nullptr;
 		debug_logger_ = nullptr;
@@ -245,26 +261,56 @@ class mm_default_logger : public mm_logger_t
 
 static_assert(std::is_standard_layout_v<mm_logger_t>, "mm_logger_t must be standard-layout");
 
-static mm_default_logger g_default_logger;
+static mm_default_logger* s_active_logger = nullptr;
+
+extern "C" mm_logger_t* mm_logger_create(int async_mode, const char* debug_file)
+{
+	auto* logger = new (std::nothrow) mm_default_logger();
+	if (!logger) return nullptr;
+	logger->init(async_mode, debug_file);
+	if (!s_active_logger) s_active_logger = logger;
+	return static_cast<mm_logger_t*>(logger);
+}
+
+extern "C" void mm_logger_destroy(mm_logger_t* logger)
+{
+	if (!logger) return;
+	auto* dl = static_cast<mm_default_logger*>(logger);
+	dl->shutdown();
+	if (s_active_logger == dl) s_active_logger = nullptr;
+	delete dl;
+}
 
 extern "C" mm_logger_t* mm_get_default_logger(void)
 {
-	return static_cast<mm_logger_t*>(&g_default_logger);
+	return static_cast<mm_logger_t*>(s_active_logger);
 }
 
-extern "C" void mm_log_init(int async_mode, const char* debug_file)
+static thread_local mm_logger_t* tl_logger = nullptr;
+
+extern "C" void mm_set_tl_logger(mm_logger_t* logger)
 {
-	g_default_logger.init(async_mode, debug_file);
+	if (tl_logger && tl_logger != logger)
+		fprintf(stderr, "[mm_set_tl_logger] replacing thread-local logger %p with %p\n",
+		    (void*)tl_logger, (void*)logger);
+	tl_logger = logger;
 }
 
-extern "C" void mm_log_shutdown(void)
-{
-	g_default_logger.shutdown();
-}
+static std::mutex s_fallback_mtx;
 
-extern "C" void mm_log_flush(void)
+extern "C" mm_logger_t* mm_tl_logger(void)
 {
-	g_default_logger.flush(&g_default_logger);
+	if (tl_logger) return tl_logger;
+	if (s_active_logger) return static_cast<mm_logger_t*>(s_active_logger);
+
+	std::lock_guard<std::mutex> lk(s_fallback_mtx);
+	if (s_active_logger) return static_cast<mm_logger_t*>(s_active_logger);
+	auto* fallback = new (std::nothrow) mm_default_logger();
+	if (fallback) {
+		fallback->init(0, nullptr);
+		s_active_logger = fallback;
+	}
+	return static_cast<mm_logger_t*>(s_active_logger);
 }
 
 /* ---- mm_log_format: printf-style → thread-local buffer ---- */
@@ -317,12 +363,14 @@ template <typename... Args>
 static void trace_log(spdlog::source_loc loc, fmt::format_string<Args...> fstr, Args&&... args)
 {
 	auto msg = fmt::format(fstr, std::forward<Args>(args)...);
-	auto& dbg = g_default_logger.get_debug_logger();
-	if (__builtin_expect(dbg != nullptr, 1)) {
-		dbg->log(loc, spdlog::level::trace, msg);
-	} else {
-		fmt::print(stderr, "{}\n", msg);
+	if (s_active_logger) {
+		auto& dbg = s_active_logger->get_debug_logger();
+		if (__builtin_expect(dbg != nullptr, 1)) {
+			dbg->log(loc, spdlog::level::trace, msg);
+			return;
+		}
 	}
+	fmt::print(stderr, "{}\n", msg);
 }
 
 extern "C" uint64_t mm_trace_enter(const char* name, const char* file, int line)
@@ -334,10 +382,12 @@ extern "C" uint64_t mm_trace_enter(const char* name, const char* file, int line)
 		static bool warned = false;
 		if (!warned) {
 			warned = true;
-			auto& dbg = g_default_logger.get_debug_logger();
-			if (dbg)
-				dbg->log(spdlog::level::warn,
-				    "Warning: trace depth exceeded 64, timing data may be incorrect");
+			if (s_active_logger) {
+				auto& dbg = s_active_logger->get_debug_logger();
+				if (dbg)
+					dbg->log(spdlog::level::warn,
+					    "Warning: trace depth exceeded 64, timing data may be incorrect");
+			}
 		}
 	}
 

@@ -34,6 +34,7 @@
 #include "mm_log.h"
 #include "mm_profiler.h"
 #include "mm_json_dump.h"
+#include "core_ctx.h"
 
 #ifdef MM_ENABLE_HIP
 #include "gpu/plutils.h"
@@ -1039,6 +1040,8 @@ static void process_alignment_batch(step_t* s, mm_batch_trbuf_t* batch, mm_stage
 static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 {
 	step_t* s = (step_t*)_data;
+	if (s->p->core_ctx && mm_tl_logger() != s->p->core_ctx->log)
+		mm_set_tl_logger(s->p->core_ctx->log);
 	long i = i_in;
 	int pe_ori = s->p->opt->pe_ori;
 	double t = 0.0;
@@ -1257,6 +1260,8 @@ static void* worker_pipeline(void* shared, int step, void* in)
 {
 	int i, j, k;
 	pipeline_t* p = (pipeline_t*)shared;
+	if (p->core_ctx && mm_tl_logger() != p->core_ctx->log)
+		mm_set_tl_logger(p->core_ctx->log);
 	if (step == 0) { // step 0: read sequences
 		return init_step(p);
 	} else if (step == 1) { // step 1: map
@@ -1374,7 +1379,7 @@ static mm_bseq_file_t** open_bseqs(int n, const char** fn)
  * pipeline_t.gpu_chain so the worker threads' calls to gpu_chain_submit /
  * gpu_chain_finish use it for the full duration of this call. The ctx
  * lifecycle is owned by the caller. */
-int mm_map_file_frag_ctx(const mm_idx_t* idx, int n_segs, const char** fn, const mm_mapopt_t* opt, int n_threads, mm_gpu_chain_ctx_t* gpu_chain)
+int mm_map_file_frag_ctx(const mm_idx_t* idx, int n_segs, const char** fn, const mm_mapopt_t* opt, int n_threads, mm_core_ctx_t* core_ctx, mm_gpu_chain_ctx_t* gpu_chain)
 {
 	int i, pl_threads;
 	pipeline_t pl;
@@ -1389,6 +1394,7 @@ int mm_map_file_frag_ctx(const mm_idx_t* idx, int n_segs, const char** fn, const
 	pl.n_threads = n_threads > 1 ? n_threads : 1;
 	pl.mini_batch_size = opt->mini_batch_size;
 	pl.gpu_chain = gpu_chain;
+	pl.core_ctx = core_ctx;
 	if (opt->split_prefix)
 		pl.fp_split = mm_split_init(opt->split_prefix, idx);
 	pl_threads = n_threads == 1 ? 1 : (opt->flag & MM_F_2_IO_THREADS) ? 3
@@ -1406,9 +1412,14 @@ int mm_map_file_frag_ctx(const mm_idx_t* idx, int n_segs, const char** fn, const
 
 int mm_map_file_frag(const mm_idx_t* idx, int n_segs, const char** fn, const mm_mapopt_t* opt, int n_threads)
 {
-	mm_gpu_chain_ctx_t* ctx = mm_gpu_chain_ctx_create(opt, n_threads);
-	int ret = mm_map_file_frag_ctx(idx, n_segs, fn, opt, n_threads, ctx);
-	mm_gpu_chain_ctx_destroy(ctx);
+	mm_logger_t* log = mm_logger_create(0, NULL);
+	mm_set_tl_logger(log);
+	mm_core_ctx_t* ctx = mm_core_ctx_create(log);
+	mm_gpu_chain_ctx_t* gpu = mm_gpu_chain_ctx_create(opt, n_threads);
+	int ret = mm_map_file_frag_ctx(idx, n_segs, fn, opt, n_threads, ctx, gpu);
+	mm_gpu_chain_ctx_destroy(gpu);
+	mm_core_ctx_destroy(ctx);
+	mm_logger_destroy(log);
 	return ret;
 }
 
@@ -1424,16 +1435,21 @@ int mm_map_file_frag(const mm_idx_t* idx, int n_segs, const char** fn, const mm_
  * Simply calls mm_map_file_frag() with n_segs=1.
  */
 /* Ctx-aware twin. Forwards to mm_map_file_frag_ctx. */
-int mm_map_file_ctx(const mm_idx_t* idx, const char* fn, const mm_mapopt_t* opt, int n_threads, mm_gpu_chain_ctx_t* gpu_chain)
+int mm_map_file_ctx(const mm_idx_t* idx, const char* fn, const mm_mapopt_t* opt, int n_threads, mm_core_ctx_t* core_ctx, mm_gpu_chain_ctx_t* gpu_chain)
 {
-	return mm_map_file_frag_ctx(idx, 1, &fn, opt, n_threads, gpu_chain);
+	return mm_map_file_frag_ctx(idx, 1, &fn, opt, n_threads, core_ctx, gpu_chain);
 }
 
 int mm_map_file(const mm_idx_t* idx, const char* fn, const mm_mapopt_t* opt, int n_threads)
 {
-	mm_gpu_chain_ctx_t* ctx = mm_gpu_chain_ctx_create(opt, n_threads);
-	int ret = mm_map_file_ctx(idx, fn, opt, n_threads, ctx);
-	mm_gpu_chain_ctx_destroy(ctx);
+	mm_logger_t* log = mm_logger_create(0, NULL);
+	mm_set_tl_logger(log);
+	mm_core_ctx_t* ctx = mm_core_ctx_create(log);
+	mm_gpu_chain_ctx_t* gpu = mm_gpu_chain_ctx_create(opt, n_threads);
+	int ret = mm_map_file_ctx(idx, fn, opt, n_threads, ctx, gpu);
+	mm_gpu_chain_ctx_destroy(gpu);
+	mm_core_ctx_destroy(ctx);
+	mm_logger_destroy(log);
 	return ret;
 }
 
@@ -1463,7 +1479,7 @@ int mm_map_file(const mm_idx_t* idx, const char* fn, const mm_mapopt_t* opt, int
  * ABI in minimap.h, so the _ctx variant is declared in map_priv.h. main.c
  * uses this so the process-scope chain ctx covers the post-loop split-merge
  * phase too. */
-int mm_split_merge_ctx(int n_segs, const char** fn, const mm_mapopt_t* opt, int n_split_idx, mm_gpu_chain_ctx_t* gpu_chain)
+int mm_split_merge_ctx(int n_segs, const char** fn, const mm_mapopt_t* opt, int n_split_idx, mm_core_ctx_t* core_ctx, mm_gpu_chain_ctx_t* gpu_chain)
 {
 	if (n_segs < 1 || n_split_idx < 1)
 		return -1;
@@ -1479,6 +1495,7 @@ int mm_split_merge_ctx(int n_segs, const char** fn, const mm_mapopt_t* opt, int 
 	pl.opt = opt;
 	pl.mini_batch_size = opt->mini_batch_size;
 	pl.gpu_chain = gpu_chain;
+	pl.core_ctx = core_ctx;
 
 	pl.n_parts = n_split_idx;
 	pl.fp_parts = CALLOC(FILE*, pl.n_parts);
@@ -1517,5 +1534,11 @@ int mm_split_merge_ctx(int n_segs, const char** fn, const mm_mapopt_t* opt, int 
  * process-scope GPU chain ctx across the split-merge phase. */
 int mm_split_merge(int n_segs, const char** fn, const mm_mapopt_t* opt, int n_split_idx)
 {
-	return mm_split_merge_ctx(n_segs, fn, opt, n_split_idx, /*gpu_chain=*/NULL);
+	mm_logger_t* log = mm_logger_create(0, NULL);
+	mm_set_tl_logger(log);
+	mm_core_ctx_t* ctx = mm_core_ctx_create(log);
+	int ret = mm_split_merge_ctx(n_segs, fn, opt, n_split_idx, ctx, /*gpu_chain=*/NULL);
+	mm_core_ctx_destroy(ctx);
+	mm_logger_destroy(log);
+	return ret;
 }

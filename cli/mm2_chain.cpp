@@ -171,6 +171,9 @@ static void print_usage(const char* prog)
 
 int main(int argc, char* argv[])
 {
+	mm_logger_t* logger = mm_logger_create(0, NULL);
+	mm_set_tl_logger(logger);
+
 	mm_mapopt_t opt;
 	mm_mapopt_init(&opt);
 
@@ -479,5 +482,6 @@ int main(int argc, char* argv[])
 
 	mm_gpu_chain_ctx_destroy(gpu_chain);
 	mm_idx_destroy(mi);
+	mm_logger_destroy(logger);
 	return 0;
 }
