@@ -103,7 +103,10 @@ void mm_mapopt_init(mm_mapopt_t *opt)
 	opt->pe_ori = 0; // FF
 	opt->pe_bonus = 33;
 
-	strcpy(opt->gpu_config_file, "gpu_config.json");
+	/* Default GPU config path. Stored as a non-owning pointer (see minimap.h);
+	 * the string literal has static storage so it lives forever. CLI wiring
+	 * may override this by assigning a different argv pointer. */
+	opt->gpu_config_file = "gpu_config.json";
 }
 
 void mm_mapopt_max_intron_len(mm_mapopt_t *opt, int max_intron_len)

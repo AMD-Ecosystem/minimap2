@@ -278,7 +278,9 @@ static step_t* init_step(pipeline_t* p)
 			}
 		s->batch_max_anchors = SIZE_MAX;
 		s->batch_max_reads = N_ACCUM;
-		s->gpu_min_n = s->p->opt->gpu_chain_min_n;
+		// Read the resolved min_n from the pipeline's chain ctx.
+		// NULL ctx -> 0, matching the previous default for CPU-only runs.
+		s->gpu_min_n = gpu_chain_ctx_min_n(s->p->gpu_chain);
 		s->trbuf = (mm_trbuf_t**)calloc(s->p->n_threads, sizeof(mm_trbuf_t*));
 		for (int i = 0; i < s->p->n_threads; ++i)
 			s->trbuf[i] = mm_trbuf_init(s->batch_max_reads, s->p->opt);
@@ -402,6 +404,9 @@ static void mm_timer_stats_record_batch(mm_timer_stats_t *ts,
  * This is the main entry point for mapping a sequence with optional paired-end support.
  * Handles memory management and error checking across all stages.
  */
+/* Single-read path: always CPU seed/chain/align. Per-read GPU chaining is
+ * not implemented; library callers that need GPU chaining should use
+ * mm_map_file_ctx / mm_map_file_frag_ctx (the multi-read pipeline). */
 void mm_map_frag(const mm_idx_t* mi, int n_segs, const int* qlens, const char** seqs, int* n_regs, mm_reg1_t** regs, mm_tbuf_t* b, const mm_mapopt_t* opt, const char* qname)
 {
 	int i, qlen_sum = 0;
@@ -498,18 +503,8 @@ void mm_map_frag(const mm_idx_t* mi, int n_segs, const int* qlens, const char** 
 }
 
 /**
- * mm_map: Convenience wrapper for single-sequence mapping
- * @param mi minimap2 index
- * @param qlen query length
- * @param seq query sequence
- * @param n_regs output number of mappings
- * @param b thread buffer
- * @param opt mapping options
- * @param qname query name
- * @return array of mapping regions
- *
- * Simplified entry point for mapping a single sequence.
- * Simply calls mm_map_frag() with n_segs=1.
+ * mm_map: Convenience wrapper for single-sequence mapping. Forwards to
+ * mm_map_frag with n_segs=1.
  */
 mm_reg1_t* mm_map(const mm_idx_t* mi, int qlen, const char* seq, int* n_regs, mm_tbuf_t* b, const mm_mapopt_t* opt, const char* qname)
 {
@@ -843,8 +838,14 @@ static void process_chaining_batch_cpu(step_t* s, mm_batch_trbuf_t* batch, mm_st
  */
 static int process_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_t* timer, int tid)
 {
+	const double t_start = realtime();
+	/* Snapshot before the rotation below moves acc_batch elsewhere. Used as
+	 * n_calls so sum/count stays meaningful on the first submit (when
+	 * launched_batch is still empty). */
+	const uint64_t n_submitted = (uint64_t)tr->acc_batch.count;
+
 	mm_batch_trbuf_t kernel_batch = tr->acc_batch;
-	gpu_chain_submit(s->p->mi, s->p->opt, &kernel_batch.reads, &kernel_batch.count, tid, tr->launched_batch.km);
+	gpu_chain_submit(s->p->gpu_chain, s->p->mi, s->p->opt, &kernel_batch.reads, &kernel_batch.count, tid, tr->launched_batch.km);
 
 	if (kernel_batch.reads) {
 		// GPU returned results - process any CPU fallback reads
@@ -882,7 +883,13 @@ static int process_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_
 
 	tr->is_full = 0;
 	tr->has_launched = 1;
-	return kernel_batch.reads ? 1 : 0;
+
+	const int gpu_returned_results = kernel_batch.reads ? 1 : 0;
+	/* Skip empty submissions (e.g. end-of-input flush of an already-drained
+	 * acc_batch) so sum doesn't grow without bumping count. */
+	if (n_submitted > 0)
+		mm_stage_timer_record_batch(timer, realtime() - t_start, n_submitted);
+	return gpu_returned_results;
 }
 
 /**
@@ -897,8 +904,11 @@ static int process_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_
  */
 static void finish_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_t* timer, int tid)
 {
+	const double t_start = realtime();
+	const uint64_t n_reads = (uint64_t)tr->launched_batch.count;
+
 	mm_batch_trbuf_t kernel_batch;
-	gpu_chain_finish(s->p->mi, s->p->opt, &kernel_batch.reads, &kernel_batch.count, tid, tr->launched_batch.km);
+	gpu_chain_finish(s->p->gpu_chain, s->p->mi, s->p->opt, &kernel_batch.reads, &kernel_batch.count, tid, tr->launched_batch.km);
 
 	// CPU fallback for reads that didn't fit in microbatch
 	for (; kernel_batch.count < tr->launched_batch.count; kernel_batch.count++) {
@@ -915,6 +925,8 @@ static void finish_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_
 			                    &tr->launched_batch.reads[i], s->p->mi);
 		}
 	}
+
+	mm_stage_timer_record_batch(timer, realtime() - t_start, n_reads);
 
 	// Final rotation
 	kernel_batch = tr->launched_batch;
@@ -1079,21 +1091,31 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 	// ========== Phase 2: Chaining ==========
 	while (tr->is_full || (i_in == -1 && tr->has_launched)) {
 		MM_PROFILE_CHAIN("worker_chain");
-		double t1 = 0.0;
-		int track_chain_wall_time = 0;
 
 		if (tr->is_full) {
 #ifdef MM_ENABLE_HIP
-			if ((s->p->opt->flag & MM_F_GPU_CHAIN) && !(s->p->opt->flag & MM_F_RMQ)) {
-				// GPU chaining path
-				track_chain_wall_time = 1;
-				t1 = realtime();
+			/* Take the GPU branch only when MM_F_GPU_CHAIN is set AND a real
+			 * GPU chain ctx is available. mm_gpu_chain_ctx_create returns
+			 * NULL on CPU-only builds, when MM_F_GPU_CHAIN is unset, when
+			 * --gpu-cfg is missing/empty/unreadable, or on GPU init failure;
+			 * library users can also pass NULL into the *_ctx() entry points.
+			 * Without this gate, an MM_F_GPU_CHAIN flag with a NULL ctx
+			 * routes through process_chaining_batch_gpu / finish_chaining_batch_gpu
+			 * which delegate to gpu_chain_submit / gpu_chain_finish; those
+			 * are NULL-safe and return (NULL, 0), but the surrounding
+			 * CPU-fallback loop then dereferences kernel_batch.reads (NULL)
+			 * and segfaults. Falling through to the CPU path here is the
+			 * documented behaviour of the *_ctx() API (NULL ctx -> CPU). */
+			if ((s->p->opt->flag & MM_F_GPU_CHAIN) && !(s->p->opt->flag & MM_F_RMQ)
+			    && s->p->gpu_chain != NULL) {
+				// GPU chaining path: helper records its own batch timing
+				// (sum + per-batch call_count/min/max) into b->timers.chain.
 				MM_PROFILE_CHAIN("gpu_chain_batch");
 				process_chaining_batch_gpu(s, tr, &b->timers.chain, tid);
 				MM_PROFILE_RANGE_POP();
 			} else {
 #endif
-				// CPU chaining path
+				// CPU chaining path: per-read timing is recorded inside mm_map_chain.
 				process_chaining_batch_cpu(s, &tr->acc_batch, &b->timers.chain);
 
 				// Rotate batches
@@ -1105,19 +1127,16 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 				tr->is_pending = 1;
 #ifdef MM_ENABLE_HIP
 			}
-		} else if ((s->p->opt->flag & MM_F_GPU_CHAIN) && !(s->p->opt->flag & MM_F_RMQ)) {
-			// Finish GPU chaining at end of input
+		} else if ((s->p->opt->flag & MM_F_GPU_CHAIN) && !(s->p->opt->flag & MM_F_RMQ)
+		           && s->p->gpu_chain != NULL) {
+			// Finish GPU chaining at end of input: helper records its own batch timing.
 			assert(i_in == -1 && tr->has_launched);
-			track_chain_wall_time = 1;
-			t1 = realtime();
 			MM_PROFILE_CHAIN("gpu_chain_finish");
 			finish_chaining_batch_gpu(s, tr, &b->timers.chain, tid);
 			MM_PROFILE_RANGE_POP();
 #endif
 		}
 
-		if (track_chain_wall_time)
-			b->timers.chain.sum += realtime() - t1;
 		MM_PROFILE_RANGE_POP();
 
 		// ========== Phase 3: Alignment ==========
@@ -1350,7 +1369,11 @@ static mm_bseq_file_t** open_bseqs(int n, const char** fn)
  *
  * This is typically the main entry point for end-users or applications.
  */
-int mm_map_file_frag(const mm_idx_t* idx, int n_segs, const char** fn, const mm_mapopt_t* opt, int n_threads)
+/* Ctx-aware twin. The supplied gpu_chain (which may be NULL) is plumbed onto
+ * pipeline_t.gpu_chain so the worker threads' calls to gpu_chain_submit /
+ * gpu_chain_finish use it for the full duration of this call. The ctx
+ * lifecycle is owned by the caller. */
+int mm_map_file_frag_ctx(const mm_idx_t* idx, int n_segs, const char** fn, const mm_mapopt_t* opt, int n_threads, mm_gpu_chain_ctx_t* gpu_chain)
 {
 	int i, pl_threads;
 	pipeline_t pl;
@@ -1364,6 +1387,7 @@ int mm_map_file_frag(const mm_idx_t* idx, int n_segs, const char** fn, const mm_
 	pl.opt = opt, pl.mi = idx;
 	pl.n_threads = n_threads > 1 ? n_threads : 1;
 	pl.mini_batch_size = opt->mini_batch_size;
+	pl.gpu_chain = gpu_chain;
 	if (opt->split_prefix)
 		pl.fp_split = mm_split_init(opt->split_prefix, idx);
 	pl_threads = n_threads == 1 ? 1 : (opt->flag & MM_F_2_IO_THREADS) ? 3
@@ -1379,6 +1403,14 @@ int mm_map_file_frag(const mm_idx_t* idx, int n_segs, const char** fn, const mm_
 	return 0;
 }
 
+int mm_map_file_frag(const mm_idx_t* idx, int n_segs, const char** fn, const mm_mapopt_t* opt, int n_threads)
+{
+	mm_gpu_chain_ctx_t* ctx = mm_gpu_chain_ctx_create(opt, n_threads);
+	int ret = mm_map_file_frag_ctx(idx, n_segs, fn, opt, n_threads, ctx);
+	mm_gpu_chain_ctx_destroy(ctx);
+	return ret;
+}
+
 /**
  * mm_map_file: Convenience wrapper for mapping a single sequence file
  * @param idx minimap2 index
@@ -1390,9 +1422,18 @@ int mm_map_file_frag(const mm_idx_t* idx, int n_segs, const char** fn, const mm_
  * Simplified entry point for single-file mapping.
  * Simply calls mm_map_file_frag() with n_segs=1.
  */
+/* Ctx-aware twin. Forwards to mm_map_file_frag_ctx. */
+int mm_map_file_ctx(const mm_idx_t* idx, const char* fn, const mm_mapopt_t* opt, int n_threads, mm_gpu_chain_ctx_t* gpu_chain)
+{
+	return mm_map_file_frag_ctx(idx, 1, &fn, opt, n_threads, gpu_chain);
+}
+
 int mm_map_file(const mm_idx_t* idx, const char* fn, const mm_mapopt_t* opt, int n_threads)
 {
-	return mm_map_file_frag(idx, 1, &fn, opt, n_threads);
+	mm_gpu_chain_ctx_t* ctx = mm_gpu_chain_ctx_create(opt, n_threads);
+	int ret = mm_map_file_ctx(idx, fn, opt, n_threads, ctx);
+	mm_gpu_chain_ctx_destroy(ctx);
+	return ret;
 }
 
 /**
@@ -1417,7 +1458,11 @@ int mm_map_file(const mm_idx_t* idx, const char* fn, const mm_mapopt_t* opt, int
  *
  * Used for reference sequences that exceed single index file capacity.
  */
-int mm_split_merge(int n_segs, const char** fn, const mm_mapopt_t* opt, int n_split_idx)
+/* Ctx-aware twin. Internal only -- mm_split_merge is not part of the public
+ * ABI in minimap.h, so the _ctx variant is declared in map_priv.h. main.c
+ * uses this so the process-scope chain ctx covers the post-loop split-merge
+ * phase too. */
+int mm_split_merge_ctx(int n_segs, const char** fn, const mm_mapopt_t* opt, int n_split_idx, mm_gpu_chain_ctx_t* gpu_chain)
 {
 	if (n_segs < 1 || n_split_idx < 1)
 		return -1;
@@ -1432,6 +1477,7 @@ int mm_split_merge(int n_segs, const char** fn, const mm_mapopt_t* opt, int n_sp
 		return -1;
 	pl.opt = opt;
 	pl.mini_batch_size = opt->mini_batch_size;
+	pl.gpu_chain = gpu_chain;
 
 	pl.n_parts = n_split_idx;
 	pl.fp_parts = CALLOC(FILE*, pl.n_parts);
@@ -1463,4 +1509,12 @@ int mm_split_merge(int n_segs, const char** fn, const mm_mapopt_t* opt, int n_sp
 	free(pl.fp);
 	mm_split_rm_tmp(opt->split_prefix, n_split_idx);
 	return 0;
+}
+
+/* Public, non-ABI-changing wrapper: same signature as before, NULL ctx. The
+ * ctx-aware version (mm_split_merge_ctx) is what main.c uses to share the
+ * process-scope GPU chain ctx across the split-merge phase. */
+int mm_split_merge(int n_segs, const char** fn, const mm_mapopt_t* opt, int n_split_idx)
+{
+	return mm_split_merge_ctx(n_segs, fn, opt, n_split_idx, /*gpu_chain=*/NULL);
 }

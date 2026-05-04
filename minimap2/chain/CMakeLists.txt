@@ -29,6 +29,9 @@
 set(MM2_CHAIN_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/chain_map.c
     ${CMAKE_CURRENT_SOURCE_DIR}/src/lchain.c
+    # Public mm_gpu_chain_ctx_t lifecycle. Always built; the body is gated
+    # on MM_ENABLE_HIP so the CPU-only build still gets the NULL/no-op stub.
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/chain_ctx.c
 )
 
 # Build as STATIC library
@@ -57,6 +60,10 @@ set_target_properties(mm2_chain PROPERTIES
 # GPU Chaining Support (AMD HIP)
 # ============================================================================
 if(GPU STREQUAL "AMD")
+    # chain_ctx.c compiles its real implementation under MM_ENABLE_HIP;
+    # without this it would be the CPU-only NULL-stub even on a GPU build.
+    target_compile_definitions(mm2_chain PRIVATE MM_ENABLE_HIP)
+
     # Collect GPU source files
     file(GLOB MM2_CHAIN_GPU_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/*.cu")
     

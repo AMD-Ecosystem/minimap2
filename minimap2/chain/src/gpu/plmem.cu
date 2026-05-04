@@ -82,16 +82,18 @@ void plmem_malloc_host_mem(hostMemPtr *host_mem, size_t anchor_per_batch,
     cudaCheck();
 }
 
-void plmem_malloc_long_mem(longMemPtr *long_mem, size_t buffer_size_long) {
+void plmem_malloc_long_mem(const gpu_chain_ctx_t *ctx, longMemPtr *long_mem, size_t buffer_size_long) {
+    const int long_seg_cutoff = ctx->score_config.long_seg_cutoff;
+    const int cut_unit        = ctx->score_config.cut_unit;
 #ifdef DEBUG_PRINT
-    size_t host_mem_size; 
-    host_mem_size =  buffer_size_long / (score_kernel_config.long_seg_cutoff * score_kernel_config.cut_unit) * sizeof(seg_t);
+    size_t host_mem_size;
+    host_mem_size =  buffer_size_long / (long_seg_cutoff * cut_unit) * sizeof(seg_t);
     host_mem_size += buffer_size_long * (sizeof(int32_t) + sizeof(uint16_t));
     mm_gpu_log_info("Host Malloc Pinned Memory Size {:.2f} GB (long seg)", (float)host_mem_size / OneG);
 #endif
     // data array
-    cudaMallocHost((void**)&long_mem->long_segs_og_idx, buffer_size_long / (score_kernel_config.long_seg_cutoff * score_kernel_config.cut_unit) * sizeof(seg_t));
-    cudaMallocHost((void**)&long_mem->long_segs_buf_idx, buffer_size_long / (score_kernel_config.long_seg_cutoff * score_kernel_config.cut_unit) * sizeof(seg_t));
+    cudaMallocHost((void**)&long_mem->long_segs_og_idx, buffer_size_long / (long_seg_cutoff * cut_unit) * sizeof(seg_t));
+    cudaMallocHost((void**)&long_mem->long_segs_buf_idx, buffer_size_long / (long_seg_cutoff * cut_unit) * sizeof(seg_t));
     cudaMallocHost((void**)&long_mem->f_long, buffer_size_long * sizeof(int32_t));
     cudaMallocHost((void**)&long_mem->p_long, buffer_size_long * sizeof(uint16_t));
     cudaMallocHost((void**)&long_mem->total_long_segs_num, sizeof(unsigned int));
@@ -124,9 +126,12 @@ void plmem_free_long_mem(longMemPtr *long_mem) {
     cudaCheck();
 }
 
-void plmem_malloc_device_mem(deviceMemPtr *dev_mem, size_t anchor_per_batch, int range_grid_size, int num_cut){
+void plmem_malloc_device_mem(const gpu_chain_ctx_t *ctx, deviceMemPtr *dev_mem, size_t anchor_per_batch, int range_grid_size, int num_cut){
+    const int long_seg_cutoff = ctx->score_config.long_seg_cutoff;
+    const int cut_unit        = ctx->score_config.cut_unit;
+    const int mid_seg_cutoff  = ctx->score_config.mid_seg_cutoff;
     // d_map: sort-order index for long segments, pre-allocated to max possible count
-    cudaMalloc(&dev_mem->d_map, dev_mem->buffer_size_long / (score_kernel_config.long_seg_cutoff * score_kernel_config.cut_unit) * sizeof(unsigned));
+    cudaMalloc(&dev_mem->d_map, dev_mem->buffer_size_long / (long_seg_cutoff * cut_unit) * sizeof(unsigned));
     // data array
     cudaMalloc(&dev_mem->d_ax, anchor_per_batch * sizeof(int32_t));
     cudaMalloc(&dev_mem->d_ay, anchor_per_batch * sizeof(int32_t));
@@ -145,10 +150,10 @@ void plmem_malloc_device_mem(deviceMemPtr *dev_mem, size_t anchor_per_batch, int
     // cut
     cudaMalloc(&dev_mem->d_cut, num_cut * sizeof(size_t));
     cudaMalloc(&dev_mem->d_long_seg_count, sizeof(unsigned int));
-    cudaMalloc(&dev_mem->d_long_seg, dev_mem->buffer_size_long / (score_kernel_config.long_seg_cutoff * score_kernel_config.cut_unit) * sizeof(seg_t));
-    cudaMalloc(&dev_mem->d_long_seg_og, dev_mem->buffer_size_long / (score_kernel_config.long_seg_cutoff * score_kernel_config.cut_unit) * sizeof(seg_t));
+    cudaMalloc(&dev_mem->d_long_seg, dev_mem->buffer_size_long / (long_seg_cutoff * cut_unit) * sizeof(seg_t));
+    cudaMalloc(&dev_mem->d_long_seg_og, dev_mem->buffer_size_long / (long_seg_cutoff * cut_unit) * sizeof(seg_t));
     cudaMalloc(&dev_mem->d_mid_seg_count, sizeof(unsigned int));
-    cudaMalloc(&dev_mem->d_mid_seg, num_cut/(score_kernel_config.mid_seg_cutoff + 1) * sizeof(seg_t));
+    cudaMalloc(&dev_mem->d_mid_seg, num_cut/(mid_seg_cutoff + 1) * sizeof(seg_t));
 
     size_t gpu_free_mem, gpu_total_mem;
     cudaMemGetInfo(&gpu_free_mem, &gpu_total_mem);
@@ -164,7 +169,11 @@ void plmem_malloc_device_mem(deviceMemPtr *dev_mem, size_t anchor_per_batch, int
     cudaMalloc(&dev_mem->d_range_long, dev_mem->buffer_size_long * sizeof(int32_t));
     cudaMalloc(&dev_mem->d_total_n_long, sizeof(size_t));
     cudaMalloc(&dev_mem->d_f_long, sizeof(int32_t) * dev_mem->buffer_size_long);
-    cudaMalloc(&dev_mem->d_p_long, sizeof(uint16_t) * dev_mem->buffer_size_long); 
+    cudaMalloc(&dev_mem->d_p_long, sizeof(uint16_t) * dev_mem->buffer_size_long);
+    // Per-worker work-stealing counter for score_generation_long_map (replaces
+    // the file-scope __device__ curr_long_segid global). Zeroed before each
+    // long-kernel launch; the kernel adds gridDim.x to atomic returns.
+    cudaMalloc(&dev_mem->d_long_segid, sizeof(unsigned));
     cudaCheck();
 }
 
@@ -198,6 +207,7 @@ void plmem_free_device_mem(deviceMemPtr *dev_mem) {
     cudaFree(dev_mem->d_total_n_long);
     cudaFree(dev_mem->d_f_long);
     cudaFree(dev_mem->d_p_long);
+    cudaFree(dev_mem->d_long_segid);
     cudaCheck();
 }
 
@@ -210,8 +220,10 @@ void plmem_free_device_mem(deviceMemPtr *dev_mem) {
  * Output
  *  *host_mem   populate host_mem
 */
-void plmem_reorg_input_arr(chain_read_t *reads, int n_read,
-                           hostMemPtr *host_mem, range_kernel_config_t config) {
+void plmem_reorg_input_arr(const gpu_chain_ctx_t *ctx,
+                           chain_read_t *reads, int n_read,
+                           hostMemPtr *host_mem) {
+    const range_kernel_config_t config = ctx->range_config;
     size_t total_n = 0, cut_num = 0;
     size_t griddim = 0;
 
@@ -396,6 +408,8 @@ void plmem_async_d2h_memcpy(gpu_worker_t *worker) {
     longMemPtr *long_mem = &worker->long_mem;
     deviceMemPtr *dev_mem = &worker->dev_mem;
     cudaStream_t *stream = &worker->cudastream;
+    const int long_seg_cutoff = worker->parent_ctx->score_config.long_seg_cutoff;
+    const int cut_unit        = worker->parent_ctx->score_config.cut_unit;
     cudaMemcpyAsync(host_mem->f, dev_mem->d_f,
                     sizeof(int32_t) * host_mem->total_n, cudaMemcpyDeviceToHost,
                     *stream);
@@ -403,10 +417,10 @@ void plmem_async_d2h_memcpy(gpu_worker_t *worker) {
                     sizeof(uint16_t) * host_mem->total_n,
                     cudaMemcpyDeviceToHost, *stream);
     cudaMemcpyAsync(long_mem->long_segs_og_idx, dev_mem->d_long_seg_og,
-                    dev_mem->buffer_size_long / (score_kernel_config.long_seg_cutoff * score_kernel_config.cut_unit) * sizeof(seg_t),
+                    dev_mem->buffer_size_long / (long_seg_cutoff * cut_unit) * sizeof(seg_t),
                     cudaMemcpyDeviceToHost, *stream);
     cudaMemcpyAsync(long_mem->long_segs_buf_idx, dev_mem->d_long_seg,
-                    dev_mem->buffer_size_long / (score_kernel_config.long_seg_cutoff * score_kernel_config.cut_unit) * sizeof(seg_t),
+                    dev_mem->buffer_size_long / (long_seg_cutoff * cut_unit) * sizeof(seg_t),
                     cudaMemcpyDeviceToHost, *stream);
     cudaMemcpyAsync(host_mem->long_segs_num, dev_mem->d_long_seg_count,
                     sizeof(unsigned int), cudaMemcpyDeviceToHost, *stream);
@@ -460,11 +474,13 @@ void plmem_async_d2h_long_memcpy(gpu_worker_t *worker) {
     longMemPtr *long_mem = &worker->long_mem;
     deviceMemPtr *dev_mem = &worker->dev_mem;
     cudaStream_t *stream = &worker->cudastream;
+    const int long_seg_cutoff = worker->parent_ctx->score_config.long_seg_cutoff;
+    const int cut_unit        = worker->parent_ctx->score_config.cut_unit;
     cudaMemcpyAsync(long_mem->long_segs_og_idx, dev_mem->d_long_seg_og,
-                    dev_mem->buffer_size_long / (score_kernel_config.long_seg_cutoff * score_kernel_config.cut_unit) * sizeof(seg_t),
+                    dev_mem->buffer_size_long / (long_seg_cutoff * cut_unit) * sizeof(seg_t),
                     cudaMemcpyDeviceToHost, *stream);
     cudaMemcpyAsync(long_mem->long_segs_buf_idx, dev_mem->d_long_seg,
-                    dev_mem->buffer_size_long / (score_kernel_config.long_seg_cutoff * score_kernel_config.cut_unit) * sizeof(seg_t),
+                    dev_mem->buffer_size_long / (long_seg_cutoff * cut_unit) * sizeof(seg_t),
                     cudaMemcpyDeviceToHost, *stream);
     // cudaMemcpyAsync(&long_mem->total_long_segs_num, dev_mem->d_long_seg_count,
     //                 sizeof(unsigned int), cudaMemcpyDeviceToHost, *stream);
@@ -488,7 +504,9 @@ void plmem_sync_d2h_memcpy(hostMemPtr *host_mem, deviceMemPtr *dev_mem){
 }
 
 //////////////////// Initialization and Cleanup ////////////////////////
-gpu_chain_ctx_t g_gpu_chain_ctx;
+// The former extern g_gpu_chain_ctx has been retired. All callers now
+// own their gpu_chain_ctx_t (production code via mm_gpu_chain_ctx_create,
+// tests via GpuEnvironment::s_default_ctx in test_gpu_common.h).
 
 #include "cJSON.h"
 cJSON *plmem_parse_gpu_config(const char filename[]){
@@ -534,155 +552,35 @@ int get_json_int(cJSON *json, const char name[]) {
     return elt->valueint;
 }
 
-void plmem_config_kernels(cJSON *json) {
-    cJSON *range_config_json = cJSON_GetObjectItem(json, "range_kernel");
-    range_kernel_config.blockdim = get_json_int(range_config_json, "blockdim");
-    range_kernel_config.cut_check_anchors =
-        get_json_int(range_config_json, "cut_check_anchors");
-    range_kernel_config.anchor_per_block =
-        get_json_int(range_config_json, "anchor_per_block");
-
-    // Validate configuration constraints
-    if (range_kernel_config.blockdim <= 0) {
-        mm_log_error("[gpu config] range_kernel:blockdim must be positive, got {}",
-                range_kernel_config.blockdim);
-        exit(1);
-    }
-    if (range_kernel_config.anchor_per_block <= 0) {
-        mm_log_error("[gpu config] range_kernel:anchor_per_block must be positive, got {}",
-                range_kernel_config.anchor_per_block);
-        exit(1);
-    }
-    if (range_kernel_config.anchor_per_block % range_kernel_config.blockdim != 0) {
-        mm_log_warn("[gpu config] anchor_per_block ({}) is not evenly divisible by blockdim ({}). "
-                "This may cause uneven workload distribution across GPU threads.",
-                range_kernel_config.anchor_per_block, range_kernel_config.blockdim);
-    }
-
-    cJSON *score_config_json = cJSON_GetObjectItem(json, "score_kernel");
-    cudaDeviceProp device_prop;
-    cudaGetDeviceProperties(&device_prop, 0);
-    score_kernel_config.short_blockdim = device_prop.warpSize;
-    score_kernel_config.long_blockdim = device_prop.maxThreadsPerBlock;
-    score_kernel_config.mid_blockdim =
-        get_json_int(score_config_json, "mid_blockdim");
-    score_kernel_config.short_griddim =
-        get_json_int(score_config_json, "short_griddim");
-    score_kernel_config.long_griddim =
-        get_json_int(score_config_json, "long_griddim");
-    score_kernel_config.mid_griddim =
-        get_json_int(score_config_json, "mid_griddim");
-    score_kernel_config.long_seg_cutoff =
-        get_json_int(score_config_json, "long_seg_cutoff");
-    score_kernel_config.mid_seg_cutoff =
-        get_json_int(score_config_json, "mid_seg_cutoff");
-    score_kernel_config.cut_unit = range_kernel_config.blockdim;
-    score_kernel_config.micro_batch = 
-        get_json_int(score_config_json, "micro_batch");
-    if (score_kernel_config.micro_batch > MAX_MICRO_BATCH) {
-        mm_log_error("[gpu config] score_kernel:micro_batch should be less than {}"
-                " or recompile with MAX_MICRO_BATCH=%d"
-                , MAX_MICRO_BATCH, score_kernel_config.micro_batch);
-        exit(1);
-    }
-    
-}
-
-void plmem_config_stream(size_t *max_range_grid_, size_t *max_num_cut_, size_t max_total_n, size_t max_read, size_t min_n){
+// plmem_config_stream: caller passes ctx so we read max_range_grid bounds from
+// the cached device_prop instead of querying again.
+void plmem_config_stream(const gpu_chain_ctx_t *ctx,
+                         size_t *max_range_grid_, size_t *max_num_cut_,
+                         size_t max_total_n, size_t max_read, size_t min_n){
     size_t max_range_grid, max_num_cut;
     max_range_grid =
-        (max_total_n - 1) / range_kernel_config.anchor_per_block + 1 + max_read;
-    max_num_cut = (max_total_n - 1) / range_kernel_config.blockdim + 1 + max_read;
+        (max_total_n - 1) / ctx->range_config.anchor_per_block + 1 + max_read;
+    max_num_cut = (max_total_n - 1) / ctx->range_config.blockdim + 1 + max_read;
     *max_range_grid_ = max_range_grid;
     *max_num_cut_ = max_num_cut;
 
-    cudaDeviceProp prop;
-    cudaGetDeviceProperties(&prop, 0);
-    cudaCheck();
-
-    if (*max_range_grid_ > prop.maxGridSize[0]) {
+    if (*max_range_grid_ > (size_t)ctx->device_prop.maxGridSize[0]) {
         mm_log_error("Invalid memory config");
         exit(1);
     }
-
 }
 
-
-template <bool is_blooking = false>
-void plmem_config_batch(cJSON *json, int *num_stream_,
-                         int *min_n_, size_t *max_total_n_,
-                         int *max_read_, size_t *long_seg_buffer_size_) {
-    if (is_blooking) 
-        *num_stream_ = 16;
-    else
-        *num_stream_ = get_json_int(json, "num_streams");
-
-    size_t min_anchors = get_json_int(json, "min_n");
-    *min_n_ = min_anchors;
-
-    /* If Use define max_total_n & max_read */
-    // FIXME: this is limited by int32max
-    cJSON *max_total_n_json = cJSON_GetObjectItem(json, "max_total_n"); 
-    cJSON *max_read_json = cJSON_GetObjectItem(json, "max_read");
-    cJSON *long_seg_buffer_size_json = cJSON_GetObjectItem(json, "long_seg_buffer_size");
-    if (max_total_n_json && max_read_json){
-        *max_total_n_ = (size_t) max_total_n_json->valuedouble;
-        *max_read_ = max_read_json->valueint;
-        *long_seg_buffer_size_ = long_seg_buffer_size_json->valueint;
-        return;
-    }
-
-    /* Determine configuration smartly */
-    cudaDeviceProp prop;
-    cudaGetDeviceProperties(&prop, 0);
-
-    size_t avail_mem_per_stream = (prop.totalGlobalMem / *num_stream_ ) * 0.9;
-
-    // memory per anchor = (ax + ay + range + f + p) + (start_idx + read_end_idx
-    // + cut_start_idx) + cut + long_seg size: F1 = ax + ay + range + f + p; F2
-    // = start_idx + read_end_idx + cut_start_idx; F3 = cut; F4 = long_seg
-    int F1 = 8 + 8 + 4 + 4 + 2, F2 = 8 + 8 + 8, F3 = 8, F4 = 16;
-    // TODO: define these data types
-
-    // max iteration of each block, must be an integer
-    // int max_it =
-    //     range_kernel_config.anchor_per_block / range_kernel_config.blockdim;
-    // int blockdim = range_kernel_config.blockdim;
-
-    // g = max_grid_size
-    // g * F2 + g * blockdim * max_it * F1 + max_cut * F3 + max_cut/2 * F4 <
-    // mem_per_stream max_cut = g * max_it
-    /*
-    size_t cost_per_anchor = F1;
-    size_t cost_per_grid = F2;
-    size_t cost_per_cut = F3 + F4 / 2;
-    */
-    size_t avg_read_n = get_json_int(json, "avg_read_n");
-
-    /**
-     * Assume max_total_n = max_read * avg_read_n
-     * max_grid = max_total_n / range.anchor_per_block + max_read
-     *          = max_read *( avg_read_n / anchor_per_block + 1)
-     * max_cut  = max_total_n / range.blockdim + max_read
-     *          = max_read * ( avg_read_n / blockdim + 1)
-     * total_mem = max_grid * cost_per_grid + max_cut * cost_per_cut + max_total_n * cost_per_anchor
-     */
-
-    float grid_cost_per_read =
-        (avg_read_n / (float)range_kernel_config.anchor_per_block + 1) * F2;
-    float cut_cost_per_read =
-        (avg_read_n / (float)range_kernel_config.blockdim + 1) * (F3 + F4 / 2);
-    *max_read_ = floor(avail_mem_per_stream /
-                 (grid_cost_per_read + cut_cost_per_read + F1 * avg_read_n));
-    *max_total_n_ = *max_read_ * avg_read_n;
-}
-
-// intialize and config kernels for gpu blocking setup
+// plmem_initialize / plmem_config_kernels / plmem_config_batch have been
+// retired. They were the legacy non-streaming init path which referenced
+// the now-removed file-scope globals score_kernel_config /
+// range_kernel_config and was never called by any caller after the streaming
+// pipeline became the default.
+#if 0  // legacy init disabled: kept here as a comment for archaeology.
 void plmem_initialize(size_t *max_total_n_, int *max_read_,
                       int *min_anchors_) {
 #ifndef GPU_CONFIG
     cJSON *json = plmem_parse_gpu_config("gpu/gpu_config.json");
-#else 
+#else
     cJSON *json = plmem_parse_gpu_config(GPU_CONFIG);
 #endif
     plmem_config_kernels(json);
@@ -691,6 +589,7 @@ void plmem_initialize(size_t *max_total_n_, int *max_read_,
     plmem_config_batch<true>(json, &num_streams, min_anchors_, max_total_n_,
                              max_read_, &buffer_size_long);
 }
+#endif // legacy init disabled
 
 // Parse a GPU config JSON file into a gpu_stream_config_t struct
 gpu_stream_config_t plmem_parse_stream_config(const char* gpu_config_file) {
@@ -736,53 +635,54 @@ gpu_stream_config_t plmem_parse_stream_config(const char* gpu_config_file) {
     return config;
 }
 
-// Apply a gpu_stream_config_t to the global kernel config variables
-static void plmem_apply_stream_config(const gpu_stream_config_t* config) {
+// Apply a gpu_stream_config_t to the per-ctx kernel config fields.
+// Reads device properties from ctx->device_prop (cached once at init).
+static void plmem_apply_stream_config(gpu_chain_ctx_t* ctx, const gpu_stream_config_t* config) {
     // range kernel
-    range_kernel_config.blockdim = config->range_blockdim;
-    range_kernel_config.cut_check_anchors = config->range_cut_check_anchors;
-    range_kernel_config.anchor_per_block = config->range_anchor_per_block;
+    ctx->range_config.blockdim = config->range_blockdim;
+    ctx->range_config.cut_check_anchors = config->range_cut_check_anchors;
+    ctx->range_config.anchor_per_block = config->range_anchor_per_block;
 
     // Validate range config
-    if (range_kernel_config.blockdim <= 0) {
+    if (ctx->range_config.blockdim <= 0) {
         mm_log_error("[gpu config] range_kernel:blockdim must be positive, got {}",
-                range_kernel_config.blockdim);
+                ctx->range_config.blockdim);
         exit(1);
     }
-    if (range_kernel_config.anchor_per_block <= 0) {
+    if (ctx->range_config.anchor_per_block <= 0) {
         mm_log_error("[gpu config] range_kernel:anchor_per_block must be positive, got {}",
-                range_kernel_config.anchor_per_block);
+                ctx->range_config.anchor_per_block);
         exit(1);
     }
-    if (range_kernel_config.anchor_per_block % range_kernel_config.blockdim != 0) {
+    if (ctx->range_config.anchor_per_block % ctx->range_config.blockdim != 0) {
         mm_log_warn("[gpu config] anchor_per_block ({}) is not evenly divisible by blockdim ({}). "
                 "This may cause uneven workload distribution across GPU threads.",
-                range_kernel_config.anchor_per_block, range_kernel_config.blockdim);
+                ctx->range_config.anchor_per_block, ctx->range_config.blockdim);
     }
 
-    // score kernel
-    cudaDeviceProp device_prop;
-    cudaGetDeviceProperties(&device_prop, 0);
-    score_kernel_config.short_blockdim = device_prop.warpSize;
-    score_kernel_config.long_blockdim = device_prop.maxThreadsPerBlock;
-    score_kernel_config.mid_blockdim = config->score_mid_blockdim;
-    score_kernel_config.short_griddim = config->score_short_griddim;
-    score_kernel_config.long_griddim = config->score_long_griddim;
-    score_kernel_config.mid_griddim = config->score_mid_griddim;
-    score_kernel_config.long_seg_cutoff = config->score_long_seg_cutoff;
-    score_kernel_config.mid_seg_cutoff = config->score_mid_seg_cutoff;
-    score_kernel_config.cut_unit = range_kernel_config.blockdim;
-    score_kernel_config.micro_batch = config->score_micro_batch;
-    if (score_kernel_config.micro_batch > MAX_MICRO_BATCH) {
+    // score kernel: use cached device_prop instead of querying again
+    ctx->score_config.short_blockdim = ctx->device_prop.warpSize;
+    ctx->score_config.long_blockdim = ctx->device_prop.maxThreadsPerBlock;
+    ctx->score_config.mid_blockdim = config->score_mid_blockdim;
+    ctx->score_config.short_griddim = config->score_short_griddim;
+    ctx->score_config.long_griddim = config->score_long_griddim;
+    ctx->score_config.mid_griddim = config->score_mid_griddim;
+    ctx->score_config.long_seg_cutoff = config->score_long_seg_cutoff;
+    ctx->score_config.mid_seg_cutoff = config->score_mid_seg_cutoff;
+    ctx->score_config.cut_unit = ctx->range_config.blockdim;
+    ctx->score_config.micro_batch = config->score_micro_batch;
+    if (ctx->score_config.micro_batch > MAX_MICRO_BATCH) {
         mm_log_error("[gpu config] score_kernel:micro_batch should be less than {}"
                 " or recompile with MAX_MICRO_BATCH=%d"
-                , MAX_MICRO_BATCH, score_kernel_config.micro_batch);
+                , MAX_MICRO_BATCH, ctx->score_config.micro_batch);
         exit(1);
     }
 }
 
-// Derive batch sizes from a gpu_stream_config_t (non-blocking path)
-static void plmem_derive_batch_from_config(const gpu_stream_config_t* config,
+// Derive batch sizes from a gpu_stream_config_t (non-blocking path).
+// Uses ctx->device_prop and ctx->range_config (both populated upstream).
+static void plmem_derive_batch_from_config(const gpu_chain_ctx_t* ctx,
+                                           const gpu_stream_config_t* config,
                                            int n_workers, int *min_n_,
                                            size_t *max_total_n_, int *max_read_,
                                            size_t *long_seg_buffer_size_) {
@@ -797,45 +697,57 @@ static void plmem_derive_batch_from_config(const gpu_stream_config_t* config,
         return;
     }
 
-    // Auto-detect from GPU memory
-    cudaDeviceProp prop;
-    cudaGetDeviceProperties(&prop, 0);
-    size_t avail_mem_per_stream = (prop.totalGlobalMem / n_workers) * 0.9;
+    // Auto-detect from GPU memory using cached device_prop
+    size_t avail_mem_per_stream = (ctx->device_prop.totalGlobalMem / n_workers) * 0.9;
     int F1 = 8 + 8 + 4 + 4 + 2, F2 = 8 + 8 + 8, F3 = 8, F4 = 16;
     size_t avg_read_n = config->avg_read_n;
 
     float grid_cost_per_read =
-        (avg_read_n / (float)range_kernel_config.anchor_per_block + 1) * F2;
+        (avg_read_n / (float)ctx->range_config.anchor_per_block + 1) * F2;
     float cut_cost_per_read =
-        (avg_read_n / (float)range_kernel_config.blockdim + 1) * (F3 + F4 / 2);
+        (avg_read_n / (float)ctx->range_config.blockdim + 1) * (F3 + F4 / 2);
     *max_read_ = floor(avail_mem_per_stream /
                  (grid_cost_per_read + cut_cost_per_read + F1 * avg_read_n));
     *max_total_n_ = *max_read_ * avg_read_n;
 }
 
-// initialize global gpu_chain_ctx from a config struct
-void plmem_stream_initialize(size_t *max_total_n_,
+// initialize the caller-provided gpu_chain_ctx from a config struct
+void plmem_stream_initialize(gpu_chain_ctx_t *ctx,
+                             size_t *max_total_n_,
                              int *max_read_, int *min_anchors_,
                              const gpu_stream_config_t* config, int n_threads,
                              int n_gpu_workers) {
+    assert(ctx != NULL);
+
+    // Cache device info ONCE for the lifetime of this ctx. Replaces ~5 prior
+    // cudaGetDeviceProperties calls scattered across plmem.cu (each ~106 ms
+    // on AMD via hipGetDevicePropertiesR0600).
+    cudaGetDevice(&ctx->device_id);
+    cudaGetDeviceProperties(&ctx->device_prop, ctx->device_id);
+    cudaCheck();
+
+    // Cache the parsed JSON config struct on the ctx so subsequent index parts
+    // / re-uses don't re-parse it.
+    ctx->stream_config = *config;
 
     int n_workers = n_gpu_workers > 0 ? n_gpu_workers : (n_threads > 1 ? 2 : 1);
     if (n_workers > n_threads) n_workers = n_threads;  // no more workers than threads
     size_t max_anchors_stream, max_range_grid, max_num_cut, long_seg_buffer_size;
+    int max_read_local = 0, min_anchors_local = 0;
 
-    plmem_apply_stream_config(config);
+    plmem_apply_stream_config(ctx, config);
     size_t gpu_free_mem, gpu_total_mem;
     cudaMemGetInfo(&gpu_free_mem, &gpu_total_mem);
 
-    plmem_derive_batch_from_config(config, n_workers, min_anchors_,
-                                   &max_anchors_stream, max_read_,
+    plmem_derive_batch_from_config(ctx, config, n_workers, &min_anchors_local,
+                                   &max_anchors_stream, &max_read_local,
                                    &long_seg_buffer_size);
-    plmem_config_stream(&max_range_grid, &max_num_cut, max_anchors_stream,
-                        *max_read_, *min_anchors_);
+    plmem_config_stream(ctx, &max_range_grid, &max_num_cut, max_anchors_stream,
+                        max_read_local, min_anchors_local);
 
-    g_gpu_chain_ctx.n_workers = n_workers;
+    ctx->n_workers = n_workers;
 
-    g_gpu_chain_ctx.workers = new gpu_worker_t[n_workers];
+    ctx->workers = new gpu_worker_t[n_workers];
 #ifdef DEBUG_PRINT
     mm_gpu_log_info("max anchors per stream: {}, max range grid {} "
             "max_num_cut {} long_seg_buffer_size {}",
@@ -844,7 +756,8 @@ void plmem_stream_initialize(size_t *max_total_n_,
 #endif  // DEBUG_PRINT
 
     for (int i = 0; i < n_workers; i++) {
-        gpu_worker_t *w = &g_gpu_chain_ctx.workers[i];
+        gpu_worker_t *w = &ctx->workers[i];
+        w->parent_ctx = ctx;  // back-pointer used by worker-taking helpers
         w->busy = false;
 #ifdef DEBUG_PRINT
         memset(w->kernel_mem_usage, 0, sizeof(w->kernel_mem_usage));
@@ -857,18 +770,18 @@ void plmem_stream_initialize(size_t *max_total_n_,
         cudaCheck();
         w->dev_mem.buffer_size_long = long_seg_buffer_size;
         // one worker has multiple host mems
-        for (int j = 0; j < score_kernel_config.micro_batch; j++) {
+        for (int j = 0; j < ctx->score_config.micro_batch; j++) {
             plmem_malloc_host_mem(&w->host_mems[j], max_anchors_stream,
                               max_range_grid, long_seg_buffer_size);
             cudaEventCreate(&w->short_kernel_start_event[j]);
             cudaEventCreate(&w->short_kernel_stop_event[j]);
         }
         // one worker has one long mem and one device mem
-        plmem_malloc_long_mem(&w->long_mem, long_seg_buffer_size);
-        plmem_malloc_device_mem(&w->dev_mem, max_anchors_stream,
+        plmem_malloc_long_mem(ctx, &w->long_mem, long_seg_buffer_size);
+        plmem_malloc_device_mem(ctx, &w->dev_mem, max_anchors_stream,
                                 max_range_grid, max_num_cut);
         // Pre-allocate scratch buffers for long-seg sorting
-        w->max_long_segs = long_seg_buffer_size / (score_kernel_config.long_seg_cutoff * score_kernel_config.cut_unit);
+        w->max_long_segs = long_seg_buffer_size / (ctx->score_config.long_seg_cutoff * ctx->score_config.cut_unit);
         w->long_segs_scratch = (seg_t*)malloc(w->max_long_segs * sizeof(seg_t));
         w->map_scratch = (unsigned*)malloc(w->max_long_segs * sizeof(unsigned));
         w->sort_scratch = malloc(w->max_long_segs * sizeof(std::pair<size_t,unsigned>));
@@ -883,36 +796,49 @@ cudaMemGetInfo(&gpu_free_mem, &gpu_total_mem);
         mm_gpu_log_info("GPU free mem: {:.2f} GB, total mem: {:.2f} GB", (float)gpu_free_mem / OneG, (float)gpu_total_mem / OneG);
 #endif
 
-    *max_total_n_ = max_anchors_stream * score_kernel_config.micro_batch;
-    *max_read_ = *max_read_ * score_kernel_config.micro_batch;
+    const size_t resolved_max_total_n = max_anchors_stream * ctx->score_config.micro_batch;
+    const int    resolved_max_read    = max_read_local * ctx->score_config.micro_batch;
 
-    g_gpu_chain_ctx.max_anchors_per_worker = max_anchors_stream;
-    g_gpu_chain_ctx.max_range_grid = max_range_grid;
-    g_gpu_chain_ctx.max_num_cut = max_num_cut;
-    g_gpu_chain_ctx.long_seg_buffer_size = long_seg_buffer_size;
+    ctx->max_anchors_per_worker = max_anchors_stream;
+    ctx->max_range_grid = max_range_grid;
+    ctx->max_num_cut = max_num_cut;
+    ctx->long_seg_buffer_size = long_seg_buffer_size;
+
+    // Persist post-derivation batch sizing on the ctx (replaces the writes
+    // that used to go back into mm_mapopt_t::gpu_chain_*).
+    ctx->max_anchors_per_batch = resolved_max_total_n;
+    ctx->max_reads_per_batch   = resolved_max_read;
+    ctx->min_n_anchors         = min_anchors_local;
+
+    // Optional out-params: preserved so existing tests can read sizing without
+    // going through the getters. NULL = uninterested.
+    if (max_total_n_) *max_total_n_ = resolved_max_total_n;
+    if (max_read_)    *max_read_    = resolved_max_read;
+    if (min_anchors_) *min_anchors_ = min_anchors_local;
 
     // Initialize worker pool
-    g_gpu_chain_ctx.n_threads = n_threads;
-    g_gpu_chain_ctx.thread_worker_map = new int[n_threads];
+    ctx->n_threads = n_threads;
+    ctx->thread_worker_map = new int[n_threads];
     for (int i = 0; i < n_threads; i++)
-        g_gpu_chain_ctx.thread_worker_map[i] = -1;
-    pthread_mutex_init(&g_gpu_chain_ctx.pool_mutex, NULL);
-    pthread_cond_init(&g_gpu_chain_ctx.pool_cond, NULL);
+        ctx->thread_worker_map[i] = -1;
+    pthread_mutex_init(&ctx->pool_mutex, NULL);
+    pthread_cond_init(&ctx->pool_cond, NULL);
 
     mm_log_info("[gpu] Worker pool: {} GPU workers for {} threads", n_workers, n_threads);
     cudaCheck();
 }
 
-void plmem_stream_cleanup() {
-    for (int i = 0; i < g_gpu_chain_ctx.n_workers; i++) {
-        gpu_worker_t *w = &g_gpu_chain_ctx.workers[i];
+void plmem_stream_cleanup(gpu_chain_ctx_t *ctx) {
+    if (ctx == NULL || ctx->n_workers == 0) return;
+    for (int i = 0; i < ctx->n_workers; i++) {
+        gpu_worker_t *w = &ctx->workers[i];
         cudaStreamDestroy(w->cudastream);
         cudaEventDestroy(w->stopevent);
         cudaEventDestroy(w->startevent);
         cudaEventDestroy(w->long_kernel_event);
         cudaCheck();
         // free multiple host mems
-        for (int j = 0; j < score_kernel_config.micro_batch; j++) {
+        for (int j = 0; j < ctx->score_config.micro_batch; j++) {
             plmem_free_host_mem(&w->host_mems[j]);
         }
         plmem_free_long_mem(&w->long_mem);
@@ -921,10 +847,14 @@ void plmem_stream_cleanup() {
         free(w->map_scratch);
         free(w->sort_scratch);
     }
-    delete[] g_gpu_chain_ctx.workers;
-    delete[] g_gpu_chain_ctx.thread_worker_map;
-    pthread_mutex_destroy(&g_gpu_chain_ctx.pool_mutex);
-    pthread_cond_destroy(&g_gpu_chain_ctx.pool_cond);
+    delete[] ctx->workers;
+    delete[] ctx->thread_worker_map;
+    pthread_mutex_destroy(&ctx->pool_mutex);
+    pthread_cond_destroy(&ctx->pool_cond);
+
+    // Leave the struct in a zeroed state so a follow-up gpu_chain_init
+    // (or NULL-safe checks like in gpu_chain_free) sees an empty ctx.
+    memset(ctx, 0, sizeof(*ctx));
 }
 
 /**

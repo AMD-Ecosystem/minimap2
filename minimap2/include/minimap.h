@@ -275,11 +275,7 @@ typedef struct {
 
 	const char *split_prefix;
 
-	/* gpu batch parameters */
-    int gpu_chain_max_reads;
-    size_t gpu_chain_max_anchors;
-    int gpu_chain_min_n;
-	char gpu_config_file[1024];
+	const char *gpu_config_file; // GPU stream-config JSON path; NULL or "" means unset
 
 	mm_timer_stats_t *timer_stats; // optional timing statistics (NULL to skip)
 } mm_mapopt_t;
@@ -481,6 +477,38 @@ void mm_map_frag(const mm_idx_t *mi, int n_segs, const int *qlens, const char **
 int mm_map_file(const mm_idx_t *idx, const char *fn, const mm_mapopt_t *opt, int n_threads);
 
 int mm_map_file_frag(const mm_idx_t *idx, int n_segs, const char **fn, const mm_mapopt_t *opt, int n_threads);
+
+/* GPU chaining context: opaque handle. Real definition in
+ * minimap2/chain/include/gpu/plmem.cuh.
+ *
+ * Lifecycle:
+ *   mm_gpu_chain_ctx_t *ctx = mm_gpu_chain_ctx_create(&opt, n_threads);
+ *   ... pass ctx into one or more mm_map_file*_ctx() calls ...
+ *   mm_gpu_chain_ctx_destroy(ctx);
+ *
+ * mm_gpu_chain_ctx_create returns NULL when MM_F_GPU_CHAIN is unset, the
+ * build is CPU-only, opt->gpu_config_file is unreadable, or GPU init failed.
+ * n_threads <= 0 is clamped to 1 to match mm_map_file_frag_ctx's pipeline
+ * width clamp.
+ * mm_gpu_chain_ctx_destroy is NULL-safe; passing NULL ctx into a
+ * mm_map_file*_ctx() call runs the CPU chain path.
+ *
+ * The ctx is index-independent so it can be reused across
+ * mm_idx_reader_read() parts. mm_map / mm_map_frag have no _ctx variant
+ * because per-read GPU chaining is not implemented. */
+struct mm_gpu_chain_ctx_s;
+typedef struct mm_gpu_chain_ctx_s mm_gpu_chain_ctx_t;
+
+mm_gpu_chain_ctx_t *mm_gpu_chain_ctx_create (const mm_mapopt_t *opt, int n_threads);
+void                mm_gpu_chain_ctx_destroy(mm_gpu_chain_ctx_t *ctx);
+
+int mm_map_file_ctx     (const mm_idx_t *idx, const char *fn,
+                         const mm_mapopt_t *opt, int n_threads,
+                         mm_gpu_chain_ctx_t *gpu_chain);
+int mm_map_file_frag_ctx(const mm_idx_t *idx, int n_segs,
+                         const char **fn, const mm_mapopt_t *opt,
+                         int n_threads,
+                         mm_gpu_chain_ctx_t *gpu_chain);
 
 /**
  * Generate the cs tag (new in 2.12)

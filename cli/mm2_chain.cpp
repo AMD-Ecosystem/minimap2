@@ -321,14 +321,11 @@ int main(int argc, char* argv[])
 			mm_log_warn("GPU chaining is not compatible with RMQ algorithm. GPU will be disabled.");
 		} else {
 			opt.flag |= MM_F_GPU_CHAIN;
-			// Set GPU config file path
-			if (gpu_config_path) {
-				strncpy(opt.gpu_config_file, gpu_config_path, sizeof(opt.gpu_config_file) - 1);
-				opt.gpu_config_file[sizeof(opt.gpu_config_file) - 1] = '\0';
-			} else {
-				// Use default
-				strncpy(opt.gpu_config_file, "gpu_config.json", sizeof(opt.gpu_config_file) - 1);
-			}
+			/* opt.gpu_config_file is a non-owning const char *.
+			 * gpu_config_path comes from argv (lives until process exit);
+			 * the literal default has static storage. Either is safe to
+			 * store as a pointer with no strncpy boilerplate. */
+			opt.gpu_config_file = gpu_config_path ? gpu_config_path : "gpu_config.json";
 			mm_log_info("GPU chaining enabled with config: {}", opt.gpu_config_file);
 		}
 	}
@@ -379,18 +376,21 @@ int main(int argc, char* argv[])
 		return 1;
 	}
 
-#ifdef MM_ENABLE_HIP
-	// Initialize GPU if enabled
-	if (opt.flag & MM_F_GPU_CHAIN) {
-		// Build misc structure for GPU (using typical values for single query)
-		Misc misc = build_misc(mi, &opt, 0, 1);
-		gpu_stream_config_t gpu_config = parse_gpu_config(opt.gpu_config_file);
-		gpu_chain_init(&opt.gpu_chain_max_anchors,
-		    &opt.gpu_chain_max_reads, &opt.gpu_chain_min_n,
-		    &gpu_config, 1, 0, misc);
+	/* Hoist the GPU chaining context to tool scope: one create call here,
+	 * one destroy at every exit path (NULL-safe so the CPU-only build works
+	 * without #ifdef gates around destroy). The former three
+	 * gpu_chain_free sites collapse into the same destroy. */
+	mm_gpu_chain_ctx_t* gpu_chain = mm_gpu_chain_ctx_create(&opt, /*n_threads=*/1);
+	if (gpu_chain) {
 		mm_log_info("GPU initialized for chaining");
+	} else if (opt.flag & MM_F_GPU_CHAIN) {
+		/* User asked for --gpu-chain but ctx creation returned NULL. Likely
+		 * causes: empty/missing --gpu-cfg path, CPU-only build (no
+		 * MM_ENABLE_HIP), or GPU init failure inside the chain library.
+		 * Warn loudly so the user knows they're silently on the CPU path. */
+		mm_log_warn("GPU chaining requested (--gpu-chain) but ctx init returned NULL; "
+		            "falling back to CPU. Check --gpu-cfg path and that this is a GPU-enabled build.");
 	}
-#endif
 
 	/* Create output JSON */
 	JsonGuard output_json(create_chain_output_json(input_json, &opt, mi));
@@ -399,11 +399,7 @@ int main(int argc, char* argv[])
 	cJSON* input_queries = cJSON_GetObjectItem(input_json, "queries");
 	if (!input_queries) {
 		mm_log_error("No queries found in input JSON");
-#ifdef MM_ENABLE_HIP
-		if (opt.flag & MM_F_GPU_CHAIN) {
-			gpu_chain_free(1);
-		}
-#endif
+		mm_gpu_chain_ctx_destroy(gpu_chain);
 		mm_idx_destroy(mi);
 		return 1;
 	}
@@ -473,11 +469,7 @@ int main(int argc, char* argv[])
 	/* Write output */
 	if (json_write_file(output_path, output_json) != 0) {
 		mm_log_error("Failed to write output file");
-#ifdef MM_ENABLE_HIP
-		if (opt.flag & MM_F_GPU_CHAIN) {
-			gpu_chain_free(1);
-		}
-#endif
+		mm_gpu_chain_ctx_destroy(gpu_chain);
 		mm_idx_destroy(mi);
 		return 1;
 	}
@@ -485,13 +477,7 @@ int main(int argc, char* argv[])
 	mm_log_info("Chaining complete. Processed {} queries, found {} chains.",
 	    n_queries, n_chains_total);
 
-#ifdef MM_ENABLE_HIP
-	// Cleanup GPU resources
-	if (opt.flag & MM_F_GPU_CHAIN) {
-		gpu_chain_free(1); // Single thread for CLI tool
-	}
-#endif
-
+	mm_gpu_chain_ctx_destroy(gpu_chain);
 	mm_idx_destroy(mi);
 	return 0;
 }

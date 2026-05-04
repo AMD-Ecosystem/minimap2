@@ -25,6 +25,7 @@
 add_executable(test_gpu
     test_gpu_main.cpp
     test_gpu_chain.cpp
+    test_gpu_chain_context.cpp
     test_gpu_align.cpp
     # Reuse core test infrastructure (data loader, JSON loader)
     ${CMAKE_SOURCE_DIR}/tests/core/test_data_loader.cpp
@@ -47,6 +48,7 @@ target_include_directories(test_gpu
 # Define test data and GPU config paths
 target_compile_definitions(test_gpu PRIVATE
     TEST_SUITE_DIR="${CMAKE_SOURCE_DIR}/test_suite"
+    TEST_GPU_CONFIG_FILE="${CMAKE_SOURCE_DIR}/configs/gpu_config.json"
 )
 
 # GPU-specific compile definitions

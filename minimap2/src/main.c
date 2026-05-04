@@ -372,7 +372,12 @@ int main(int argc, char *argv[])
 		else if (c == 360) {
 			opt.flag |= MM_F_GPU_CHAIN; // use gpu for chaining
 		} else if (c == 361) {
-			strcpy(opt.gpu_config_file, o.arg);
+			/* --gpu-cfg=<path>. Store the argv pointer directly: argv[]
+			 * lives until process exit, and opt.gpu_config_file is now a
+			 * non-owning pointer. Replaces a previous strcpy of o.arg into
+			 * a fixed 1024-byte buffer, which was a stack-buffer overflow
+			 * for any --gpu-cfg path longer than 1023 bytes. */
+			opt.gpu_config_file = o.arg;
 		} else if (c == 362) {
 			opt.flag |= MM_F_GPU_ALIGN; // use gpu for alignment
 		}
@@ -501,6 +506,17 @@ int main(int argc, char *argv[])
 	}
 	if (opt.best_n == 0 && (opt.flag&MM_F_CIGAR) && mm_verbose >= 2)
 		mm_log("[WARNING]\033[1;31m `-N 0' reduces alignment accuracy. Please use --secondary=no to suppress secondary alignments.\033[0m");
+
+	/* Hoist the GPU chaining context to process scope: gpu_chain_init/free
+	 * used to run once per index part inside the loop below -- on multi-part
+	 * indices that meant rebuilding the GPU worker pool, pinned host
+	 * buffers, device buffers and stream/event objects every part.
+	 * mm_gpu_chain_ctx_create returns NULL on the CPU-only path (or if
+	 * MM_F_GPU_CHAIN is unset), in which case all the mm_map_file*_ctx()
+	 * calls below run the CPU chain unchanged. The same ctx is also passed
+	 * into mm_split_merge_ctx after the loop. */
+	mm_gpu_chain_ctx_t *gpu_chain = mm_gpu_chain_ctx_create(&opt, n_threads);
+
 	while ((mi = mm_idx_reader_read(idx_rdr, n_threads)) != 0) {
 		int ret;
 		if ((opt.flag & MM_F_CIGAR) && (mi->flag & MM_I_NO_SEQ)) {
@@ -537,40 +553,31 @@ int main(int argc, char *argv[])
 			mm_idx_destroy(mi);
 			continue; // no query files
 		}
-#if defined(MM_ENABLE_HIP)
-        // initialize gpu
-        if (opt.flag & MM_F_GPU_CHAIN) {
-            // TODO: make misc different for each read
-            Misc misc = build_misc(mi, &opt, 0, 1);
-            gpu_stream_config_t gpu_config = parse_gpu_config(opt.gpu_config_file);
-            gpu_chain_init(&opt.gpu_chain_max_anchors,
-                            &opt.gpu_chain_max_reads, &opt.gpu_chain_min_n,
-                            &gpu_config, n_threads, 0, misc);
-        }
-#endif  // (MM_ENABLE_HIP)
+		/* The hoisted gpu_chain ctx is reused for every index part now;
+		 * no per-part HIP init/teardown. */
 		ret = 0;
 		if (!(opt.flag & MM_F_FRAG_MODE)) {
 			for (i = o.ind + 1; i < argc; ++i) {
-				ret = mm_map_file(mi, argv[i], &opt, n_threads);
+				ret = mm_map_file_ctx(mi, argv[i], &opt, n_threads, gpu_chain);
 				if (ret < 0) break;
 			}
 		} else {
-			ret = mm_map_file_frag(mi, argc - (o.ind + 1), (const char**)&argv[o.ind + 1], &opt, n_threads);
+			ret = mm_map_file_frag_ctx(mi, argc - (o.ind + 1), (const char**)&argv[o.ind + 1], &opt, n_threads, gpu_chain);
 		}
 		mm_idx_destroy(mi);
 		if (ret < 0) {
 			mm_log("ERROR: failed to map the query file");
 			exit(EXIT_FAILURE);
 		}
-#if defined(MM_ENABLE_HIP)
-        gpu_chain_free(n_threads);
-#endif  // (MM_ENABLE_HIP)
     }
 	n_parts = idx_rdr->n_parts;
 	mm_idx_reader_close(idx_rdr);
 
 	if (opt.split_prefix)
-		mm_split_merge(argc - (o.ind + 1), (const char**)&argv[o.ind + 1], &opt, n_parts);
+		mm_split_merge_ctx(argc - (o.ind + 1), (const char**)&argv[o.ind + 1], &opt, n_parts, gpu_chain);
+
+	/* Tear down the process-scope GPU chain ctx after split-merge runs. */
+	mm_gpu_chain_ctx_destroy(gpu_chain);
 
 	if (fflush(stdout) == EOF) {
 		mm_log("[ERROR] failed to write the results: %s", strerror(errno));

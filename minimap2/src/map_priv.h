@@ -88,6 +88,14 @@ typedef struct pipeline_s {
 	uint32_t* rid_shift; // reference ID offsets per part
 	FILE* fp_split; // split output file
 	FILE** fp_parts; // part input files
+
+	// GPU chaining context, threaded through from the public mm_map*_ctx
+	// entry points. NULL = no GPU chain for this run; the
+	// process_chaining_batch_gpu / finish_chaining_batch_gpu helpers handle
+	// NULL by falling back to the CPU path. Stored as the public opaque
+	// type because the internal gpu_chain_ctx_t typedef lives in plutils.h
+	// (HIP-only); the two are compatible at pointer level.
+	mm_gpu_chain_ctx_t* gpu_chain;
 } pipeline_t;
 
 
@@ -136,5 +144,33 @@ typedef struct step_s {
 // mm_map_seed is declared in mm2_seed.h
 // mm_map_chain is declared in mm2_chain.h
 // mm_map_align is declared in align_priv.h
+
+// Internal ctx-aware version of mm_split_merge (which is not part of
+// minimap.h). main.c calls this so the process-scope GPU chain ctx covers the
+// post-loop split-merge phase too. The non-_ctx mm_split_merge in splitidx.h
+// is rewritten as a thin wrapper that passes NULL.
+//
+// The gpu_chain_ctx_* getters used by init_step() are declared in
+// chain_priv.h (included above), which is the right home for chain-internal
+// API the mapping pipeline needs to call regardless of MM_ENABLE_HIP.
+int mm_split_merge_ctx(int n_segs, const char** fn, const mm_mapopt_t* opt,
+                       int n_split_idx, mm_gpu_chain_ctx_t* gpu_chain);
+
+// Helper to record a batch of n_calls into a stage timer when only the
+// aggregate batch wall time is available (e.g. GPU-batched stages that lack
+// per-call granularity). The total duration is added to sum unconditionally;
+// when n_calls > 0, call_count is bumped by n_calls and call_min/max are
+// updated using the per-call average within this batch (total / n_calls).
+// This makes "Avg = sum/count" meaningful at the report level while clearly
+// signalling lack of per-call granularity (min == max within a single batch).
+static inline void mm_stage_timer_record_batch(mm_stage_timer_t *st, double total_dt, uint64_t n_calls) {
+	if (!st) return;
+	st->sum += total_dt;
+	if (n_calls == 0) return;
+	const double per_call = total_dt / (double)n_calls;
+	if (st->call_count == 0 || per_call < st->call_min) st->call_min = per_call;
+	if (st->call_count == 0 || per_call > st->call_max) st->call_max = per_call;
+	st->call_count += n_calls;
+}
 
 #endif // MAP_PRIV_H

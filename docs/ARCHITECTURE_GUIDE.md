@@ -198,6 +198,31 @@ minimap2 uses a **three-level memory hierarchy** to minimize allocation overhead
 - Operation: After GPU completes, batches rotate: `launched → pending → acc`
 - Benefit: Allows CPU/GPU pipelining—CPU performs seeding on new reads while GPU chains previous batch
 
+**GPU chaining context** (`mm_gpu_chain_ctx_t`):
+- Owns the per-process GPU resources used by the chaining stage:
+  GPU worker pool, pinned host buffers, device buffers, CUDA streams /
+  events, kernel-launch configs (`score_config`, `range_config`), and the
+  cached `cudaDeviceProp` / `gpu_stream_config_t`.
+- Lifecycle helpers in `minimap.h`:
+  - `mm_gpu_chain_ctx_create(opt, n_threads)` — returns `NULL` on the
+    CPU-only path (or when `MM_F_GPU_CHAIN` is unset), otherwise a
+    handle reusable across many `mm_idx_reader_read()` parts.
+  - `mm_gpu_chain_ctx_destroy(ctx)` — `NULL`-safe.
+- Map APIs:
+  - `mm_map_file*` (existing) wrap `create → _ctx → destroy`, so existing
+    callers see no behavior change.
+  - `mm_map_file_ctx` / `mm_map_file_frag_ctx` (new) accept a caller-owned
+    ctx, letting library users hoist creation to a scope wrapping many
+    mapping calls. `main.c` and `cli/mm2_chain.cpp` do exactly this so
+    multi-part indices stop paying the ~9.5 s, ~35 GB pinned-mem
+    `gpu_chain_init` cost per part.
+  - `mm_map` / `mm_map_frag` have no `_ctx` variant: per-read GPU
+    chaining is not implemented.
+- Constant-memory uploads (`misc`, `long_seg_cutoff`, etc.) are pushed
+  lazily on the first `gpu_chain_submit` and serialized through a
+  per-device cache so concurrent ctxs on the same device do not race
+  on `cudaMemcpyToSymbol`.
+
 **Memory Efficiency Pattern:**
 1. `mm_tbuf_init()` creates thread-local memory pool via `km_init()`
 2. Within `worker_for()`, allocations use `km_get()` on local pool (no locks)
