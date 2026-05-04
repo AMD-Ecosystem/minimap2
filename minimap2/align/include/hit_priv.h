@@ -252,9 +252,9 @@ void mm_set_mapq(void* km, int n_regs, mm_reg1_t* regs, int min_chain_sc,
     int match_sc, int rep_len, int is_sr);
 
 /* Segment/pair functions - for paired-end and segmented reads */
-mm_seg_t *mm_seg_gen(void *km, uint32_t hash, int n_segs, const int *qlens, int n_regs0, const mm_reg1_t *regs0, int *n_regs, mm_reg1_t **regs, const mm128_t *a);
-void mm_seg_free(void *km, int n_segs, mm_seg_t *segs);
-void mm_pair(void *km, int max_gap_ref, int dp_bonus, int sub_diff, int match_sc, const int *qlens, int *n_regs, mm_reg1_t **regs);
+mm_seg_t* mm_seg_gen(void* km, uint32_t hash, int n_segs, const int* qlens, int n_regs0, const mm_reg1_t* regs0, int* n_regs, mm_reg1_t** regs, const mm128_t* a);
+void mm_seg_free(void* km, int n_segs, mm_seg_t* segs);
+void mm_pair(void* km, int max_gap_ref, int dp_bonus, int sub_diff, int match_sc, const int* qlens, int* n_regs, mm_reg1_t** regs);
 
 #ifdef __cplusplus
 }

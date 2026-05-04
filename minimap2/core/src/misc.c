@@ -30,10 +30,9 @@ double mm_realtime0;
 #if defined(WIN32) || defined(_WIN32)
 #include <windows.h>
 
-struct timezone
-{
-  __int32  tz_minuteswest; /* minutes W of Greenwich */
-  int  tz_dsttime;     /* type of dst correction */
+struct timezone {
+	__int32 tz_minuteswest; /* minutes W of Greenwich */
+	int tz_dsttime; /* type of dst correction */
 };
 
 /*
@@ -67,7 +66,7 @@ struct timezone
  */
 
 /* FILETIME of Jan 1 1970 00:00:00. */
-static const unsigned __int64 epoch = ((unsigned __int64) 116444736000000000ULL);
+static const unsigned __int64 epoch = ((unsigned __int64)116444736000000000ULL);
 
 /*
  * timezone information is stored outside the kernel so tzp isn't used anymore.
@@ -75,21 +74,21 @@ static const unsigned __int64 epoch = ((unsigned __int64) 116444736000000000ULL)
  * Note: this function is not for Win32 high precision timing purpose. See
  * elapsed_time().
  */
-int gettimeofday(struct timeval * tp, struct timezone *tzp)
+int gettimeofday(struct timeval* tp, struct timezone* tzp)
 {
-    FILETIME    file_time;
-    SYSTEMTIME  system_time;
-    ULARGE_INTEGER ularge;
+	FILETIME file_time;
+	SYSTEMTIME system_time;
+	ULARGE_INTEGER ularge;
 
-    GetSystemTime(&system_time);
-    SystemTimeToFileTime(&system_time, &file_time);
-    ularge.LowPart = file_time.dwLowDateTime;
-    ularge.HighPart = file_time.dwHighDateTime;
+	GetSystemTime(&system_time);
+	SystemTimeToFileTime(&system_time, &file_time);
+	ularge.LowPart = file_time.dwLowDateTime;
+	ularge.HighPart = file_time.dwHighDateTime;
 
-    tp->tv_sec = (long) ((ularge.QuadPart - epoch) / 10000000L);
-    tp->tv_usec = (long) (system_time.wMilliseconds * 1000);
+	tp->tv_sec = (long)((ularge.QuadPart - epoch) / 10000000L);
+	tp->tv_usec = (long)(system_time.wMilliseconds * 1000);
 
-    return 0;
+	return 0;
 }
 
 // taken from https://stackoverflow.com/questions/5272470/c-get-cpu-usage-on-linux-and-windows
@@ -142,7 +141,7 @@ double realtime(void)
 	return tp.tv_sec + tp.tv_usec * 1e-6;
 }
 
-void mm_err_puts(const char *str)
+void mm_err_puts(const char* str)
 {
 	int ret;
 	ret = puts(str);
@@ -152,7 +151,7 @@ void mm_err_puts(const char *str)
 	}
 }
 
-void mm_err_fwrite(const void *p, size_t size, size_t nitems, FILE *fp)
+void mm_err_fwrite(const void* p, size_t size, size_t nitems, FILE* fp)
 {
 	int ret;
 	ret = fwrite(p, size, nitems, fp);
@@ -162,7 +161,7 @@ void mm_err_fwrite(const void *p, size_t size, size_t nitems, FILE *fp)
 	}
 }
 
-void mm_err_fread(void *p, size_t size, size_t nitems, FILE *fp)
+void mm_err_fread(void* p, size_t size, size_t nitems, FILE* fp)
 {
 	int ret;
 	ret = fread(p, size, nitems, fp);
@@ -175,7 +174,7 @@ void mm_err_fread(void *p, size_t size, size_t nitems, FILE *fp)
 #include "ksort.h"
 
 #define sort_key_128x(a) ((a).x)
-KRADIX_SORT_INIT(128x, mm128_t, sort_key_128x, 8) 
+KRADIX_SORT_INIT(128x, mm128_t, sort_key_128x, 8)
 
 #define sort_key_64(x) (x)
 KRADIX_SORT_INIT(64, uint64_t, sort_key_64, 8)

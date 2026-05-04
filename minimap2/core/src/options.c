@@ -42,7 +42,7 @@
 #include "option.h"
 #include "mm_log.h"
 
-void mm_idxopt_init(mm_idxopt_t *opt)
+void mm_idxopt_init(mm_idxopt_t* opt)
 {
 	memset(opt, 0, sizeof(mm_idxopt_t));
 	opt->k = 15, opt->w = 10, opt->flag = 0;
@@ -51,7 +51,7 @@ void mm_idxopt_init(mm_idxopt_t *opt)
 	opt->batch_size = 4000000000ULL;
 }
 
-void mm_mapopt_init(mm_mapopt_t *opt)
+void mm_mapopt_init(mm_mapopt_t* opt)
 {
 	memset(opt, 0, sizeof(mm_mapopt_t));
 	opt->seed = 11;
@@ -109,13 +109,13 @@ void mm_mapopt_init(mm_mapopt_t *opt)
 	opt->gpu_config_file = "gpu_config.json";
 }
 
-void mm_mapopt_max_intron_len(mm_mapopt_t *opt, int max_intron_len)
+void mm_mapopt_max_intron_len(mm_mapopt_t* opt, int max_intron_len)
 {
 	if ((opt->flag & MM_F_SPLICE) && max_intron_len > 0)
 		opt->max_gap_ref = opt->bw = opt->bw_long = max_intron_len;
 }
 
-int mm_set_opt(const char *preset, mm_idxopt_t *io, mm_mapopt_t *mo)
+int mm_set_opt(const char* preset, mm_idxopt_t* io, mm_mapopt_t* mo)
 {
 	if (preset == 0) {
 		mm_idxopt_init(io);
@@ -157,11 +157,12 @@ int mm_set_opt(const char *preset, mm_idxopt_t *io, mm_mapopt_t *mo)
 		} else if (strcmp(preset, "asm20") == 0) {
 			mo->a = 1, mo->b = 4, mo->q = 6, mo->q2 = 26, mo->e = 2, mo->e2 = 1, mo->zdrop = mo->zdrop_inv = 200;
 			io->w = 10;
-		} else return -1;
+		} else
+			return -1;
 	} else if (strcmp(preset, "short") == 0 || strcmp(preset, "sr") == 0) {
 		io->flag = 0, io->k = 21, io->w = 11;
 		mo->flag |= MM_F_SR | MM_F_FRAG_MODE | MM_F_NO_PRINT_2ND | MM_F_2_IO_THREADS | MM_F_HEAP_SORT;
-		mo->pe_ori = 0<<1|1; // FR
+		mo->pe_ori = 0 << 1 | 1; // FR
 		mo->a = 2, mo->b = 8, mo->q = 12, mo->e = 2, mo->q2 = 24, mo->e2 = 1;
 		mo->zdrop = mo->zdrop_inv = 100;
 		mo->end_bonus = 10;
@@ -187,23 +188,24 @@ int mm_set_opt(const char *preset, mm_idxopt_t *io, mm_mapopt_t *mo)
 		mo->zdrop = 200, mo->zdrop_inv = 100; // because mo->a is halved
 		if (strcmp(preset, "splice:hq") == 0)
 			mo->junc_bonus = 5, mo->b = 4, mo->q = 6, mo->q2 = 24;
-	} else return -1;
+	} else
+		return -1;
 	return 0;
 }
 
-int mm_check_opt(const mm_idxopt_t *io, const mm_mapopt_t *mo)
+int mm_check_opt(const mm_idxopt_t* io, const mm_mapopt_t* mo)
 {
 	if (mo->bw > mo->bw_long) {
 		if (mm_verbose >= 1)
 			mm_log("[ERROR]\033[1;31m with '-rNUM1,NUM2', NUM1 (%d) can't be larger than NUM2 (%d)\033[0m", mo->bw, mo->bw_long);
 		return -8;
 	}
-	if ((mo->flag & MM_F_RMQ) && (mo->flag & (MM_F_SR|MM_F_SPLICE))) {
+	if ((mo->flag & MM_F_RMQ) && (mo->flag & (MM_F_SR | MM_F_SPLICE))) {
 		if (mm_verbose >= 1)
 			mm_log("[ERROR]\033[1;31m --rmq doesn't work with --sr or --splice\033[0m");
 		return -7;
 	}
-	if (mo->split_prefix && (mo->flag & (MM_F_OUT_CS|MM_F_OUT_MD))) {
+	if (mo->split_prefix && (mo->flag & (MM_F_OUT_CS | MM_F_OUT_MD))) {
 		if (mm_verbose >= 1)
 			mm_log("[ERROR]\033[1;31m --cs or --MD doesn't work with --split-prefix\033[0m");
 		return -6;
@@ -255,7 +257,7 @@ int mm_check_opt(const mm_idxopt_t *io, const mm_mapopt_t *mo)
 			mm_log("[ERROR]\033[1;31m -X/-P and --secondary=no can't be applied at the same time\033[0m");
 		return -5;
 	}
-	if ((mo->flag & MM_F_QSTRAND) && ((mo->flag & (MM_F_OUT_SAM|MM_F_SPLICE|MM_F_FRAG_MODE)) || (io->flag & MM_I_HPC))) {
+	if ((mo->flag & MM_F_QSTRAND) && ((mo->flag & (MM_F_OUT_SAM | MM_F_SPLICE | MM_F_FRAG_MODE)) || (io->flag & MM_I_HPC))) {
 		if (mm_verbose >= 1)
 			mm_log("[ERROR]\033[1;31m --qstrand doesn't work with -a, -H, --frag or --splice\033[0m");
 		return -5;

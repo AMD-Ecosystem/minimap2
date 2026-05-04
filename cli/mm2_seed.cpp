@@ -114,9 +114,8 @@ int main(int argc, char* argv[])
 	const char* preset = NULL;
 
 	static struct option long_options[] = {
-		{"version", no_argument, 0, 'V'},
-		{0, 0, 0, 0}
-	};
+	    {"version", no_argument, 0, 'V'},
+	    {0, 0, 0, 0}};
 
 	int c;
 	int option_index = 0;
@@ -147,7 +146,7 @@ int main(int argc, char* argv[])
 			output_path = optarg;
 			break;
 		case 'V': {
-			const mm_version_t *v = mm_version_info();
+			const mm_version_t* v = mm_version_info();
 			mm_print("%s", v->full);
 			return 0;
 		}

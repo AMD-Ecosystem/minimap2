@@ -87,18 +87,19 @@
 
 #include <atomic>
 #include <cstdint>
-#include <cstdlib>  // std::abort
+#include <cstdlib> // std::abort
 #include <cstring>
 #include <pthread.h>
 
-namespace {
+namespace
+{
 
 struct gpu_const_cache_t {
-    bool valid = false;
-    Misc misc;                         // covers max_dist_x / max_iter / etc.
-    int  long_seg_cutoff   = 0;        // plscore __constant__
-    int  mid_seg_cutoff    = 0;        // plscore __constant__
-    int  cut_check_anchors = 0;        // plrange __constant__
+	bool valid = false;
+	Misc misc; // covers max_dist_x / max_iter / etc.
+	int long_seg_cutoff = 0; // plscore __constant__
+	int mid_seg_cutoff = 0; // plscore __constant__
+	int cut_check_anchors = 0; // plrange __constant__
 };
 
 // Per-device reader-writer lock + cache. MM_MAX_DEVICES (16 by default) is
@@ -106,123 +107,136 @@ struct gpu_const_cache_t {
 // in range. PTHREAD_RWLOCK_INITIALIZER gives us static init with no setup
 // hook needed; pthread is already pulled in by plmem.cuh for the worker pool
 // mutex, so this introduces no new dependency.
-pthread_rwlock_t    g_const_rwlock[MM_MAX_DEVICES] = {
-    /* 16 * */ PTHREAD_RWLOCK_INITIALIZER, PTHREAD_RWLOCK_INITIALIZER,
-    PTHREAD_RWLOCK_INITIALIZER, PTHREAD_RWLOCK_INITIALIZER,
-    PTHREAD_RWLOCK_INITIALIZER, PTHREAD_RWLOCK_INITIALIZER,
-    PTHREAD_RWLOCK_INITIALIZER, PTHREAD_RWLOCK_INITIALIZER,
-    PTHREAD_RWLOCK_INITIALIZER, PTHREAD_RWLOCK_INITIALIZER,
-    PTHREAD_RWLOCK_INITIALIZER, PTHREAD_RWLOCK_INITIALIZER,
-    PTHREAD_RWLOCK_INITIALIZER, PTHREAD_RWLOCK_INITIALIZER,
-    PTHREAD_RWLOCK_INITIALIZER, PTHREAD_RWLOCK_INITIALIZER,
+pthread_rwlock_t g_const_rwlock[MM_MAX_DEVICES] = {
+    /* 16 * */ PTHREAD_RWLOCK_INITIALIZER,
+    PTHREAD_RWLOCK_INITIALIZER,
+    PTHREAD_RWLOCK_INITIALIZER,
+    PTHREAD_RWLOCK_INITIALIZER,
+    PTHREAD_RWLOCK_INITIALIZER,
+    PTHREAD_RWLOCK_INITIALIZER,
+    PTHREAD_RWLOCK_INITIALIZER,
+    PTHREAD_RWLOCK_INITIALIZER,
+    PTHREAD_RWLOCK_INITIALIZER,
+    PTHREAD_RWLOCK_INITIALIZER,
+    PTHREAD_RWLOCK_INITIALIZER,
+    PTHREAD_RWLOCK_INITIALIZER,
+    PTHREAD_RWLOCK_INITIALIZER,
+    PTHREAD_RWLOCK_INITIALIZER,
+    PTHREAD_RWLOCK_INITIALIZER,
+    PTHREAD_RWLOCK_INITIALIZER,
 };
 static_assert(MM_MAX_DEVICES == 16,
-              "g_const_rwlock initializer assumes MM_MAX_DEVICES == 16; "
-              "extend the brace-init list if you change this.");
+    "g_const_rwlock initializer assumes MM_MAX_DEVICES == 16; "
+    "extend the brace-init list if you change this.");
 
-gpu_const_cache_t   g_const_cache[MM_MAX_DEVICES];
+gpu_const_cache_t g_const_cache[MM_MAX_DEVICES];
 
 // Process-wide atomic counter of miss-path uploads. Exposed via
 // mm_gpu_chain_const_upload_count() for tests; cheap on the fast path because
 // it is only incremented on the upload branch.
 std::atomic<uint64_t> g_const_upload_count{0};
 
-inline bool cache_matches(const gpu_const_cache_t &c,
-                          const Misc &misc,
-                          int long_seg_cutoff,
-                          int mid_seg_cutoff,
-                          int cut_check_anchors) {
-    if (!c.valid) return false;
-    if (c.long_seg_cutoff   != long_seg_cutoff)   return false;
-    if (c.mid_seg_cutoff    != mid_seg_cutoff)    return false;
-    if (c.cut_check_anchors != cut_check_anchors) return false;
-    // misc.max_dist_x / max_iter are part of Misc and covered by memcmp,
-    // so we don't compare them separately.
-    return std::memcmp(&c.misc, &misc, sizeof(Misc)) == 0;
+inline bool cache_matches(const gpu_const_cache_t& c,
+    const Misc& misc,
+    int long_seg_cutoff,
+    int mid_seg_cutoff,
+    int cut_check_anchors)
+{
+	if (!c.valid) return false;
+	if (c.long_seg_cutoff != long_seg_cutoff) return false;
+	if (c.mid_seg_cutoff != mid_seg_cutoff) return false;
+	if (c.cut_check_anchors != cut_check_anchors) return false;
+	// misc.max_dist_x / max_iter are part of Misc and covered by memcmp,
+	// so we don't compare them separately.
+	return std::memcmp(&c.misc, &misc, sizeof(Misc)) == 0;
 }
 
-inline void cache_store(gpu_const_cache_t &c,
-                        const Misc &misc,
-                        int long_seg_cutoff,
-                        int mid_seg_cutoff,
-                        int cut_check_anchors) {
-    c.valid = true;
-    c.misc  = misc;
-    c.long_seg_cutoff   = long_seg_cutoff;
-    c.mid_seg_cutoff    = mid_seg_cutoff;
-    c.cut_check_anchors = cut_check_anchors;
+inline void cache_store(gpu_const_cache_t& c,
+    const Misc& misc,
+    int long_seg_cutoff,
+    int mid_seg_cutoff,
+    int cut_check_anchors)
+{
+	c.valid = true;
+	c.misc = misc;
+	c.long_seg_cutoff = long_seg_cutoff;
+	c.mid_seg_cutoff = mid_seg_cutoff;
+	c.cut_check_anchors = cut_check_anchors;
 }
 
-}  // anonymous namespace
+} // anonymous namespace
 
 extern "C" {
 
-bool gpu_chain_apply_constants(const gpu_chain_ctx_t *ctx, Misc misc) {
-    if (ctx == NULL) return false;
-    const int dev = ctx->device_id;
-    if (dev < 0 || dev >= MM_MAX_DEVICES) {
-        mm_log_error("gpu_chain_apply_constants: device_id {} out of range [0, {})",
-                     dev, MM_MAX_DEVICES);
-        std::abort();
-    }
+bool gpu_chain_apply_constants(const gpu_chain_ctx_t* ctx, Misc misc)
+{
+	if (ctx == NULL) return false;
+	const int dev = ctx->device_id;
+	if (dev < 0 || dev >= MM_MAX_DEVICES) {
+		mm_log_error("gpu_chain_apply_constants: device_id {} out of range [0, {})",
+		    dev, MM_MAX_DEVICES);
+		std::abort();
+	}
 
-    const int long_seg_cutoff   = ctx->score_config.long_seg_cutoff;
-    const int mid_seg_cutoff    = ctx->score_config.mid_seg_cutoff;
-    const int cut_check_anchors = ctx->range_config.cut_check_anchors;
-
-#if MM_GPU_CHAIN_CONST_CACHE
-    // Fast path: try a read lock first. If the cache matches, KEEP the read
-    // lock held and return; concurrent same-params readers all hold the read
-    // lock simultaneously and queue their kernels in parallel. The caller
-    // (gpu_chain_submit) releases the read lock after plchain_cal_score_async
-    // finishes queueing.
-    pthread_rwlock_rdlock(&g_const_rwlock[dev]);
-    if (cache_matches(g_const_cache[dev], misc, long_seg_cutoff,
-                      mid_seg_cutoff, cut_check_anchors)) {
-        return true;  // read lock held; caller must release
-    }
-    // Cache miss under read lock. pthread does NOT support atomic
-    // shared->exclusive upgrade, so we drop the read lock and re-acquire as
-    // writer. Another thread may upload our exact params during the gap; we
-    // re-check under the write lock to avoid a redundant upload.
-    pthread_rwlock_unlock(&g_const_rwlock[dev]);
-#endif
-
-    // Slow path: take the write lock, optionally re-check, upload if still
-    // mismatched. The write lock STAYS HELD on return; caller releases after
-    // queueing kernels. Concurrent readers/writers block until that release.
-    pthread_rwlock_wrlock(&g_const_rwlock[dev]);
+	const int long_seg_cutoff = ctx->score_config.long_seg_cutoff;
+	const int mid_seg_cutoff = ctx->score_config.mid_seg_cutoff;
+	const int cut_check_anchors = ctx->range_config.cut_check_anchors;
 
 #if MM_GPU_CHAIN_CONST_CACHE
-    if (cache_matches(g_const_cache[dev], misc, long_seg_cutoff,
-                      mid_seg_cutoff, cut_check_anchors)) {
-        // Another thread uploaded our exact params during the read->write
-        // gap. No upload needed; keep the write lock held so the caller's
-        // kernel-queueing window is still protected from the next writer.
-        return true;
-    }
+	// Fast path: try a read lock first. If the cache matches, KEEP the read
+	// lock held and return; concurrent same-params readers all hold the read
+	// lock simultaneously and queue their kernels in parallel. The caller
+	// (gpu_chain_submit) releases the read lock after plchain_cal_score_async
+	// finishes queueing.
+	pthread_rwlock_rdlock(&g_const_rwlock[dev]);
+	if (cache_matches(g_const_cache[dev], misc, long_seg_cutoff,
+		mid_seg_cutoff, cut_check_anchors)) {
+		return true; // read lock held; caller must release
+	}
+	// Cache miss under read lock. pthread does NOT support atomic
+	// shared->exclusive upgrade, so we drop the read lock and re-acquire as
+	// writer. Another thread may upload our exact params during the gap; we
+	// re-check under the write lock to avoid a redundant upload.
+	pthread_rwlock_unlock(&g_const_rwlock[dev]);
 #endif
 
-    plscore_upload_misc(ctx, misc);
-    plrange_upload_misc(ctx, misc);
+	// Slow path: take the write lock, optionally re-check, upload if still
+	// mismatched. The write lock STAYS HELD on return; caller releases after
+	// queueing kernels. Concurrent readers/writers block until that release.
+	pthread_rwlock_wrlock(&g_const_rwlock[dev]);
 
-    cache_store(g_const_cache[dev], misc, long_seg_cutoff,
-                mid_seg_cutoff, cut_check_anchors);
-    g_const_upload_count.fetch_add(1, std::memory_order_relaxed);
-    return true;
+#if MM_GPU_CHAIN_CONST_CACHE
+	if (cache_matches(g_const_cache[dev], misc, long_seg_cutoff,
+		mid_seg_cutoff, cut_check_anchors)) {
+		// Another thread uploaded our exact params during the read->write
+		// gap. No upload needed; keep the write lock held so the caller's
+		// kernel-queueing window is still protected from the next writer.
+		return true;
+	}
+#endif
+
+	plscore_upload_misc(ctx, misc);
+	plrange_upload_misc(ctx, misc);
+
+	cache_store(g_const_cache[dev], misc, long_seg_cutoff,
+	    mid_seg_cutoff, cut_check_anchors);
+	g_const_upload_count.fetch_add(1, std::memory_order_relaxed);
+	return true;
 }
 
-void gpu_chain_release_constants(const gpu_chain_ctx_t *ctx) {
-    if (ctx == NULL) return;
-    const int dev = ctx->device_id;
-    if (dev < 0 || dev >= MM_MAX_DEVICES) return;
-    // pthread_rwlock_unlock works for both read and write holders, so we do
-    // not need to track which kind of lock we acquired in apply_constants.
-    pthread_rwlock_unlock(&g_const_rwlock[dev]);
+void gpu_chain_release_constants(const gpu_chain_ctx_t* ctx)
+{
+	if (ctx == NULL) return;
+	const int dev = ctx->device_id;
+	if (dev < 0 || dev >= MM_MAX_DEVICES) return;
+	// pthread_rwlock_unlock works for both read and write holders, so we do
+	// not need to track which kind of lock we acquired in apply_constants.
+	pthread_rwlock_unlock(&g_const_rwlock[dev]);
 }
 
-uint64_t mm_gpu_chain_const_upload_count(void) {
-    return g_const_upload_count.load(std::memory_order_relaxed);
+uint64_t mm_gpu_chain_const_upload_count(void)
+{
+	return g_const_upload_count.load(std::memory_order_relaxed);
 }
 
-}  // extern "C"
+} // extern "C"

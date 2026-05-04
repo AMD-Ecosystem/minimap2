@@ -54,10 +54,10 @@
 #include "chain_read.h"
 
 /* Debug flags */
-#define MM_DBG_NO_KALLOC     0x1
-#define MM_DBG_PRINT_QNAME   0x2
-#define MM_DBG_PRINT_SEED    0x4
-#define MM_DBG_PRINT_CHAIN   0x10
+#define MM_DBG_NO_KALLOC 0x1
+#define MM_DBG_PRINT_QNAME 0x2
+#define MM_DBG_PRINT_SEED 0x4
+#define MM_DBG_PRINT_CHAIN 0x10
 
 #define N_ACCUM 64
 
@@ -154,7 +154,7 @@ typedef struct step_s {
 // chain_priv.h (included above), which is the right home for chain-internal
 // API the mapping pipeline needs to call regardless of MM_ENABLE_HIP.
 int mm_split_merge_ctx(int n_segs, const char** fn, const mm_mapopt_t* opt,
-                       int n_split_idx, mm_gpu_chain_ctx_t* gpu_chain);
+    int n_split_idx, mm_gpu_chain_ctx_t* gpu_chain);
 
 // Helper to record a batch of n_calls into a stage timer when only the
 // aggregate batch wall time is available (e.g. GPU-batched stages that lack
@@ -163,7 +163,8 @@ int mm_split_merge_ctx(int n_segs, const char** fn, const mm_mapopt_t* opt,
 // updated using the per-call average within this batch (total / n_calls).
 // This makes "Avg = sum/count" meaningful at the report level while clearly
 // signalling lack of per-call granularity (min == max within a single batch).
-static inline void mm_stage_timer_record_batch(mm_stage_timer_t *st, double total_dt, uint64_t n_calls) {
+static inline void mm_stage_timer_record_batch(mm_stage_timer_t* st, double total_dt, uint64_t n_calls)
+{
 	if (!st) return;
 	st->sum += total_dt;
 	if (n_calls == 0) return;

@@ -43,7 +43,7 @@ typedef struct sdust_buf_s sdust_buf_t;
  * @param n      Output: number of masked regions found
  * @return       Heap-allocated array of n masked regions encoded as (start<<32)|finish; caller must free
  */
-uint64_t *sdust(void *km, const uint8_t *seq, int l_seq, int T, int W, int *n);
+uint64_t* sdust(void* km, const uint8_t* seq, int l_seq, int T, int W, int* n);
 
 // the following interface dramatically reduce heap allocations when sdust is frequently called.
 
@@ -52,13 +52,13 @@ uint64_t *sdust(void *km, const uint8_t *seq, int l_seq, int T, int W, int *n);
  * @param km  Thread-local memory pool; using NULL falls back to malloc()
  * @return    Pointer to initialized sdust_buf_t structure
  */
-sdust_buf_t *sdust_buf_init(void *km);
+sdust_buf_t* sdust_buf_init(void* km);
 
 /**
  * Free all memory associated with an SDUST buffer
  * @param buf  Pointer to sdust_buf_t structure to destroy
  */
-void sdust_buf_destroy(sdust_buf_t *buf);
+void sdust_buf_destroy(sdust_buf_t* buf);
 
 /**
  * Core SDUST algorithm to identify low-complexity regions in a DNA sequence
@@ -71,7 +71,7 @@ void sdust_buf_destroy(sdust_buf_t *buf);
  * @param buf    Reusable buffer for internal state (avoids repeated allocations)
  * @return       Array of n masked regions encoded as (start<<32)|finish
  */
-const uint64_t *sdust_core(const uint8_t *seq, int l_seq, int T, int W, int *n, sdust_buf_t *buf);
+const uint64_t* sdust_core(const uint8_t* seq, int l_seq, int T, int W, int* n, sdust_buf_t* buf);
 
 #ifdef __cplusplus
 }

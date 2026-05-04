@@ -81,67 +81,69 @@ struct cJSON;
  * Holds dynamically allocated test data loaded from JSON.
  * Stores file paths instead of sequences for large data support.
  */
-class RuntimeTestData {
-public:
-    // Test identification
-    std::string name;
-    std::string description;
-    
-    // Reference sequence (file path)
-    std::string ref_name;
-    std::string ref_path;  // Path to FASTA file
-    
-    // Query sequence (file path)
-    std::string query_name;
-    std::string query_path;  // Path to FASTA file
-    
-    // Index parameters
-    int k = 0;  // 0 = use default
-    int w = 0;  // 0 = use default
-    
-    // Preset name (empty = no preset, use defaults)
-    std::string preset;  // e.g. "map-ont", "map-pb", "sr"
-    
-    // Query index within multi-query FASTA files (0-based)
-    int query_index = 0;
-    
-    // Persistent storage for preset C-string used by MappingTestData
-    mutable std::string preset_cstr_;
-    
-    // Expected anchors
-    std::vector<ExpectedAnchor> expected_anchors;
-    
-    // Expected chains
-    std::vector<ExpectedChain> expected_chains;
-    
-    // Expected alignments
-    std::vector<ExpectedAlignment> expected_alignments;
-    
-    /**
+class RuntimeTestData
+{
+      public:
+	// Test identification
+	std::string name;
+	std::string description;
+
+	// Reference sequence (file path)
+	std::string ref_name;
+	std::string ref_path; // Path to FASTA file
+
+	// Query sequence (file path)
+	std::string query_name;
+	std::string query_path; // Path to FASTA file
+
+	// Index parameters
+	int k = 0; // 0 = use default
+	int w = 0; // 0 = use default
+
+	// Preset name (empty = no preset, use defaults)
+	std::string preset; // e.g. "map-ont", "map-pb", "sr"
+
+	// Query index within multi-query FASTA files (0-based)
+	int query_index = 0;
+
+	// Persistent storage for preset C-string used by MappingTestData
+	mutable std::string preset_cstr_;
+
+	// Expected anchors
+	std::vector<ExpectedAnchor> expected_anchors;
+
+	// Expected chains
+	std::vector<ExpectedChain> expected_chains;
+
+	// Expected alignments
+	std::vector<ExpectedAlignment> expected_alignments;
+
+	/**
      * Convert to MappingTestData for use with existing test infrastructure.
      * Note: The returned MappingTestData references internal data, so
      * this RuntimeTestData must outlive the returned object.
      */
-    MappingTestData toMappingTestData() const;
-    
-    /**
+	MappingTestData toMappingTestData() const;
+
+	/**
      * Get k-mer size (returns default 15 if not specified).
      */
-    int getKmerSize() const { return (k > 0) ? k : 15; }
-    
-    /**
+	int getKmerSize() const { return (k > 0) ? k : 15; }
+
+	/**
      * Get minimizer window (returns default 10 if not specified).
      */
-    int getMinimizerWindow() const { return (w > 0) ? w : 10; }
+	int getMinimizerWindow() const { return (w > 0) ? w : 10; }
 };
 
 /**
  * Exception thrown when JSON loading fails.
  */
-class TestDataLoadError : public std::runtime_error {
-public:
-    explicit TestDataLoadError(const std::string& message) 
-        : std::runtime_error(message) {}
+class TestDataLoadError : public std::runtime_error
+{
+      public:
+	explicit TestDataLoadError(const std::string& message)
+	    : std::runtime_error(message) {}
 };
 
 /**
@@ -196,45 +198,46 @@ std::string getTestDataDirectory();
  * Registry of loaded test data for parameterized tests.
  * Singleton pattern to ensure test data is loaded only once.
  */
-class TestDataRegistry {
-public:
-    static TestDataRegistry& getInstance();
-    
-    /**
+class TestDataRegistry
+{
+      public:
+	static TestDataRegistry& getInstance();
+
+	/**
      * Load all test data from the test data directory.
      * Safe to call multiple times - only loads once.
      */
-    void loadAll();
-    
-    /**
+	void loadAll();
+
+	/**
      * Get all loaded test data.
      */
-    const std::vector<RuntimeTestData>& getAllTestData() const { return test_data_; }
-    
-    /**
+	const std::vector<RuntimeTestData>& getAllTestData() const { return test_data_; }
+
+	/**
      * Get pointers to MappingTestData for parameterized tests.
      * The returned pointers are valid for the lifetime of the registry.
      */
-    std::vector<const MappingTestData*> getMappingTestDataPointers();
-    
-    /**
+	std::vector<const MappingTestData*> getMappingTestDataPointers();
+
+	/**
      * Get number of loaded test data sets.
      */
-    size_t size() const { return test_data_.size(); }
-    
-    /**
+	size_t size() const { return test_data_.size(); }
+
+	/**
      * Check if test data has been loaded.
      */
-    bool isLoaded() const { return loaded_; }
-    
-private:
-    TestDataRegistry() = default;
-    TestDataRegistry(const TestDataRegistry&) = delete;
-    TestDataRegistry& operator=(const TestDataRegistry&) = delete;
-    
-    std::vector<RuntimeTestData> test_data_;
-    std::vector<MappingTestData> mapping_test_data_;  // Cached conversions
-    bool loaded_ = false;
+	bool isLoaded() const { return loaded_; }
+
+      private:
+	TestDataRegistry() = default;
+	TestDataRegistry(const TestDataRegistry&) = delete;
+	TestDataRegistry& operator=(const TestDataRegistry&) = delete;
+
+	std::vector<RuntimeTestData> test_data_;
+	std::vector<MappingTestData> mapping_test_data_; // Cached conversions
+	bool loaded_ = false;
 };
 
 #endif // TEST_DATA_LOADER_H

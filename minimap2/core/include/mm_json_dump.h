@@ -138,7 +138,7 @@ int mm_json_dump_chains(const char* qname, const chain_read_t* read, const mm_id
  * @return 0 on success, -1 on failure
  */
 int mm_json_dump_alignments(const char* qname, int n_segs, int qlen_sum,
-                            const int* n_regs, mm_reg1_t** regs, const mm_idx_t* mi);
+    const int* n_regs, mm_reg1_t** regs, const mm_idx_t* mi);
 
 /**
  * @brief Dump all intermediate data for a query (convenience function)
@@ -155,8 +155,8 @@ int mm_json_dump_alignments(const char* qname, int n_segs, int qlen_sum,
  * @return 0 on success, -1 on failure
  */
 int mm_json_dump_full(const char* qname, const chain_read_t* read,
-                      int n_segs, const int* n_regs, mm_reg1_t** regs,
-                      const mm_idx_t* mi);
+    int n_segs, const int* n_regs, mm_reg1_t** regs,
+    const mm_idx_t* mi);
 
 /**
  * @brief Dump run-level timer statistics summary
@@ -172,10 +172,10 @@ int mm_json_dump_full(const char* qname, const chain_read_t* read,
  * @return 0 on success, -1 on failure
  */
 int mm_json_dump_timer_stats(const mm_timer_stats_t* ts,
-                             double wall_time,
-                             double cpu_time,
-                             double peak_rss_gb,
-                             int n_threads);
+    double wall_time,
+    double cpu_time,
+    double peak_rss_gb,
+    int n_threads);
 
 #ifdef __cplusplus
 }

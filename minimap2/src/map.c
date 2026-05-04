@@ -377,12 +377,12 @@ static mm_reg1_t* align_regs(const mm_mapopt_t* opt, const mm_idx_t* mi, void* k
 	return regs;
 }
 
-static void mm_timer_stats_record_batch(mm_timer_stats_t *ts,
-	const mm_tbuf_timers_t *stage_sum,
-	const mm_tbuf_timers_t *stage_min,
-	const mm_tbuf_timers_t *stage_max,
-	uint64_t query_count,
-	int n_threads);
+static void mm_timer_stats_record_batch(mm_timer_stats_t* ts,
+    const mm_tbuf_timers_t* stage_sum,
+    const mm_tbuf_timers_t* stage_min,
+    const mm_tbuf_timers_t* stage_max,
+    uint64_t query_count,
+    int n_threads);
 
 /**
  * mm_map_frag: Orchestrate all three mapping stages - seed, chain, align
@@ -513,12 +513,12 @@ mm_reg1_t* mm_map(const mm_idx_t* mi, int qlen, const char* seq, int* n_regs, mm
 	return regs;
 }
 
-static void mm_timer_stats_record_batch(mm_timer_stats_t *ts,
-	const mm_tbuf_timers_t *stage_sum,
-	const mm_tbuf_timers_t *stage_min,
-	const mm_tbuf_timers_t *stage_max,
-	uint64_t query_count,
-	int n_threads)
+static void mm_timer_stats_record_batch(mm_timer_stats_t* ts,
+    const mm_tbuf_timers_t* stage_sum,
+    const mm_tbuf_timers_t* stage_min,
+    const mm_tbuf_timers_t* stage_max,
+    uint64_t query_count,
+    int n_threads)
 {
 	if (!ts)
 		return;
@@ -531,9 +531,12 @@ static void mm_timer_stats_record_batch(mm_timer_stats_t *ts,
 	ts->align_sum += stage_sum->align.sum;
 
 	if (prev_batches == 0) {
-		ts->seed_min = stage_min->seed.sum;  ts->seed_max = stage_max->seed.sum;
-		ts->chain_min = stage_min->chain.sum; ts->chain_max = stage_max->chain.sum;
-		ts->align_min = stage_min->align.sum; ts->align_max = stage_max->align.sum;
+		ts->seed_min = stage_min->seed.sum;
+		ts->seed_max = stage_max->seed.sum;
+		ts->chain_min = stage_min->chain.sum;
+		ts->chain_max = stage_max->chain.sum;
+		ts->align_min = stage_min->align.sum;
+		ts->align_max = stage_max->align.sum;
 	} else {
 		ts->seed_min = MIN(ts->seed_min, stage_min->seed.sum);
 		ts->chain_min = MIN(ts->chain_min, stage_min->chain.sum);
@@ -602,7 +605,7 @@ static void mm_consolidate_timers(step_t* s, pipeline_t* p)
 	if (p->n_threads <= 0 || !p->opt->timer_stats)
 		return;
 
-	mm_timer_stats_t *ts = p->opt->timer_stats;
+	mm_timer_stats_t* ts = p->opt->timer_stats;
 
 	// Aggregate this batch across all worker threads.
 	mm_tbuf_timers_t batch_sum;
@@ -796,7 +799,7 @@ static int prepare_read_for_batch(step_t* s, long i, chain_read_t* read_ptr, voi
  * Note: read_ptr is expected to point one past the last read (will decrement).
  */
 static void process_seeding_batch(step_t* s, chain_read_t* read_ptr, int n_reads,
-                                   mm_stage_timer_t* timer, void* km, mm_batch_trbuf_t* batch)
+    mm_stage_timer_t* timer, void* km, mm_batch_trbuf_t* batch)
 {
 	for (int j = 0; j < n_reads; j++) {
 		read_ptr--;
@@ -860,8 +863,8 @@ static int process_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_
 		// Dump GPU chain results for comparison with CPU
 		if (mm_json_is_enabled()) {
 			for (int i = 0; i < tr->launched_batch.count; i++) {
-				mm_json_dump_chains(tr->launched_batch.reads[i].seq.name, 
-				                    &tr->launched_batch.reads[i], s->p->mi);
+				mm_json_dump_chains(tr->launched_batch.reads[i].seq.name,
+				    &tr->launched_batch.reads[i], s->p->mi);
 			}
 		}
 
@@ -922,7 +925,7 @@ static void finish_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_
 	if (mm_json_is_enabled()) {
 		for (int i = 0; i < tr->launched_batch.count; i++) {
 			mm_json_dump_chains(tr->launched_batch.reads[i].seq.name,
-			                    &tr->launched_batch.reads[i], s->p->mi);
+			    &tr->launched_batch.reads[i], s->p->mi);
 		}
 	}
 
@@ -951,7 +954,7 @@ static void finish_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_
  * for paired-end reads that were reverse-complemented during preparation.
  */
 static void process_alignment_batch(step_t* s, mm_batch_trbuf_t* batch, mm_stage_timer_t* timer,
-                                     int pe_ori, double debug_start_time)
+    int pe_ori, double debug_start_time)
 {
 	int iread, i, j, off;
 
@@ -973,7 +976,7 @@ static void process_alignment_batch(step_t* s, mm_batch_trbuf_t* batch, mm_stage
 		j = batch->reads[iread].seq.seg_id;
 
 		mm_map_align(s->p->mi, s->p->opt, &batch->reads[iread],
-		             &s->reg[off + j], &s->n_reg[off + j], timer, batch->km);
+		    &s->reg[off + j], &s->n_reg[off + j], timer, batch->km);
 
 		// Coordinate conversion for reverse-complemented segments
 		if (s->p->opt->flag & MM_F_INDEPEND_SEG) {
@@ -1106,8 +1109,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 			 * CPU-fallback loop then dereferences kernel_batch.reads (NULL)
 			 * and segfaults. Falling through to the CPU path here is the
 			 * documented behaviour of the *_ctx() API (NULL ctx -> CPU). */
-			if ((s->p->opt->flag & MM_F_GPU_CHAIN) && !(s->p->opt->flag & MM_F_RMQ)
-			    && s->p->gpu_chain != NULL) {
+			if ((s->p->opt->flag & MM_F_GPU_CHAIN) && !(s->p->opt->flag & MM_F_RMQ) && s->p->gpu_chain != NULL) {
 				// GPU chaining path: helper records its own batch timing
 				// (sum + per-batch call_count/min/max) into b->timers.chain.
 				MM_PROFILE_CHAIN("gpu_chain_batch");
@@ -1127,8 +1129,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 				tr->is_pending = 1;
 #ifdef MM_ENABLE_HIP
 			}
-		} else if ((s->p->opt->flag & MM_F_GPU_CHAIN) && !(s->p->opt->flag & MM_F_RMQ)
-		           && s->p->gpu_chain != NULL) {
+		} else if ((s->p->opt->flag & MM_F_GPU_CHAIN) && !(s->p->opt->flag & MM_F_RMQ) && s->p->gpu_chain != NULL) {
 			// Finish GPU chaining at end of input: helper records its own batch timing.
 			assert(i_in == -1 && tr->has_launched);
 			MM_PROFILE_CHAIN("gpu_chain_finish");

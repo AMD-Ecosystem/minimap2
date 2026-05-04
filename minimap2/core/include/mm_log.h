@@ -98,33 +98,57 @@ spdlog::logger* mm_get_debug_logger();
 spdlog::logger* mm_get_error_logger();
 spdlog::logger* mm_get_info_logger();
 
-#define mm_log_debug(...)  do { auto* _lg = mm_get_debug_logger(); if (_lg) _lg->log(spdlog::source_loc{__FILE__, __LINE__, static_cast<const char*>(__FUNCTION__)}, spdlog::level::debug, __VA_ARGS__); } while(0)
+#define mm_log_debug(...) \
+	do { \
+		auto* _lg = mm_get_debug_logger(); \
+		if (_lg) _lg->log(spdlog::source_loc{__FILE__, __LINE__, static_cast<const char*>(__FUNCTION__)}, spdlog::level::debug, __VA_ARGS__); \
+	} while (0)
 
-#define mm_log_trace(...)  do { auto* _lg = mm_get_debug_logger(); if (_lg) _lg->log(spdlog::source_loc{__FILE__, __LINE__, static_cast<const char*>(__FUNCTION__)}, spdlog::level::trace, __VA_ARGS__); } while(0)
+#define mm_log_trace(...) \
+	do { \
+		auto* _lg = mm_get_debug_logger(); \
+		if (_lg) _lg->log(spdlog::source_loc{__FILE__, __LINE__, static_cast<const char*>(__FUNCTION__)}, spdlog::level::trace, __VA_ARGS__); \
+	} while (0)
 
-#define mm_log_info(...)  do { auto* _lg = mm_get_info_logger(); if (_lg) _lg->log(spdlog::source_loc{__FILE__, __LINE__, static_cast<const char*>(__FUNCTION__)}, spdlog::level::info, __VA_ARGS__); } while(0)
+#define mm_log_info(...) \
+	do { \
+		auto* _lg = mm_get_info_logger(); \
+		if (_lg) _lg->log(spdlog::source_loc{__FILE__, __LINE__, static_cast<const char*>(__FUNCTION__)}, spdlog::level::info, __VA_ARGS__); \
+	} while (0)
 
-#define mm_log_warn(...)  do { auto* _lg = mm_get_error_logger(); if (_lg) _lg->log(spdlog::source_loc{__FILE__, __LINE__, static_cast<const char*>(__FUNCTION__)}, spdlog::level::warn, __VA_ARGS__); } while(0)
+#define mm_log_warn(...) \
+	do { \
+		auto* _lg = mm_get_error_logger(); \
+		if (_lg) _lg->log(spdlog::source_loc{__FILE__, __LINE__, static_cast<const char*>(__FUNCTION__)}, spdlog::level::warn, __VA_ARGS__); \
+	} while (0)
 
-#define mm_log_error(...)  do { auto* _lg = mm_get_error_logger(); if (_lg) _lg->log(spdlog::source_loc{__FILE__, __LINE__, static_cast<const char*>(__FUNCTION__)}, spdlog::level::err, __VA_ARGS__); } while(0)
+#define mm_log_error(...) \
+	do { \
+		auto* _lg = mm_get_error_logger(); \
+		if (_lg) _lg->log(spdlog::source_loc{__FILE__, __LINE__, static_cast<const char*>(__FUNCTION__)}, spdlog::level::err, __VA_ARGS__); \
+	} while (0)
 
-#define mm_gpu_log_info(...)  do { auto* _lg = mm_get_debug_logger(); if (_lg) _lg->log(spdlog::source_loc{__FILE__, __LINE__, static_cast<const char*>(__FUNCTION__)}, spdlog::level::info, __VA_ARGS__); } while(0)
+#define mm_gpu_log_info(...) \
+	do { \
+		auto* _lg = mm_get_debug_logger(); \
+		if (_lg) _lg->log(spdlog::source_loc{__FILE__, __LINE__, static_cast<const char*>(__FUNCTION__)}, spdlog::level::info, __VA_ARGS__); \
+	} while (0)
 
 #else
 /* ---- C path: printf-style through _impl functions ---- */
 
 #define mm_log_debug(fmt, ...) \
-    mm_log_debug_impl(__FILE__, __LINE__, __FUNCTION__, fmt, ##__VA_ARGS__)
+	mm_log_debug_impl(__FILE__, __LINE__, __FUNCTION__, fmt, ##__VA_ARGS__)
 #define mm_log_trace(fmt, ...) \
-    mm_log_trace_impl(__FILE__, __LINE__, __FUNCTION__, fmt, ##__VA_ARGS__)
+	mm_log_trace_impl(__FILE__, __LINE__, __FUNCTION__, fmt, ##__VA_ARGS__)
 #define mm_log_info(fmt, ...) \
-    mm_log_info_impl(__FILE__, __LINE__, __FUNCTION__, fmt, ##__VA_ARGS__)
+	mm_log_info_impl(__FILE__, __LINE__, __FUNCTION__, fmt, ##__VA_ARGS__)
 #define mm_log_warn(fmt, ...) \
-    mm_log_warn_impl(__FILE__, __LINE__, __FUNCTION__, fmt, ##__VA_ARGS__)
+	mm_log_warn_impl(__FILE__, __LINE__, __FUNCTION__, fmt, ##__VA_ARGS__)
 #define mm_log_error(fmt, ...) \
-    mm_log_error_impl(__FILE__, __LINE__, __FUNCTION__, fmt, ##__VA_ARGS__)
+	mm_log_error_impl(__FILE__, __LINE__, __FUNCTION__, fmt, ##__VA_ARGS__)
 #define mm_gpu_log_info(fmt, ...) \
-    mm_gpu_log_info_impl(__FILE__, __LINE__, __FUNCTION__, fmt, ##__VA_ARGS__)
+	mm_gpu_log_info_impl(__FILE__, __LINE__, __FUNCTION__, fmt, ##__VA_ARGS__)
 
 #endif /* __cplusplus */
 
@@ -146,8 +170,12 @@ extern "C" {
 #ifdef MM_TRACE
 uint64_t mm_trace_enter(const char* name, const char* file, int line);
 #else
-static inline uint64_t mm_trace_enter(const char* name, const char* file, int line) {
-    (void)name; (void)file; (void)line; return 0;
+static inline uint64_t mm_trace_enter(const char* name, const char* file, int line)
+{
+	(void)name;
+	(void)file;
+	(void)line;
+	return 0;
 }
 #endif
 
@@ -161,8 +189,12 @@ static inline uint64_t mm_trace_enter(const char* name, const char* file, int li
 #ifdef MM_TRACE
 void mm_trace_exit(const char* name, const char* file, int line, uint64_t start_time);
 #else
-static inline void mm_trace_exit(const char* name, const char* file, int line, uint64_t start_time) {
-    (void)name; (void)file; (void)line; (void)start_time;
+static inline void mm_trace_exit(const char* name, const char* file, int line, uint64_t start_time)
+{
+	(void)name;
+	(void)file;
+	(void)line;
+	(void)start_time;
 }
 #endif
 
@@ -175,8 +207,11 @@ static inline void mm_trace_exit(const char* name, const char* file, int line, u
 #ifdef MM_TRACE
 void mm_trace_mark_event(const char* name, const char* file, int line);
 #else
-static inline void mm_trace_mark_event(const char* name, const char* file, int line) {
-    (void)name; (void)file; (void)line;
+static inline void mm_trace_mark_event(const char* name, const char* file, int line)
+{
+	(void)name;
+	(void)file;
+	(void)line;
 }
 #endif
 

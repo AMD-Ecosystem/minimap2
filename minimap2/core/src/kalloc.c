@@ -42,36 +42,36 @@
  */
 typedef struct header_t {
 	size_t size;
-	struct header_t *ptr;
+	struct header_t* ptr;
 } header_t;
 
 typedef struct {
-	void *par;
+	void* par;
 	size_t min_core_size;
 	header_t base, *loop_head, *core_head; /* base is a zero-sized block always kept in the loop */
 } kmem_t;
 
-static void panic(const char *s)
+static void panic(const char* s)
 {
 	fprintf(stderr, "%s\n", s);
 	abort();
 }
 
-void *km_init2(void *km_par, size_t min_core_size)
+void* km_init2(void* km_par, size_t min_core_size)
 {
-	kmem_t *km;
+	kmem_t* km;
 	km = (kmem_t*)kcalloc(km_par, 1, sizeof(kmem_t));
 	km->par = km_par;
-	km->min_core_size = min_core_size > 0? min_core_size : 0x80000;
+	km->min_core_size = min_core_size > 0 ? min_core_size : 0x80000;
 	return (void*)km;
 }
 
-void *km_init(void) { return km_init2(0, 0); }
+void* km_init(void) { return km_init2(0, 0); }
 
-void km_destroy(void *_km)
+void km_destroy(void* _km)
 {
-	kmem_t *km = (kmem_t*)_km;
-	void *km_par;
+	kmem_t* km = (kmem_t*)_km;
+	void* km_par;
 	header_t *p, *q;
 	if (km == NULL) return;
 	km_par = km->par;
@@ -83,9 +83,9 @@ void km_destroy(void *_km)
 	kfree(km_par, km);
 }
 
-static header_t *morecore(kmem_t *km, size_t nu)
+static header_t* morecore(kmem_t* km, size_t nu)
 {
-	header_t *q;
+	header_t* q;
 	size_t bytes, *p;
 	nu = (nu + 1 + (km->min_core_size - 1)) / km->min_core_size * km->min_core_size; /* the first +1 for core header */
 	bytes = nu * sizeof(header_t);
@@ -98,11 +98,11 @@ static header_t *morecore(kmem_t *km, size_t nu)
 	return km->loop_head;
 }
 
-void kfree(void *_km, void *ap) /* kfree() also adds a new core to the circular list */
+void kfree(void* _km, void* ap) /* kfree() also adds a new core to the circular list */
 {
 	header_t *p, *q;
-	kmem_t *km = (kmem_t*)_km;
-	
+	kmem_t* km = (kmem_t*)_km;
+
 	if (!ap) return;
 	if (km == NULL) {
 		free(ap);
@@ -135,7 +135,8 @@ void kfree(void *_km, void *ap) /* kfree() also adds a new core to the circular 
 		p->ptr = q->ptr->ptr;
 	} else if (p + p->size > q->ptr && q->ptr >= p) {
 		panic("[kfree] The end of the allocated block enters a free block.");
-	} else p->ptr = q->ptr; /* backup q->ptr */
+	} else
+		p->ptr = q->ptr; /* backup q->ptr */
 
 	if (q + q->size == p) { /* two adjacent blocks, merge q and p (the other two cases) */
 		q->size += p->size;
@@ -143,12 +144,13 @@ void kfree(void *_km, void *ap) /* kfree() also adds a new core to the circular 
 		km->loop_head = q;
 	} else if (q + q->size > p && p >= q) {
 		panic("[kfree] The end of a free block enters the allocated block.");
-	} else km->loop_head = p, q->ptr = p; /* in two cores, cannot be merged; create a new block in the list */
+	} else
+		km->loop_head = p, q->ptr = p; /* in two cores, cannot be merged; create a new block in the list */
 }
 
-void *kmalloc(void *_km, size_t n_bytes)
+void* kmalloc(void* _km, size_t n_bytes)
 {
-	kmem_t *km = (kmem_t*)_km;
+	kmem_t* km = (kmem_t*)_km;
 	size_t n_units;
 	header_t *p, *q;
 
@@ -160,7 +162,8 @@ void *kmalloc(void *_km, size_t n_bytes)
 		q = km->loop_head = km->base.ptr = &km->base;
 	for (p = q->ptr;; q = p, p = p->ptr) { /* search for a suitable block */
 		if (p->size >= n_units) { /* p->size if the size of current block. This line means the current block is large enough. */
-			if (p->size == n_units) q->ptr = p->ptr; /* no need to split the block */
+			if (p->size == n_units)
+				q->ptr = p->ptr; /* no need to split the block */
 			else { /* split the block. NB: memory is allocated at the end of the block! */
 				p->size -= n_units; /* reduce the size of the free block */
 				p += p->size; /* p points to the allocated block */
@@ -175,10 +178,10 @@ void *kmalloc(void *_km, size_t n_bytes)
 	}
 }
 
-void *kcalloc(void *_km, size_t count, size_t size)
+void* kcalloc(void* _km, size_t count, size_t size)
 {
-	kmem_t *km = (kmem_t*)_km;
-	void *p;
+	kmem_t* km = (kmem_t*)_km;
+	void* p;
 	if (size == 0 || count == 0) return 0;
 	if (km == NULL) return calloc(count, size);
 	p = kmalloc(km, count * size);
@@ -186,13 +189,14 @@ void *kcalloc(void *_km, size_t count, size_t size)
 	return p;
 }
 
-void *krealloc(void *_km, void *ap, size_t n_bytes) // TODO: this can be made more efficient in principle
+void* krealloc(void* _km, void* ap, size_t n_bytes) // TODO: this can be made more efficient in principle
 {
-	kmem_t *km = (kmem_t*)_km;
+	kmem_t* km = (kmem_t*)_km;
 	size_t cap, *p, *q;
 
 	if (n_bytes == 0) {
-		kfree(km, ap); return 0;
+		kfree(km, ap);
+		return 0;
 	}
 	if (km == NULL) return realloc(ap, n_bytes);
 	if (ap == NULL) return kmalloc(km, n_bytes);
@@ -205,10 +209,10 @@ void *krealloc(void *_km, void *ap, size_t n_bytes) // TODO: this can be made mo
 	return q;
 }
 
-void km_stat(const void *_km, km_stat_t *s)
+void km_stat(const void* _km, km_stat_t* s)
 {
-	kmem_t *km = (kmem_t*)_km;
-	header_t *p;
+	kmem_t* km = (kmem_t*)_km;
+	header_t* p;
 	memset(s, 0, sizeof(km_stat_t));
 	if (km == NULL || km->loop_head == NULL) return;
 	for (p = km->loop_head;; p = p->ptr) {
@@ -222,8 +226,8 @@ void km_stat(const void *_km, km_stat_t *s)
 		size_t size = p->size * sizeof(header_t);
 		++s->n_cores;
 		s->capacity += size;
-		s->largest = s->largest > size? s->largest : size;
+		s->largest = s->largest > size ? s->largest : size;
 	}
 
-    s->meta_size = s->n_cores * sizeof(header_t);
+	s->meta_size = s->n_cores * sizeof(header_t);
 }

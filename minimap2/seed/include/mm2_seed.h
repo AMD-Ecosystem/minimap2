@@ -62,13 +62,13 @@ extern "C" {
  * Seed-related constants
  * ============================================================================ */
 
-#define MM_SEED_LONG_JOIN  (1ULL<<40)
-#define MM_SEED_IGNORE     (1ULL<<41)
-#define MM_SEED_TANDEM     (1ULL<<42)
-#define MM_SEED_SELF       (1ULL<<43)
+#define MM_SEED_LONG_JOIN (1ULL << 40)
+#define MM_SEED_IGNORE (1ULL << 41)
+#define MM_SEED_TANDEM (1ULL << 42)
+#define MM_SEED_SELF (1ULL << 43)
 
-#define MM_SEED_SEG_SHIFT  48
-#define MM_SEED_SEG_MASK   (0xffULL<<(MM_SEED_SEG_SHIFT))
+#define MM_SEED_SEG_SHIFT 48
+#define MM_SEED_SEG_MASK (0xffULL << (MM_SEED_SEG_SHIFT))
 
 /* ============================================================================
  * Types
@@ -78,13 +78,13 @@ extern "C" {
  * @brief Seed structure containing minimizer hit information
  */
 typedef struct {
-	uint32_t n;              /**< Number of hits for this minimizer */
-	uint32_t q_pos;          /**< Query position */
-	uint32_t q_span:31;      /**< Query span (k-mer length) */
-	uint32_t flt:1;          /**< Filter flag */
-	uint32_t seg_id:31;      /**< Segment ID */
-	uint32_t is_tandem:1;    /**< Tandem repeat flag */
-	const uint64_t *cr;      /**< Pointer to reference hits */
+	uint32_t n; /**< Number of hits for this minimizer */
+	uint32_t q_pos; /**< Query position */
+	uint32_t q_span : 31; /**< Query span (k-mer length) */
+	uint32_t flt : 1; /**< Filter flag */
+	uint32_t seg_id : 31; /**< Segment ID */
+	uint32_t is_tandem : 1; /**< Tandem repeat flag */
+	const uint64_t* cr; /**< Pointer to reference hits */
 } mm_seed_t;
 
 /* ============================================================================
@@ -120,8 +120,8 @@ typedef struct {
  *
  * Thread safety: Thread-safe when each thread uses its own memory pool.
  */
-MM_SEED_API void mm_map_seed(const mm_idx_t *mi, const mm_mapopt_t *opt,
-                             chain_read_t *read_, mm_stage_timer_t *t_seed, void *km);
+MM_SEED_API void mm_map_seed(const mm_idx_t* mi, const mm_mapopt_t* opt,
+    chain_read_t* read_, mm_stage_timer_t* t_seed, void* km);
 
 #ifdef __cplusplus
 }

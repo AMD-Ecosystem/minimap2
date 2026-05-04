@@ -59,9 +59,9 @@ extern "C" {
  * @param km          Memory pool
  * @return            Reordered anchor array
  */
-mm128_t *mm_chain_dp(int max_dist_x, int max_dist_y, int bw, int max_skip, int max_iter,
-                     int min_cnt, int min_sc, float gap_scale, int is_cdna, int n_segs,
-                     int64_t n, mm128_t *a, int *n_u_, uint64_t **_u, void *km);
+mm128_t* mm_chain_dp(int max_dist_x, int max_dist_y, int bw, int max_skip, int max_iter,
+    int min_cnt, int min_sc, float gap_scale, int is_cdna, int n_segs,
+    int64_t n, mm128_t* a, int* n_u_, uint64_t** _u, void* km);
 
 /**
  * @brief Chain anchors using linear gap penalty DP
@@ -83,10 +83,10 @@ mm128_t *mm_chain_dp(int max_dist_x, int max_dist_y, int bw, int max_skip, int m
  * @param km            Memory pool
  * @return              Reordered anchor array
  */
-mm128_t *mg_lchain_dp(int max_dist_x, int max_dist_y, int bw, int max_skip, int max_iter,
-                      int min_cnt, int min_sc, float chn_pen_gap, float chn_pen_skip,
-                      int is_cdna, int n_segs, int64_t n, mm128_t *a, int *n_u_,
-                      uint64_t **_u, void *km);
+mm128_t* mg_lchain_dp(int max_dist_x, int max_dist_y, int bw, int max_skip, int max_iter,
+    int min_cnt, int min_sc, float chn_pen_gap, float chn_pen_skip,
+    int is_cdna, int n_segs, int64_t n, mm128_t* a, int* n_u_,
+    uint64_t** _u, void* km);
 
 /**
  * @brief Chain anchors using RMQ (Range Maximum Query)
@@ -106,10 +106,10 @@ mm128_t *mg_lchain_dp(int max_dist_x, int max_dist_y, int bw, int max_skip, int 
  * @param km              Memory pool
  * @return                Reordered anchor array
  */
-mm128_t *mg_lchain_rmq(int max_dist, int max_dist_inner, int bw, int max_chn_skip,
-                       int cap_rmq_size, int min_cnt, int min_sc, float chn_pen_gap,
-                       float chn_pen_skip, int64_t n, mm128_t *a, int *n_u_,
-                       uint64_t **_u, void *km);
+mm128_t* mg_lchain_rmq(int max_dist, int max_dist_inner, int bw, int max_chn_skip,
+    int cap_rmq_size, int min_cnt, int min_sc, float chn_pen_gap,
+    float chn_pen_skip, int64_t n, mm128_t* a, int* n_u_,
+    uint64_t** _u, void* km);
 
 /**
  * @brief Main chaining stage entry point - link seed hits into chains
@@ -145,8 +145,8 @@ void mm_map_chain(const mm_idx_t* mi, const mm_mapopt_t* opt,
  * gpu_chain_ctx_t typedef (which aliases the same struct as
  * mm_gpu_chain_ctx_t), so the two declarations are compatible. */
 size_t gpu_chain_ctx_max_anchors(const mm_gpu_chain_ctx_t* ctx);
-int    gpu_chain_ctx_max_reads  (const mm_gpu_chain_ctx_t* ctx);
-int    gpu_chain_ctx_min_n      (const mm_gpu_chain_ctx_t* ctx);
+int gpu_chain_ctx_max_reads(const mm_gpu_chain_ctx_t* ctx);
+int gpu_chain_ctx_min_n(const mm_gpu_chain_ctx_t* ctx);
 
 #ifdef __cplusplus
 }

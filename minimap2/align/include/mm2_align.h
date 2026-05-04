@@ -50,7 +50,7 @@
 #define MM2_ALIGN_H
 
 #include <stdint.h>
-#include "minimap.h"    /* Provides mm_idx_t, mm_mapopt_t, mm_reg1_t */
+#include "minimap.h" /* Provides mm_idx_t, mm_mapopt_t, mm_reg1_t */
 #include "chain_read.h" /* Provides chain_read_t */
 
 #ifdef __cplusplus
@@ -96,9 +96,9 @@ extern "C" {
  * @note The output regs array is allocated by this function and must be
  *       freed by the caller using mm_reg_free().
  */
-MM_ALIGN_API void mm_map_align(const mm_idx_t *mi, const mm_mapopt_t *opt,
-                               chain_read_t *read_, mm_reg1_t **regs, int *n_regs,
-                               mm_stage_timer_t *t_align, void *km);
+MM_ALIGN_API void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
+    chain_read_t* read_, mm_reg1_t** regs, int* n_regs,
+    mm_stage_timer_t* t_align, void* km);
 
 /* ============================================================================
  * Alignment result utilities
@@ -113,7 +113,7 @@ MM_ALIGN_API void mm_map_align(const mm_idx_t *mi, const mm_mapopt_t *opt,
  * @param r  Mapping region with populated p field
  * @return   Event identity (0.0-1.0), or NaN if no alignment
  */
-MM_ALIGN_API double mm_event_identity(const mm_reg1_t *r);
+MM_ALIGN_API double mm_event_identity(const mm_reg1_t* r);
 
 #ifdef __cplusplus
 }

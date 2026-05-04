@@ -23,7 +23,7 @@
 #ifndef SEED_GPU_H
 #define SEED_GPU_H
 
-#include "minimap.h"  /* for mm128_t */
+#include "minimap.h" /* for mm128_t */
 
 #ifdef __cplusplus
 extern "C" {

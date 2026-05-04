@@ -33,88 +33,89 @@
 
 #include "kalloc.h"
 #include "minimap.h"
-#include "mm2_seed.h"    /* For collect_seed_hits, collect_seed_hits_heap wrappers */
-#include "misc.h"        /* For radix_sort_128x */
+#include "mm2_seed.h" /* For collect_seed_hits, collect_seed_hits_heap wrappers */
+#include "misc.h" /* For radix_sort_128x */
 #include "chain_read.h"
 
 /* Chaining Options */
 
 typedef struct {
-    int max_iter, max_dist_x, max_dist_y, max_skip, bw, min_cnt, min_score,
-        is_cdna, n_seg;
-    float chn_pen_gap, chn_pen_skip;
+	int max_iter, max_dist_x, max_dist_y, max_skip, bw, min_cnt, min_score,
+	    is_cdna, n_seg;
+	float chn_pen_gap, chn_pen_skip;
 } Misc;
 
 typedef struct seg_t {
-    size_t start_idx;
-    size_t end_idx;
+	size_t start_idx;
+	size_t end_idx;
 //DEBUG: used for debug plchain_cal_long_seg_range_dis LONG_SEG_RANGE_DIS
-#ifdef DEBUG_VERBOSE 
-    size_t start_segid;
-    size_t end_segid;
+#ifdef DEBUG_VERBOSE
+	size_t start_segid;
+	size_t end_segid;
 #endif // DEBUG_VERBOSE
 } seg_t;
 
 // Build Misc structure with chaining parameters
-static inline Misc build_misc(const mm_idx_t *mi, const mm_mapopt_t *opt, const int64_t qlen_sum, const int n_seg) {
-    int max_chain_gap_qry, max_chain_gap_ref, is_splice = !!(opt->flag & MM_F_SPLICE), is_sr = !!(opt->flag & MM_F_SR);
-    float chn_pen_gap, chn_pen_skip;
+static inline Misc build_misc(const mm_idx_t* mi, const mm_mapopt_t* opt, const int64_t qlen_sum, const int n_seg)
+{
+	int max_chain_gap_qry, max_chain_gap_ref, is_splice = !!(opt->flag & MM_F_SPLICE), is_sr = !!(opt->flag & MM_F_SR);
+	float chn_pen_gap, chn_pen_skip;
 
-    // set max chaining gap on the query and the reference sequence
-    if (is_sr)
-        max_chain_gap_qry = qlen_sum > opt->max_gap ? qlen_sum : opt->max_gap;
-    else
-        max_chain_gap_qry = opt->max_gap;
-    if (opt->max_gap_ref > 0) {
-        max_chain_gap_ref = opt->max_gap_ref; // always honor mm_mapopt_t::max_gap_ref if set
-    } else if (opt->max_frag_len > 0) {
-        max_chain_gap_ref = opt->max_frag_len - qlen_sum;
-        if (max_chain_gap_ref < opt->max_gap) max_chain_gap_ref = opt->max_gap;
-    } else
-        max_chain_gap_ref = opt->max_gap;
+	// set max chaining gap on the query and the reference sequence
+	if (is_sr)
+		max_chain_gap_qry = qlen_sum > opt->max_gap ? qlen_sum : opt->max_gap;
+	else
+		max_chain_gap_qry = opt->max_gap;
+	if (opt->max_gap_ref > 0) {
+		max_chain_gap_ref = opt->max_gap_ref; // always honor mm_mapopt_t::max_gap_ref if set
+	} else if (opt->max_frag_len > 0) {
+		max_chain_gap_ref = opt->max_frag_len - qlen_sum;
+		if (max_chain_gap_ref < opt->max_gap) max_chain_gap_ref = opt->max_gap;
+	} else
+		max_chain_gap_ref = opt->max_gap;
 
-    chn_pen_gap = opt->chain_gap_scale * 0.01 * mi->k;
-    chn_pen_skip = opt->chain_skip_scale * 0.01 * mi->k;
+	chn_pen_gap = opt->chain_gap_scale * 0.01 * mi->k;
+	chn_pen_skip = opt->chain_skip_scale * 0.01 * mi->k;
 
-    Misc misc;
-    misc.max_iter = opt->max_chain_iter;
-    misc.max_dist_y = max_chain_gap_qry;
-    misc.max_dist_x = max_chain_gap_ref;
-    misc.max_skip = opt->max_chain_skip;
-    misc.bw = opt->bw;
-    misc.min_cnt = opt->min_cnt;
-    misc.min_score = opt->min_chain_score;
-    misc.is_cdna = is_splice;
-    misc.n_seg = n_seg;
-    misc.chn_pen_gap = chn_pen_gap;
-    misc.chn_pen_skip = chn_pen_skip;
+	Misc misc;
+	misc.max_iter = opt->max_chain_iter;
+	misc.max_dist_y = max_chain_gap_qry;
+	misc.max_dist_x = max_chain_gap_ref;
+	misc.max_skip = opt->max_chain_skip;
+	misc.bw = opt->bw;
+	misc.min_cnt = opt->min_cnt;
+	misc.min_score = opt->min_chain_score;
+	misc.is_cdna = is_splice;
+	misc.n_seg = n_seg;
+	misc.chn_pen_gap = chn_pen_gap;
+	misc.chn_pen_skip = chn_pen_skip;
 
-    return misc;
+	return misc;
 }
 
 /* GPU stream configuration - all values parsed from a JSON config file.
  * Can also be constructed directly (e.g. in tests) to avoid file I/O. */
 typedef struct {
-    // batch config
-    int min_n;                    // queries with fewer anchors go to CPU
-    size_t max_total_n;           // max anchors per micro batch (0 = auto-detect)
-    int max_read;                 // max reads per micro batch (0 = auto-detect)
-    size_t long_seg_buffer_size;  // max anchors in long segment buffer
-    size_t avg_read_n;            // avg anchors per read (used when auto-detecting)
+	// batch config
+	int min_n; // queries with fewer anchors go to CPU
+	size_t max_total_n; // max anchors per micro batch (0 = auto-detect)
+	int max_read; // max reads per micro batch (0 = auto-detect)
+	size_t long_seg_buffer_size; // max anchors in long segment buffer
+	size_t avg_read_n; // avg anchors per read (used when auto-detecting)
 
-    // range kernel config
-    int range_blockdim;
-    int range_cut_check_anchors;
-    int range_anchor_per_block;
+	// range kernel config
+	int range_blockdim;
+	int range_cut_check_anchors;
+	int range_anchor_per_block;
 
-    // score kernel config
-    int score_micro_batch;
-    int score_mid_blockdim;
-    int score_short_griddim;
-    int score_long_griddim;
-    int score_mid_griddim;
-    int score_long_seg_cutoff;
-    int score_mid_seg_cutoff;
+	// score kernel config
+	int score_micro_batch;
+	int score_mid_blockdim;
+	int score_short_griddim;
+	int score_long_griddim;
+	int score_mid_griddim;
+	int score_long_seg_cutoff;
+	int score_mid_seg_cutoff;
 } gpu_stream_config_t;
 
 #ifdef __cplusplus
@@ -131,11 +132,11 @@ typedef struct mm_gpu_chain_ctx_s gpu_chain_ctx_t;
  * headers). gpu_chain_init must be called before the ctx is used;
  * gpu_chain_free returns it to a zeroed state, after which gpu_chain_dealloc
  * frees the struct itself. dealloc is NULL-safe. */
-gpu_chain_ctx_t *gpu_chain_alloc(void);
-void             gpu_chain_dealloc(gpu_chain_ctx_t *ctx);
+gpu_chain_ctx_t* gpu_chain_alloc(void);
+void gpu_chain_dealloc(gpu_chain_ctx_t* ctx);
 
 // configuration parsing (file path -> config struct)
-gpu_stream_config_t parse_gpu_config(const char *gpu_config_file);
+gpu_stream_config_t parse_gpu_config(const char* gpu_config_file);
 // initialization and cleanup
 //
 // gpu_chain_init now owns the post-derivation batch sizing on the ctx; the
@@ -146,26 +147,26 @@ gpu_stream_config_t parse_gpu_config(const char *gpu_config_file);
 // init no longer touches device __constant__ memory; the chaining Misc
 // parameters are uploaded lazily on the first gpu_chain_submit via the
 // per-device cache, so init does not need a Misc argument at all.
-void gpu_chain_init(gpu_chain_ctx_t *ctx, const gpu_stream_config_t *config,
-                    int n_threads, int n_gpu_workers);
-void gpu_chain_finish(gpu_chain_ctx_t *ctx, const mm_idx_t *mi, const mm_mapopt_t *opt, chain_read_t **batches,
-                        int *num_reads, int num_batch, void *km);  // for stream_gpu
-void gpu_chain_free(gpu_chain_ctx_t *ctx, int n_threads); // for stream_gpu free pinned memory
+void gpu_chain_init(gpu_chain_ctx_t* ctx, const gpu_stream_config_t* config,
+    int n_threads, int n_gpu_workers);
+void gpu_chain_finish(gpu_chain_ctx_t* ctx, const mm_idx_t* mi, const mm_mapopt_t* opt, chain_read_t** batches,
+    int* num_reads, int num_batch, void* km); // for stream_gpu
+void gpu_chain_free(gpu_chain_ctx_t* ctx, int n_threads); // for stream_gpu free pinned memory
 // chaining method
-void gpu_chain_submit(gpu_chain_ctx_t *ctx, const mm_idx_t *mi, const mm_mapopt_t *opt, chain_read_t **in_arr_ptr, int *n_read_ptr, int thread_id, void* km);
+void gpu_chain_submit(gpu_chain_ctx_t* ctx, const mm_idx_t* mi, const mm_mapopt_t* opt, chain_read_t** in_arr_ptr, int* n_read_ptr, int thread_id, void* km);
 
 // Internal getters used by map.c so the chaining pipeline can size per-thread
 // batches without touching mm_mapopt_t::gpu_chain_* (which gpu_chain_init no
 // longer writes). NULL ctx returns 0 (CPU-only fast path).
-size_t gpu_chain_ctx_max_anchors(const gpu_chain_ctx_t *ctx);
-int    gpu_chain_ctx_max_reads  (const gpu_chain_ctx_t *ctx);
-int    gpu_chain_ctx_min_n      (const gpu_chain_ctx_t *ctx);
+size_t gpu_chain_ctx_max_anchors(const gpu_chain_ctx_t* ctx);
+int gpu_chain_ctx_max_reads(const gpu_chain_ctx_t* ctx);
+int gpu_chain_ctx_min_n(const gpu_chain_ctx_t* ctx);
 
 // Pool dimensions resolved by plmem_stream_initialize -- exposed for tests
 // that exercise the worker pool with explicit n_threads / n_gpu_workers and
 // want to assert the values stuck. NULL ctx returns 0.
-int    gpu_chain_ctx_n_workers  (const gpu_chain_ctx_t *ctx);
-int    gpu_chain_ctx_n_threads  (const gpu_chain_ctx_t *ctx);
+int gpu_chain_ctx_n_workers(const gpu_chain_ctx_t* ctx);
+int gpu_chain_ctx_n_threads(const gpu_chain_ctx_t* ctx);
 
 /* Per-device constant-memory upload + cache. See plconst.cu for details.
  *
@@ -201,8 +202,8 @@ int    gpu_chain_ctx_n_threads  (const gpu_chain_ctx_t *ctx);
  * mm_gpu_chain_const_upload_count: process-wide atomic counter of
  *   miss-path uploads since process start; used by tests.
  */
-bool gpu_chain_apply_constants(const gpu_chain_ctx_t *ctx, Misc misc);
-void gpu_chain_release_constants(const gpu_chain_ctx_t *ctx);
+bool gpu_chain_apply_constants(const gpu_chain_ctx_t* ctx, Misc misc);
+void gpu_chain_release_constants(const gpu_chain_ctx_t* ctx);
 uint64_t mm_gpu_chain_const_upload_count(void);
 
 /* Maximum number of concurrent CUDA/HIP devices supported by the per-device
@@ -218,14 +219,14 @@ uint64_t mm_gpu_chain_const_upload_count(void);
 #endif
 
 /* <lchain.c> Chaining backtracking methods */
-uint64_t *mg_chain_backtrack(void *km, int64_t n, const int32_t *f,
-                             const int64_t *p, int32_t *v, int32_t *t,
-                             int32_t min_cnt, int32_t min_sc, int32_t max_drop,
-                             int32_t *n_u_, int32_t *n_v_);
-mm128_t *compact_a(void *km, int32_t n_u, uint64_t *u, int32_t n_v, int32_t *v, mm128_t *a);
+uint64_t* mg_chain_backtrack(void* km, int64_t n, const int32_t* f,
+    const int64_t* p, int32_t* v, int32_t* t,
+    int32_t min_cnt, int32_t min_sc, int32_t max_drop,
+    int32_t* n_u_, int32_t* n_v_);
+mm128_t* compact_a(void* km, int32_t n_u, uint64_t* u, int32_t n_v, int32_t* v, mm128_t* a);
 
 #ifdef __cplusplus
 }
-#endif  // __cplusplus
+#endif // __cplusplus
 
-#endif  // _PLUTILS_H_
+#endif // _PLUTILS_H_

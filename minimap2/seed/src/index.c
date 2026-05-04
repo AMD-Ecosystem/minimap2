@@ -243,7 +243,7 @@ int32_t mm_idx_cal_max_occ(const mm_idx_t* mi, float f)
 	return thres;
 }
 
-void mm_mapopt_update(mm_mapopt_t *opt, const mm_idx_t *mi)
+void mm_mapopt_update(mm_mapopt_t* opt, const mm_idx_t* mi)
 {
 	if ((opt->flag & MM_F_SPLICE_FOR) || (opt->flag & MM_F_SPLICE_REV))
 		opt->flag |= MM_F_SPLICE;

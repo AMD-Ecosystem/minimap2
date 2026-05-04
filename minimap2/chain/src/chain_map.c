@@ -34,7 +34,7 @@
 
 #include "chain_priv.h"
 #include "kalloc.h"
-#include "misc.h"  /* For radix_sort_128x, realtime() */
+#include "misc.h" /* For radix_sort_128x, realtime() */
 #include "mm_log.h"
 #include "mm_profiler.h"
 #include "mm_json_dump.h"
@@ -60,7 +60,7 @@ void mm_map_chain(const mm_idx_t* mi, const mm_mapopt_t* opt,
     chain_read_t* read_, mm_stage_timer_t* t_chain, void* km)
 {
 	MM_PROFILE_CHAIN("mm_map_chain");
-	
+
 	int n_segs = read_->n_seg;
 	const char* qname = read_->seq.name;
 	int* rep_len = &read_->rep_len;
@@ -116,7 +116,7 @@ void mm_map_chain(const mm_idx_t* mi, const mm_mapopt_t* opt,
 
 	chn_pen_gap = opt->chain_gap_scale * 0.01 * mi->k;
 	chn_pen_skip = opt->chain_skip_scale * 0.01 * mi->k;
-	
+
 	if (opt->flag & MM_F_RMQ) {
 		*a = mg_lchain_rmq(opt->max_gap, opt->rmq_inner_dist, opt->bw, opt->max_chain_skip, opt->rmq_size_cap, opt->min_cnt, opt->min_chain_score,
 		    chn_pen_gap, chn_pen_skip, *n_a, *a, n_regs0, u, km);
@@ -209,6 +209,6 @@ void mm_map_chain(const mm_idx_t* mi, const mm_mapopt_t* opt,
 
 	/* JSON dump for test data generation */
 	mm_json_dump_chains(qname, read_, mi);
-	
+
 	MM_PROFILE_RANGE_POP();
 }

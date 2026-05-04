@@ -284,7 +284,7 @@ int main(int argc, char* argv[])
 			opt_min_dp_max = atoi(optarg);
 			break;
 		case 'V': {
-			const mm_version_t *v = mm_version_info();
+			const mm_version_t* v = mm_version_info();
 			mm_print("%s", v->full);
 			return 0;
 		}

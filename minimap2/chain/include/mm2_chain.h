@@ -48,8 +48,8 @@
 #define MM2_CHAIN_H
 
 #include <stdint.h>
-#include "mm2_seed.h"  /* Provides mm128_t, chain_read_t, and other seed types */
-#include "minimap.h"   /* Provides mm_idx_t, mm_mapopt_t */
+#include "mm2_seed.h" /* Provides mm128_t, chain_read_t, and other seed types */
+#include "minimap.h" /* Provides mm_idx_t, mm_mapopt_t */
 
 #ifdef __cplusplus
 extern "C" {

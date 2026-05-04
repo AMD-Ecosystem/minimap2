@@ -34,7 +34,7 @@
 #ifndef SEED_PRIV_H
 #define SEED_PRIV_H
 
-#include "mm2_seed.h"  /* Public API (mm_map_seed) */
+#include "mm2_seed.h" /* Public API (mm_map_seed) */
 
 #ifdef __cplusplus
 extern "C" {
@@ -55,7 +55,7 @@ extern "C" {
  * @param is_hpc  Use homopolymer compression
  * @param p       Output minimizer vector
  */
-void mm_sketch(void *km, const char *str, int len, int w, int k, uint32_t rid, int is_hpc, mm128_v *p);
+void mm_sketch(void* km, const char* str, int len, int w, int k, uint32_t rid, int is_hpc, mm128_v* p);
 
 /**
  * @brief Collect all k-mer minimizers from query sequence(s)
@@ -67,8 +67,8 @@ void mm_sketch(void *km, const char *str, int len, int w, int k, uint32_t rid, i
  * @param sdust_thres SDUST threshold (0 to disable)
  * @param mv          Output vector of minimizers
  */
-void mm_collect_minimizers(void *km, const mm_idx_t *mi, int n_segs, const int *qlens,
-                           const char **seqs, int sdust_thres, mm128_v *mv);
+void mm_collect_minimizers(void* km, const mm_idx_t* mi, int n_segs, const int* qlens,
+    const char** seqs, int sdust_thres, mm128_v* mv);
 
 /**
  * @brief Filter minimizers overlapping low-complexity regions (DUST)
@@ -80,7 +80,7 @@ void mm_collect_minimizers(void *km, const mm_idx_t *mi, int n_segs, const int *
  * @param sdust_thres SDUST threshold (<=0 disables)
  * @return            Number of minimizers after filtering
  */
-int mm_dust_minier(void *km, int n, mm128_t *a, int l_seq, const char *seq, int sdust_thres);
+int mm_dust_minier(void* km, int n, mm128_t* a, int l_seq, const char* seq, int sdust_thres);
 
 /* ============================================================================
  * Seed Collection and Filtering
@@ -93,7 +93,7 @@ int mm_dust_minier(void *km, int n, mm128_t *a, int l_seq, const char *seq, int 
  * @param q_occ_max   Absolute cap on occurrences before filtering
  * @param q_occ_frac  Fractional cap relative to total minimizers
  */
-void mm_seed_mz_flt(void *km, mm128_v *mv, int32_t q_occ_max, float q_occ_frac);
+void mm_seed_mz_flt(void* km, mm128_v* mv, int32_t q_occ_max, float q_occ_frac);
 
 /**
  * @brief Collect all seed matches from index
@@ -103,7 +103,7 @@ void mm_seed_mz_flt(void *km, mm128_v *mv, int32_t q_occ_max, float q_occ_frac);
  * @param n_m_        Output: number of seeds
  * @return            Array of mm_seed_t entries with index lookup results
  */
-mm_seed_t *mm_seed_collect_all(void *km, const mm_idx_t *mi, const mm128_v *mv, int32_t *n_m_);
+mm_seed_t* mm_seed_collect_all(void* km, const mm_idx_t* mi, const mm128_v* mv, int32_t* n_m_);
 
 /**
  * @brief Select seeds based on occurrence thresholds
@@ -114,7 +114,7 @@ mm_seed_t *mm_seed_collect_all(void *km, const mm_idx_t *mi, const mm128_v *mv, 
  * @param max_max_occ Hard maximum occurrence limit
  * @param dist        Distance threshold for selection
  */
-void mm_seed_select(int32_t n, mm_seed_t *a, int len, int max_occ, int max_max_occ, int dist);
+void mm_seed_select(int32_t n, mm_seed_t* a, int len, int max_occ, int max_max_occ, int dist);
 
 /**
  * @brief Collect and filter seed matches
@@ -132,9 +132,9 @@ void mm_seed_select(int32_t n, mm_seed_t *a, int len, int max_occ, int max_max_o
  * @param mini_pos      Output: minimizer positions array
  * @return              Array of filtered seeds
  */
-mm_seed_t *mm_collect_matches(void *km, int *_n_m, int qlen, int max_occ, int max_max_occ, int dist,
-                              const mm_idx_t *mi, const mm128_v *mv, int64_t *n_a, int *rep_len,
-                              int *n_mini_pos, uint64_t **mini_pos);
+mm_seed_t* mm_collect_matches(void* km, int* _n_m, int qlen, int max_occ, int max_max_occ, int dist,
+    const mm_idx_t* mi, const mm128_v* mv, int64_t* n_a, int* rep_len,
+    int* n_mini_pos, uint64_t** mini_pos);
 
 /* ============================================================================
  * Seed Hit Collection (Sorting Strategies)
@@ -155,10 +155,10 @@ mm_seed_t *mm_collect_matches(void *km, int *_n_m, int qlen, int max_occ, int ma
  * @param mini_pos    Output: minimizer positions array
  * @return            Array of seed anchors
  */
-mm128_t *collect_seed_hits_heap(void *km, const mm_mapopt_t *opt, int max_occ,
-                                const mm_idx_t *mi, const char *qname, const mm128_v *mv,
-                                int qlen, int64_t *n_a, int *rep_len,
-                                int *n_mini_pos, uint64_t **mini_pos);
+mm128_t* collect_seed_hits_heap(void* km, const mm_mapopt_t* opt, int max_occ,
+    const mm_idx_t* mi, const char* qname, const mm128_v* mv,
+    int qlen, int64_t* n_a, int* rep_len,
+    int* n_mini_pos, uint64_t** mini_pos);
 
 /**
  * @brief Collect seed hits using radix sort
@@ -175,10 +175,10 @@ mm128_t *collect_seed_hits_heap(void *km, const mm_mapopt_t *opt, int max_occ,
  * @param mini_pos    Output: minimizer positions array
  * @return            Array of sorted seed anchors
  */
-mm128_t *collect_seed_hits(void *km, const mm_mapopt_t *opt, int max_occ,
-                           const mm_idx_t *mi, const char *qname, const mm128_v *mv,
-                           int qlen, int64_t *n_a, int *rep_len,
-                           int *n_mini_pos, uint64_t **mini_pos);
+mm128_t* collect_seed_hits(void* km, const mm_mapopt_t* opt, int max_occ,
+    const mm_idx_t* mi, const char* qname, const mm128_v* mv,
+    int qlen, int64_t* n_a, int* rep_len,
+    int* n_mini_pos, uint64_t** mini_pos);
 
 #ifdef __cplusplus
 }

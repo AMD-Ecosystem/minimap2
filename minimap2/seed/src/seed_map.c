@@ -69,10 +69,10 @@
  *   - seq.qlen_sum: Sum of query lengths
  */
 void mm_map_seed(const mm_idx_t* mi, const mm_mapopt_t* opt,
-                 chain_read_t* read_, mm_stage_timer_t* t_seed, void* km)
+    chain_read_t* read_, mm_stage_timer_t* t_seed, void* km)
 {
 	MM_PROFILE_SEED("mm_map_seed");
-	
+
 	int n_segs = read_->n_seg;
 	const int* qlens = read_->qlens;
 	const char** seqs = read_->qseqs;
@@ -136,17 +136,17 @@ void mm_map_seed(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	/* Stage 1c: Collect seed hits using heap or radix sort */
 	if (opt->flag & MM_F_HEAP_SORT)
 		*a = collect_seed_hits_heap(km, opt, opt->mid_occ, mi, qname, &mv,
-		                            *qlen_sum, n_a, rep_len, n_mini_pos, mini_pos);
+		    *qlen_sum, n_a, rep_len, n_mini_pos, mini_pos);
 	else
 		*a = collect_seed_hits(km, opt, opt->mid_occ, mi, qname, &mv,
-		                       *qlen_sum, n_a, rep_len, n_mini_pos, mini_pos);
+		    *qlen_sum, n_a, rep_len, n_mini_pos, mini_pos);
 
 	/* Debug output: print seeds when --print-seed is used */
 	if (mm_dbg_flag & MM_DBG_PRINT_SEED) {
 		mm_log_debug("RS\t%d", *rep_len);
 		for (i = 0; i < *n_a; ++i)
-			mm_log_debug("SD\t%s\t%d\t%c\t%d\t%d\t%d", mi->seq[(*a)[i].x<<1>>33].name, (int32_t)(*a)[i].x, "+-"[(*a)[i].x>>63], (int32_t)(*a)[i].y, (int32_t)((*a)[i].y>>32&0xff),
-			    i == 0 ? 0 : ((int32_t)(*a)[i].y - (int32_t)(*a)[i-1].y) - ((int32_t)(*a)[i].x - (int32_t)(*a)[i-1].x));
+			mm_log_debug("SD\t%s\t%d\t%c\t%d\t%d\t%d", mi->seq[(*a)[i].x << 1 >> 33].name, (int32_t)(*a)[i].x, "+-"[(*a)[i].x >> 63], (int32_t)(*a)[i].y, (int32_t)((*a)[i].y >> 32 & 0xff),
+			    i == 0 ? 0 : ((int32_t)(*a)[i].y - (int32_t)(*a)[i - 1].y) - ((int32_t)(*a)[i].x - (int32_t)(*a)[i - 1].x));
 	}
 
 	read_->n_minimizers = (int)mv.n;
@@ -183,6 +183,6 @@ void mm_map_seed(const mm_idx_t* mi, const mm_mapopt_t* opt,
 
 	/* Update timer */
 	mm_stage_timer_record(t_seed, realtime() - t1);
-	
+
 	MM_PROFILE_RANGE_POP();
 }

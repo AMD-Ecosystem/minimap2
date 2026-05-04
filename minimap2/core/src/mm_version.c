@@ -55,22 +55,22 @@
 // ---- Static version info struct, populated at compile time ----
 
 static const mm_version_t _mm_version_info = {
-	.major      = MM_VERSION_MAJOR,
-	.minor      = MM_VERSION_MINOR,
-	.patch      = MM_VERSION_PATCH,
-	.full       = MM_VERSION_FULL,
-	.prerelease = MM_VERSION_PRERELEASE,
-	.git_hash   = MM_GIT_HASH,
-	.git_short  = MM_GIT_HASH_SHORT,
-	.git_dirty  = MM_GIT_DIRTY,
+    .major = MM_VERSION_MAJOR,
+    .minor = MM_VERSION_MINOR,
+    .patch = MM_VERSION_PATCH,
+    .full = MM_VERSION_FULL,
+    .prerelease = MM_VERSION_PRERELEASE,
+    .git_hash = MM_GIT_HASH,
+    .git_short = MM_GIT_HASH_SHORT,
+    .git_dirty = MM_GIT_DIRTY,
 };
 
-const char *mm_version(void)
+const char* mm_version(void)
 {
 	return MM_VERSION_FULL;
 }
 
-const mm_version_t *mm_version_info(void)
+const mm_version_t* mm_version_info(void)
 {
 	return &_mm_version_info;
 }

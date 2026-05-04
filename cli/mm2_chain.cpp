@@ -290,7 +290,7 @@ int main(int argc, char* argv[])
 			output_path = optarg;
 			break;
 		case 'V': {
-			const mm_version_t *v = mm_version_info();
+			const mm_version_t* v = mm_version_info();
 			mm_print("%s", v->full);
 			return 0;
 		}
@@ -389,7 +389,7 @@ int main(int argc, char* argv[])
 		 * MM_ENABLE_HIP), or GPU init failure inside the chain library.
 		 * Warn loudly so the user knows they're silently on the CPU path. */
 		mm_log_warn("GPU chaining requested (--gpu-chain) but ctx init returned NULL; "
-		            "falling back to CPU. Check --gpu-cfg path and that this is a GPU-enabled build.");
+			    "falling back to CPU. Check --gpu-cfg path and that this is a GPU-enabled build.");
 	}
 
 	/* Create output JSON */

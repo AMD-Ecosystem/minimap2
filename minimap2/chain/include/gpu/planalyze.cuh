@@ -36,8 +36,8 @@
 
 
 #ifdef DEBUG_CHECK
-void planalyze_short_kernel(const gpu_worker_t *w, int uid, float throughput[]);
-void planalyze_long_kernel(const gpu_worker_t *w, float* throughput);
+void planalyze_short_kernel(const gpu_worker_t* w, int uid, float throughput[]);
+void planalyze_long_kernel(const gpu_worker_t* w, float* throughput);
 #endif // DEBUG_CHECK
 
 #endif // __PLANALYZE_H__

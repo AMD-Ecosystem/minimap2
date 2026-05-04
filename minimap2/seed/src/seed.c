@@ -54,13 +54,13 @@ void mm_seed_mz_flt(void* km, mm128_v* mv, int32_t q_occ_max, float q_occ_frac)
 		return;
 	}
 	KMALLOC(km, a, mv->n);
-	#ifdef MM_ENABLE_SEED_GPU
+#ifdef MM_ENABLE_SEED_GPU
 	mm_copy_mz_gpu(a, mv->a, mv->n);
-	#else
+#else
 	for (i = 0; i < mv->n; ++i)
 		a[i].x = mv->a[i].x, a[i].y = i;
-	#endif
-	radix_sort_128x(a, a + mv->n);//sort
+#endif
+	radix_sort_128x(a, a + mv->n); //sort
 	for (st = 0, i = 1; i <= mv->n; ++i) { //filter minimizers
 		if (i == mv->n || a[i].x != a[st].x) {
 			int32_t cnt = i - st;
@@ -274,8 +274,8 @@ int mm_dust_minier(void* km, int n, mm128_t* a, int l_seq, const char* seq, int 
  * @param sdust_thres SDUST threshold (0 to disable)
  * @param mv output vector of mm128_t minimizers
  */
-void mm_collect_minimizers(void* km, const mm_idx_t* mi, int n_segs, const int* qlens, 
-                           const char** seqs, int sdust_thres, mm128_v* mv)
+void mm_collect_minimizers(void* km, const mm_idx_t* mi, int n_segs, const int* qlens,
+    const char** seqs, int sdust_thres, mm128_v* mv)
 {
 	MM_PROFILE_SEED("collect_minimizers");
 	int i, n, sum = 0;
@@ -347,9 +347,9 @@ static inline int skip_seed(int flag, uint64_t r, const mm_seed_t* q, const char
  * @return mm128_t array of seed anchors
  */
 mm128_t* collect_seed_hits_heap(void* km, const mm_mapopt_t* opt, int max_occ,
-                                   const mm_idx_t* mi, const char* qname, const mm128_v* mv, 
-                                   int qlen, int64_t* n_a, int* rep_len,
-                                   int* n_mini_pos, uint64_t** mini_pos)
+    const mm_idx_t* mi, const char* qname, const mm128_v* mv,
+    int qlen, int64_t* n_a, int* rep_len,
+    int* n_mini_pos, uint64_t** mini_pos)
 {
 	MM_PROFILE_SEED("collect_hits_heap");
 	int i, n_m, heap_size = 0;
@@ -434,9 +434,9 @@ mm128_t* collect_seed_hits_heap(void* km, const mm_mapopt_t* opt, int max_occ,
  * @return mm128_t array of sorted seed anchors
  */
 mm128_t* collect_seed_hits(void* km, const mm_mapopt_t* opt, int max_occ,
-                              const mm_idx_t* mi, const char* qname, const mm128_v* mv, 
-                              int qlen, int64_t* n_a, int* rep_len,
-                              int* n_mini_pos, uint64_t** mini_pos)
+    const mm_idx_t* mi, const char* qname, const mm128_v* mv,
+    int qlen, int64_t* n_a, int* rep_len,
+    int* n_mini_pos, uint64_t** mini_pos)
 {
 	MM_PROFILE_SEED("collect_hits_radix");
 	int i, n_m;

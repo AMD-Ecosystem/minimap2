@@ -41,10 +41,11 @@
  * Get all test data loaded from JSON files.
  * Returns pointers to MappingTestData structures.
  */
-inline std::vector<const MappingTestData*> getAllTestData() {
-    TestDataRegistry& registry = TestDataRegistry::getInstance();
-    registry.loadAll();
-    return registry.getMappingTestDataPointers();
+inline std::vector<const MappingTestData*> getAllTestData()
+{
+	TestDataRegistry& registry = TestDataRegistry::getInstance();
+	registry.loadAll();
+	return registry.getMappingTestDataPointers();
 }
 
 // ============================================================================
@@ -59,12 +60,13 @@ inline std::vector<const MappingTestData*> getAllTestData() {
 /**
  * Get test data entries that have expected anchors.
  */
-inline std::vector<const MappingTestData*> getTestDataWithAnchors() {
-    std::vector<const MappingTestData*> result;
-    for (auto* td : getAllTestData()) {
-        if (td && td->hasAnchors()) result.push_back(td);
-    }
-    return result;
+inline std::vector<const MappingTestData*> getTestDataWithAnchors()
+{
+	std::vector<const MappingTestData*> result;
+	for (auto* td : getAllTestData()) {
+		if (td && td->hasAnchors()) result.push_back(td);
+	}
+	return result;
 }
 
 /**
@@ -72,23 +74,25 @@ inline std::vector<const MappingTestData*> getTestDataWithAnchors() {
  * Chain-stage parameterized tests require both: anchors drive the pipeline and
  * chains are compared against the expected baseline.
  */
-inline std::vector<const MappingTestData*> getTestDataWithChains() {
-    std::vector<const MappingTestData*> result;
-    for (auto* td : getAllTestData()) {
-        if (td && td->hasChains() && td->hasAnchors()) result.push_back(td);
-    }
-    return result;
+inline std::vector<const MappingTestData*> getTestDataWithChains()
+{
+	std::vector<const MappingTestData*> result;
+	for (auto* td : getAllTestData()) {
+		if (td && td->hasChains() && td->hasAnchors()) result.push_back(td);
+	}
+	return result;
 }
 
 /**
  * Get test data entries that have expected alignments.
  */
-inline std::vector<const MappingTestData*> getTestDataWithAlignments() {
-    std::vector<const MappingTestData*> result;
-    for (auto* td : getAllTestData()) {
-        if (td && td->hasAlignments()) result.push_back(td);
-    }
-    return result;
+inline std::vector<const MappingTestData*> getTestDataWithAlignments()
+{
+	std::vector<const MappingTestData*> result;
+	for (auto* td : getAllTestData()) {
+		if (td && td->hasAlignments()) result.push_back(td);
+	}
+	return result;
 }
 
 /**
@@ -96,12 +100,13 @@ inline std::vector<const MappingTestData*> getTestDataWithAlignments() {
  * Used by tests that exercise a GPU/CPU pipeline starting from seeding and
  * compare the final alignment against the baseline.
  */
-inline std::vector<const MappingTestData*> getTestDataWithAlignmentsAndAnchors() {
-    std::vector<const MappingTestData*> result;
-    for (auto* td : getAllTestData()) {
-        if (td && td->hasAlignments() && td->hasAnchors()) result.push_back(td);
-    }
-    return result;
+inline std::vector<const MappingTestData*> getTestDataWithAlignmentsAndAnchors()
+{
+	std::vector<const MappingTestData*> result;
+	for (auto* td : getAllTestData()) {
+		if (td && td->hasAlignments() && td->hasAnchors()) result.push_back(td);
+	}
+	return result;
 }
 
 #endif // TEST_DATA_H

@@ -30,7 +30,7 @@
 #include "chain_priv.h"
 #include "mm_profiler.h"
 
-static int64_t mg_chain_bk_end(int32_t max_drop, const mm128_t *z, const int32_t *f, const int64_t *p, int32_t *t, int64_t k)
+static int64_t mg_chain_bk_end(int32_t max_drop, const mm128_t* z, const int32_t* f, const int64_t* p, int32_t* t, int64_t k)
 {
 	int64_t i = z[k].y, end_i = -1, max_i = i;
 	int32_t max_s = 0;
@@ -39,20 +39,22 @@ static int64_t mg_chain_bk_end(int32_t max_drop, const mm128_t *z, const int32_t
 		int32_t s;
 		t[i] = 2;
 		end_i = i = p[i];
-		s = i < 0? z[k].x : (int32_t)z[k].x - f[i];
-		if (s > max_s) max_s = s, max_i = i;
-		else if (max_s - s > max_drop) break;
+		s = i < 0 ? z[k].x : (int32_t)z[k].x - f[i];
+		if (s > max_s)
+			max_s = s, max_i = i;
+		else if (max_s - s > max_drop)
+			break;
 	} while (i >= 0 && t[i] == 0);
 	for (i = z[k].y; i >= 0 && i != end_i; i = p[i]) // reset modified t[]
 		t[i] = 0;
 	return max_i;
 }
 
-uint64_t *mg_chain_backtrack(void *km, int64_t n, const int32_t *f, const int64_t *p, int32_t *v, int32_t *t, int32_t min_cnt, int32_t min_sc, int32_t max_drop, int32_t *n_u_, int32_t *n_v_)
+uint64_t* mg_chain_backtrack(void* km, int64_t n, const int32_t* f, const int64_t* p, int32_t* v, int32_t* t, int32_t min_cnt, int32_t min_sc, int32_t max_drop, int32_t* n_u_, int32_t* n_v_)
 {
 	MM_PROFILE_CHAIN("chain_backtrack");
-	mm128_t *z;
-	uint64_t *u;
+	mm128_t* z;
+	uint64_t* u;
 	int64_t i, k, n_z, n_v;
 	int32_t n_u;
 
@@ -73,10 +75,11 @@ uint64_t *mg_chain_backtrack(void *km, int64_t n, const int32_t *f, const int64_
 			end_i = mg_chain_bk_end(max_drop, z, f, p, t, k);
 			for (i = z[k].y; i != end_i; i = p[i])
 				++n_v, t[i] = 1;
-			sc = i < 0? z[k].x : (int32_t)z[k].x - f[i];
+			sc = i < 0 ? z[k].x : (int32_t)z[k].x - f[i];
 			if (sc >= min_sc && n_v > n_v0 && n_v - n_v0 >= min_cnt)
 				++n_u;
-			else n_v = n_v0;
+			else
+				n_v = n_v0;
 		}
 	}
 	KMALLOC(km, u, n_u);
@@ -88,10 +91,11 @@ uint64_t *mg_chain_backtrack(void *km, int64_t n, const int32_t *f, const int64_
 			end_i = mg_chain_bk_end(max_drop, z, f, p, t, k);
 			for (i = z[k].y; i != end_i; i = p[i])
 				v[n_v++] = i, t[i] = 1;
-			sc = i < 0? z[k].x : (int32_t)z[k].x - f[i];
+			sc = i < 0 ? z[k].x : (int32_t)z[k].x - f[i];
 			if (sc >= min_sc && n_v > n_v0 && n_v - n_v0 >= min_cnt)
 				u[n_u++] = (uint64_t)sc << 32 | (n_v - n_v0);
-			else n_v = n_v0;
+			else
+				n_v = n_v0;
 		}
 	}
 	kfree(km, z);
@@ -101,10 +105,10 @@ uint64_t *mg_chain_backtrack(void *km, int64_t n, const int32_t *f, const int64_
 	return u;
 }
 
-mm128_t *compact_a(void *km, int32_t n_u, uint64_t *u, int32_t n_v, int32_t *v, mm128_t *a)
+mm128_t* compact_a(void* km, int32_t n_u, uint64_t* u, int32_t n_v, int32_t* v, mm128_t* a)
 {
 	mm128_t *b, *w;
-	uint64_t *u2;
+	uint64_t* u2;
 	int64_t i, j, k;
 
 	// write the result to b[]
@@ -119,7 +123,7 @@ mm128_t *compact_a(void *km, int32_t n_u, uint64_t *u, int32_t n_v, int32_t *v, 
 	// sort u[] and a[] by the target position, such that adjacent chains may be joined
 	KMALLOC(km, w, n_u);
 	for (i = k = 0; i < n_u; ++i) {
-		w[i].x = b[k].x, w[i].y = (uint64_t)k<<32|i;
+		w[i].x = b[k].x, w[i].y = (uint64_t)k << 32 | i;
 		k += (int32_t)u[i];
 	}
 	radix_sort_128x(w, w + n_u);
@@ -127,16 +131,18 @@ mm128_t *compact_a(void *km, int32_t n_u, uint64_t *u, int32_t n_v, int32_t *v, 
 	for (i = k = 0; i < n_u; ++i) {
 		int32_t j = (int32_t)w[i].y, n = (int32_t)u[j];
 		u2[i] = u[j];
-		memcpy(&a[k], &b[w[i].y>>32], n * sizeof(mm128_t));
+		memcpy(&a[k], &b[w[i].y >> 32], n * sizeof(mm128_t));
 		k += n;
 	}
 	memcpy(u, u2, n_u * 8);
 	memcpy(b, a, k * sizeof(mm128_t)); // write _a_ to _b_ and deallocate _a_ because _a_ is oversized, sometimes a lot
-	kfree(km, a); kfree(km, w); kfree(km, u2);
+	kfree(km, a);
+	kfree(km, w);
+	kfree(km, u2);
 	return b;
 }
 
-static inline int32_t comput_sc(const mm128_t *ai, const mm128_t *aj, int32_t max_dist_x, int32_t max_dist_y, int32_t bw, float chn_pen_gap, float chn_pen_skip, int is_cdna, int n_seg)
+static inline int32_t comput_sc(const mm128_t* ai, const mm128_t* aj, int32_t max_dist_x, int32_t max_dist_y, int32_t bw, float chn_pen_gap, float chn_pen_skip, int is_cdna, int n_seg)
 {
 	int32_t dq = (int32_t)ai->y - (int32_t)aj->y, dr, dd, dg, q_span, sc;
 	int32_t sidi = (ai->y & MM_SEED_SEG_MASK) >> MM_SEED_SEG_SHIFT;
@@ -144,21 +150,25 @@ static inline int32_t comput_sc(const mm128_t *ai, const mm128_t *aj, int32_t ma
 	if (dq <= 0 || dq > max_dist_x) return INT32_MIN;
 	dr = (int32_t)(ai->x - aj->x);
 	if (sidi == sidj && (dr == 0 || dq > max_dist_y)) return INT32_MIN;
-	dd = dr > dq? dr - dq : dq - dr;
+	dd = dr > dq ? dr - dq : dq - dr;
 	if (sidi == sidj && dd > bw) return INT32_MIN;
 	if (n_seg > 1 && !is_cdna && sidi == sidj && dr > max_dist_y) return INT32_MIN;
-	dg = dr < dq? dr : dq;
-	q_span = aj->y>>32&0xff;
-	sc = q_span < dg? q_span : dg;
+	dg = dr < dq ? dr : dq;
+	q_span = aj->y >> 32 & 0xff;
+	sc = q_span < dg ? q_span : dg;
 	if (dd || dg > q_span) {
 		float lin_pen, log_pen;
 		lin_pen = chn_pen_gap * (float)dd + chn_pen_skip * (float)dg;
-		log_pen = dd >= 1? mg_log2(dd + 1) : 0.0f; // mg_log2() only works for dd>=2
+		log_pen = dd >= 1 ? mg_log2(dd + 1) : 0.0f; // mg_log2() only works for dd>=2
 		if (is_cdna || sidi != sidj) {
-			if (sidi != sidj && dr == 0) ++sc; // possibly due to overlapping paired ends; give a minor bonus
-			else if (dr > dq || sidi != sidj) sc -= (int)(lin_pen < log_pen? lin_pen : log_pen); // deletion or jump between paired ends
-			else sc -= (int)(lin_pen + .5f * log_pen);
-		} else sc -= (int)(lin_pen + .5f * log_pen);
+			if (sidi != sidj && dr == 0)
+				++sc; // possibly due to overlapping paired ends; give a minor bonus
+			else if (dr > dq || sidi != sidj)
+				sc -= (int)(lin_pen < log_pen ? lin_pen : log_pen); // deletion or jump between paired ends
+			else
+				sc -= (int)(lin_pen + .5f * log_pen);
+		} else
+			sc -= (int)(lin_pen + .5f * log_pen);
 	}
 	return sc;
 }
@@ -171,13 +181,13 @@ static inline int32_t comput_sc(const mm128_t *ai, const mm128_t *aj, int32_t ma
  *   u[]: score<<32 | #anchors (sum of lower 32 bits of u[] is the returned length of a[])
  * input a[] is deallocated on return
  */
-mm128_t *mg_lchain_dp(int max_dist_x, int max_dist_y, int bw, int max_skip, int max_iter, int min_cnt, int min_sc, float chn_pen_gap, float chn_pen_skip,
-					  int is_cdna, int n_seg, int64_t n, mm128_t *a, int *n_u_, uint64_t **_u, void *km)
+mm128_t* mg_lchain_dp(int max_dist_x, int max_dist_y, int bw, int max_skip, int max_iter, int min_cnt, int min_sc, float chn_pen_gap, float chn_pen_skip,
+    int is_cdna, int n_seg, int64_t n, mm128_t* a, int* n_u_, uint64_t** _u, void* km)
 { // TODO: make sure this works when n has more than 32 bits
 	MM_PROFILE_CHAIN("lchain_dp");
 	int32_t *f, *t, *v, n_u, n_v, mmax_f = 0, max_drop = bw;
 	int64_t *p, i, j, max_ii, st = 0, n_iter = 0;
-	uint64_t *u;
+	uint64_t* u;
 
 	if (_u) *_u = 0, *n_u_ = 0;
 	if (n == 0 || a == 0) {
@@ -194,9 +204,9 @@ mm128_t *mg_lchain_dp(int max_dist_x, int max_dist_y, int bw, int max_skip, int 
 
 	// fill the score and backtrack arrays
 	for (i = 0, max_ii = -1; i < n; ++i) {
-        int64_t max_j = -1, end_j;
-        int32_t max_f = a[i].y>>32&0xff, n_skip = 0;
-		while (st < i && (a[i].x>>32 != a[st].x>>32 || a[i].x > a[st].x + max_dist_x)) ++st;
+		int64_t max_j = -1, end_j;
+		int32_t max_f = a[i].y >> 32 & 0xff, n_skip = 0;
+		while (st < i && (a[i].x >> 32 != a[st].x >> 32 || a[i].x > a[st].x + max_dist_x)) ++st;
 		if (i - st > max_iter) st = i - max_iter;
 		for (j = i - 1; j >= st; --j) {
 			int32_t sc;
@@ -227,7 +237,7 @@ mm128_t *mg_lchain_dp(int max_dist_x, int max_dist_y, int bw, int max_skip, int 
 				max_f = tmp + f[max_ii], max_j = max_ii;
 		}
 		f[i] = max_f, p[i] = max_j;
-		v[i] = max_j >= 0 && v[max_j] > max_f? v[max_j] : max_f; // v[] keeps the peak score up to i; f[] is the score ending at i, not always the peak
+		v[i] = max_j >= 0 && v[max_j] > max_f ? v[max_j] : max_f; // v[] keeps the peak score up to i; f[] is the score ending at i, not always the peak
 		if (max_ii < 0 || (a[i].x - a[max_ii].x <= (int64_t)max_dist_x && f[max_ii] < f[i]))
 			max_ii = i;
 		if (mmax_f < max_f) mmax_f = max_f;
@@ -235,13 +245,16 @@ mm128_t *mg_lchain_dp(int max_dist_x, int max_dist_y, int bw, int max_skip, int 
 
 	u = mg_chain_backtrack(km, n, f, p, v, t, min_cnt, min_sc, max_drop, &n_u, &n_v);
 	*n_u_ = n_u, *_u = u; // NB: note that u[] may not be sorted by score here
-	kfree(km, p); kfree(km, f); kfree(km, t);
+	kfree(km, p);
+	kfree(km, f);
+	kfree(km, t);
 	if (n_u == 0) {
-		kfree(km, a); kfree(km, v);
+		kfree(km, a);
+		kfree(km, v);
 		MM_PROFILE_RANGE_POP();
 		return 0;
 	}
-	mm128_t *result = compact_a(km, n_u, u, n_v, v, a);
+	mm128_t* result = compact_a(km, n_u, u, n_v, v, a);
 	MM_PROFILE_RANGE_POP();
 	return result;
 }
@@ -250,43 +263,45 @@ typedef struct lc_elem_s {
 	int32_t y;
 	int64_t i;
 	double pri;
-	KRMQ_HEAD(struct lc_elem_s) head;
+	KRMQ_HEAD(struct lc_elem_s)
+	head;
 } lc_elem_t;
 
-#define lc_elem_cmp(a, b) ((a)->y < (b)->y? -1 : (a)->y > (b)->y? 1 : ((a)->i > (b)->i) - ((a)->i < (b)->i))
+#define lc_elem_cmp(a, b) ((a)->y < (b)->y ? -1 : (a)->y > (b)->y ? 1 \
+								  : ((a)->i > (b)->i) - ((a)->i < (b)->i))
 #define lc_elem_lt2(a, b) ((a)->pri < (b)->pri)
 KRMQ_INIT(lc_elem, lc_elem_t, head, lc_elem_cmp, lc_elem_lt2)
 
 KALLOC_POOL_INIT(rmq, lc_elem_t)
 
-static inline int32_t comput_sc_simple(const mm128_t *ai, const mm128_t *aj, float chn_pen_gap, float chn_pen_skip, int32_t *exact, int32_t *width)
+static inline int32_t comput_sc_simple(const mm128_t* ai, const mm128_t* aj, float chn_pen_gap, float chn_pen_skip, int32_t* exact, int32_t* width)
 {
 	int32_t dq = (int32_t)ai->y - (int32_t)aj->y, dr, dd, dg, q_span, sc;
 	dr = (int32_t)(ai->x - aj->x);
-	*width = dd = dr > dq? dr - dq : dq - dr;
-	dg = dr < dq? dr : dq;
-	q_span = aj->y>>32&0xff;
-	sc = q_span < dg? q_span : dg;
+	*width = dd = dr > dq ? dr - dq : dq - dr;
+	dg = dr < dq ? dr : dq;
+	q_span = aj->y >> 32 & 0xff;
+	sc = q_span < dg ? q_span : dg;
 	if (exact) *exact = (dd == 0 && dg <= q_span);
 	if (dd || dq > q_span) {
 		float lin_pen, log_pen;
 		lin_pen = chn_pen_gap * (float)dd + chn_pen_skip * (float)dg;
-		log_pen = dd >= 1? mg_log2(dd + 1) : 0.0f; // mg_log2() only works for dd>=2
+		log_pen = dd >= 1 ? mg_log2(dd + 1) : 0.0f; // mg_log2() only works for dd>=2
 		sc -= (int)(lin_pen + .5f * log_pen);
 	}
 	return sc;
 }
 
-mm128_t *mg_lchain_rmq(int max_dist, int max_dist_inner, int bw, int max_chn_skip, int cap_rmq_size, int min_cnt, int min_sc, float chn_pen_gap, float chn_pen_skip,
-					   int64_t n, mm128_t *a, int *n_u_, uint64_t **_u, void *km)
+mm128_t* mg_lchain_rmq(int max_dist, int max_dist_inner, int bw, int max_chn_skip, int cap_rmq_size, int min_cnt, int min_sc, float chn_pen_gap, float chn_pen_skip,
+    int64_t n, mm128_t* a, int* n_u_, uint64_t** _u, void* km)
 {
 	MM_PROFILE_CHAIN("lchain_rmq");
-	int32_t *f,*t, *v, n_u, n_v, mmax_f = 0, max_rmq_size = 0, max_drop = bw;
+	int32_t *f, *t, *v, n_u, n_v, mmax_f = 0, max_rmq_size = 0, max_drop = bw;
 	int64_t *p, i, i0, st = 0, st_inner = 0, n_iter = 0;
-	uint64_t *u;
+	uint64_t* u;
 	lc_elem_t *root = 0, *root_inner = 0;
-	void *mem_mp = 0;
-	kmp_rmq_t *mp;
+	void* mem_mp = 0;
+	kmp_rmq_t* mp;
 
 	if (_u) *_u = 0, *n_u_ = 0;
 	if (n == 0 || a == 0) {
@@ -305,7 +320,7 @@ mm128_t *mg_lchain_rmq(int max_dist, int max_dist_inner, int bw, int max_chn_ski
 	// fill the score and backtrack arrays
 	for (i = i0 = 0; i < n; ++i) {
 		int64_t max_j = -1;
-		int32_t q_span = a[i].y>>32&0xff, max_f = q_span;
+		int32_t q_span = a[i].y >> 32 & 0xff, max_f = q_span;
 		lc_elem_t s, *q, *r, lo, hi;
 		// add in-range anchors
 		if (i0 < i && a[i0].x != a[i].x) {
@@ -323,7 +338,7 @@ mm128_t *mg_lchain_rmq(int max_dist, int max_dist_inner, int bw, int max_chn_ski
 			i0 = i;
 		}
 		// get rid of active chains out of range
-		while (st < i && (a[i].x>>32 != a[st].x>>32 || a[i].x > a[st].x + max_dist || krmq_size(head, root) > cap_rmq_size)) {
+		while (st < i && (a[i].x >> 32 != a[st].x >> 32 || a[i].x > a[st].x + max_dist || krmq_size(head, root) > cap_rmq_size)) {
 			s.y = (int32_t)a[st].y, s.i = st;
 			if ((q = krmq_find(lc_elem, root, &s, 0)) != 0) {
 				q = krmq_erase(lc_elem, &root, q, 0);
@@ -331,8 +346,8 @@ mm128_t *mg_lchain_rmq(int max_dist, int max_dist_inner, int bw, int max_chn_ski
 			}
 			++st;
 		}
-		if (max_dist_inner > 0)  { // similar to the block above, but applied to the inner tree
-			while (st_inner < i && (a[i].x>>32 != a[st_inner].x>>32 || a[i].x > a[st_inner].x + max_dist_inner || krmq_size(head, root_inner) > cap_rmq_size)) {
+		if (max_dist_inner > 0) { // similar to the block above, but applied to the inner tree
+			while (st_inner < i && (a[i].x >> 32 != a[st_inner].x >> 32 || a[i].x > a[st_inner].x + max_dist_inner || krmq_size(head, root_inner) > cap_rmq_size)) {
 				s.y = (int32_t)a[st_inner].y, s.i = st_inner;
 				if ((q = krmq_find(lc_elem, root_inner, &s, 0)) != 0) {
 					q = krmq_erase(lc_elem, &root_inner, q, 0);
@@ -355,7 +370,7 @@ mm128_t *mg_lchain_rmq(int max_dist, int max_dist_inner, int bw, int max_chn_ski
 				s.y = (int32_t)a[i].y - 1, s.i = n;
 				krmq_interval(lc_elem, root_inner, &s, &lo, &hi);
 				if (lo) {
-					const lc_elem_t *q;
+					const lc_elem_t* q;
 					int32_t width, n_rmq_iter = 0;
 					krmq_itr_t(lc_elem) itr;
 					krmq_itr_find(lc_elem, root_inner, lo, &itr);
@@ -383,7 +398,7 @@ mm128_t *mg_lchain_rmq(int max_dist, int max_dist_inner, int bw, int max_chn_ski
 		// set max
 		assert(max_j < 0 || (a[max_j].x < a[i].x && (int32_t)a[max_j].y < (int32_t)a[i].y));
 		f[i] = max_f, p[i] = max_j;
-		v[i] = max_j >= 0 && v[max_j] > max_f? v[max_j] : max_f; // v[] keeps the peak score up to i; f[] is the score ending at i, not always the peak
+		v[i] = max_j >= 0 && v[max_j] > max_f ? v[max_j] : max_f; // v[] keeps the peak score up to i; f[] is the score ending at i, not always the peak
 		if (mmax_f < max_f) mmax_f = max_f;
 		if (max_rmq_size < krmq_size(head, root)) max_rmq_size = krmq_size(head, root);
 	}
@@ -391,13 +406,16 @@ mm128_t *mg_lchain_rmq(int max_dist, int max_dist_inner, int bw, int max_chn_ski
 
 	u = mg_chain_backtrack(km, n, f, p, v, t, min_cnt, min_sc, max_drop, &n_u, &n_v);
 	*n_u_ = n_u, *_u = u; // NB: note that u[] may not be sorted by score here
-	kfree(km, p); kfree(km, f); kfree(km, t);
+	kfree(km, p);
+	kfree(km, f);
+	kfree(km, t);
 	if (n_u == 0) {
-		kfree(km, a); kfree(km, v);
+		kfree(km, a);
+		kfree(km, v);
 		MM_PROFILE_RANGE_POP();
 		return 0;
 	}
-	mm128_t *result = compact_a(km, n_u, u, n_v, v, a);
+	mm128_t* result = compact_a(km, n_u, u, n_v, v, a);
 	MM_PROFILE_RANGE_POP();
 	return result;
 }

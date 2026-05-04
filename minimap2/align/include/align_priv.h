@@ -39,7 +39,7 @@
 #ifndef ALIGN_PRIV_H
 #define ALIGN_PRIV_H
 
-#include "mm2_align.h"  /* Public API (mm_map_align, mm_event_identity) */
+#include "mm2_align.h" /* Public API (mm_map_align, mm_event_identity) */
 #include "hit_priv.h"
 
 #ifdef __cplusplus
@@ -64,9 +64,9 @@ extern "C" {
  * @param a        Anchor array
  * @return         Updated regions with alignment information (p field populated)
  */
-mm_reg1_t *mm_align_skeleton(void *km, const mm_mapopt_t *opt, const mm_idx_t *mi,
-                             int qlen, const char *qstr, int *n_regs_, mm_reg1_t *regs,
-                             mm128_t *a);
+mm_reg1_t* mm_align_skeleton(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
+    int qlen, const char* qstr, int* n_regs_, mm_reg1_t* regs,
+    mm128_t* a);
 
 /**
  * @brief Update DP max scores based on divergence
@@ -82,7 +82,7 @@ mm_reg1_t *mm_align_skeleton(void *km, const mm_mapopt_t *opt, const mm_idx_t *m
  * @param a       Match score
  * @param b       Mismatch penalty
  */
-void mm_update_dp_max(int qlen, int n_regs, mm_reg1_t *regs, float frac, int a, int b);
+void mm_update_dp_max(int qlen, int n_regs, mm_reg1_t* regs, float frac, int a, int b);
 
 /**
  * @brief Calculate event identity from a mapping region
@@ -93,7 +93,7 @@ void mm_update_dp_max(int qlen, int n_regs, mm_reg1_t *regs, float frac, int a, 
  * @param r  Mapping region with populated p field
  * @return   Event identity (0.0-1.0), or NaN if no alignment
  */
-double mm_event_identity(const mm_reg1_t *r);
+double mm_event_identity(const mm_reg1_t* r);
 
 /**
  * @brief Estimate error rate from minimizer positions
@@ -109,8 +109,8 @@ double mm_event_identity(const mm_reg1_t *r);
  * @param n         Number of minimizer positions
  * @param mini_pos  Minimizer positions array
  */
-void mm_est_err(const mm_idx_t *mi, int qlen, int n_regs, mm_reg1_t *regs,
-                const mm128_t *a, int32_t n, const uint64_t *mini_pos);
+void mm_est_err(const mm_idx_t* mi, int qlen, int n_regs, mm_reg1_t* regs,
+    const mm128_t* a, int32_t n, const uint64_t* mini_pos);
 
 #ifdef __cplusplus
 }

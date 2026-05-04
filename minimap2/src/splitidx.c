@@ -29,10 +29,10 @@
 #include "misc.h"
 #include "mm_log.h"
 
-FILE *mm_split_init(const char *prefix, const mm_idx_t *mi)
+FILE* mm_split_init(const char* prefix, const mm_idx_t* mi)
 {
-	char *fn;
-	FILE *fp;
+	char* fn;
+	FILE* fp;
 	uint32_t i, k = mi->k;
 	fn = (char*)calloc(strlen(prefix) + 10, 1);
 	sprintf(fn, "%s.%.4d.tmp", prefix, mi->index);
@@ -54,10 +54,10 @@ FILE *mm_split_init(const char *prefix, const mm_idx_t *mi)
 	return fp;
 }
 
-mm_idx_t *mm_split_merge_prep(const char *prefix, int n_splits, FILE **fp, uint32_t *n_seq_part)
+mm_idx_t* mm_split_merge_prep(const char* prefix, int n_splits, FILE** fp, uint32_t* n_seq_part)
 {
-	mm_idx_t *mi = 0;
-	char *fn;
+	mm_idx_t* mi = 0;
+	char* fn;
 	int i, j;
 
 	if (n_splits < 1) return 0;
@@ -95,10 +95,10 @@ mm_idx_t *mm_split_merge_prep(const char *prefix, int n_splits, FILE **fp, uint3
 	return mi;
 }
 
-void mm_split_rm_tmp(const char *prefix, int n_splits)
+void mm_split_rm_tmp(const char* prefix, int n_splits)
 {
 	int i;
-	char *fn;
+	char* fn;
 	fn = CALLOC(char, strlen(prefix) + 10);
 	for (i = 0; i < n_splits; ++i) {
 		sprintf(fn, "%s.%.4d.tmp", prefix, i);

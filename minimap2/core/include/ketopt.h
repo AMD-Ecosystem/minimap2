@@ -25,31 +25,31 @@
 
 #include <string.h> /* for strchr() and strncmp() */
 
-#define ko_no_argument       0
+#define ko_no_argument 0
 #define ko_required_argument 1
 #define ko_optional_argument 2
 
 typedef struct {
-	int ind;   /* equivalent to optind */
-	int opt;   /* equivalent to optopt */
-	char *arg; /* equivalent to optarg */
+	int ind; /* equivalent to optind */
+	int opt; /* equivalent to optopt */
+	char* arg; /* equivalent to optarg */
 	int longidx; /* index of a long option; or -1 if short */
 	/* private variables not intended for external uses */
 	int i, pos, n_args;
 } ketopt_t;
 
 typedef struct {
-	char *name;
+	char* name;
 	int has_arg;
 	int val;
 } ko_longopt_t;
 
-static ketopt_t KETOPT_INIT = { 1, 0, 0, -1, 1, 0, 0 };
+static ketopt_t KETOPT_INIT = {1, 0, 0, -1, 1, 0, 0};
 
-static void ketopt_permute(char *argv[], int j, int n) /* move argv[j] over n elements to the left */
+static void ketopt_permute(char* argv[], int j, int n) /* move argv[j] over n elements to the left */
 {
 	int k;
-	char *p = argv[j];
+	char* p = argv[j];
 	for (k = 0; k < n; ++k)
 		argv[j - k] = argv[j - k - 1];
 	argv[j - k] = p;
@@ -75,7 +75,7 @@ static void ketopt_permute(char *argv[], int j, int n) /* move argv[j] over n el
  *         argv[] is fully processed; '?' for an unknown option or an ambiguous
  *         long option; ':' if an option argument is missing
  */
-static int ketopt(ketopt_t *s, int argc, char *argv[], int permute, const char *ostr, const ko_longopt_t *longopts)
+static int ketopt(ketopt_t* s, int argc, char* argv[], int permute, const char* ostr, const ko_longopt_t* longopts)
 {
 	int opt = -1, i0, j;
 	if (permute) {
@@ -100,22 +100,27 @@ static int ketopt(ketopt_t *s, int argc, char *argv[], int permute, const char *
 			for (j = 2; argv[s->i][j] != '\0' && argv[s->i][j] != '='; ++j) {} /* find the end of the option name */
 			for (k = 0; longopts[k].name != 0; ++k)
 				if (strncmp(&argv[s->i][2], longopts[k].name, j - 2) == 0) {
-					if (longopts[k].name[j - 2] == 0) ++n_exact, o_exact = &longopts[k];
-					else ++n_partial, o_partial = &longopts[k];
+					if (longopts[k].name[j - 2] == 0)
+						++n_exact, o_exact = &longopts[k];
+					else
+						++n_partial, o_partial = &longopts[k];
 				}
 			if (n_exact > 1 || (n_exact == 0 && n_partial > 1)) return '?';
-			o = n_exact == 1? o_exact : n_partial == 1? o_partial : 0;
+			o = n_exact == 1 ? o_exact : n_partial == 1 ? o_partial
+								    : 0;
 			if (o) {
 				s->opt = opt = o->val, s->longidx = o - longopts;
 				if (argv[s->i][j] == '=') s->arg = &argv[s->i][j + 1];
 				if (o->has_arg == 1 && argv[s->i][j] == '\0') {
-					if (s->i < argc - 1) s->arg = argv[++s->i];
-					else opt = ':'; /* missing option argument */
+					if (s->i < argc - 1)
+						s->arg = argv[++s->i];
+					else
+						opt = ':'; /* missing option argument */
 				}
 			}
 		}
 	} else { /* a short option */
-		char *p;
+		char* p;
 		if (s->pos == 0) s->pos = 1;
 		opt = s->opt = argv[s->i][s->pos++];
 		p = strchr((char*)ostr, opt);
@@ -123,9 +128,12 @@ static int ketopt(ketopt_t *s, int argc, char *argv[], int permute, const char *
 			opt = '?'; /* unknown option */
 		} else if (p[1] == ':') {
 			if (argv[s->i][s->pos] == 0) {
-				if (s->i < argc - 1) s->arg = argv[++s->i];
-				else opt = ':'; /* missing option argument */
-			} else s->arg = &argv[s->i][s->pos];
+				if (s->i < argc - 1)
+					s->arg = argv[++s->i];
+				else
+					opt = ':'; /* missing option argument */
+			} else
+				s->arg = &argv[s->i][s->pos];
 			s->pos = -1;
 		}
 	}

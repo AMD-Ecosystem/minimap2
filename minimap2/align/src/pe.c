@@ -28,11 +28,11 @@
 #include "kvec.h"
 #include "mm_profiler.h"
 
-void mm_select_sub_multi(void *km, float pri_ratio, float pri1, float pri2, int max_gap_ref, int min_diff, int best_n, int n_segs, const int *qlens, int *n_, mm_reg1_t *r)
+void mm_select_sub_multi(void* km, float pri_ratio, float pri1, float pri2, int max_gap_ref, int min_diff, int best_n, int n_segs, const int* qlens, int* n_, mm_reg1_t* r)
 {
 	if (pri_ratio > 0.0f && *n_ > 0) {
 		int i, k, n = *n_, n_2nd = 0;
-		int max_dist = n_segs == 2? qlens[0] + qlens[1] + max_gap_ref : 0;
+		int max_dist = n_segs == 2 ? qlens[0] + qlens[1] + max_gap_ref : 0;
 		for (i = k = 0; i < n; ++i) {
 			int to_keep = 0;
 			if (r[i].parent == i) { // primary
@@ -59,15 +59,17 @@ void mm_select_sub_multi(void *km, float pri_ratio, float pri1, float pri2, int 
 			if (to_keep && r[i].parent != i) {
 				if (n_2nd++ >= best_n) to_keep = 0; // don't keep if there are too many secondary hits
 			}
-			if (to_keep) r[k++] = r[i];
-			else if (r[i].p) free(r[i].p);
+			if (to_keep)
+				r[k++] = r[i];
+			else if (r[i].p)
+				free(r[i].p);
 		}
 		if (k != n) mm_sync_regs(km, k, r); // removing hits requires sync()
 		*n_ = k;
 	}
 }
 
-void mm_set_pe_thru(const int *qlens, int *n_regs, mm_reg1_t **regs)
+void mm_set_pe_thru(const int* qlens, int* n_regs, mm_reg1_t** regs)
 {
 	int s, i, n_pri[2], pri[2];
 	n_pri[0] = n_pri[1] = 0;
@@ -77,11 +79,9 @@ void mm_set_pe_thru(const int *qlens, int *n_regs, mm_reg1_t **regs)
 			if (regs[s][i].id == regs[s][i].parent)
 				++n_pri[s], pri[s] = i;
 	if (n_pri[0] == 1 && n_pri[1] == 1) {
-		mm_reg1_t *p = &regs[0][pri[0]];
-		mm_reg1_t *q = &regs[1][pri[1]];
-		if (p->rid == q->rid && p->rev == q->rev && abs(p->rs - q->rs) < 3 && abs(p->re - q->re) < 3
-			&& ((p->qs == 0 && qlens[1] - q->qe == 0) || (q->qs == 0 && qlens[0] - p->qe == 0)))
-		{
+		mm_reg1_t* p = &regs[0][pri[0]];
+		mm_reg1_t* q = &regs[1][pri[1]];
+		if (p->rid == q->rid && p->rev == q->rev && abs(p->rs - q->rs) < 3 && abs(p->re - q->re) < 3 && ((p->qs == 0 && qlens[1] - q->qe == 0) || (q->qs == 0 && qlens[0] - p->qe == 0))) {
 			p->pe_thru = q->pe_thru = 1;
 		}
 	}
@@ -92,19 +92,19 @@ void mm_set_pe_thru(const int *qlens, int *n_regs, mm_reg1_t **regs)
 typedef struct {
 	int s, rev;
 	uint64_t key;
-	mm_reg1_t *r;
+	mm_reg1_t* r;
 } pair_arr_t;
 
 #define sort_key_pair(a) ((a).key)
 KRADIX_SORT_INIT(pair, pair_arr_t, sort_key_pair, 8)
 
-void mm_pair(void *km, int max_gap_ref, int pe_bonus, int sub_diff, int match_sc, const int *qlens, int *n_regs, mm_reg1_t **regs)
+void mm_pair(void* km, int max_gap_ref, int pe_bonus, int sub_diff, int match_sc, const int* qlens, int* n_regs, mm_reg1_t** regs)
 {
 	MM_PROFILE_ALIGN("mm_pair");
 	int i, j, s, n, last[2], dp_thres, segs = 0, max_idx[2];
 	int64_t max;
-	pair_arr_t *a;
-	kvec_t(uint64_t) sc = {0,0,0};
+	pair_arr_t* a;
+	kvec_t(uint64_t) sc = {0, 0, 0};
 
 	a = (pair_arr_t*)kmalloc(km, (n_regs[0] + n_regs[1]) * sizeof(pair_arr_t));
 	for (s = n = 0, dp_thres = 0; s < 2; ++s) {
@@ -113,10 +113,10 @@ void mm_pair(void *km, int max_gap_ref, int pe_bonus, int sub_diff, int match_sc
 			a[n].s = s;
 			a[n].r = &regs[s][i];
 			a[n].rev = a[n].r->rev;
-			a[n].key = (uint64_t)a[n].r->rid << 32 | a[n].r->rs<<1 | (s^a[n].rev);
-			max = max > a[n].r->p->dp_max? max : a[n].r->p->dp_max;
+			a[n].key = (uint64_t)a[n].r->rid << 32 | a[n].r->rs << 1 | (s ^ a[n].rev);
+			max = max > a[n].r->p->dp_max ? max : a[n].r->p->dp_max;
 			++n;
-			segs |= 1<<s;
+			segs |= 1 << s;
 		}
 		dp_thres += max;
 	}
@@ -159,12 +159,12 @@ void mm_pair(void *km, int max_gap_ref, int pe_bonus, int sub_diff, int match_sc
 
 	if (sc.n > 0 && max > 0) { // found at least one pair
 		int n_sub = 0, mapq_pe;
-		mm_reg1_t *r[2];
+		mm_reg1_t* r[2];
 		r[0] = a[max_idx[0]].r, r[1] = a[max_idx[1]].r;
 		r[0]->proper_frag = r[1]->proper_frag = 1;
 		for (s = 0; s < 2; ++s) {
 			if (r[s]->id != r[s]->parent) { // then lift to primary and update parent
-				mm_reg1_t *p = &regs[s][r[s]->parent];
+				mm_reg1_t* p = &regs[s][r[s]->parent];
 				for (i = 0; i < n_regs[s]; ++i)
 					if (regs[s][i].parent == p->id)
 						regs[s][i].parent = r[s]->id;
@@ -176,21 +176,21 @@ void mm_pair(void *km, int max_gap_ref, int pe_bonus, int sub_diff, int match_sc
 				r[s]->sam_pri = 1;
 			}
 		}
-		mapq_pe = r[0]->mapq > r[1]->mapq? r[0]->mapq : r[1]->mapq;
+		mapq_pe = r[0]->mapq > r[1]->mapq ? r[0]->mapq : r[1]->mapq;
 		for (i = 0; i < (int)sc.n; ++i)
-			if ((sc.a[i]>>32) + sub_diff >= (uint64_t)max>>32)
+			if ((sc.a[i] >> 32) + sub_diff >= (uint64_t)max >> 32)
 				++n_sub;
 		if (sc.n > 1) {
 			int mapq_pe_alt;
-			mapq_pe_alt = (int)(6.02f * ((max>>32) - (sc.a[sc.n - 2]>>32)) / match_sc - 4.343f * logf(n_sub)); // n_sub > 0 because it counts the optimal, too
-			mapq_pe = mapq_pe < mapq_pe_alt? mapq_pe : mapq_pe_alt;
+			mapq_pe_alt = (int)(6.02f * ((max >> 32) - (sc.a[sc.n - 2] >> 32)) / match_sc - 4.343f * logf(n_sub)); // n_sub > 0 because it counts the optimal, too
+			mapq_pe = mapq_pe < mapq_pe_alt ? mapq_pe : mapq_pe_alt;
 		}
 		if (r[0]->mapq < mapq_pe) r[0]->mapq = (int)(.2f * r[0]->mapq + .8f * mapq_pe + .499f);
 		if (r[1]->mapq < mapq_pe) r[1]->mapq = (int)(.2f * r[1]->mapq + .8f * mapq_pe + .499f);
 		if (sc.n == 1) {
 			if (r[0]->mapq < 2) r[0]->mapq = 2;
 			if (r[1]->mapq < 2) r[1]->mapq = 2;
-		} else if ((uint64_t)max>>32 > sc.a[sc.n - 2]>>32) {
+		} else if ((uint64_t)max >> 32 > sc.a[sc.n - 2] >> 32) {
 			if (r[0]->mapq < 1) r[0]->mapq = 1;
 			if (r[1]->mapq < 1) r[1]->mapq = 1;
 		}

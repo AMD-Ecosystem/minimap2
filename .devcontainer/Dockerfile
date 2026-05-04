@@ -15,7 +15,7 @@ RUN apt-get update && \
         ninja-build yasm python3-venv python3-pip pipx \
         openssh-client sudo \
         zlib1g-dev \
-        clang llvm libclang-rt-dev \
+        clang llvm libclang-rt-dev clang-format clang-tidy clang-tools \
         gcovr samtools && \
     rm -rf /var/lib/apt/lists/*
 

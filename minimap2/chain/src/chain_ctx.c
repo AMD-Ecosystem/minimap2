@@ -51,7 +51,7 @@
  * stubs at the bottom of this file provide the getters that map.c needs. */
 #include "gpu/plutils.h"
 
-mm_gpu_chain_ctx_t *mm_gpu_chain_ctx_create(const mm_mapopt_t *opt, int n_threads)
+mm_gpu_chain_ctx_t* mm_gpu_chain_ctx_create(const mm_mapopt_t* opt, int n_threads)
 {
 	if (opt == NULL) return NULL;
 	if (!(opt->flag & MM_F_GPU_CHAIN)) return NULL;
@@ -79,11 +79,11 @@ mm_gpu_chain_ctx_t *mm_gpu_chain_ctx_create(const mm_mapopt_t *opt, int n_thread
 	 * library-user mistake (forgot to set the path, wrong path, no read
 	 * permission). */
 	{
-		FILE *probe = fopen(opt->gpu_config_file, "rb");
+		FILE* probe = fopen(opt->gpu_config_file, "rb");
 		if (probe == NULL) {
 			mm_log_warn("mm_gpu_chain_ctx_create: cannot open --gpu-cfg "
-			            "'%s'; falling back to CPU chaining",
-			            opt->gpu_config_file);
+				    "'%s'; falling back to CPU chaining",
+			    opt->gpu_config_file);
 			return NULL;
 		}
 		fclose(probe);
@@ -92,7 +92,7 @@ mm_gpu_chain_ctx_t *mm_gpu_chain_ctx_create(const mm_mapopt_t *opt, int n_thread
 	/* Heap-allocate via gpu_chain_alloc; the struct (plmem.cuh) pulls in
 	 * cudaDeviceProp / pthread types and is intentionally opaque to
 	 * non-chain TUs. */
-	gpu_chain_ctx_t *ctx = gpu_chain_alloc();
+	gpu_chain_ctx_t* ctx = gpu_chain_alloc();
 	if (!ctx) return NULL;
 
 	gpu_stream_config_t gpu_config = parse_gpu_config(opt->gpu_config_file);
@@ -107,7 +107,7 @@ mm_gpu_chain_ctx_t *mm_gpu_chain_ctx_create(const mm_mapopt_t *opt, int n_thread
 #endif
 }
 
-void mm_gpu_chain_ctx_destroy(mm_gpu_chain_ctx_t *ctx)
+void mm_gpu_chain_ctx_destroy(mm_gpu_chain_ctx_t* ctx)
 {
 	if (ctx == NULL) return;
 #ifdef MM_ENABLE_HIP
@@ -127,9 +127,29 @@ void mm_gpu_chain_ctx_destroy(mm_gpu_chain_ctx_t *ctx)
  * an unresolved-symbol link error. The ctx pointer is also always NULL on
  * CPU-only builds (mm_gpu_chain_ctx_create returns NULL), so 0 is the only
  * meaningful value here. */
-size_t gpu_chain_ctx_max_anchors(const gpu_chain_ctx_t *ctx) { (void)ctx; return 0; }
-int    gpu_chain_ctx_max_reads  (const gpu_chain_ctx_t *ctx) { (void)ctx; return 0; }
-int    gpu_chain_ctx_min_n      (const gpu_chain_ctx_t *ctx) { (void)ctx; return 0; }
-int    gpu_chain_ctx_n_workers  (const gpu_chain_ctx_t *ctx) { (void)ctx; return 0; }
-int    gpu_chain_ctx_n_threads  (const gpu_chain_ctx_t *ctx) { (void)ctx; return 0; }
+size_t gpu_chain_ctx_max_anchors(const gpu_chain_ctx_t* ctx)
+{
+	(void)ctx;
+	return 0;
+}
+int gpu_chain_ctx_max_reads(const gpu_chain_ctx_t* ctx)
+{
+	(void)ctx;
+	return 0;
+}
+int gpu_chain_ctx_min_n(const gpu_chain_ctx_t* ctx)
+{
+	(void)ctx;
+	return 0;
+}
+int gpu_chain_ctx_n_workers(const gpu_chain_ctx_t* ctx)
+{
+	(void)ctx;
+	return 0;
+}
+int gpu_chain_ctx_n_threads(const gpu_chain_ctx_t* ctx)
+{
+	(void)ctx;
+	return 0;
+}
 #endif

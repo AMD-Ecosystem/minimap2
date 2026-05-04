@@ -28,8 +28,9 @@
 
 #include "test_gpu_common.h"
 
-int main(int argc, char** argv) {
-    ::testing::InitGoogleTest(&argc, argv);
-    ::testing::AddGlobalTestEnvironment(new GpuEnvironment());
-    return RUN_ALL_TESTS();
+int main(int argc, char** argv)
+{
+	::testing::InitGoogleTest(&argc, argv);
+	::testing::AddGlobalTestEnvironment(new GpuEnvironment());
+	return RUN_ALL_TESTS();
 }
