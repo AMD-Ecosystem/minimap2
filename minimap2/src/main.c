@@ -516,7 +516,15 @@ int main(int argc, char* argv[])
 	}
 
 	if (argc == o.ind || help_to_stdout) {
-		void (*help_out)(const char*, ...) = help_to_stdout ? mm_print : mm_log;
+#define help_out(fmt, ...) \
+	do { \
+		mm_logger_t* _lg = mm_get_default_logger(); \
+		const char* _msg = mm_log_format(fmt, ##__VA_ARGS__); \
+		if (help_to_stdout) \
+			_lg->print(_lg, _msg); \
+		else \
+			_lg->log(_lg, _msg); \
+	} while (0)
 		help_out("Usage: minimap2 [options] <target.fa>|<target.idx> [query.fa] [...]");
 		help_out("Options:");
 		help_out("  Indexing:");
@@ -577,6 +585,7 @@ int main(int argc, char* argv[])
 		help_out("                 - splice/splice:hq - long-read/Pacbio-CCS spliced alignment");
 		help_out("                 - sr - genomic short-read mapping");
 		help_out("\nSee `man minimap2' for detailed description of these and other advanced command-line options.");
+#undef help_out
 		return help_to_stdout ? 0 : 1;
 	}
 
