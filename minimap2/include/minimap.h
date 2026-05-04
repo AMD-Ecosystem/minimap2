@@ -504,8 +504,23 @@ typedef struct mm_core_ctx_s mm_core_ctx_t;
  * the thread-local plumbing; public API consumers only need this struct
  * and the create/destroy pair declared below. */
 typedef struct mm_logger_s {
+	/* SAM/PAF alignment output — message is a complete, pre-formatted
+	 * output line (no trailing newline; the implementation adds one).
+	 * Routed to stdout by the default spdlog backend. */
 	void (*print)(struct mm_logger_s* self, const char* message);
+
+	/* Diagnostic/status messages (e.g. "[M::main] loaded index") —
+	 * message is a pre-formatted string.  Routed to stderr (or the
+	 * debug log file when --debug-log is set). */
 	void (*log)(struct mm_logger_s* self, const char* message);
+
+	/* Structured log levels — file is __FILE__, line is __LINE__,
+	 * func is __FUNCTION__, message is the pre-formatted log text.
+	 * trace: high-frequency instrumentation (compiled out unless MM_TRACE)
+	 * debug: developer diagnostics (stderr or debug log file)
+	 * info:  informational milestones (stdout via ts_pattern)
+	 * warn:  recoverable problems (stderr or debug log file)
+	 * error: fatal/unexpected failures (stderr or debug log file) */
 	void (*log_trace)(struct mm_logger_s* self, const char* file, int line,
 	    const char* func, const char* message);
 	void (*log_debug)(struct mm_logger_s* self, const char* file, int line,
@@ -516,6 +531,10 @@ typedef struct mm_logger_s {
 	    const char* func, const char* message);
 	void (*log_error)(struct mm_logger_s* self, const char* file, int line,
 	    const char* func, const char* message);
+
+	/* Flush all sinks (print + log + debug + info).  Called at
+	 * program exit or between mapping runs to ensure output is
+	 * fully written. */
 	void (*flush)(struct mm_logger_s* self);
 } mm_logger_t;
 
