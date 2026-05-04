@@ -21,14 +21,13 @@
         "--security-opt",
         "apparmor=unconfined",
         "--privileged",
-        "--shm-size=128G",
-        "--env-file",
-        ".devcontainer/devcontainer.env"
+        "--shm-size=128G"
     ],
     "containerEnv": {
         "ROCM_PATH": "/opt/rocm"
     },
     "remoteUser": "${localEnv:USER}",
+    "updateRemoteUserUID": true,
     "postCreateCommand": ".devcontainer/postCreateCommand.sh",
     "mounts": [
         {

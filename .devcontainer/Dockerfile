@@ -57,6 +57,7 @@ RUN groupadd --gid ${USER_GID} ${USERNAME} || true && \
     usermod -aG ${VIDEO_GID},${RENDER_GID} ${USERNAME} && \
     echo "${USERNAME} ALL=(root) NOPASSWD:ALL" > /etc/sudoers.d/${USERNAME} && \
     chmod 0440 /etc/sudoers.d/${USERNAME} && \
+    passwd -d ${USERNAME} && \
     chown -R ${USER_UID}:${USER_GID} ${HOME}
 
 USER ${USERNAME}
