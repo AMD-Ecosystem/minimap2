@@ -207,6 +207,79 @@ struct GapJob {
 	}
 };
 
+/* Grow-to-high-water-mark device buffer.  Frees the old allocation before
+ * allocating the new one so the memory pool can reuse the block.
+ * Stores the stream used for allocation so the destructor can free
+ * automatically if free() was not called explicitly. */
+template <typename T>
+class DevBuf
+{
+	T* ptr_ = nullptr;
+	size_t cap_ = 0;
+	hipStream_t stream_ = nullptr;
+
+      public:
+	~DevBuf()
+	{
+		if (ptr_) hipFreeAsync(ptr_, stream_);
+	}
+
+	DevBuf() = default;
+	DevBuf(const DevBuf&) = delete;
+	DevBuf& operator=(const DevBuf&) = delete;
+	DevBuf(DevBuf&& o) noexcept
+	    : ptr_(o.ptr_), cap_(o.cap_), stream_(o.stream_)
+	{
+		o.ptr_ = nullptr;
+		o.cap_ = 0;
+	}
+	DevBuf& operator=(DevBuf&& o) noexcept
+	{
+		if (this != &o) {
+			if (ptr_) hipFreeAsync(ptr_, stream_);
+			ptr_ = o.ptr_;
+			cap_ = o.cap_;
+			stream_ = o.stream_;
+			o.ptr_ = nullptr;
+			o.cap_ = 0;
+		}
+		return *this;
+	}
+
+	T* get() const { return ptr_; }
+	T* operator+(size_t off) const { return ptr_ + off; }
+	explicit operator bool() const { return ptr_ != nullptr; }
+
+	bool alloc(size_t bytes, hipStream_t stream)
+	{
+		if (hipMallocAsync((void**)&ptr_, bytes, stream) != hipSuccess)
+			return false;
+		cap_ = bytes;
+		stream_ = stream;
+		return true;
+	}
+
+	bool grow(size_t need, hipStream_t stream)
+	{
+		if (need <= cap_) return true;
+		hipFreeAsync(ptr_, stream);
+		ptr_ = nullptr;
+		if (hipMallocAsync((void**)&ptr_, need, stream) != hipSuccess)
+			return false;
+		cap_ = need;
+		stream_ = stream;
+		return true;
+	}
+
+	void free(hipStream_t stream)
+	{
+		hipFreeAsync(ptr_, stream);
+		ptr_ = nullptr;
+		cap_ = 0;
+		stream_ = stream;
+	}
+};
+
 /* Device buffers for a batch of N alignments.  Contiguous layout:
  *   query_d  [sum of qlen_rounded bytes]
  *   target_d [sum of tlen_rounded bytes]
@@ -228,55 +301,32 @@ struct MultialignBatch {
 	int8_t mat[25] = {};
 
 	/* Device buffers — grow to high-water mark, never freed mid-run. */
-	uint8_t* query_d = nullptr;
-	uint8_t* target_d = nullptr;
-	int8_t *u_d = nullptr, *v_d = nullptr;
-	int8_t *x_d = nullptr, *y_d = nullptr;
-	int8_t *x2_d = nullptr, *y2_d = nullptr;
-	int32_t* H_d = nullptr;
-	uint8_t* p_d = nullptr;
-	int* off_d = nullptr;
-	int* off_end_d = nullptr;
-	int* qlen_d = nullptr;
-	int* tlen_d = nullptr;
-	uint32_t *tlen_ps_d = nullptr, *qlen_ps_d = nullptr;
-	uint32_t *p_ps_d = nullptr, *off_ps_d = nullptr;
-	ksw_extz_t* ez_d = nullptr;
-	int8_t* mat_d = nullptr;
+	DevBuf<uint8_t> query_d, target_d;
+	DevBuf<int8_t> u_d, v_d, x_d, y_d, x2_d, y2_d;
+	DevBuf<int32_t> H_d;
+	DevBuf<uint8_t> p_d;
+	DevBuf<int> off_d, off_end_d;
+	DevBuf<int> qlen_d, tlen_d;
+	DevBuf<uint32_t> tlen_ps_d, qlen_ps_d, p_ps_d, off_ps_d;
+	DevBuf<ksw_extz_t> ez_d;
+	DevBuf<int8_t> mat_d;
 	hipStream_t stream = nullptr;
 
 	/* Host-side ez results written back after D2H. */
 	std::vector<ksw_extz_t> ez_host;
 
-	/* Capacities in bytes — all must be members so grow_buf skips realloc. */
-	size_t cap_query = 0, cap_target = 0;
-	size_t cap_dp = 0; /* tlen_rounded bytes for u/v/x/y/x2/y2 */
-	size_t cap_v = 0, cap_x = 0, cap_y = 0, cap_x2 = 0, cap_y2 = 0;
-	size_t cap_H = 0;
-	size_t cap_p = 0;
-	size_t cap_off = 0, cap_offe = 0; /* n_diag * sizeof(int) */
-	size_t cap_meta = 0, cap_tlen = 0; /* N * sizeof(int) for qlen_d/tlen_d */
-	size_t cap_ps = 0; /* N * sizeof(uint32_t) for tlen_ps */
-	size_t cap_qps = 0, cap_pps = 0, cap_ops = 0;
-	size_t cap_ez = 0; /* N * sizeof(ksw_extz_t) */
-
 	bool init()
 	{
 		if (stream) return true;
 		if (hipStreamCreate(&stream) != hipSuccess) return false;
-		if (hipMalloc(&mat_d, 25) != hipSuccess) return false;
-		return true;
-	}
-
-	/* Grow one device pointer to at least `need` bytes; track cap independently. */
-	static bool grow_buf(void** ptr, size_t need, size_t& cap)
-	{
-		if (need <= cap) return true;
-		hipFree(*ptr);
-		*ptr = nullptr;
-		if (hipMalloc(ptr, need) != hipSuccess) return false;
-		cap = need;
-		return true;
+		hipMemPool_t pool;
+		if (hipDeviceGetDefaultMemPool(&pool, 0) == hipSuccess) {
+			uint64_t threshold = UINT64_MAX;
+			hipMemPoolSetAttribute(pool,
+			    hipMemPoolAttrReleaseThreshold, &threshold);
+		}
+		if (!mat_d.alloc(25, stream)) return false;
+		return hipStreamSynchronize(stream) == hipSuccess;
 	}
 
 	/* Grow device buffers to fit the accumulated jobs.  Returns false on OOM. */
@@ -284,61 +334,61 @@ struct MultialignBatch {
 	    size_t total_H, size_t total_p, size_t total_off,
 	    size_t n_jobs)
 	{
-		/* Sequence buffers. */
-		if (!grow_buf((void**)&query_d, total_q, cap_query)) return false;
-		if (!grow_buf((void**)&target_d, total_t, cap_target)) return false;
+		if (!query_d.grow(total_q, stream)) return false;
+		if (!target_d.grow(total_t, stream)) return false;
 
-		/* DP working arrays — each needs total_dp bytes. */
-		if (!grow_buf((void**)&u_d, total_dp, cap_dp)) return false;
-		if (!grow_buf((void**)&v_d, total_dp, cap_v)) return false;
-		if (!grow_buf((void**)&x_d, total_dp, cap_x)) return false;
-		if (!grow_buf((void**)&y_d, total_dp, cap_y)) return false;
-		if (!grow_buf((void**)&x2_d, total_dp, cap_x2)) return false;
-		if (!grow_buf((void**)&y2_d, total_dp, cap_y2)) return false;
+		if (!u_d.grow(total_dp, stream)) return false;
+		if (!v_d.grow(total_dp, stream)) return false;
+		if (!x_d.grow(total_dp, stream)) return false;
+		if (!y_d.grow(total_dp, stream)) return false;
+		if (!x2_d.grow(total_dp, stream)) return false;
+		if (!y2_d.grow(total_dp, stream)) return false;
 
-		if (!grow_buf((void**)&H_d, total_H, cap_H)) return false;
-		if (!grow_buf((void**)&p_d, total_p, cap_p)) return false;
-		if (!grow_buf((void**)&off_d, total_off, cap_off)) return false;
-		if (!grow_buf((void**)&off_end_d, total_off, cap_offe)) return false;
+		if (!H_d.grow(total_H, stream)) return false;
+		if (!p_d.grow(total_p, stream)) return false;
+		if (!off_d.grow(total_off, stream)) return false;
+		if (!off_end_d.grow(total_off, stream)) return false;
 
-		/* Per-alignment scalar arrays (qlen, tlen, prefix sums, ez). */
 		const size_t meta = n_jobs * sizeof(int);
 		const size_t ps = n_jobs * sizeof(uint32_t);
 		const size_t ez_sz = n_jobs * sizeof(ksw_extz_t);
 
-		if (!grow_buf((void**)&qlen_d, meta, cap_meta)) return false;
-		if (!grow_buf((void**)&tlen_d, meta, cap_tlen)) return false;
-		if (!grow_buf((void**)&tlen_ps_d, ps, cap_ps)) return false;
-		if (!grow_buf((void**)&qlen_ps_d, ps, cap_qps)) return false;
-		if (!grow_buf((void**)&p_ps_d, ps, cap_pps)) return false;
-		if (!grow_buf((void**)&off_ps_d, ps, cap_ops)) return false;
-		if (!grow_buf((void**)&ez_d, ez_sz, cap_ez)) return false;
+		if (!qlen_d.grow(meta, stream)) return false;
+		if (!tlen_d.grow(meta, stream)) return false;
+		if (!tlen_ps_d.grow(ps, stream)) return false;
+		if (!qlen_ps_d.grow(ps, stream)) return false;
+		if (!p_ps_d.grow(ps, stream)) return false;
+		if (!off_ps_d.grow(ps, stream)) return false;
+		if (!ez_d.grow(ez_sz, stream)) return false;
 		return true;
 	}
 
 	void free_all()
 	{
-		hipFree(query_d);
-		hipFree(target_d);
-		hipFree(u_d);
-		hipFree(v_d);
-		hipFree(x_d);
-		hipFree(y_d);
-		hipFree(x2_d);
-		hipFree(y2_d);
-		hipFree(H_d);
-		hipFree(p_d);
-		hipFree(off_d);
-		hipFree(off_end_d);
-		hipFree(qlen_d);
-		hipFree(tlen_d);
-		hipFree(tlen_ps_d);
-		hipFree(qlen_ps_d);
-		hipFree(p_ps_d);
-		hipFree(off_ps_d);
-		hipFree(ez_d);
-		hipFree(mat_d);
-		if (stream) hipStreamDestroy(stream);
+		if (stream) {
+			query_d.free(stream);
+			target_d.free(stream);
+			u_d.free(stream);
+			v_d.free(stream);
+			x_d.free(stream);
+			y_d.free(stream);
+			x2_d.free(stream);
+			y2_d.free(stream);
+			H_d.free(stream);
+			p_d.free(stream);
+			off_d.free(stream);
+			off_end_d.free(stream);
+			qlen_d.free(stream);
+			tlen_d.free(stream);
+			tlen_ps_d.free(stream);
+			qlen_ps_d.free(stream);
+			p_ps_d.free(stream);
+			off_ps_d.free(stream);
+			ez_d.free(stream);
+			mat_d.free(stream);
+			hipStreamSynchronize(stream);
+			hipStreamDestroy(stream);
+		}
 		*this = MultialignBatch{};
 	}
 };
@@ -436,32 +486,31 @@ struct AlignTask {
  * ============================================================================ */
 
 struct WorkerDevBufs {
-	uint8_t* qseq_d = nullptr;
-	uint8_t* tseq_d = nullptr;
-	int8_t* mat_d = nullptr; /* always 25 bytes; allocated once in init() */
-	int8_t *u = nullptr, *v = nullptr, *x = nullptr, *y = nullptr;
-	int8_t *x2 = nullptr, *y2 = nullptr;
-	int8_t* s = nullptr;
-	int8_t* p = nullptr;
-	int32_t* H = nullptr;
-	int* off_d = nullptr;
-	int* off_r_d = nullptr;
-	ksw_extz_t* ez_d = nullptr; /* always sizeof(ksw_extz_t); allocated in init() */
+	DevBuf<uint8_t> qseq_d, tseq_d;
+	DevBuf<int8_t> mat_d;
+	DevBuf<int8_t> u, v, x, y, x2, y2, s;
+	DevBuf<int8_t> p;
+	DevBuf<int32_t> H;
+	DevBuf<int> off_d, off_r_d;
+	DevBuf<ksw_extz_t> ez_d;
 	hipStream_t stream = nullptr;
 
-	/* Current capacities (in logical units matching the field sizes). */
-	int cap_qlen_rounded = 0;
-	int cap_tlen_rounded = 0;
-	size_t cap_p_bytes = 0;
-	int cap_n_diag = 0;
-
-	/* Create the stream and allocate the fixed-size buffers. */
+	/* Create the stream, configure the memory pool, and allocate the
+	 * fixed-size buffers.  Setting ReleaseThreshold to UINT64_MAX tells
+	 * the pool to keep freed blocks for reuse instead of returning them
+	 * to the OS. */
 	bool init()
 	{
 		if (hipStreamCreate(&stream) != hipSuccess) return false;
-		if (hipMalloc(&ez_d, sizeof(ksw_extz_t)) != hipSuccess) return false;
-		if (hipMalloc(&mat_d, 25) != hipSuccess) return false;
-		return true;
+		hipMemPool_t pool;
+		if (hipDeviceGetDefaultMemPool(&pool, 0) == hipSuccess) {
+			uint64_t threshold = UINT64_MAX;
+			hipMemPoolSetAttribute(pool,
+			    hipMemPoolAttrReleaseThreshold, &threshold);
+		}
+		if (!ez_d.alloc(sizeof(ksw_extz_t), stream)) return false;
+		if (!mat_d.alloc(25, stream)) return false;
+		return hipStreamSynchronize(stream) == hipSuccess;
 	}
 
 	/* Grow any buffer that is too small for the current task.
@@ -469,49 +518,23 @@ struct WorkerDevBufs {
 	bool ensure_capacity(int qlen_rounded, int tlen_rounded,
 	    size_t p_bytes, int n_diag, bool need_cigar)
 	{
-		if (qlen_rounded > cap_qlen_rounded) {
-			hipFree(qseq_d);
-			if (hipMalloc(&qseq_d, qlen_rounded) != hipSuccess) return false;
-			cap_qlen_rounded = qlen_rounded;
-		}
+		if (!qseq_d.grow(qlen_rounded, stream)) return false;
+		if (!tseq_d.grow(tlen_rounded, stream)) return false;
+		if (!u.grow(tlen_rounded, stream)) return false;
+		if (!v.grow(tlen_rounded, stream)) return false;
+		if (!x.grow(tlen_rounded, stream)) return false;
+		if (!y.grow(tlen_rounded, stream)) return false;
+		if (!x2.grow(tlen_rounded, stream)) return false;
+		if (!y2.grow(tlen_rounded, stream)) return false;
+		if (!s.grow(tlen_rounded, stream)) return false;
+		if (!H.grow((size_t)tlen_rounded * sizeof(int32_t), stream))
+			return false;
+		if (!p.grow(p_bytes, stream)) return false;
 
-		if (tlen_rounded > cap_tlen_rounded) {
-			/* Reallocate all tlen-sized buffers together. */
-			auto grow = [](void** ptr, size_t bytes) -> bool {
-				hipFree(*ptr);
-				*ptr = nullptr;
-				return hipMalloc(ptr, bytes) == hipSuccess;
-			};
-			if (!grow((void**)&tseq_d, tlen_rounded)) return false;
-			if (!grow((void**)&u, tlen_rounded)) return false;
-			if (!grow((void**)&v, tlen_rounded)) return false;
-			if (!grow((void**)&x, tlen_rounded)) return false;
-			if (!grow((void**)&y, tlen_rounded)) return false;
-			if (!grow((void**)&x2, tlen_rounded)) return false;
-			if (!grow((void**)&y2, tlen_rounded)) return false;
-			if (!grow((void**)&s, tlen_rounded)) return false;
-			if (!grow((void**)&H,
-				(size_t)tlen_rounded * sizeof(int32_t)))
-				return false;
-			cap_tlen_rounded = tlen_rounded;
-		}
-
-		if (p_bytes > cap_p_bytes) {
-			hipFree(p);
-			if (hipMalloc(&p, p_bytes) != hipSuccess) return false;
-			cap_p_bytes = p_bytes;
-		}
-
-		if (need_cigar && n_diag > cap_n_diag) {
-			hipFree(off_d);
-			if (hipMalloc(&off_d, (size_t)n_diag * sizeof(int)) !=
-			    hipSuccess)
-				return false;
-			hipFree(off_r_d);
-			if (hipMalloc(&off_r_d, (size_t)n_diag * sizeof(int)) !=
-			    hipSuccess)
-				return false;
-			cap_n_diag = n_diag;
+		if (need_cigar) {
+			const size_t off_bytes = (size_t)n_diag * sizeof(int);
+			if (!off_d.grow(off_bytes, stream)) return false;
+			if (!off_r_d.grow(off_bytes, stream)) return false;
 		}
 
 		return true;
@@ -519,22 +542,25 @@ struct WorkerDevBufs {
 
 	void free_all()
 	{
-		hipFree(qseq_d);
-		hipFree(tseq_d);
-		hipFree(mat_d);
-		hipFree(u);
-		hipFree(v);
-		hipFree(x);
-		hipFree(y);
-		hipFree(x2);
-		hipFree(y2);
-		hipFree(s);
-		hipFree(p);
-		hipFree(H);
-		hipFree(off_d);
-		hipFree(off_r_d);
-		hipFree(ez_d);
-		if (stream) hipStreamDestroy(stream);
+		if (stream) {
+			qseq_d.free(stream);
+			tseq_d.free(stream);
+			mat_d.free(stream);
+			u.free(stream);
+			v.free(stream);
+			x.free(stream);
+			y.free(stream);
+			x2.free(stream);
+			y2.free(stream);
+			s.free(stream);
+			p.free(stream);
+			H.free(stream);
+			off_d.free(stream);
+			off_r_d.free(stream);
+			ez_d.free(stream);
+			hipStreamSynchronize(stream);
+			hipStreamDestroy(stream);
+		}
 		*this = WorkerDevBufs{};
 	}
 };
@@ -604,46 +630,46 @@ struct GpuWorker {
 		 * p must be zeroed because the buffer is reused across alignments;
 		 * stale traceback bits cause ksw_backtrack_with_gpu to follow the
 		 * wrong path when the current alignment is shorter than the prior. */
-		hipMemsetAsync(dev.s, 0, r.tlen_rounded, dev.stream);
-		hipMemsetAsync(dev.H, 0,
+		hipMemsetAsync(dev.s.get(), 0, r.tlen_rounded, dev.stream);
+		hipMemsetAsync(dev.H.get(), 0,
 		    (size_t)r.tlen_rounded * sizeof(int32_t), dev.stream);
-		hipMemsetAsync(dev.ez_d, 0, sizeof(ksw_extz_t), dev.stream);
-		if (dev.p) hipMemsetAsync(dev.p, 0, r.p_bytes, dev.stream);
-		hipMemcpyAsync(dev.qseq_d, r.qseq_rev.data(), r.qlen_rounded,
+		hipMemsetAsync(dev.ez_d.get(), 0, sizeof(ksw_extz_t), dev.stream);
+		if (dev.p) hipMemsetAsync(dev.p.get(), 0, r.p_bytes, dev.stream);
+		hipMemcpyAsync(dev.qseq_d.get(), r.qseq_rev.data(), r.qlen_rounded,
 		    hipMemcpyHostToDevice, dev.stream);
-		hipMemcpyAsync(dev.tseq_d, r.tseq.data(), r.tlen_rounded,
+		hipMemcpyAsync(dev.tseq_d.get(), r.tseq.data(), r.tlen_rounded,
 		    hipMemcpyHostToDevice, dev.stream);
-		hipMemcpyAsync(dev.mat_d, r.mat, 25,
+		hipMemcpyAsync(dev.mat_d.get(), r.mat, 25,
 		    hipMemcpyHostToDevice, dev.stream);
 
 		if (r.single_affine)
 			ksw_extz2_gpu<<<1, BLOCK_DIM, 0, dev.stream>>>(
-			    dev.u, dev.v, dev.x, dev.y,
-			    dev.s, dev.p, dev.H,
-			    dev.off_d, dev.off_r_d,
-			    r.qlen, dev.qseq_d,
-			    r.tlen, dev.tseq_d,
-			    r.m, dev.mat_d,
+			    dev.u.get(), dev.v.get(), dev.x.get(), dev.y.get(),
+			    dev.s.get(), dev.p.get(), dev.H.get(),
+			    dev.off_d.get(), dev.off_r_d.get(),
+			    r.qlen, dev.qseq_d.get(),
+			    r.tlen, dev.tseq_d.get(),
+			    r.m, dev.mat_d.get(),
 			    r.q, r.e,
 			    r.w, r.zdrop, r.end_bonus, r.flag,
-			    dev.ez_d);
+			    dev.ez_d.get());
 		else
 			ksw_extd2_gpu<<<1, BLOCK_DIM, 0, dev.stream>>>(
-			    dev.u, dev.v, dev.x, dev.y, dev.x2, dev.y2,
-			    dev.s, dev.p, dev.H,
-			    dev.off_d, dev.off_r_d,
-			    r.qlen, dev.qseq_d,
-			    r.tlen, dev.tseq_d,
-			    r.m, dev.mat_d,
+			    dev.u.get(), dev.v.get(), dev.x.get(), dev.y.get(), dev.x2.get(), dev.y2.get(),
+			    dev.s.get(), dev.p.get(), dev.H.get(),
+			    dev.off_d.get(), dev.off_r_d.get(),
+			    r.qlen, dev.qseq_d.get(),
+			    r.tlen, dev.tseq_d.get(),
+			    r.m, dev.mat_d.get(),
 			    r.q, r.e, r.q2, r.e2,
 			    r.w, r.zdrop, r.end_bonus, r.flag,
-			    dev.ez_d);
+			    dev.ez_d.get());
 
 		if (hipStreamSynchronize(dev.stream) != hipSuccess) return;
 
 		/* D2H: scalar results */
 		ksw_extz_t ez_tmp;
-		if (hipMemcpy(&ez_tmp, dev.ez_d, sizeof(ksw_extz_t),
+		if (hipMemcpy(&ez_tmp, dev.ez_d.get(), sizeof(ksw_extz_t),
 			hipMemcpyDeviceToHost) != hipSuccess)
 			return;
 
@@ -666,14 +692,14 @@ struct GpuWorker {
 		std::vector<int8_t> h_p(r.p_bytes);
 		std::vector<int> h_off(r.n_diag), h_off_end(r.n_diag);
 
-		if (hipMemcpy(h_p.data(), dev.p, r.p_bytes,
+		if (hipMemcpy(h_p.data(), dev.p.get(), r.p_bytes,
 			hipMemcpyDeviceToHost) != hipSuccess)
 			return;
-		if (hipMemcpy(h_off.data(), dev.off_d,
+		if (hipMemcpy(h_off.data(), dev.off_d.get(),
 			(size_t)r.n_diag * sizeof(int),
 			hipMemcpyDeviceToHost) != hipSuccess)
 			return;
-		if (hipMemcpy(h_off_end.data(), dev.off_r_d,
+		if (hipMemcpy(h_off_end.data(), dev.off_r_d.get(),
 			(size_t)r.n_diag * sizeof(int),
 			hipMemcpyDeviceToHost) != hipSuccess)
 			return;
@@ -936,16 +962,16 @@ int ksw_extd2_gpu_multialign_run(int flag)
 	}
 
 	/* ---- H2D: interleaved memcpyAsync per job ---- */
-	hipMemsetAsync(b.u_d, 0, total_dp, b.stream);
-	hipMemsetAsync(b.v_d, 0, total_dp, b.stream);
-	hipMemsetAsync(b.x_d, 0, total_dp, b.stream);
-	hipMemsetAsync(b.y_d, 0, total_dp, b.stream);
-	hipMemsetAsync(b.x2_d, 0, total_dp, b.stream);
-	hipMemsetAsync(b.y2_d, 0, total_dp, b.stream);
-	hipMemsetAsync(b.H_d, 0, total_H, b.stream);
-	hipMemsetAsync(b.ez_d, 0, (size_t)N * sizeof(ksw_extz_t), b.stream);
+	hipMemsetAsync(b.u_d.get(), 0, total_dp, b.stream);
+	hipMemsetAsync(b.v_d.get(), 0, total_dp, b.stream);
+	hipMemsetAsync(b.x_d.get(), 0, total_dp, b.stream);
+	hipMemsetAsync(b.y_d.get(), 0, total_dp, b.stream);
+	hipMemsetAsync(b.x2_d.get(), 0, total_dp, b.stream);
+	hipMemsetAsync(b.y2_d.get(), 0, total_dp, b.stream);
+	hipMemsetAsync(b.H_d.get(), 0, total_H, b.stream);
+	hipMemsetAsync(b.ez_d.get(), 0, (size_t)N * sizeof(ksw_extz_t), b.stream);
 	if (!(flag & KSW_EZ_SCORE_ONLY))
-		hipMemsetAsync(b.p_d, 0, total_p, b.stream);
+		hipMemsetAsync(b.p_d.get(), 0, total_p, b.stream);
 
 	for (int i = 0; i < N; i++) {
 		const GapJob& j = b.jobs[i];
@@ -955,13 +981,13 @@ int ksw_extd2_gpu_multialign_run(int flag)
 		    j.tlen_rounded, hipMemcpyHostToDevice, b.stream);
 	}
 
-	hipMemcpyAsync(b.qlen_d, h_qlen.data(), (size_t)N * sizeof(int), hipMemcpyHostToDevice, b.stream);
-	hipMemcpyAsync(b.tlen_d, h_tlen.data(), (size_t)N * sizeof(int), hipMemcpyHostToDevice, b.stream);
-	hipMemcpyAsync(b.tlen_ps_d, h_tlen_ps.data(), (size_t)N * sizeof(uint32_t), hipMemcpyHostToDevice, b.stream);
-	hipMemcpyAsync(b.qlen_ps_d, h_qlen_ps.data(), (size_t)N * sizeof(uint32_t), hipMemcpyHostToDevice, b.stream);
-	hipMemcpyAsync(b.p_ps_d, h_p_ps.data(), (size_t)N * sizeof(uint32_t), hipMemcpyHostToDevice, b.stream);
-	hipMemcpyAsync(b.off_ps_d, h_off_ps.data(), (size_t)N * sizeof(uint32_t), hipMemcpyHostToDevice, b.stream);
-	hipMemcpyAsync(b.mat_d, b.mat, 25, hipMemcpyHostToDevice, b.stream);
+	hipMemcpyAsync(b.qlen_d.get(), h_qlen.data(), (size_t)N * sizeof(int), hipMemcpyHostToDevice, b.stream);
+	hipMemcpyAsync(b.tlen_d.get(), h_tlen.data(), (size_t)N * sizeof(int), hipMemcpyHostToDevice, b.stream);
+	hipMemcpyAsync(b.tlen_ps_d.get(), h_tlen_ps.data(), (size_t)N * sizeof(uint32_t), hipMemcpyHostToDevice, b.stream);
+	hipMemcpyAsync(b.qlen_ps_d.get(), h_qlen_ps.data(), (size_t)N * sizeof(uint32_t), hipMemcpyHostToDevice, b.stream);
+	hipMemcpyAsync(b.p_ps_d.get(), h_p_ps.data(), (size_t)N * sizeof(uint32_t), hipMemcpyHostToDevice, b.stream);
+	hipMemcpyAsync(b.off_ps_d.get(), h_off_ps.data(), (size_t)N * sizeof(uint32_t), hipMemcpyHostToDevice, b.stream);
+	hipMemcpyAsync(b.mat_d.get(), b.mat, 25, hipMemcpyHostToDevice, b.stream);
 
 	/* ---- Compute min_sc = min element of mat (5x5 scoring matrix) ---- */
 	int8_t min_sc = b.mat[0];
@@ -970,16 +996,16 @@ int ksw_extd2_gpu_multialign_run(int flag)
 
 	/* ---- Launch: one block per alignment, 64 threads per block ---- */
 	ksw_extd2_gpu_multialign<<<N, BLOCK_DIM, 0, b.stream>>>(
-	    b.u_d, b.v_d, b.x_d, b.y_d, b.x2_d, b.y2_d,
-	    b.p_d, b.H_d,
-	    b.off_d, b.off_end_d,
-	    b.qlen_d, b.query_d,
-	    b.tlen_d, b.target_d,
-	    b.mat_d,
+	    b.u_d.get(), b.v_d.get(), b.x_d.get(), b.y_d.get(), b.x2_d.get(), b.y2_d.get(),
+	    b.p_d.get(), b.H_d.get(),
+	    b.off_d.get(), b.off_end_d.get(),
+	    b.qlen_d.get(), b.query_d.get(),
+	    b.tlen_d.get(), b.target_d.get(),
+	    b.mat_d.get(),
 	    b.q, b.e, b.q2, b.e2,
 	    max_w, b.zdrop, b.end_bonus, flag,
-	    b.ez_d,
-	    b.tlen_ps_d, b.qlen_ps_d, b.p_ps_d, b.off_ps_d,
+	    b.ez_d.get(),
+	    b.tlen_ps_d.get(), b.qlen_ps_d.get(), b.p_ps_d.get(), b.off_ps_d.get(),
 	    min_sc);
 
 	if (hipStreamSynchronize(b.stream) != hipSuccess) {
@@ -989,7 +1015,7 @@ int ksw_extd2_gpu_multialign_run(int flag)
 
 	/* ---- D2H ez results ---- */
 	b.ez_host.resize(N);
-	if (hipMemcpy(b.ez_host.data(), b.ez_d,
+	if (hipMemcpy(b.ez_host.data(), b.ez_d.get(),
 		(size_t)N * sizeof(ksw_extz_t),
 		hipMemcpyDeviceToHost) != hipSuccess) {
 		mm_log_error("MultialignBatch: D2H ez failed");
@@ -1000,6 +1026,31 @@ int ksw_extd2_gpu_multialign_run(int flag)
 	 *      then run ksw_backtrack_with_gpu for traceback.
 	 *      For SCORE_ONLY passes ez->n_cigar stays 0. ---- */
 	const bool need_cigar = !(flag & KSW_EZ_SCORE_ONLY);
+
+	/* Bulk D2H: copy entire p, off, and off_end arrays in 3 transfers
+	 * instead of 3×N per-job copies.  We then index into the host
+	 * buffers using the prefix-sum offsets already computed above. */
+	std::vector<uint8_t> h_p_all;
+	std::vector<int> h_off_all, h_off_end_all;
+	bool need_cigar_ok = false;
+	const int rev_cigar = !!(flag & KSW_EZ_REV_CIGAR);
+	if (need_cigar && total_p > 0) {
+		h_p_all.resize(total_p);
+		h_off_all.resize(total_off_elems);
+		h_off_end_all.resize(total_off_elems);
+		if (hipMemcpy(h_p_all.data(), b.p_d.get(), total_p,
+			hipMemcpyDeviceToHost) != hipSuccess ||
+		    hipMemcpy(h_off_all.data(), b.off_d.get(),
+			total_off,
+			hipMemcpyDeviceToHost) != hipSuccess ||
+		    hipMemcpy(h_off_end_all.data(), b.off_end_d.get(),
+			total_off,
+			hipMemcpyDeviceToHost) != hipSuccess) {
+			mm_log_error("MultialignBatch: bulk D2H traceback failed");
+		} else {
+			need_cigar_ok = true;
+		}
+	}
 
 	for (int i = 0; i < N; i++) {
 		const GapJob& j = b.jobs[i];
@@ -1018,36 +1069,11 @@ int ksw_extd2_gpu_multialign_run(int flag)
 		dst->reach_end = src.reach_end;
 		dst->n_cigar = 0;
 
-		if (!need_cigar) continue;
+		if (!need_cigar_ok) continue;
 
-		/* D2H p and off arrays for this job.
-		 * p_bytes must use max_w-based n_col to match the kernel's writes. */
-		int nc_p = (j.qlen < j.tlen) ? j.qlen : j.tlen;
-		nc_p = ((nc_p < max_w + 1 ? nc_p : max_w + 1) + 15) / 16 + 1;
-		const size_t p_bytes = (((size_t)(j.qlen + j.tlen - 1)) * nc_p + 1) * 16;
-		const int n_diag = j.n_diag;
-		std::vector<int8_t> h_p(p_bytes);
-		std::vector<int> h_off(n_diag), h_off_end(n_diag);
-
-		/* p_ps is in bytes (uint8_t* arithmetic); off_ps is in int elements. */
-		uint8_t* p_slice = b.p_d + h_p_ps[i];
-		int* off_slice = b.off_d + h_off_ps[i];
-		int* off_end_slice = b.off_end_d + h_off_ps[i];
-
-		if (hipMemcpy(h_p.data(), p_slice,
-			p_bytes, hipMemcpyDeviceToHost) != hipSuccess) continue;
-		if (hipMemcpy(h_off.data(), off_slice,
-			(size_t)n_diag * sizeof(int),
-			hipMemcpyDeviceToHost) != hipSuccess) continue;
-		if (hipMemcpy(h_off_end.data(), off_end_slice,
-			(size_t)n_diag * sizeof(int),
-			hipMemcpyDeviceToHost) != hipSuccess) continue;
-
-		const int rev_cigar = !!(flag & KSW_EZ_REV_CIGAR);
-		const uint8_t* p_host = (const uint8_t*)h_p.data();
-		const int* off = h_off.data();
-		const int* offe = h_off_end.data();
-		/* ncol must match what the kernel computed using max_w. */
+		const uint8_t* p_host = h_p_all.data() + h_p_ps[i];
+		const int* off = h_off_all.data() + h_off_ps[i];
+		const int* offe = h_off_end_all.data() + h_off_ps[i];
 		int nc_bt = (j.qlen < j.tlen) ? j.qlen : j.tlen;
 		nc_bt = ((nc_bt < max_w + 1 ? nc_bt : max_w + 1) + 15) / 16 + 1;
 		const int ncol = nc_bt * 16;
