@@ -30,6 +30,7 @@
 #include "sdust.h"
 #include "map_priv.h"
 #include "mm2_seed.h"
+#include "align_priv.h"
 #include "khash.h"
 #include "mm_log.h"
 #include "mm_profiler.h"
@@ -370,7 +371,7 @@ static mm_reg1_t* align_regs(const mm_mapopt_t* opt, const mm_idx_t* mi, void* k
 {
 	if (!(opt->flag & MM_F_CIGAR))
 		return regs;
-	regs = mm_align_skeleton(km, opt, mi, qlen, seq, n_regs, regs, a, NULL); // this calls mm_filter_regs()
+	regs = mm_align_skeleton(km, opt, mi, qlen, seq, n_regs, regs, a, NULL, NULL, 0); // this calls mm_filter_regs()
 	if (!(opt->flag & MM_F_ALL_CHAINS)) { // don't choose primary mapping(s)
 		mm_set_parent(km, opt->mask_level, opt->mask_len, *n_regs, regs, opt->a * 2 + opt->b, opt->flag & MM_F_HARD_MLEVEL, opt->alt_drop);
 		mm_select_sub(km, opt->pri_ratio, mi->k * 2, opt->best_n, 0, opt->max_gap * 0.8, n_regs, regs);
@@ -466,7 +467,7 @@ void mm_map_frag(const mm_idx_t* mi, int n_segs, const int* qlens, const char** 
 	// Stage 3: Align - Perform sequence alignment (if chains were found)
 	if (read.n_u > 0) {
 		MM_PROFILE_ALIGN("mm_map_align");
-		mm_map_align(mi, opt, &read, regs, n_regs, &b->timers.align, b->km, NULL);
+		mm_map_align(mi, opt, &read, regs, n_regs, &b->timers.align, b->km, NULL, NULL, 0);
 		MM_PROFILE_RANGE_POP();
 	} else {
 		// mm_map_align normally frees a, u, mini_pos. When it doesn't run,
@@ -948,7 +949,7 @@ static void finish_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_
  * for paired-end reads that were reverse-complemented during preparation.
  */
 static void process_alignment_batch(step_t* s, mm_batch_trbuf_t* batch, mm_stage_timer_t* timer,
-    int pe_ori, double debug_start_time)
+    int pe_ori, double debug_start_time, int tid)
 {
 	int iread, i, j, off;
 
@@ -970,7 +971,8 @@ static void process_alignment_batch(step_t* s, mm_batch_trbuf_t* batch, mm_stage
 		j = batch->reads[iread].seq.seg_id;
 
 		mm_map_align(s->p->mi, s->p->opt, &batch->reads[iread],
-		    &s->reg[off + j], &s->n_reg[off + j], timer, batch->km, s->p->core_ctx);
+		    &s->reg[off + j], &s->n_reg[off + j], timer, batch->km, s->p->core_ctx,
+		    s->p->align_ctx, tid);
 
 		// Coordinate conversion for reverse-complemented segments
 		if (s->p->opt->flag & MM_F_INDEPEND_SEG) {
@@ -1141,7 +1143,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 			MM_PROFILE_ALIGN("worker_align");
 			mm_batch_trbuf_t* batch = &tr->pending_batch;
 
-			process_alignment_batch(s, batch, &b->timers.align, pe_ori, t);
+			process_alignment_batch(s, batch, &b->timers.align, pe_ori, t, tid);
 
 			// Reset batch for reuse
 			mm_trbuf_batch_reset(batch, s->batch_max_reads, s->p->opt, s->p->core_ctx);
@@ -1386,6 +1388,7 @@ int mm_map_file_frag_ctx(const mm_idx_t* idx, int n_segs, const char** fn, const
 	pl.n_threads = n_threads > 1 ? n_threads : 1;
 	pl.mini_batch_size = opt->mini_batch_size;
 	pl.chain_ctx = mapctx ? mapctx->chain_ctx : NULL;
+	pl.align_ctx = mapctx ? mapctx->align_ctx : NULL;
 	pl.core_ctx = mapctx ? mapctx->core_ctx : NULL;
 	pl.timer_stats = mapctx ? mapctx->timer_stats : NULL;
 	if (opt->split_prefix)
@@ -1409,6 +1412,7 @@ mm_mapctx_t* mm_mapctx_create(mm_logger_t* logger, const mm_mapopt_t* opt, int n
 	if (!ctx) return NULL;
 	ctx->core_ctx = mm_core_ctx_create(logger);
 	ctx->chain_ctx = mm_chain_ctx_create(opt, n_threads);
+	ctx->align_ctx = mm_align_ctx_create(opt, n_threads);
 	ctx->timer_stats = (mm_timer_stats_t*)calloc(1, sizeof(mm_timer_stats_t));
 	if (ctx->timer_stats) mm_timer_stats_init(ctx->timer_stats);
 	return ctx;
@@ -1417,6 +1421,7 @@ mm_mapctx_t* mm_mapctx_create(mm_logger_t* logger, const mm_mapopt_t* opt, int n
 void mm_mapctx_destroy(mm_mapctx_t* ctx)
 {
 	if (!ctx) return;
+	mm_align_ctx_destroy(ctx->align_ctx);
 	mm_chain_ctx_destroy(ctx->chain_ctx);
 	mm_core_ctx_destroy(ctx->core_ctx);
 	free(ctx->timer_stats);
@@ -1511,6 +1516,7 @@ int mm_split_merge_ctx(int n_segs, const char** fn, const mm_mapopt_t* opt, int 
 	pl.opt = opt;
 	pl.mini_batch_size = opt->mini_batch_size;
 	pl.chain_ctx = mapctx ? mapctx->chain_ctx : NULL;
+	pl.align_ctx = mapctx ? mapctx->align_ctx : NULL;
 	pl.core_ctx = mapctx ? mapctx->core_ctx : NULL;
 	pl.timer_stats = mapctx ? mapctx->timer_stats : NULL;
 

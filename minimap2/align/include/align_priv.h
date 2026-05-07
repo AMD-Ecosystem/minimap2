@@ -66,7 +66,8 @@ extern "C" {
  */
 mm_reg1_t* mm_align_skeleton(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
     int qlen, const char* qstr, int* n_regs_, mm_reg1_t* regs,
-    mm128_t* a, const mm_core_ctx_t* ctx);
+    mm128_t* a, const mm_core_ctx_t* ctx,
+    mm_gpu_align_ctx_t* gpu_align_ctx, int tid);
 
 /**
  * @brief Update DP max scores based on divergence

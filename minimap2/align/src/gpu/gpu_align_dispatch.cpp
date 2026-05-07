@@ -23,9 +23,9 @@
 /**
  * gpu_align_dispatch.cpp
  *
- * Two-level GPU alignment dispatch:
+ * Two-level GPU alignment dispatch, owned by mm_gpu_align_ctx_t:
  *
- * 1. GpuAlignWorkerPool (legacy single-alignment path, kept for reference)
+ * 1. GpuAlignWorkerPool (legacy single-alignment path)
  *    N_GPU_WORKERS worker threads each own one HIP stream.  CPU threads submit
  *    one alignment at a time and wait on a future.  Used when GPU alignment is
  *    enabled but the multialign batch path is not taken (e.g. splice mode).
@@ -36,8 +36,8 @@
  *    ksw_extd2_gpu_multialign<<<N, 64>>> kernel call.  A single
  *    hipStreamSynchronize per mm_align1 replaces N serial syncs.
  *
- *    The batch state is stored in a thread-local MultialignBatch object that
- *    grows device buffers to a per-thread high-water mark.
+ *    Per-thread MultialignBatch objects are owned by the context and
+ *    indexed by tid.  All batches share the device's default hipMemPool.
  *
  * p-buffer layout (both paths)
  * ----------------------------
@@ -66,6 +66,7 @@
 #include "ksw2.h"
 #include "mm_log.h"
 #include "mm_profiler.h"
+#include "align_priv.h"
 
 /* Forward declaration of the standard single-alignment GPU kernel.
  * p-buffer layout: p[r * n_col_ * 16 + col] — compatible with ksw_backtrack. */
@@ -392,9 +393,6 @@ struct MultialignBatch {
 		*this = MultialignBatch{};
 	}
 };
-
-/* One MultialignBatch per calling thread (kt_for worker). */
-static thread_local MultialignBatch tl_batch;
 
 /* ============================================================================
  * AlignTask — one alignment request with pre-computed host data and a
@@ -782,12 +780,23 @@ class GpuAlignWorkerPool
 	std::atomic<uint32_t> rr_{0};
 };
 
-/* Singleton: constructed on first call, destroyed at program exit. */
-static GpuAlignWorkerPool& get_pool()
-{
-	static GpuAlignWorkerPool pool(N_GPU_WORKERS);
-	return pool;
-}
+/* ============================================================================
+ * mm_gpu_align_ctx_s — context manager for GPU alignment.
+ *
+ * Owns the worker pool (legacy single-call path) and per-thread
+ * MultialignBatch objects (batched path).  All batches share the device's
+ * default hipMemPool via hipMallocAsync.
+ * ============================================================================ */
+
+struct mm_gpu_align_ctx_s {
+	GpuAlignWorkerPool pool;
+	std::vector<MultialignBatch> batches;
+
+	mm_gpu_align_ctx_s(int n_workers, int n_threads)
+	    : pool(n_workers), batches(n_threads)
+	{
+	}
+};
 
 /* ============================================================================
  * Public C-callable interface
@@ -795,12 +804,47 @@ static GpuAlignWorkerPool& get_pool()
 
 extern "C" {
 
+/* ---- Context lifecycle --------------------------------------------------- */
+
+mm_gpu_align_ctx_t* mm_gpu_align_ctx_create(int n_workers, int n_threads)
+{
+	if (n_workers < 1) n_workers = N_GPU_WORKERS;
+	if (n_threads < 1) n_threads = 1;
+	return new (std::nothrow) mm_gpu_align_ctx_t(n_workers, n_threads);
+}
+
+void mm_gpu_align_ctx_destroy(mm_gpu_align_ctx_t* ctx)
+{
+	delete ctx;
+}
+
+mm_align_ctx_t* mm_align_ctx_create(const mm_mapopt_t* opt, int n_threads)
+{
+	if (!opt || !(opt->flag & MM_F_GPU_ALIGN)) return NULL;
+	mm_align_ctx_t* ctx = (mm_align_ctx_t*)calloc(1, sizeof(mm_align_ctx_t));
+	if (!ctx) return NULL;
+	ctx->gpu_align = mm_gpu_align_ctx_create(N_GPU_WORKERS, n_threads);
+	if (!ctx->gpu_align) {
+		free(ctx);
+		return NULL;
+	}
+	return ctx;
+}
+
+void mm_align_ctx_destroy(mm_align_ctx_t* ctx)
+{
+	if (!ctx) return;
+	mm_gpu_align_ctx_destroy(ctx->gpu_align);
+	free(ctx);
+}
+
 /**
  * Submit one dual-affine alignment to the worker pool and block until the
  * worker has written results into ez.  Preserves the synchronous contract
  * required by mm_align1 (ez is read immediately after return).
  */
-void ksw_extd2_gpu_worker_wrapper(void* km, int qlen, const uint8_t* query,
+void ksw_extd2_gpu_worker_wrapper(mm_gpu_align_ctx_t* ctx,
+    void* km, int qlen, const uint8_t* query,
     int tlen, const uint8_t* target,
     int8_t m, const int8_t* mat,
     int8_t gapo, int8_t gape,
@@ -824,14 +868,15 @@ void ksw_extd2_gpu_worker_wrapper(void* km, int qlen, const uint8_t* query,
 	    gapo, gape, gapo2, gape2,
 	    w, zdrop, end_bonus, flag, ez);
 
-	get_pool().submit(std::move(task)).wait();
+	ctx->pool.submit(std::move(task)).wait();
 }
 
 /**
  * Submit one single-affine alignment to the worker pool and block until the
  * worker has written results into ez.
  */
-void ksw_extz2_gpu_worker_wrapper(void* km, int qlen, const uint8_t* query,
+void ksw_extz2_gpu_worker_wrapper(mm_gpu_align_ctx_t* ctx,
+    void* km, int qlen, const uint8_t* query,
     int tlen, const uint8_t* target,
     int8_t m, const int8_t* mat,
     int8_t gapo, int8_t gape,
@@ -854,7 +899,7 @@ void ksw_extz2_gpu_worker_wrapper(void* km, int qlen, const uint8_t* query,
 	    gapo, gape, gapo, gape,
 	    w, zdrop, end_bonus, flag, ez, true);
 
-	get_pool().submit(std::move(task)).wait();
+	ctx->pool.submit(std::move(task)).wait();
 }
 
 /* ============================================================================
@@ -865,7 +910,7 @@ void ksw_extz2_gpu_worker_wrapper(void* km, int qlen, const uint8_t* query,
  *   (scoring, zdrop, mat) that are constant across all gaps in one call.
  *
  * ksw_extd2_gpu_multialign_submit
- *   Add one gap's alignment to the thread-local batch.  Sequences are copied
+ *   Add one gap's alignment to the per-thread batch.  Sequences are copied
  *   here; the caller's buffers are safe to modify after return.
  *
  * ksw_extd2_gpu_multialign_run
@@ -880,12 +925,12 @@ void ksw_extz2_gpu_worker_wrapper(void* km, int qlen, const uint8_t* query,
  *   Clear the job list so the batch can be reused for the second pass.
  * ============================================================================ */
 
-void ksw_extd2_gpu_multialign_init_batch(
+void ksw_extd2_gpu_multialign_init_batch(mm_gpu_align_ctx_t* ctx, int tid,
     int8_t q, int8_t e, int8_t q2, int8_t e2,
     const int8_t* mat,
     int zdrop, int end_bonus)
 {
-	MultialignBatch& b = tl_batch;
+	MultialignBatch& b = ctx->batches[tid];
 	b.jobs.clear();
 	b.q = q;
 	b.e = e;
@@ -896,17 +941,17 @@ void ksw_extd2_gpu_multialign_init_batch(
 	memcpy(b.mat, mat, 25);
 }
 
-void ksw_extd2_gpu_multialign_submit(
+void ksw_extd2_gpu_multialign_submit(mm_gpu_align_ctx_t* ctx, int tid,
     void* km, int qlen, const uint8_t* query,
     int tlen, const uint8_t* target,
     int w, ksw_extz_t* ez)
 {
-	tl_batch.jobs.emplace_back(km, qlen, query, tlen, target, w, ez);
+	ctx->batches[tid].jobs.emplace_back(km, qlen, query, tlen, target, w, ez);
 }
 
-int ksw_extd2_gpu_multialign_run(int flag)
+int ksw_extd2_gpu_multialign_run(mm_gpu_align_ctx_t* ctx, int tid, int flag)
 {
-	MultialignBatch& b = tl_batch;
+	MultialignBatch& b = ctx->batches[tid];
 	const int N = (int)b.jobs.size();
 	if (N == 0) return 0;
 
@@ -1101,15 +1146,15 @@ int ksw_extd2_gpu_multialign_run(int flag)
 	return N;
 }
 
-const ksw_extz_t* ksw_extd2_gpu_multialign_results(void)
+const ksw_extz_t* ksw_extd2_gpu_multialign_results(mm_gpu_align_ctx_t* ctx, int tid)
 {
-	return tl_batch.ez_host.data();
+	return ctx->batches[tid].ez_host.data();
 }
 
-void ksw_extd2_gpu_multialign_reset(void)
+void ksw_extd2_gpu_multialign_reset(mm_gpu_align_ctx_t* ctx, int tid)
 {
-	tl_batch.jobs.clear();
-	tl_batch.ez_host.clear();
+	ctx->batches[tid].jobs.clear();
+	ctx->batches[tid].ez_host.clear();
 }
 
 } // extern "C"

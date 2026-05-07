@@ -366,7 +366,7 @@ class MapTestFixture : public ::testing::Test
 	{
 		mm_map_seed(mi, &opt, &read, &tbuf->timers.seed, km, NULL);
 		mm_map_chain(mi, &opt, &read, &tbuf->timers.chain, km);
-		mm_map_align(mi, &opt, &read, regs, n_regs, &tbuf->timers.align, km, NULL);
+		mm_map_align(mi, &opt, &read, regs, n_regs, &tbuf->timers.align, km, NULL, NULL, 0);
 	}
 
 	// ========================================================================

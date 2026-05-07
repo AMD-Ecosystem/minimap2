@@ -95,6 +95,11 @@ typedef struct pipeline_s {
 	// check chain_ctx->gpu_chain before dispatching to GPU.
 	mm_chain_ctx_t* chain_ctx;
 
+	// Align context, same pattern as chain_ctx.  Owns the GPU worker
+	// pool and per-thread multialign batches.  NULL when GPU alignment
+	// is not enabled.
+	mm_align_ctx_t* align_ctx;
+
 	// Core context threaded from the public mm_map*_ctx entry points.
 	// Carries the per-run logger, verbose/dbg_flag overrides, and JSON
 	// dump config. NULL when called from the legacy non-_ctx wrappers.

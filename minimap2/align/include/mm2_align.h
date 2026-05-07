@@ -62,6 +62,22 @@ extern "C" {
 #define MM_ALIGN_API
 #endif
 
+/* ============================================================================
+ * GPU align context — wraps the opaque GPU worker pool + per-thread batches.
+ *
+ * Lifecycle: mm_align_ctx_create / mm_align_ctx_destroy, called from
+ * mm_mapctx_create / mm_mapctx_destroy in map.c.
+ * ============================================================================ */
+struct mm_gpu_align_ctx_s;
+typedef struct mm_gpu_align_ctx_s mm_gpu_align_ctx_t;
+
+typedef struct mm_align_ctx_s {
+	mm_gpu_align_ctx_t* gpu_align;
+} mm_align_ctx_t;
+
+MM_ALIGN_API mm_align_ctx_t* mm_align_ctx_create(const mm_mapopt_t* opt, int n_threads);
+MM_ALIGN_API void mm_align_ctx_destroy(mm_align_ctx_t* ctx);
+
 /**
  * @brief Main alignment stage entry point - align chains and generate mappings
  *
@@ -99,7 +115,8 @@ extern "C" {
 MM_ALIGN_API void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
     chain_read_t* read_, mm_reg1_t** regs, int* n_regs,
     mm_stage_timer_t* t_align, void* km,
-    const mm_core_ctx_t* ctx);
+    const mm_core_ctx_t* ctx,
+    mm_align_ctx_t* align_ctx, int tid);
 
 /* ============================================================================
  * Alignment result utilities

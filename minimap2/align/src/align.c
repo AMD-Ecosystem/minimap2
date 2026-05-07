@@ -36,32 +36,8 @@
 #include "core_ctx.h"
 
 #ifdef HAVE_GPU_ALIGNMENT
-/* Forward declarations for GPU alignment worker pool (gpu_align_dispatch.cpp) */
-void ksw_extd2_gpu_worker_wrapper(void* km, int qlen, const uint8_t* query,
-    int tlen, const uint8_t* target,
-    int8_t m, const int8_t* mat,
-    int8_t gapo, int8_t gape,
-    int8_t gapo2, int8_t gape2,
-    int w, int zdrop, int end_bonus,
-    int flag, ksw_extz_t* ez);
-void ksw_extz2_gpu_worker_wrapper(void* km, int qlen, const uint8_t* query,
-    int tlen, const uint8_t* target,
-    int8_t m, const int8_t* mat,
-    int8_t gapo, int8_t gape,
-    int w, int zdrop, int end_bonus,
-    int flag, ksw_extz_t* ez);
-
-/* Option A — multialign batch API (gpu_align_dispatch.cpp) */
-void ksw_extd2_gpu_multialign_init_batch(int8_t q, int8_t e,
-    int8_t q2, int8_t e2,
-    const int8_t* mat,
-    int zdrop, int end_bonus);
-void ksw_extd2_gpu_multialign_submit(void* km, int qlen, const uint8_t* query,
-    int tlen, const uint8_t* target,
-    int w, ksw_extz_t* ez);
-int ksw_extd2_gpu_multialign_run(int flag);
-const ksw_extz_t* ksw_extd2_gpu_multialign_results(void);
-void ksw_extd2_gpu_multialign_reset(void);
+#include "ksw2_gpu_wrapper.h"
+#include "gpu_align_batch.h"
 #endif
 
 static void ksw_gen_simple_mat(int m, int8_t* mat, int8_t a, int8_t b, int8_t sc_ambi)
@@ -399,7 +375,7 @@ static void mm_append_cigar(mm_reg1_t* r, uint32_t n_cigar, uint32_t* cigar) // 
 	}
 }
 
-static void mm_align_pair(void* km, const mm_mapopt_t* opt, int qlen, const uint8_t* qseq, int tlen, const uint8_t* tseq, const uint8_t* junc, const int8_t* mat, int w, int end_bonus, int zdrop, int flag, ksw_extz_t* ez, const mm_core_ctx_t* ctx)
+static void mm_align_pair(void* km, const mm_mapopt_t* opt, int qlen, const uint8_t* qseq, int tlen, const uint8_t* tseq, const uint8_t* junc, const int8_t* mat, int w, int end_bonus, int zdrop, int flag, ksw_extz_t* ez, const mm_core_ctx_t* ctx, mm_gpu_align_ctx_t* gpu_align_ctx)
 {
 	if (mm_core_ctx_dbg_flag(ctx) & MM_DBG_PRINT_ALN_SEQ) {
 		int i;
@@ -416,8 +392,8 @@ static void mm_align_pair(void* km, const mm_mapopt_t* opt, int qlen, const uint
 		ksw_exts2_sse(km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, opt->q2, opt->noncan, zdrop, opt->junc_bonus, flag, junc, ez);
 	else if (opt->q == opt->q2 && opt->e == opt->e2)
 #ifdef HAVE_GPU_ALIGNMENT
-		if (opt->flag & MM_F_GPU_ALIGN) {
-			ksw_extz2_gpu_worker_wrapper(km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, w, zdrop, end_bonus, flag, ez);
+		if ((opt->flag & MM_F_GPU_ALIGN) && gpu_align_ctx) {
+			ksw_extz2_gpu_worker_wrapper(gpu_align_ctx, km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, w, zdrop, end_bonus, flag, ez);
 		} else
 #endif
 		{
@@ -426,8 +402,8 @@ static void mm_align_pair(void* km, const mm_mapopt_t* opt, int qlen, const uint
 		}
 	else
 #ifdef HAVE_GPU_ALIGNMENT
-	    if (opt->flag & MM_F_GPU_ALIGN) {
-		ksw_extd2_gpu_worker_wrapper(km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, opt->q2, opt->e2, w, zdrop, end_bonus, flag, ez);
+	    if ((opt->flag & MM_F_GPU_ALIGN) && gpu_align_ctx) {
+		ksw_extd2_gpu_worker_wrapper(gpu_align_ctx, km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, opt->q2, opt->e2, w, zdrop, end_bonus, flag, ez);
 	} else
 #endif
 	{
@@ -677,72 +653,6 @@ static void mm_fix_bad_ends_splice(void* km, const mm_mapopt_t* opt, const mm_id
 }
 
 #ifdef HAVE_GPU_ALIGNMENT
-/* Per-gap metadata for cross-read GPU batching. */
-typedef struct {
-	int32_t rs, qs, re, qe;
-	int bw1, a_idx;
-} GapMeta;
-
-/* Per-region state spanning all 4 GPU alignment phases.
- * Created by mm_align1_gpu_submit; freed by caller after mm_align1_gpu_finish. */
-typedef struct {
-	/* Gap state (allocated and freed by submit/finish helpers) */
-	GapMeta* gmeta;
-	ksw_extz_t* ez_arr;
-	int* zdrop_codes;
-	int n_gaps;
-	int n_sp1, n_sp2;
-	/* Working coordinates — updated by finish */
-	int32_t re1, qe1;
-	int dropped;
-	/* Pre-GPU setup state — needed by zdrop/finish phases */
-	int32_t as1, cnt1;
-	int extra_flag;
-	int rev, rid;
-	/* Back-references */
-	void* km;
-	const mm_mapopt_t* opt;
-	const mm_idx_t* mi;
-	int qlen;
-	uint8_t** qseq0;
-	mm_reg1_t *r, *r2;
-	int n_a;
-	mm128_t* a;
-} GpuAlignState;
-
-/* Full per-region state for cross-read batching.
- * Holds pre-GPU setup state so the finalize phase can run right extension.
- * Created by mm_align1_setup; freed by mm_align1_finalize. */
-typedef struct {
-	/* Fields mirroring mm_align1 locals needed after GPU phases */
-	int32_t rs1, qs1;
-	int32_t re0, qe0;
-	int32_t re1, qe1;
-	int32_t bw, bw_long;
-	int32_t rs, qs; /* first-anchor positions (start of gap fill) */
-	int32_t re_last, qe_last; /* last-anchor positions (start of right ext) */
-	int32_t as1, cnt1;
-	int extra_flag;
-	int rev, rid;
-	int dropped;
-	int is_sr, is_splice;
-	int8_t mat[25];
-	/* GPU sub-state (null if no GPU gaps) */
-	GpuAlignState* gpu;
-	/* Back-references */
-	void* km;
-	const mm_mapopt_t* opt;
-	const mm_idx_t* mi;
-	int qlen;
-	uint8_t** qseq0;
-	mm_reg1_t *r, *r2;
-	int n_a;
-	mm128_t* a;
-	ksw_extz_t* ez;
-	int splice_flag;
-	/* rs0 for tseq/junc re-allocation in finalize */
-	int32_t rs0_orig;
-} Mm1RegionState;
 
 /* ---- Phase 1: collect gaps + submit first-pass alignments (no run) ----
  * tseq_buf/junc_buf: caller-provided scratch buffers sized >= re0-rs0, or NULL
@@ -755,7 +665,8 @@ static int mm_align1_gpu_submit(void* km, const mm_mapopt_t* opt, const mm_idx_t
     int32_t rs, int32_t qs,
     uint8_t* tseq_buf, uint8_t* junc_buf,
     int8_t* mat, int bw_long,
-    GpuAlignState** out_state)
+    GpuAlignState** out_state,
+    mm_gpu_align_ctx_t* gpu_align_ctx, int tid)
 {
 	GpuAlignState* st = (GpuAlignState*)kmalloc(km, sizeof(GpuAlignState));
 	st->gmeta = (GapMeta*)kmalloc(km, cnt1 * sizeof(GapMeta));
@@ -776,6 +687,8 @@ static int mm_align1_gpu_submit(void* km, const mm_mapopt_t* opt, const mm_idx_t
 	st->rid = rid;
 	st->as1 = as1;
 	st->cnt1 = cnt1;
+	st->gpu_align_ctx = gpu_align_ctx;
+	st->tid = tid;
 
 	uint8_t* qseq;
 	int32_t i, rs2 = rs, qs2 = qs;
@@ -809,7 +722,7 @@ static int mm_align1_gpu_submit(void* km, const mm_mapopt_t* opt, const mm_idx_t
 			st->gmeta[st->n_gaps].qe = qe;
 			st->gmeta[st->n_gaps].bw1 = bw1;
 			st->gmeta[st->n_gaps].a_idx = i;
-			ksw_extd2_gpu_multialign_submit(km, qe - qs2, qseq, re - rs2, tseq_local, bw1,
+			ksw_extd2_gpu_multialign_submit(st->gpu_align_ctx, st->tid, km, qe - qs2, qseq, re - rs2, tseq_local, bw1,
 			    &st->ez_arr[st->n_gaps]);
 			st->n_gaps++;
 			rs2 = re;
@@ -871,7 +784,7 @@ static void mm_align1_gpu_zdrop1_submit(GpuAlignState* st,
 				st->ez_arr[g].n_cigar = 0;
 				st->ez_arr[g].m_cigar = 0;
 			}
-			ksw_extd2_gpu_multialign_submit(km, gm->qe - gm->qs, qseq,
+			ksw_extd2_gpu_multialign_submit(st->gpu_align_ctx, st->tid, km, gm->qe - gm->qs, qseq,
 			    gm->re - gm->rs, tseq_local, gm->bw1, &st->ez_arr[g]);
 			st->n_sp1++;
 		}
@@ -920,7 +833,7 @@ static void mm_align1_gpu_zdrop2_submit(GpuAlignState* st,
 			st->ez_arr[g].n_cigar = 0;
 			st->ez_arr[g].m_cigar = 0;
 		}
-		ksw_extd2_gpu_multialign_submit(km, gm->qe - gm->qs, qseq,
+		ksw_extd2_gpu_multialign_submit(st->gpu_align_ctx, st->tid, km, gm->qe - gm->qs, qseq,
 		    gm->re - gm->rs, tseq_local, gm->bw1, &st->ez_arr[g]);
 		st->n_sp2++;
 		if (need_free) {
@@ -991,7 +904,8 @@ static int mm_align1_setup(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
     int qlen, uint8_t* qseq0[2],
     mm_reg1_t* r, mm_reg1_t* r2, int n_a, mm128_t* a,
     ksw_extz_t* ez, int splice_flag,
-    Mm1RegionState* st, const mm_core_ctx_t* ctx)
+    Mm1RegionState* st, const mm_core_ctx_t* ctx,
+    mm_gpu_align_ctx_t* gpu_align_ctx)
 {
 	int is_sr = !!(opt->flag & MM_F_SR), is_splice = !!(opt->flag & MM_F_SPLICE);
 	int32_t rid = a[r->as].x << 1 >> 33, rev = (int)(a[r->as].x >> 63);
@@ -1135,7 +1049,7 @@ static int mm_align1_setup(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
 		mm_seq_rev(rs - rs0, junc);
 		mm_align_pair(km, opt, qs - qs0, qseq, rs - rs0, tseq, junc, mat, bw,
 		    opt->end_bonus, r->split_inv ? opt->zdrop_inv : opt->zdrop,
-		    extra_flag | KSW_EZ_EXTZ_ONLY | KSW_EZ_RIGHT | KSW_EZ_REV_CIGAR, ez, ctx);
+		    extra_flag | KSW_EZ_EXTZ_ONLY | KSW_EZ_RIGHT | KSW_EZ_REV_CIGAR, ez, ctx, gpu_align_ctx);
 		if (ez->n_cigar > 0) {
 			mm_append_cigar(r, ez->n_cigar, ez->cigar);
 			r->p->dp_score += ez->max;
@@ -1199,7 +1113,7 @@ static int mm_align1_setup(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
 }
 
 /* ---- mm_align1_finalize: right extension + coordinate finalization ---- */
-static void mm_align1_finalize(Mm1RegionState* st, const mm_core_ctx_t* ctx)
+static void mm_align1_finalize(Mm1RegionState* st, const mm_core_ctx_t* ctx, mm_gpu_align_ctx_t* gpu_align_ctx)
 {
 	void* km = st->km;
 	const mm_mapopt_t* opt = st->opt;
@@ -1248,7 +1162,7 @@ static void mm_align1_finalize(Mm1RegionState* st, const mm_core_ctx_t* ctx)
 		}
 		mm_idx_bed_junc(mi, rid, re_last, re0, junc);
 		mm_align_pair(km, opt, qe0 - qe_last, qseq, re0 - re_last, tseq, junc, mat,
-		    bw, opt->end_bonus, opt->zdrop, extra_flag | KSW_EZ_EXTZ_ONLY, ez, ctx);
+		    bw, opt->end_bonus, opt->zdrop, extra_flag | KSW_EZ_EXTZ_ONLY, ez, ctx, gpu_align_ctx);
 		if (ez->n_cigar > 0) {
 			mm_append_cigar(r, ez->n_cigar, ez->cigar);
 			r->p->dp_score += ez->max;
@@ -1285,7 +1199,7 @@ static void mm_align1_finalize(Mm1RegionState* st, const mm_core_ctx_t* ctx)
 
 #endif /* HAVE_GPU_ALIGNMENT */
 
-static void mm_align1(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi, int qlen, uint8_t* qseq0[2], mm_reg1_t* r, mm_reg1_t* r2, int n_a, mm128_t* a, ksw_extz_t* ez, int splice_flag, const mm_core_ctx_t* ctx)
+static void mm_align1(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi, int qlen, uint8_t* qseq0[2], mm_reg1_t* r, mm_reg1_t* r2, int n_a, mm128_t* a, ksw_extz_t* ez, int splice_flag, const mm_core_ctx_t* ctx, mm_gpu_align_ctx_t* gpu_align_ctx, int tid)
 {
 	MM_PROFILE_ALIGN("align1");
 	int is_sr = !!(opt->flag & MM_F_SR), is_splice = !!(opt->flag & MM_F_SPLICE);
@@ -1431,7 +1345,7 @@ static void mm_align1(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi, int 
 		mm_seq_rev(qs - qs0, qseq);
 		mm_seq_rev(rs - rs0, tseq);
 		mm_seq_rev(rs - rs0, junc);
-		mm_align_pair(km, opt, qs - qs0, qseq, rs - rs0, tseq, junc, mat, bw, opt->end_bonus, r->split_inv ? opt->zdrop_inv : opt->zdrop, extra_flag | KSW_EZ_EXTZ_ONLY | KSW_EZ_RIGHT | KSW_EZ_REV_CIGAR, ez, ctx);
+		mm_align_pair(km, opt, qs - qs0, qseq, rs - rs0, tseq, junc, mat, bw, opt->end_bonus, r->split_inv ? opt->zdrop_inv : opt->zdrop, extra_flag | KSW_EZ_EXTZ_ONLY | KSW_EZ_RIGHT | KSW_EZ_REV_CIGAR, ez, ctx, gpu_align_ctx);
 		if (ez->n_cigar > 0) {
 			mm_append_cigar(r, ez->n_cigar, ez->cigar);
 			r->p->dp_score += ez->max;
@@ -1446,18 +1360,18 @@ static void mm_align1(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi, int 
 
 #ifdef HAVE_GPU_ALIGNMENT
 	/* GPU multialign batch path: dual-affine gapped alignment only. */
-	if ((opt->flag & MM_F_GPU_ALIGN) && !is_sr && opt->q != opt->q2) {
+	if ((opt->flag & MM_F_GPU_ALIGN) && gpu_align_ctx && !is_sr && opt->q != opt->q2) {
 		GpuAlignState* st = NULL;
 		int n_gaps = mm_align1_gpu_submit(km, opt, mi, qlen, qseq0, r, r2, n_a, a,
 		    extra_flag, rev, rid, as1, cnt1, rs, qs,
-		    tseq, junc, mat, bw_long, &st);
-		if (n_gaps > 0 && ksw_extd2_gpu_multialign_run(extra_flag | KSW_EZ_APPROX_MAX) > 0) {
-			ksw_extd2_gpu_multialign_reset();
+		    tseq, junc, mat, bw_long, &st, gpu_align_ctx, tid);
+		if (n_gaps > 0 && ksw_extd2_gpu_multialign_run(gpu_align_ctx, tid, extra_flag | KSW_EZ_APPROX_MAX) > 0) {
+			ksw_extd2_gpu_multialign_reset(gpu_align_ctx, tid);
 			mm_align1_gpu_zdrop1_submit(st, tseq, junc, mat);
-			if (st->n_sp1 > 0) ksw_extd2_gpu_multialign_run(extra_flag);
+			if (st->n_sp1 > 0) ksw_extd2_gpu_multialign_run(gpu_align_ctx, tid, extra_flag);
 			mm_align1_gpu_zdrop2_submit(st, tseq, junc, mat);
-			if (st->n_sp2 > 0) ksw_extd2_gpu_multialign_run(extra_flag);
-			ksw_extd2_gpu_multialign_reset();
+			if (st->n_sp2 > 0) ksw_extd2_gpu_multialign_run(gpu_align_ctx, tid, extra_flag);
+			ksw_extd2_gpu_multialign_reset(gpu_align_ctx, tid);
 			mm_align1_gpu_finish(st);
 			re1 = st->re1;
 			qe1 = st->qe1;
@@ -1503,11 +1417,11 @@ static void mm_align1(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi, int 
 					}
 					ez->cigar = ksw_push_cigar(km, &ez->n_cigar, &ez->m_cigar, ez->cigar, MM_CIGAR_MATCH, qe - qs);
 				} else { // perform normal gapped alignment
-					mm_align_pair(km, opt, qe - qs, qseq, re - rs, tseq, junc, mat, bw1, -1, opt->zdrop, extra_flag | KSW_EZ_APPROX_MAX, ez, ctx); // first pass: with approximate Z-drop
+					mm_align_pair(km, opt, qe - qs, qseq, re - rs, tseq, junc, mat, bw1, -1, opt->zdrop, extra_flag | KSW_EZ_APPROX_MAX, ez, ctx, gpu_align_ctx); // first pass: with approximate Z-drop
 				}
 				// test Z-drop and inversion Z-drop
 				if ((zdrop_code = mm_test_zdrop(km, opt, qseq, tseq, ez->n_cigar, ez->cigar, mat)) != 0)
-					mm_align_pair(km, opt, qe - qs, qseq, re - rs, tseq, junc, mat, bw1, -1, zdrop_code == 2 ? opt->zdrop_inv : opt->zdrop, extra_flag, ez, ctx); // second pass: lift approximate
+					mm_align_pair(km, opt, qe - qs, qseq, re - rs, tseq, junc, mat, bw1, -1, zdrop_code == 2 ? opt->zdrop_inv : opt->zdrop, extra_flag, ez, ctx, gpu_align_ctx); // second pass: lift approximate
 				// update CIGAR
 				if (ez->n_cigar > 0)
 					mm_append_cigar(r, ez->n_cigar, ez->cigar);
@@ -1547,7 +1461,7 @@ static void mm_align1(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi, int 
 			mm_idx_getseq(mi, rid, re, re0, tseq);
 		}
 		mm_idx_bed_junc(mi, rid, re, re0, junc);
-		mm_align_pair(km, opt, qe0 - qe, qseq, re0 - re, tseq, junc, mat, bw, opt->end_bonus, opt->zdrop, extra_flag | KSW_EZ_EXTZ_ONLY, ez, ctx);
+		mm_align_pair(km, opt, qe0 - qe, qseq, re0 - re, tseq, junc, mat, bw, opt->end_bonus, opt->zdrop, extra_flag | KSW_EZ_EXTZ_ONLY, ez, ctx, gpu_align_ctx);
 		if (ez->n_cigar > 0) {
 			mm_append_cigar(r, ez->n_cigar, ez->cigar);
 			r->p->dp_score += ez->max;
@@ -1648,7 +1562,7 @@ static int mm_align1_inv(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi, i
 	mm_seq_rev(tl, tseq);
 	if (score < opt->min_dp_max) goto end_align1_inv;
 	q_off = ql - (q_off + 1), t_off = tl - (t_off + 1);
-	mm_align_pair(km, opt, ql - q_off, qseq + q_off, tl - t_off, tseq + t_off, 0, mat, (int)(opt->bw * 1.5), -1, opt->zdrop, KSW_EZ_EXTZ_ONLY, ez, ctx);
+	mm_align_pair(km, opt, ql - q_off, qseq + q_off, tl - t_off, tseq + t_off, 0, mat, (int)(opt->bw * 1.5), -1, opt->zdrop, KSW_EZ_EXTZ_ONLY, ez, ctx, NULL);
 	if (ez->n_cigar == 0) goto end_align1_inv; // should never be here
 	mm_append_cigar(r_inv, ez->n_cigar, ez->cigar);
 	r_inv->p->dp_score = ez->max;
@@ -1751,7 +1665,7 @@ void mm_update_dp_max(int qlen, int n_regs, mm_reg1_t* regs, float frac, int a, 
 	}
 }
 
-mm_reg1_t* mm_align_skeleton(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi, int qlen, const char* qstr, int* n_regs_, mm_reg1_t* regs, mm128_t* a, const mm_core_ctx_t* ctx)
+mm_reg1_t* mm_align_skeleton(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi, int qlen, const char* qstr, int* n_regs_, mm_reg1_t* regs, mm128_t* a, const mm_core_ctx_t* ctx, mm_gpu_align_ctx_t* gpu_align_ctx, int tid)
 {
 	MM_PROFILE_ALIGN("align_skeleton");
 	extern unsigned char seq_nt4_table[256];
@@ -1776,8 +1690,8 @@ mm_reg1_t* mm_align_skeleton(void* km, const mm_mapopt_t* opt, const mm_idx_t* m
 			mm_reg1_t s[2], s2[2];
 			int which, trans_strand;
 			s[0] = s[1] = regs[i];
-			mm_align1(km, opt, mi, qlen, qseq0, &s[0], &s2[0], n_a, a, &ez, MM_F_SPLICE_FOR, ctx);
-			mm_align1(km, opt, mi, qlen, qseq0, &s[1], &s2[1], n_a, a, &ez, MM_F_SPLICE_REV, ctx);
+			mm_align1(km, opt, mi, qlen, qseq0, &s[0], &s2[0], n_a, a, &ez, MM_F_SPLICE_FOR, ctx, gpu_align_ctx, tid);
+			mm_align1(km, opt, mi, qlen, qseq0, &s[1], &s2[1], n_a, a, &ez, MM_F_SPLICE_REV, ctx, gpu_align_ctx, tid);
 			if (s[0].p->dp_score > s[1].p->dp_score)
 				which = 0, trans_strand = 1;
 			else if (s[0].p->dp_score < s[1].p->dp_score)
@@ -1793,7 +1707,7 @@ mm_reg1_t* mm_align_skeleton(void* km, const mm_mapopt_t* opt, const mm_idx_t* m
 			}
 			regs[i].p->trans_strand = trans_strand;
 		} else { // one round of alignment
-			mm_align1(km, opt, mi, qlen, qseq0, &regs[i], &r2, n_a, a, &ez, opt->flag, ctx);
+			mm_align1(km, opt, mi, qlen, qseq0, &regs[i], &r2, n_a, a, &ez, opt->flag, ctx, gpu_align_ctx, tid);
 			if (opt->flag & MM_F_SPLICE)
 				regs[i].p->trans_strand = opt->flag & MM_F_SPLICE_FOR ? 1 : 2;
 		}
@@ -1827,7 +1741,8 @@ mm_reg1_t* mm_align_skeleton(void* km, const mm_mapopt_t* opt, const mm_idx_t* m
 static mm_reg1_t* mm_align_skeleton_batched(void* km, const mm_mapopt_t* opt,
     const mm_idx_t* mi, int qlen,
     const char* qstr, int* n_regs_,
-    mm_reg1_t* regs, mm128_t* a, const mm_core_ctx_t* ctx)
+    mm_reg1_t* regs, mm128_t* a, const mm_core_ctx_t* ctx,
+    mm_gpu_align_ctx_t* gpu_align_ctx, int tid)
 {
 	MM_PROFILE_ALIGN("align_skeleton_batched");
 	extern unsigned char seq_nt4_table[256];
@@ -1857,8 +1772,8 @@ static mm_reg1_t* mm_align_skeleton_batched(void* km, const mm_mapopt_t* opt,
 				mm_reg1_t s[2], s2[2];
 				int which, trans_strand;
 				s[0] = s[1] = regs[i];
-				mm_align1(km, opt, mi, qlen, qseq0, &s[0], &s2[0], n_a, a, &ez, MM_F_SPLICE_FOR, ctx);
-				mm_align1(km, opt, mi, qlen, qseq0, &s[1], &s2[1], n_a, a, &ez, MM_F_SPLICE_REV, ctx);
+				mm_align1(km, opt, mi, qlen, qseq0, &s[0], &s2[0], n_a, a, &ez, MM_F_SPLICE_FOR, ctx, gpu_align_ctx, tid);
+				mm_align1(km, opt, mi, qlen, qseq0, &s[1], &s2[1], n_a, a, &ez, MM_F_SPLICE_REV, ctx, gpu_align_ctx, tid);
 				if (s[0].p->dp_score > s[1].p->dp_score)
 					which = 0, trans_strand = 1;
 				else if (s[0].p->dp_score < s[1].p->dp_score)
@@ -1876,7 +1791,7 @@ static mm_reg1_t* mm_align_skeleton_batched(void* km, const mm_mapopt_t* opt,
 				}
 				regs[i].p->trans_strand = trans_strand;
 			} else {
-				mm_align1(km, opt, mi, qlen, qseq0, &regs[i], &r2, n_a, a, &ez, opt->flag, ctx);
+				mm_align1(km, opt, mi, qlen, qseq0, &regs[i], &r2, n_a, a, &ez, opt->flag, ctx, gpu_align_ctx, tid);
 				if (opt->flag & MM_F_SPLICE) regs[i].p->trans_strand = opt->flag & MM_F_SPLICE_FOR ? 1 : 2;
 			}
 			if (r2.cnt > 0) regs = mm_insert_reg(&r2, i, &n_regs, regs);
@@ -1909,12 +1824,12 @@ static mm_reg1_t* mm_align_skeleton_batched(void* km, const mm_mapopt_t* opt,
 		{
 			int8_t mat0[25];
 			ksw_gen_simple_mat(5, mat0, opt->a, opt->b, opt->sc_ambi);
-			ksw_extd2_gpu_multialign_init_batch(opt->q, opt->e, opt->q2, opt->e2,
+			ksw_extd2_gpu_multialign_init_batch(gpu_align_ctx, tid, opt->q, opt->e, opt->q2, opt->e2,
 			    mat0, opt->zdrop, -1);
 		}
 		for (i = 0; i < n_regs; ++i) {
 			int ret = mm_align1_setup(km, opt, mi, qlen, qseq0, &regs[i], &r2s[i],
-			    n_a, a, &ez, opt->flag, &states[i], ctx);
+			    n_a, a, &ez, opt->flag, &states[i], ctx, gpu_align_ctx);
 			if (ret) {
 				setup_done[i] = 1;
 				GpuAlignState* gpu_st = NULL;
@@ -1924,7 +1839,7 @@ static mm_reg1_t* mm_align_skeleton_batched(void* km, const mm_mapopt_t* opt,
 				    states[i].as1, states[i].cnt1,
 				    states[i].rs, states[i].qs,
 				    NULL, NULL, /* tseq/junc: allocated per-gap */
-				    states[i].mat, states[i].bw_long, &gpu_st);
+				    states[i].mat, states[i].bw_long, &gpu_st, gpu_align_ctx, tid);
 				if (ng > 0) {
 					states[i].gpu = gpu_st;
 					has_gpu[i] = 1;
@@ -1944,8 +1859,8 @@ static mm_reg1_t* mm_align_skeleton_batched(void* km, const mm_mapopt_t* opt,
 		}
 
 		/* First-pass GPU run — one sync for all regions */
-		if (any_gpu && ksw_extd2_gpu_multialign_run(KSW_EZ_APPROX_MAX) > 0) {
-			ksw_extd2_gpu_multialign_reset();
+		if (any_gpu && ksw_extd2_gpu_multialign_run(gpu_align_ctx, tid, KSW_EZ_APPROX_MAX) > 0) {
+			ksw_extd2_gpu_multialign_reset(gpu_align_ctx, tid);
 			int any_sp1 = 0, any_sp2 = 0;
 			int combined_flag = 0;
 			for (i = 0; i < n_regs; ++i)
@@ -1955,7 +1870,7 @@ static mm_reg1_t* mm_align_skeleton_batched(void* km, const mm_mapopt_t* opt,
 			{
 				int8_t mat0[25];
 				ksw_gen_simple_mat(5, mat0, opt->a, opt->b, opt->sc_ambi);
-				ksw_extd2_gpu_multialign_init_batch(opt->q, opt->e, opt->q2, opt->e2,
+				ksw_extd2_gpu_multialign_init_batch(gpu_align_ctx, tid, opt->q, opt->e, opt->q2, opt->e2,
 				    mat0, opt->zdrop, -1);
 			}
 			for (i = 0; i < n_regs; ++i) {
@@ -1963,13 +1878,13 @@ static mm_reg1_t* mm_align_skeleton_batched(void* km, const mm_mapopt_t* opt,
 				mm_align1_gpu_zdrop1_submit(states[i].gpu, NULL, NULL, states[i].mat);
 				if (states[i].gpu->n_sp1 > 0) any_sp1 = 1;
 			}
-			if (any_sp1) ksw_extd2_gpu_multialign_run(combined_flag);
+			if (any_sp1) ksw_extd2_gpu_multialign_run(gpu_align_ctx, tid, combined_flag);
 
 			/* Phase 3: zdrop2 submit for all GPU regions */
 			{
 				int8_t mat0[25];
 				ksw_gen_simple_mat(5, mat0, opt->a, opt->b, opt->sc_ambi);
-				ksw_extd2_gpu_multialign_init_batch(opt->q, opt->e, opt->q2, opt->e2,
+				ksw_extd2_gpu_multialign_init_batch(gpu_align_ctx, tid, opt->q, opt->e, opt->q2, opt->e2,
 				    mat0, opt->zdrop_inv, -1);
 			}
 			for (i = 0; i < n_regs; ++i) {
@@ -1977,9 +1892,9 @@ static mm_reg1_t* mm_align_skeleton_batched(void* km, const mm_mapopt_t* opt,
 				mm_align1_gpu_zdrop2_submit(states[i].gpu, NULL, NULL, states[i].mat);
 				if (states[i].gpu->n_sp2 > 0) any_sp2 = 1;
 			}
-			if (any_sp2) ksw_extd2_gpu_multialign_run(combined_flag);
+			if (any_sp2) ksw_extd2_gpu_multialign_run(gpu_align_ctx, tid, combined_flag);
 
-			ksw_extd2_gpu_multialign_reset();
+			ksw_extd2_gpu_multialign_reset(gpu_align_ctx, tid);
 
 			/* Phase 4: finish (CIGAR accumulation) for all GPU regions */
 			for (i = 0; i < n_regs; ++i) {
@@ -2006,11 +1921,11 @@ static mm_reg1_t* mm_align_skeleton_batched(void* km, const mm_mapopt_t* opt,
 		for (i = 0; i < orig_n_regs; ++i) {
 			if (setup_done[i]) {
 				/* mm_align1_finalize reads re1/qe1/dropped from states[i].gpu (if GPU) */
-				mm_align1_finalize(&states[i], ctx);
+				mm_align1_finalize(&states[i], ctx, gpu_align_ctx);
 			} else if (regs[i].cnt > 0) {
 				/* mm_align1_setup returned 0 (r->cnt==0) — full CPU fallback */
 				mm_reg1_t r2_cpu;
-				mm_align1(km, opt, mi, qlen, qseq0, &regs[i], &r2_cpu, n_a, a, &ez, opt->flag, ctx);
+				mm_align1(km, opt, mi, qlen, qseq0, &regs[i], &r2_cpu, n_a, a, &ez, opt->flag, ctx, gpu_align_ctx, tid);
 				/* Save r2_cpu in r2s slot for insertion below */
 				if (r2_cpu.cnt > 0) r2s[i] = r2_cpu;
 				if (opt->flag & MM_F_SPLICE) regs[i].p->trans_strand = opt->flag & MM_F_SPLICE_FOR ? 1 : 2;
@@ -2031,7 +1946,7 @@ static mm_reg1_t* mm_align_skeleton_batched(void* km, const mm_mapopt_t* opt,
 				int j = ins_pos + 1;
 				while (j < n_regs) {
 					if (regs[j].p != NULL) break; /* already aligned */
-					mm_align1(km, opt, mi, qlen, qseq0, &regs[j], &r2_of_r2, n_a, a, &ez, opt->flag, ctx);
+					mm_align1(km, opt, mi, qlen, qseq0, &regs[j], &r2_of_r2, n_a, a, &ez, opt->flag, ctx, gpu_align_ctx, tid);
 					if (r2_of_r2.cnt > 0) {
 						regs = mm_insert_reg(&r2_of_r2, j, &n_regs, regs);
 						ins_offset++;
@@ -2101,7 +2016,8 @@ static void chain_post(const mm_mapopt_t* opt, int max_chain_gap_ref, const mm_i
  */
 static mm_reg1_t* align_regs(const mm_mapopt_t* opt, const mm_idx_t* mi, void* km,
     int qlen, const char* seq, int* n_regs,
-    mm_reg1_t* regs, mm128_t* a, const mm_core_ctx_t* ctx)
+    mm_reg1_t* regs, mm128_t* a, const mm_core_ctx_t* ctx,
+    mm_gpu_align_ctx_t* gpu_align_ctx, int tid)
 {
 	MM_PROFILE_ALIGN("align_regs");
 	if (!(opt->flag & MM_F_CIGAR)) {
@@ -2109,11 +2025,11 @@ static mm_reg1_t* align_regs(const mm_mapopt_t* opt, const mm_idx_t* mi, void* k
 		return regs;
 	}
 #ifdef HAVE_GPU_ALIGNMENT
-	if (opt->flag & MM_F_GPU_ALIGN)
-		regs = mm_align_skeleton_batched(km, opt, mi, qlen, seq, n_regs, regs, a, ctx);
+	if ((opt->flag & MM_F_GPU_ALIGN) && gpu_align_ctx)
+		regs = mm_align_skeleton_batched(km, opt, mi, qlen, seq, n_regs, regs, a, ctx, gpu_align_ctx, tid);
 	else
 #endif
-		regs = mm_align_skeleton(km, opt, mi, qlen, seq, n_regs, regs, a, ctx); // this calls mm_filter_regs()
+		regs = mm_align_skeleton(km, opt, mi, qlen, seq, n_regs, regs, a, ctx, gpu_align_ctx, tid); // this calls mm_filter_regs()
 	if (!(opt->flag & MM_F_ALL_CHAINS)) { // don't choose primary mapping(s)
 		mm_set_parent(km, opt->mask_level, opt->mask_len, *n_regs, regs, opt->a * 2 + opt->b, opt->flag & MM_F_HARD_MLEVEL, opt->alt_drop);
 		mm_select_sub(km, opt->pri_ratio, mi->k * 2, opt->best_n, 0, opt->max_gap * 0.8, n_regs, regs);
@@ -2144,7 +2060,8 @@ static mm_reg1_t* align_regs(const mm_mapopt_t* opt, const mm_idx_t* mi, void* k
  */
 void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
     chain_read_t* read_, mm_reg1_t** regs, int* n_regs, mm_stage_timer_t* t_align, void* km,
-    const mm_core_ctx_t* ctx)
+    const mm_core_ctx_t* ctx,
+    mm_align_ctx_t* align_ctx, int tid)
 {
 	MM_PROFILE_ALIGN("mm_map_align");
 
@@ -2189,6 +2106,7 @@ void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	uint32_t hash;
 	mm_reg1_t* regs0;
 	double t1 = t_align ? realtime() : 0;
+	mm_gpu_align_ctx_t* gpu_align_ctx = align_ctx ? align_ctx->gpu_align : NULL;
 
 	for (i = 0; i < n_segs; ++i) n_regs[i] = 0, regs[i] = 0; // initialize regs
 
@@ -2215,7 +2133,7 @@ void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	}
 
 	if (n_segs == 1) { // uni-segment
-		regs0 = align_regs(opt, mi, km, qlens[0], seqs[0], n_regs0, regs0, a, ctx);
+		regs0 = align_regs(opt, mi, km, qlens[0], seqs[0], n_regs0, regs0, a, ctx, gpu_align_ctx, tid);
 		regs0 = (mm_reg1_t*)realloc(regs0, sizeof(*regs0) * *n_regs0);
 		mm_set_mapq(km, *n_regs0, regs0, opt->min_chain_score, opt->a, rep_len, is_sr);
 		n_regs[0] = *n_regs0, regs[0] = regs0;
@@ -2225,7 +2143,7 @@ void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
 		free(regs0);
 		for (i = 0; i < n_segs; ++i) {
 			mm_set_parent(km, opt->mask_level, opt->mask_len, n_regs[i], regs[i], opt->a * 2 + opt->b, opt->flag & MM_F_HARD_MLEVEL, opt->alt_drop); // update mm_reg1_t::parent
-			regs[i] = align_regs(opt, mi, km, qlens[i], seqs[i], &n_regs[i], regs[i], seg[i].a, ctx);
+			regs[i] = align_regs(opt, mi, km, qlens[i], seqs[i], &n_regs[i], regs[i], seg[i].a, ctx, gpu_align_ctx, tid);
 			mm_set_mapq(km, n_regs[i], regs[i], opt->min_chain_score, opt->a, rep_len, is_sr);
 		}
 		mm_seg_free(km, n_segs, seg);
