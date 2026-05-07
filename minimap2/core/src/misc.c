@@ -23,6 +23,8 @@
 #include <stdlib.h>
 #include "minimap.h"
 
+/* Application-level defaults.  Used to seed core_ctx at creation time;
+ * pipeline code should read core_ctx->verbose / core_ctx->dbg_flag. */
 int mm_verbose = 1;
 int mm_dbg_flag = 0;
 double mm_realtime0;

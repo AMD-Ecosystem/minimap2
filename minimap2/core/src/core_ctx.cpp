@@ -41,6 +41,7 @@ mm_core_ctx_t* mm_core_ctx_create(mm_logger_t* log)
 
 void mm_core_ctx_destroy(mm_core_ctx_t* ctx)
 {
+	if (!ctx) return;
 	free(ctx);
 }
 

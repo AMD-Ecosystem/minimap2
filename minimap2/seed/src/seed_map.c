@@ -38,6 +38,7 @@
 #include "mm_log.h"
 #include "mm_profiler.h"
 #include "mm_json_dump.h"
+#include "core_ctx.h"
 
 /**
  * mm_map_seed: STAGE 1 - Find k-mer matches between query and index
@@ -69,7 +70,8 @@
  *   - seq.qlen_sum: Sum of query lengths
  */
 void mm_map_seed(const mm_idx_t* mi, const mm_mapopt_t* opt,
-    chain_read_t* read_, mm_stage_timer_t* t_seed, void* km)
+    chain_read_t* read_, mm_stage_timer_t* t_seed, void* km,
+    const mm_core_ctx_t* ctx)
 {
 	MM_PROFILE_SEED("mm_map_seed");
 
@@ -142,7 +144,7 @@ void mm_map_seed(const mm_idx_t* mi, const mm_mapopt_t* opt,
 		    *qlen_sum, n_a, rep_len, n_mini_pos, mini_pos);
 
 	/* Debug output: print seeds when --print-seed is used */
-	if (mm_dbg_flag & MM_DBG_PRINT_SEED) {
+	if (mm_core_ctx_dbg_flag(ctx) & MM_DBG_PRINT_SEED) {
 		mm_log_debug("RS\t%d", *rep_len);
 		for (i = 0; i < *n_a; ++i)
 			mm_log_debug("SD\t%s\t%d\t%c\t%d\t%d\t%d", mi->seq[(*a)[i].x << 1 >> 33].name, (int32_t)(*a)[i].x, "+-"[(*a)[i].x >> 63], (int32_t)(*a)[i].y, (int32_t)((*a)[i].y >> 32 & 0xff),

@@ -265,7 +265,7 @@ int main(int argc, char* argv[])
 
 		// Call mm_map_seed
 		mm_stage_timer_t t_seed = {0};
-		mm_map_seed(mi, &opt, &read, &t_seed, km.get());
+		mm_map_seed(mi, &opt, &read, &t_seed, km.get(), NULL);
 
 		// Create query JSON
 		cJSON* query_item = cJSON_CreateObject();

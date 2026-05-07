@@ -41,6 +41,7 @@ static void signal_handler(int sig)
 	s_signal_received = sig;
 	const char msg[] = "\n[minimap2] caught signal, shutting down...\n";
 	(void)!write(STDERR_FILENO, msg, sizeof(msg) - 1);
+	// Re-raise the signal with default handler to get proper exit behavior
 	signal(sig, SIG_DFL);
 	raise(sig);
 }

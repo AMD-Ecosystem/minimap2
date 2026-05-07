@@ -153,7 +153,7 @@ int gpu_chain_ctx_n_threads(const gpu_chain_ctx_t* ctx)
 
 mm_chain_ctx_t* mm_chain_ctx_create(const mm_mapopt_t* opt, int n_threads)
 {
-	mm_chain_ctx_t* ctx = (mm_chain_ctx_t*)calloc(1, sizeof(mm_chain_ctx_t));
+	mm_chain_ctx_t* ctx = (mm_chain_ctx_t*)malloc(sizeof(mm_chain_ctx_t));
 	if (!ctx) return NULL;
 	ctx->gpu_chain = mm_gpu_chain_ctx_create(opt, n_threads);
 	return ctx;

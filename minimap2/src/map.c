@@ -139,7 +139,7 @@ static void mm_trbuf_batch_init(mm_batch_trbuf_t* batch_, int batch_max_reads)
  * May destroy and reinitialize the memory pool if it has grown too large.
  * This is crucial for maintaining reasonable memory usage across many reads.
  */
-static void mm_trbuf_batch_reset(mm_batch_trbuf_t* batch_, int batch_max_reads, const mm_mapopt_t* opt)
+static void mm_trbuf_batch_reset(mm_batch_trbuf_t* batch_, int batch_max_reads, const mm_mapopt_t* opt, const mm_core_ctx_t* ctx)
 {
 	// free all the reads in the batch
 	for (int i = 0; i < batch_->count; i++) {
@@ -151,13 +151,13 @@ static void mm_trbuf_batch_reset(mm_batch_trbuf_t* batch_, int batch_max_reads, 
 	if (batch_->km) {
 		chain_read_t* last_read = batch_->reads + batch_->count;
 		km_stat(batch_->km, &kmst);
-		if (mm_dbg_flag & MM_DBG_PRINT_QNAME)
+		if (mm_core_ctx_dbg_flag(ctx) & MM_DBG_PRINT_QNAME)
 			mm_log_debug("QM\t%s\t%d\tBid=%d\tcap=%ld,avail=%ld,nCore=%ld,largest=%ld",
 			    last_read->seq.name, last_read->seq.qlen_sum, batch_->batchid, kmst.capacity, kmst.available, kmst.n_cores, kmst.largest);
 		assert(kmst.n_blocks == kmst.n_cores); // memory leak if not equal
 		assert(kmst.capacity == kmst.meta_size + kmst.available); // memory accounting error
 		if ((opt->cap_kalloc_largest > 0 && kmst.largest > (size_t)opt->cap_kalloc_largest) || (opt->cap_kalloc > 0 && kmst.capacity > opt->cap_kalloc)) {
-			if (mm_dbg_flag & MM_DBG_PRINT_QNAME)
+			if (mm_core_ctx_dbg_flag(ctx) & MM_DBG_PRINT_QNAME)
 				mm_log("[W::%s] reset thread-local memory after read %s", __func__, last_read->seq.name);
 			km_destroy(batch_->km);
 			batch_->km = km_init();
@@ -177,7 +177,7 @@ static void mm_trbuf_batch_reset(mm_batch_trbuf_t* batch_, int batch_max_reads, 
  * Performs full cleanup of a read batch including all contained reads, associated data,
  * and the dedicated memory pool. Validates memory consistency before destroying.
  */
-static void mm_trbuf_batch_destroy(mm_batch_trbuf_t* batch_)
+static void mm_trbuf_batch_destroy(mm_batch_trbuf_t* batch_, const mm_core_ctx_t* ctx)
 {
 	// free reads in the batch
 	for (int i = 0; i < batch_->count; i++) {
@@ -190,7 +190,7 @@ static void mm_trbuf_batch_destroy(mm_batch_trbuf_t* batch_)
 	km_stat_t kmst;
 	if (batch_->km) {
 		km_stat(batch_->km, &kmst);
-		if (mm_dbg_flag & MM_DBG_PRINT_QNAME)
+		if (mm_core_ctx_dbg_flag(ctx) & MM_DBG_PRINT_QNAME)
 			mm_log_debug("Destroy memory pool cap=%ld,avail=%ld,nCore=%ld,largest=%ld",
 			    kmst.capacity, kmst.available, kmst.n_cores, kmst.largest);
 		assert(kmst.n_blocks == kmst.n_cores); // memory leak if not equal
@@ -237,12 +237,12 @@ static mm_trbuf_t* mm_trbuf_init(const int batch_max_reads, const mm_mapopt_t* o
  * Cleans up the entire pipelined batch system by destroying each of the three
  * batches (accumulation, pending, and launched) and freeing the container.
  */
-static void mm_trbuf_destroy(mm_trbuf_t* tr)
+static void mm_trbuf_destroy(mm_trbuf_t* tr, const mm_core_ctx_t* ctx)
 {
 	if (tr == 0) return;
-	mm_trbuf_batch_destroy(&tr->acc_batch);
-	mm_trbuf_batch_destroy(&tr->pending_batch);
-	mm_trbuf_batch_destroy(&tr->launched_batch);
+	mm_trbuf_batch_destroy(&tr->acc_batch, ctx);
+	mm_trbuf_batch_destroy(&tr->pending_batch, ctx);
+	mm_trbuf_batch_destroy(&tr->launched_batch, ctx);
 	free(tr);
 }
 
@@ -290,8 +290,9 @@ static step_t* init_step(pipeline_t* p)
 
 static void free_step(step_t* s)
 {
+	const mm_core_ctx_t* ctx = s->p->core_ctx;
 	for (int i = 0; i < s->p->n_threads; ++i)
-		mm_trbuf_destroy(s->trbuf[i]);
+		mm_trbuf_destroy(s->trbuf[i], ctx);
 	free(s->trbuf);
 	for (int k = 0; k < s->n_frag; ++k) {
 		int seg_st = s->seg_off[k], seg_en = s->seg_off[k] + s->n_seg[k];
@@ -313,7 +314,7 @@ static void free_step(step_t* s)
 	free(s->reg);
 	free(s->n_reg);
 	free(s->seq); // seg_off, n_seg, rep_len and frag_gap were allocated with reg; no memory leak here
-	if (mm_verbose >= 3)
+	if (mm_core_ctx_verbose(ctx) >= 3)
 		mm_log("[M::%s::%.3f*%.2f] mapped %d sequences", __func__, realtime() - mm_realtime0, cputime() / (realtime() - mm_realtime0), s->n_seq);
 	free(s);
 }
@@ -361,12 +362,15 @@ static void chain_post(const mm_mapopt_t* opt, int max_chain_gap_ref, const mm_i
  * Performs fine-grained dynamic programming alignment on chain regions if
  * CIGAR strings are requested. Also applies post-chain filtering and selects
  * primary mappings based on score and quality metrics.
+ *
+ * NOTE: This is only used by mm_map_frag (public API without context).
+ * The pipeline path uses align_regs() inside align.c which receives ctx.
  */
 static mm_reg1_t* align_regs(const mm_mapopt_t* opt, const mm_idx_t* mi, void* km, int qlen, const char* seq, int* n_regs, mm_reg1_t* regs, mm128_t* a)
 {
 	if (!(opt->flag & MM_F_CIGAR))
 		return regs;
-	regs = mm_align_skeleton(km, opt, mi, qlen, seq, n_regs, regs, a); // this calls mm_filter_regs()
+	regs = mm_align_skeleton(km, opt, mi, qlen, seq, n_regs, regs, a, NULL); // this calls mm_filter_regs()
 	if (!(opt->flag & MM_F_ALL_CHAINS)) { // don't choose primary mapping(s)
 		mm_set_parent(km, opt->mask_level, opt->mask_len, *n_regs, regs, opt->a * 2 + opt->b, opt->flag & MM_F_HARD_MLEVEL, opt->alt_drop);
 		mm_select_sub(km, opt->pri_ratio, mi->k * 2, opt->best_n, 0, opt->max_gap * 0.8, n_regs, regs);
@@ -449,7 +453,7 @@ void mm_map_frag(const mm_idx_t* mi, int n_segs, const int* qlens, const char** 
 
 	// Stage 1: Seed - Find k-mer matches
 	MM_PROFILE_SEED("mm_map_seed");
-	mm_map_seed(mi, opt, &read, &b->timers.seed, b->km);
+	mm_map_seed(mi, opt, &read, &b->timers.seed, b->km, NULL);
 	MM_PROFILE_RANGE_POP();
 
 	// Stage 2: Chain - Link seeds into chains (if seeds were found)
@@ -462,7 +466,7 @@ void mm_map_frag(const mm_idx_t* mi, int n_segs, const int* qlens, const char** 
 	// Stage 3: Align - Perform sequence alignment (if chains were found)
 	if (read.n_u > 0) {
 		MM_PROFILE_ALIGN("mm_map_align");
-		mm_map_align(mi, opt, &read, regs, n_regs, &b->timers.align, b->km);
+		mm_map_align(mi, opt, &read, regs, n_regs, &b->timers.align, b->km, NULL);
 		MM_PROFILE_RANGE_POP();
 	} else {
 		// mm_map_align normally frees a, u, mini_pos. When it doesn't run,
@@ -644,7 +648,7 @@ static void mm_consolidate_timers(step_t* s, pipeline_t* p)
 		s->trbuf[i]->launched_batch.pool_reset_count = 0;
 	}
 
-	if (mm_dbg_flag & MM_DBG_PRINT_QNAME) {
+	if (mm_core_ctx_dbg_flag(s->p->core_ctx) & MM_DBG_PRINT_QNAME) {
 		const double inv_threads = 1.0 / (double)p->n_threads;
 		const double batch_savg = batch_sum.seed.sum * inv_threads;
 		const double batch_cavg = batch_sum.chain.sum * inv_threads;
@@ -793,7 +797,7 @@ static void process_seeding_batch(step_t* s, chain_read_t* read_ptr, int n_reads
 {
 	for (int j = 0; j < n_reads; j++) {
 		read_ptr--;
-		mm_map_seed(s->p->mi, s->p->opt, read_ptr, timer, km);
+		mm_map_seed(s->p->mi, s->p->opt, read_ptr, timer, km, s->p->core_ctx);
 		batch->total_n += read_ptr->n;
 		assert(read_ptr->n_mini_pos >= 0);
 	}
@@ -844,7 +848,7 @@ static int process_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_
 		// GPU returned results - process any CPU fallback reads
 		assert(tr->has_launched);
 		for (; kernel_batch.count < tr->launched_batch.count; kernel_batch.count++) {
-			if (mm_verbose >= 2)
+			if (mm_core_ctx_verbose(s->p->core_ctx) >= 2)
 				mm_log_warn("Run CPU kernel for read %d", kernel_batch.count);
 			mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], NULL, tr->launched_batch.km);
 		}
@@ -905,7 +909,7 @@ static void finish_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_
 
 	// CPU fallback for reads that didn't fit in microbatch
 	for (; kernel_batch.count < tr->launched_batch.count; kernel_batch.count++) {
-		if (mm_verbose >= 2)
+		if (mm_core_ctx_verbose(s->p->core_ctx) >= 2)
 			mm_log_warn("Run CPU kernel for read %d", kernel_batch.count);
 		mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], NULL, kernel_batch.km);
 	}
@@ -966,7 +970,7 @@ static void process_alignment_batch(step_t* s, mm_batch_trbuf_t* batch, mm_stage
 		j = batch->reads[iread].seq.seg_id;
 
 		mm_map_align(s->p->mi, s->p->opt, &batch->reads[iread],
-		    &s->reg[off + j], &s->n_reg[off + j], timer, batch->km);
+		    &s->reg[off + j], &s->n_reg[off + j], timer, batch->km, s->p->core_ctx);
 
 		// Coordinate conversion for reverse-complemented segments
 		if (s->p->opt->flag & MM_F_INDEPEND_SEG) {
@@ -995,7 +999,7 @@ static void process_alignment_batch(step_t* s, mm_batch_trbuf_t* batch, mm_stage
 			}
 		}
 
-		if ((mm_dbg_flag & MM_DBG_PRINT_QNAME) && debug_start_time > 0)
+		if ((mm_core_ctx_dbg_flag(s->p->core_ctx) & MM_DBG_PRINT_QNAME) && debug_start_time > 0)
 			mm_log_debug("QT\t%s\t%d\t%.6f", s->seq[off].name, 0, realtime() - debug_start_time);
 	}
 }
@@ -1043,7 +1047,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 		int off = s->seg_off[i];
 		assert(s->n_seg[i] <= MM_MAX_SEG);
 
-		if (mm_dbg_flag & MM_DBG_PRINT_QNAME) {
+		if (mm_core_ctx_dbg_flag(s->p->core_ctx) & MM_DBG_PRINT_QNAME) {
 			mm_log_debug("QR\t%s\t%d\t%d", s->seq[off].name, tid, s->seq[off].l_seq);
 			t = realtime();
 		}
@@ -1140,7 +1144,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 			process_alignment_batch(s, batch, &b->timers.align, pe_ori, t);
 
 			// Reset batch for reuse
-			mm_trbuf_batch_reset(batch, s->batch_max_reads, s->p->opt);
+			mm_trbuf_batch_reset(batch, s->batch_max_reads, s->p->opt, s->p->core_ctx);
 			tr->pending_batch = *batch;
 			tr->is_pending = 0;
 			tr->pending_batch.batchid = tr->acc_batch.batchid + 1;
@@ -1273,7 +1277,7 @@ static void* worker_pipeline(void* shared, int step, void* in)
 		// consolidate timers from threads
 		mm_consolidate_timers(s, p);
 
-		if ((p->opt->flag & MM_F_OUT_CS) && !(mm_dbg_flag & MM_DBG_NO_KALLOC))
+		if ((p->opt->flag & MM_F_OUT_CS) && !(mm_core_ctx_dbg_flag(p->core_ctx) & MM_DBG_NO_KALLOC))
 			km = km_init();
 		for (k = 0; k < s->n_frag; ++k) {
 			int seg_st = s->seg_off[k], seg_en = s->seg_off[k] + s->n_seg[k];
@@ -1313,7 +1317,7 @@ static void* worker_pipeline(void* shared, int step, void* in)
 			}
 		}
 		km_destroy(km);
-		if (mm_verbose >= 3)
+		if (mm_core_ctx_verbose(p->core_ctx) >= 3)
 			mm_log("[M::%s::%.3f*%.2f] mapped %d sequences", __func__, realtime() - mm_realtime0, cputime() / (realtime() - mm_realtime0), s->n_seq);
 		free_step(s);
 	}

@@ -301,8 +301,13 @@ typedef struct {
 // memory buffer for thread-local storage during mapping
 typedef struct mm_tbuf_s mm_tbuf_t;
 
-// global variables
-extern int mm_verbose, mm_dbg_flag; // verbose level: 0 for no info, 1 for error, 2 for warning, 3 for message (default); debugging flag
+// Application-level global defaults.  These are set once at startup
+// (e.g. from CLI flags) and used as the initial values when creating
+// a new mm_core_ctx_t.  Pipeline code should read the per-context
+// copies (core_ctx->verbose / core_ctx->dbg_flag) rather than these
+// globals so that each mapping context can carry its own settings.
+extern int mm_verbose; // verbose level: 0 for no info, 1 for error, 2 for warning, 3 for message (default)
+extern int mm_dbg_flag; // debugging flag bitmask (MM_DBG_*); see map_priv.h
 extern double mm_realtime0; // wall-clock timer
 
 /**

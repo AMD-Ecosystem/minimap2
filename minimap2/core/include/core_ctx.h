@@ -36,12 +36,22 @@ typedef struct mm_json_dump_cfg_s {
 	int intermediates;
 } mm_json_dump_cfg_t;
 
+// Per-context state for a single mapping run.  verbose and dbg_flag
+// are initialised from the application-level globals (mm_verbose,
+// mm_dbg_flag) at creation time, but thereafter belong to this context
+// and may diverge from the globals.  Pipeline code should read these
+// fields instead of the globals.
 typedef struct mm_core_ctx_s {
 	mm_logger_t* log;
-	int verbose;
-	int dbg_flag;
+	int verbose; // context-level verbosity (seeded from mm_verbose)
+	int dbg_flag; // context-level debug flags (seeded from mm_dbg_flag)
 	mm_json_dump_cfg_t json_cfg;
 } mm_core_ctx_t;
+
+// Read verbose/dbg_flag from context when available, falling back to the
+// application-level globals when ctx is NULL (legacy callers).
+static inline int mm_core_ctx_verbose(const mm_core_ctx_t* ctx) { return ctx ? ctx->verbose : mm_verbose; }
+static inline int mm_core_ctx_dbg_flag(const mm_core_ctx_t* ctx) { return ctx ? ctx->dbg_flag : mm_dbg_flag; }
 
 mm_core_ctx_t* mm_core_ctx_create(mm_logger_t* log);
 void mm_core_ctx_destroy(mm_core_ctx_t* ctx);
