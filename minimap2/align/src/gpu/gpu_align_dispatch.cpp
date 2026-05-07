@@ -21,7 +21,7 @@
 // SOFTWARE.
 
 /**
- * gpu_align_batch.cpp
+ * gpu_align_dispatch.cpp
  *
  * Two-level GPU alignment dispatch:
  *
@@ -88,6 +88,28 @@ __global__ void ksw_extd2_gpu(
     int8_t m,
     const int8_t* __restrict__ const mat,
     int8_t q, int8_t e, int8_t q2, int8_t e2,
+    int w, const int zdrop, const int end_bonus,
+    const int flag,
+    ksw_extz_t* __restrict__ const ez);
+
+/* Forward declaration of the single-affine GPU kernel. */
+__global__ void ksw_extz2_gpu(
+    int8_t* __restrict__ const u,
+    int8_t* __restrict__ const v,
+    int8_t* __restrict__ const x,
+    int8_t* __restrict__ const y,
+    int8_t* __restrict__ const s,
+    int8_t* __restrict__ const p,
+    int32_t* __restrict__ const H,
+    int* __restrict__ const off,
+    int* __restrict__ const off_end,
+    const int qlen,
+    const uint8_t* __restrict__ const query,
+    const int tlen,
+    const uint8_t* __restrict__ const target,
+    int8_t m,
+    const int8_t* __restrict__ const mat,
+    int8_t q, int8_t e,
     int w, const int zdrop, const int end_bonus,
     const int flag,
     ksw_extz_t* __restrict__ const ez);
@@ -336,6 +358,7 @@ struct AlignTask {
 
 	int qlen, tlen, w, zdrop, end_bonus, flag;
 	int8_t m, q, e, q2, e2;
+	bool single_affine;
 	int8_t mat[25];
 
 	/* Derived sizes computed once at construction. */
@@ -357,10 +380,11 @@ struct AlignTask {
 	    int8_t m_, const int8_t* mat_,
 	    int8_t q_, int8_t e_, int8_t q2_, int8_t e2_,
 	    int w_, int zdrop_, int end_bonus_, int flag_,
-	    ksw_extz_t* ez_)
+	    ksw_extz_t* ez_, bool single_affine_ = false)
 	    : qlen(qlen_), tlen(tlen_),
 	      zdrop(zdrop_), end_bonus(end_bonus_), flag(flag_),
 	      m(m_), q(q_), e(e_), q2(q2_), e2(e2_),
+	      single_affine(single_affine_),
 	      ez(ez_), km(km_)
 	{
 		if (w_ < 0) w_ = (tlen_ > qlen_) ? tlen_ : qlen_;
@@ -592,16 +616,28 @@ struct GpuWorker {
 		hipMemcpyAsync(dev.mat_d, r.mat, 25,
 		    hipMemcpyHostToDevice, dev.stream);
 
-		ksw_extd2_gpu<<<1, BLOCK_DIM, 0, dev.stream>>>(
-		    dev.u, dev.v, dev.x, dev.y, dev.x2, dev.y2,
-		    dev.s, dev.p, dev.H,
-		    dev.off_d, dev.off_r_d,
-		    r.qlen, dev.qseq_d,
-		    r.tlen, dev.tseq_d,
-		    r.m, dev.mat_d,
-		    r.q, r.e, r.q2, r.e2,
-		    r.w, r.zdrop, r.end_bonus, r.flag,
-		    dev.ez_d);
+		if (r.single_affine)
+			ksw_extz2_gpu<<<1, BLOCK_DIM, 0, dev.stream>>>(
+			    dev.u, dev.v, dev.x, dev.y,
+			    dev.s, dev.p, dev.H,
+			    dev.off_d, dev.off_r_d,
+			    r.qlen, dev.qseq_d,
+			    r.tlen, dev.tseq_d,
+			    r.m, dev.mat_d,
+			    r.q, r.e,
+			    r.w, r.zdrop, r.end_bonus, r.flag,
+			    dev.ez_d);
+		else
+			ksw_extd2_gpu<<<1, BLOCK_DIM, 0, dev.stream>>>(
+			    dev.u, dev.v, dev.x, dev.y, dev.x2, dev.y2,
+			    dev.s, dev.p, dev.H,
+			    dev.off_d, dev.off_r_d,
+			    r.qlen, dev.qseq_d,
+			    r.tlen, dev.tseq_d,
+			    r.m, dev.mat_d,
+			    r.q, r.e, r.q2, r.e2,
+			    r.w, r.zdrop, r.end_bonus, r.flag,
+			    dev.ez_d);
 
 		if (hipStreamSynchronize(dev.stream) != hipSuccess) return;
 
@@ -738,7 +774,7 @@ extern "C" {
  * worker has written results into ez.  Preserves the synchronous contract
  * required by mm_align1 (ez is read immediately after return).
  */
-void ksw_extd2_gpu_batch_wrapper(void* km, int qlen, const uint8_t* query,
+void ksw_extd2_gpu_worker_wrapper(void* km, int qlen, const uint8_t* query,
     int tlen, const uint8_t* target,
     int8_t m, const int8_t* mat,
     int8_t gapo, int8_t gape,
@@ -766,10 +802,33 @@ void ksw_extd2_gpu_batch_wrapper(void* km, int qlen, const uint8_t* query,
 }
 
 /**
- * No-op — legacy flush point kept for call-site compatibility.
+ * Submit one single-affine alignment to the worker pool and block until the
+ * worker has written results into ez.
  */
-void ksw_extd2_gpu_batch_flush(void)
+void ksw_extz2_gpu_worker_wrapper(void* km, int qlen, const uint8_t* query,
+    int tlen, const uint8_t* target,
+    int8_t m, const int8_t* mat,
+    int8_t gapo, int8_t gape,
+    int w, int zdrop, int end_bonus,
+    int flag, ksw_extz_t* ez)
 {
+	if (m <= 1 || qlen <= 0 || tlen <= 0) {
+		ez->max_q = ez->max_t = ez->mqe_t = ez->mte_q = -1;
+		ez->max = 0;
+		ez->mqe = ez->mte = KSW_NEG_INF;
+		ez->n_cigar = 0;
+		ez->zdropped = 0;
+		ez->reach_end = 0;
+		ez->score = KSW_NEG_INF;
+		return;
+	}
+
+	auto task = std::make_unique<AlignTask>(
+	    km, qlen, query, tlen, target, m, mat,
+	    gapo, gape, gapo, gape,
+	    w, zdrop, end_bonus, flag, ez, true);
+
+	get_pool().submit(std::move(task)).wait();
 }
 
 /* ============================================================================

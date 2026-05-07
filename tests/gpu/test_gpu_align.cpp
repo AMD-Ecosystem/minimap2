@@ -23,7 +23,7 @@
 /**
  * GPU Alignment Unit Tests
  *
- * Tests for the GPU alignment pipeline (ksw_extd2_gpu_wrapper / ksw_extz2_gpu_wrapper).
+ * Tests for the GPU alignment pipeline (gpu_align_dispatch / ksw2_gpu_wrapper).
  * Mirrors the CPU alignment tests in tests/core/test_map_align.cpp,
  * comparing GPU alignment results against CPU alignment for correctness.
  *
@@ -519,7 +519,7 @@ TEST_F(GpuAlignRegressionTest, ScNWildcardMaskMatchesCpu)
 // and a wrong alignment score.
 //
 // Fix: hipMemsetAsync(dev.p, 0, r.p_bytes, dev.stream) before each kernel
-// launch in GpuWorker::run() (gpu_align_batch.cpp).
+// launch in GpuWorker::run() (gpu_align_dispatch.cpp).
 //
 // This test runs a long alignment followed by a short alignment through the
 // GPU align path (same worker pool, high probability of buffer reuse), then

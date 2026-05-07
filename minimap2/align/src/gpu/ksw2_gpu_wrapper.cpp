@@ -38,6 +38,7 @@
 #endif
 
 #include "ksw2.h"
+#include "ksw2_gpu_wrapper.h"
 #include "mm_profiler.h"
 #include "mm_log.h"
 
