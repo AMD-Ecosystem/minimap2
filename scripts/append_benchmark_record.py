@@ -36,6 +36,7 @@ Record schema:
     "git_branch":   branch name,
     "platform":     "mi300x" | "mi355x" | ...,
     "gpu_arch":     "gfx942" | "gfx950" | ...,
+    "comparison_status": "comparison_passed" | "comparison_failed" | "skipped",
     "datasets": {
       "map-hifi": {
         "n_queries": 601,
@@ -46,6 +47,11 @@ Record schema:
           "gpu_chain":   {...},
           "gpu_align":   {...},
           "gpu_both":    {...}
+        },
+        "comparison": {
+          "cpu_t1":    {"seeds": {"total": 601, "matches": 601, "mismatches": 0}, ...},
+          "gpu_chain": {...},
+          ...
         }
       },
       ...
@@ -58,7 +64,9 @@ Usage:
     --input map-hifi:/path/to/map_hifi/all_mode_results.json \\
     --input map-pb:/path/to/map_pb/all_mode_results.json \\
     --input map-ont:/path/to/map_ont/all_mode_results.json \\
-    [--upstream-input map-hifi:/path/to/upstream_map_hifi/all_mode_results.json ...]
+    [--upstream-input map-hifi:/path/to/upstream_map_hifi/all_mode_results.json ...] \\
+    [--comparison-result map-hifi:/path/to/comparison.json ...] \\
+    [--comparison-status comparison_passed|comparison_failed|skipped]
 
   # Dry run (print record without writing):
   python3 scripts/append_benchmark_record.py --platform mi300x --gpu-arch gfx942 \\
@@ -67,12 +75,18 @@ Usage:
 
 import argparse
 import json
+import os
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-HISTORY_FILE = Path(__file__).resolve().parent.parent / "results" / "benchmark_history.json"
+# Default path — resolved relative to this script so it lands in the source repo.
+# When called from publish_job.sh the caller always passes --history-file explicitly,
+# pointing to DATA_DIR (the perf-tracking-dashboard checkout).  The default is only
+# useful for local manual runs from the minimap2 source tree.
+_DEFAULT_HISTORY_FILE = Path(__file__).resolve().parent.parent / "results" / "benchmark_history.json"
 
 # Map from generate_all_mode_benchmark_data mode names to history schema mode names.
 # The upstream baseline run uses mode name "cpu_t1" in the upstream all_mode_results.json;
@@ -109,17 +123,22 @@ def git_info(repo_root: Path):
     }
 
 
-def extract_mode_entry(mode_data: dict) -> dict:
+def extract_mode_entry(mode_data: dict, preset: str, mode_name: str) -> dict | None:
     """Pull wall_time_s and per-stage seconds from a timer_summary_avg dict."""
     avg = mode_data.get("avg") or {}
     if not avg:
+        print(
+            f"WARNING: [{preset}/{mode_name}] 'avg' key missing or empty in mode data "
+            f"— timing entry skipped",
+            file=sys.stderr,
+        )
         return None
 
     stages_raw = avg.get("stages", {})
     stages = {}
     for stage_name in ("seed", "chain", "align"):
         s = stages_raw.get(stage_name, {})
-        # sum_sec is the summed-across-threads stage time
+        # sum_sec is the summed-across-threads stage time; fall back to wall_sec
         val = s.get("sum_sec") or s.get("wall_sec") or 0.0
         stages[f"{stage_name}_s"] = round(val, 4)
 
@@ -131,7 +150,7 @@ def extract_mode_entry(mode_data: dict) -> dict:
     }
 
 
-def load_all_mode_results(path: Path, mode_map: dict) -> dict:
+def load_all_mode_results(path: Path, mode_map: dict, preset: str) -> dict:
     """Load an all_mode_results.json and return {history_mode_name: entry}."""
     with open(path) as f:
         data = json.load(f)
@@ -141,18 +160,49 @@ def load_all_mode_results(path: Path, mode_map: dict) -> dict:
     for src_name, dst_name in mode_map.items():
         if src_name not in modes_data:
             continue
-        entry = extract_mode_entry(modes_data[src_name])
+        entry = extract_mode_entry(modes_data[src_name], preset, src_name)
         if entry:
             result[dst_name] = entry
     return result
 
 
+def load_comparison_result(path: Path) -> dict:
+    """Load a comparison.json exported by compare_benchmark_data.py -o.
+
+    Returns {mode_label: {stage: {total, matches, mismatches, ...}}} from
+    the 'intermediates' section, plus speedup from the 'timing' section.
+    """
+    with open(path) as f:
+        data = json.load(f)
+
+    result = {}
+    for mode_label, stage_stats in data.get("intermediates", {}).items():
+        result[mode_label] = {
+            stage: {
+                "total":            s.get("total", 0),
+                "matches":          s.get("matches", 0),
+                "mismatches":       s.get("mismatches", 0),
+                "missing_baseline": s.get("missing_baseline", 0),
+                "missing_test":     s.get("missing_test", 0),
+            }
+            for stage, s in stage_stats.items()
+        }
+
+    # Attach speedup from timing if available
+    for mode_label, timing in data.get("timing", {}).items():
+        speedup = timing.get("speedup")
+        if speedup is not None and mode_label in result:
+            result[mode_label]["speedup_vs_upstream"] = round(speedup, 4)
+
+    return result
+
+
 def parse_input_arg(s: str):
-    """Parse 'preset:/path/to/all_mode_results.json' → (preset, Path)."""
+    """Parse 'preset:/path/to/file.json' → (preset, Path)."""
     parts = s.split(":", 1)
     if len(parts) != 2:
         raise argparse.ArgumentTypeError(
-            f"--input must be 'preset:path', got: {s!r}"
+            f"argument must be 'preset:path', got: {s!r}"
         )
     preset, path = parts
     return preset.strip(), Path(path.strip())
@@ -176,7 +226,9 @@ def build_record(args) -> dict:
         if not path.exists():
             print(f"WARNING: {path} not found, skipping {preset}", file=sys.stderr)
             continue
-        modes = load_all_mode_results(path, AMD_MODE_MAP)
+        modes = load_all_mode_results(path, AMD_MODE_MAP, preset)
+        if preset not in QUERY_COUNTS:
+            print(f"WARNING: unknown preset '{preset}' — n_queries will be 0", file=sys.stderr)
         datasets.setdefault(preset, {"n_queries": QUERY_COUNTS.get(preset, 0), "modes": {}})
         datasets[preset]["modes"].update(modes)
 
@@ -185,17 +237,27 @@ def build_record(args) -> dict:
         if not path.exists():
             print(f"WARNING: upstream {path} not found, skipping {preset}", file=sys.stderr)
             continue
-        modes = load_all_mode_results(path, UPSTREAM_MODE_MAP)
+        modes = load_all_mode_results(path, UPSTREAM_MODE_MAP, preset)
         datasets.setdefault(preset, {"n_queries": QUERY_COUNTS.get(preset, 0), "modes": {}})
         datasets[preset]["modes"].update(modes)
 
+    # Correctness comparison results (optional)
+    for preset, path in (args.comparison_result or []):
+        if not path.exists():
+            print(f"WARNING: comparison result {path} not found, skipping {preset}", file=sys.stderr)
+            continue
+        comparison = load_comparison_result(path)
+        datasets.setdefault(preset, {"n_queries": QUERY_COUNTS.get(preset, 0), "modes": {}})
+        datasets[preset]["comparison"] = comparison
+
     return {
-        "timestamp":  timestamp,
-        "git_commit": git["commit"],
-        "git_branch": git["branch"],
-        "platform":   args.platform,
-        "gpu_arch":   args.gpu_arch,
-        "datasets":   datasets,
+        "timestamp":          timestamp,
+        "git_commit":         git["commit"],
+        "git_branch":         git["branch"],
+        "platform":           args.platform,
+        "gpu_arch":           args.gpu_arch,
+        "comparison_status":  getattr(args, "comparison_status", None) or "skipped",
+        "datasets":           datasets,
     }
 
 
@@ -208,9 +270,19 @@ def append_to_history(record: dict, history_file: Path):
 
     history["runs"].append(record)
 
-    with open(history_file, "w") as f:
-        json.dump(history, f, indent=2)
-        f.write("\n")
+    # Write atomically: dump to a sibling temp file then os.replace() so a crash
+    # mid-write never leaves benchmark_history.json in a partial state.
+    tmp_fd, tmp_path = tempfile.mkstemp(
+        dir=history_file.parent, prefix=".benchmark_history_tmp_"
+    )
+    try:
+        with os.fdopen(tmp_fd, "w") as f:
+            json.dump(history, f, indent=2)
+            f.write("\n")
+        os.replace(tmp_path, history_file)
+    except Exception:
+        os.unlink(tmp_path)
+        raise
 
     print(f"Appended record to {history_file} ({len(history['runs'])} total runs)")
 
@@ -237,8 +309,22 @@ def main():
         help="Upstream baseline all_mode_results.json (repeatable, stored as upstream_t1)",
     )
     parser.add_argument(
-        "--history-file", type=Path, default=HISTORY_FILE,
-        help=f"Path to benchmark_history.json (default: {HISTORY_FILE})",
+        "--comparison-result", metavar="PRESET:PATH", action="append", type=parse_input_arg,
+        help="comparison.json from compare_benchmark_data.py -o (repeatable)",
+    )
+    parser.add_argument(
+        "--comparison-status",
+        choices=["comparison_passed", "comparison_failed", "skipped"],
+        default="skipped",
+        help="Overall correctness comparison result for this platform run",
+    )
+    parser.add_argument(
+        "--history-file", type=Path, default=_DEFAULT_HISTORY_FILE,
+        help=(
+            f"Path to benchmark_history.json "
+            f"(default: {_DEFAULT_HISTORY_FILE}; when calling from publish_job.sh "
+            f"always pass --history-file pointing to DATA_DIR/results/)"
+        ),
     )
     parser.add_argument(
         "--git-commit", default=None,

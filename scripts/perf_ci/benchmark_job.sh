@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
-# SLURM job: run minimap2 benchmarks on a GPU node and stage results.
+# SLURM job: run minimap2 benchmarks on a GPU node, compare against baseline,
+# and stage results for publish_job.
 #
-# Args (passed via --export):
-#   MM2_REPO_DIR   - checkout of amd-integration-2.24 (binary already built by build_job)
+# Args (passed via --export from submit.sh):
+#   MM2_REPO_DIR   - per-run clone of amd-integration-2.24 (built by build_job)
 #   MM2_PLATFORM   - platform label: "mi300x" or "mi355x"
 #   MM2_GPU_ARCH   - build preset arch: "gfx942" or "gfx950"
 #   MM2_RUN_TAG    - timestamp string used to name the output staging dir
+#
+# NOTE: This job must be submitted with a GPU GRES constraint, e.g.:
+#   --gres=gpu:gfx942-mi300x:1
+# Running without a GPU will cause the AMD binary to fail at HIP init.
 #
 # Submitted by: scripts/perf_ci/submit.sh
 # Dependency:   build_job (afterok)
@@ -20,7 +25,7 @@
 
 set -euo pipefail
 
-REPO_DIR="${MM2_REPO_DIR:-/home/AMD/souchatt/work/minimap2}"
+REPO_DIR="${MM2_REPO_DIR:?MM2_REPO_DIR not set}"
 PLATFORM="${MM2_PLATFORM:?MM2_PLATFORM not set}"
 GPU_ARCH="${MM2_GPU_ARCH:?MM2_GPU_ARCH not set}"
 RUN_TAG="${MM2_RUN_TAG:?MM2_RUN_TAG not set}"
@@ -57,14 +62,20 @@ echo "Platform: $PLATFORM  arch: $GPU_ARCH"
 echo "AMD binary: $AMD_BINARY"
 echo "Local temp: $LOCAL_DIR"
 
-# Verify GPU is visible
-rocm-smi --showid 2>/dev/null || true
+# Verify AMD binary exists — catch build failures early with a clear message.
+if [[ ! -x "$AMD_BINARY" ]]; then
+    echo "ERROR: AMD binary not found or not executable: $AMD_BINARY" >&2
+    echo "  Did build_job complete successfully?" >&2
+    exit 1
+fi
+
+# Verify GPU is visible (warning-only — rocm-smi may not be in PATH on all nodes).
+rocm-smi --showid 2>/dev/null || echo "WARNING: rocm-smi not available, cannot verify GPU"
 
 # ── Copy input data to local storage ────────────────────────────────────────
 echo ""
 echo "--- Copying input data to local storage ---"
 mkdir -p "$LOCAL_INPUT" "$LOCAL_OUTPUT" "$SHARED_STAGING"
-mkdir -p "$SHARED_STAGING"
 
 # Reference genome (shared across all presets — largest file, copy once)
 echo "  Copying ref.fa (3 GB) ..."
@@ -87,7 +98,7 @@ echo "--- Running AMD fork benchmarks ---"
 
 for preset in "${PRESETS[@]}"; do
     qfile="${PRESET_QUERY[$preset]}"
-    outdir="$LOCAL_OUTPUT/amd/${preset//:/_}"
+    outdir="$LOCAL_OUTPUT/amd/$preset"
     mkdir -p "$outdir"
 
     echo ""
@@ -112,7 +123,7 @@ if [[ -x "$UPSTREAM_BINARY" ]]; then
 
     for preset in "${PRESETS[@]}"; do
         qfile="${PRESET_QUERY[$preset]}"
-        outdir="$LOCAL_OUTPUT/upstream/${preset//:/_}"
+        outdir="$LOCAL_OUTPUT/upstream/$preset"
         mkdir -p "$outdir"
 
         echo ""
@@ -136,6 +147,66 @@ else
     echo "  Build it once from upstream_v2.24_with_benchmarking and place at:"
     echo "  $UPSTREAM_BINARY"
 fi
+
+# ── Correctness comparison (AMD modes vs upstream baseline) ──────────────────
+# For each preset and AMD mode, compare intermediate JSON outputs (seeds/chains/alignments)
+# and timing against the upstream cpu_t1 baseline.  Results are exported as
+# comparison_summary.json in staging so publish_job can include pass/fail in the history.
+echo ""
+echo "--- Running correctness comparison ---"
+
+COMPARE_SCRIPT="$SCRIPTS/compare_benchmark_data.py"
+COMPARE_DIR="$LOCAL_OUTPUT/comparison"
+mkdir -p "$COMPARE_DIR"
+
+comparison_ok=true
+
+for preset in "${PRESETS[@]}"; do
+    baseline_dir="$LOCAL_OUTPUT/upstream/$preset/cpu_t1"
+    amd_base="$LOCAL_OUTPUT/amd/$preset"
+
+    if [[ ! -d "$baseline_dir" ]]; then
+        echo "  [$preset] Skipping comparison — no upstream baseline (binary missing?)"
+        continue
+    fi
+
+    preset_compare_dir="$COMPARE_DIR/$preset"
+    mkdir -p "$preset_compare_dir"
+
+    # Collect all AMD mode subdirectories to compare in one invocation.
+    mode_dirs=()
+    mode_labels=()
+    for mode_dir in "$amd_base"/*/; do
+        [[ -d "$mode_dir" ]] || continue
+        mode_name="$(basename "$mode_dir")"
+        mode_dirs+=("$mode_dir")
+        mode_labels+=("$mode_name")
+    done
+
+    if [[ ${#mode_dirs[@]} -eq 0 ]]; then
+        echo "  [$preset] WARNING: no AMD mode subdirectories found, skipping comparison"
+        continue
+    fi
+
+    echo "  [$preset] Comparing ${#mode_dirs[@]} AMD modes against upstream baseline ..."
+    python3 "$COMPARE_SCRIPT" \
+        "$baseline_dir" \
+        "${mode_dirs[@]}" \
+        --labels "${mode_labels[@]}" \
+        --no-color \
+        -o "$preset_compare_dir/comparison.json" \
+        || { echo "  [$preset] WARNING: comparison script exited non-zero (mismatches found)"; comparison_ok=false; }
+done
+
+# Write a top-level flag so publish_job can set a pass/fail field without
+# re-parsing every per-preset comparison JSON.
+if $comparison_ok; then
+    echo "comparison_passed" > "$COMPARE_DIR/status.txt"
+else
+    echo "comparison_failed" > "$COMPARE_DIR/status.txt"
+fi
+
+echo "Comparison done: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 # ── Copy results to shared staging ──────────────────────────────────────────
 echo ""

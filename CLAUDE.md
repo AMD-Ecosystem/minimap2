@@ -1,0 +1,421 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Overview
+
+This is the **AMD fork of minimap2** — a sequence alignment tool with GPU acceleration for chaining and alignment stages via ROCm/HIP. The primary development target is AMD MI300X/MI300A (gfx942). The goal is maximum performance improvement over the upstream v2.24 CPU baseline.
+
+## Build Commands
+
+CMake Presets are the primary build interface. All build outputs go to `out/<preset>/`.
+
+```bash
+# Standard AMD GPU build (auto-detects GPU arch)
+cmake --preset amd-default && cmake --build --preset amd-default -j$(nproc)
+
+# gfx942 target (MI300X/MI300A) — most common development target
+cmake --preset gfx942 && cmake --build --preset gfx942 -j$(nproc)
+
+# CPU-only build (no GPU)
+cmake --preset cpu-only && cmake --build --preset cpu-only -j$(nproc)
+
+# Profile build (enables ITT/ROCTX instrumentation + trace logging)
+cmake --preset profile && cmake --build --preset profile -j$(nproc)
+
+# Debug presets
+cmake --preset debug-info     # Enables DEBUG_PRINT
+cmake --preset debug-analyze  # Enables DEBUG_CHECK + DEBUG_PRINT + GPU kernel analysis
+cmake --preset debug-verbose  # Full debug output
+
+# Sanitizer builds
+cmake --preset asan && cmake --preset tsan
+```
+
+## Testing
+
+```bash
+# CPU tests only
+cmake --preset test-cpu && cmake --build --preset test-cpu -j$(nproc)
+ctest --test-dir out/test-cpu/build --output-on-failure
+
+# GPU tests (AMD)
+cmake --preset amd-default && cmake --build --preset amd-default -j$(nproc)
+ctest --test-dir out/amd-default/build -j$(nproc) --output-on-failure
+
+# Run specific test by gtest filter
+./out/amd-default/build/tests/core/test_core --gtest_filter="KallocTest.*"
+./out/amd-default/build/tests/core/test_core --gtest_filter="*MT_human_vs_orang*"
+./out/amd-default/build/tests/gpu/test_gpu --gtest_filter="*GpuChain*"
+
+# List all available tests
+./out/amd-default/build/tests/core/test_core --gtest_list_tests
+./out/amd-default/build/tests/gpu/test_gpu --gtest_list_tests
+
+# Quick smoke test (CPU vs GPU output)
+./out/amd-default/build/bin/minimap2 -t 1 --gpu-chain --gpu-cfg configs/gpu_config.json \
+    test/MT-human.fa test/MT-orang.fa > out_chain.paf
+
+# Code coverage report
+./scripts/coverage.sh               # GCC
+./scripts/coverage.sh --compiler clang   # Clang
+```
+
+## Regenerating Test Data
+
+```bash
+# Regenerate all test data JSON fixtures
+./scripts/generate_all_test_data.sh
+
+# Regenerate for a single pair
+python3 scripts/generate_test_data.py \
+    --ref test_suite/original/MT-human.fa \
+    --query test_suite/original/MT-orang.fa \
+    --output test_suite/original/expected/MT_human_vs_orang.json
+```
+
+## Performance Benchmarking
+
+```bash
+# Generate benchmark data across all modes (cpu, gpu_chain, gpu_align, gpu_both)
+python3 scripts/generate_all_mode_benchmark_data.py -r ref.fa -q reads.fq -n 5
+
+# Compare AMD fork against upstream v2.24 baseline
+python3 scripts/compare_benchmark_data.py /tmp/v224_baseline /tmp/amd_gpu_both --labels v224 AMD-gpu
+
+# Profile stage breakdown (VTune + rocprofv3 + trace logs)
+python3 scripts/analyze_stages.py -- -ax map-ont --gpu-chain \
+    --gpu-cfg configs/gpu_config.json --gpu-align ref.fa reads.fa
+
+# Generate profiling comparison report (CPU vs GPU)
+python3 scripts/generate_profiling_report.py \
+    /tmp/cpu_analysis.json /tmp/gpu_analysis.json --output-dir /tmp/report
+```
+
+## Nightly Performance CI Pipeline
+
+Automated nightly pipeline for tracking performance across GPU hardware over time. Goal: observe wall-time and correctness changes across presets (map-hifi, map-pb, map-ont), modes (cpu_t1, cpu_t3, gpu_chain, gpu_align, gpu_both), and platforms (MI300X, MI355X) as commits land on `amd-integration-2.24`.
+
+### Pipeline overview
+
+```
+scripts/perf_ci/submit.sh  (cron on ctr2-alola-login-03)
+  └─ build_job.sh   (CPU node)   fresh clone of amd-integration-2.24, builds gfx942 + gfx950
+       ├─ benchmark_job.sh [mi300x]  GPU node: all-mode benchmarks + upstream v2.24 baseline + correctness comparison
+       └─ benchmark_job.sh [mi355x]  GPU node: same
+            └─ publish_job.sh        CPU node (afterany): merges into benchmark_history.json,
+                                     pushes perf-tracking-dashboard, syncs gh-pages, cleans clone
+```
+
+### Key design decisions
+
+- **Fresh clone per run** (`CLONE_DIR=/scratch/.../builds/<RUN_TAG>`): `build_job.sh` clones the repo fresh into a per-run scratch directory rather than pulling a shared checkout. This ensures hermetic builds regardless of developer activity. The clone is deleted by `publish_job.sh` after results are published.
+- **REPO_DIR / DATA_DIR split**: source code lives on `amd-integration-2.24` (`MM2_REPO_DIR` = per-run clone); benchmark history and dashboard live on `perf-tracking-dashboard` (`MM2_DATA_DIR` = persistent checkout). No rebasing needed as new commits land.
+- **Correctness comparison**: `benchmark_job.sh` runs `compare_benchmark_data.py` after each platform's benchmarks complete, comparing all AMD modes against the upstream v2.24 baseline. Results are staged as `comparison/<preset>/comparison.json` + `comparison/status.txt`. The `comparison_status` field in `benchmark_history.json` records per-run pass/fail.
+- **Atomic history writes**: `append_benchmark_record.py` writes to a temp file then `os.replace()` to prevent partial JSON on crash.
+
+### Scripts
+
+| Script | Purpose |
+|--------|---------|
+| `scripts/perf_ci/submit.sh` | Cron entry point — submits SLURM pipeline, defines per-run `CLONE_DIR` |
+| `scripts/perf_ci/build_job.sh` | Fresh clone + cmake build for gfx942 and gfx950 |
+| `scripts/perf_ci/benchmark_job.sh` | All-mode benchmarks + upstream baseline + correctness comparison |
+| `scripts/perf_ci/publish_job.sh` | Merges results into `benchmark_history.json`, syncs gh-pages, removes clone |
+| `scripts/append_benchmark_record.py` | Merges per-preset JSON outputs + comparison results into history |
+| `scripts/benchmark_compare.py` | Ad-hoc per-branch comparison (Prateek's script): clone + Docker + compare |
+| `scripts/submit_benchmark.sh` | sbatch wrapper for `benchmark_compare.py` |
+| `.github/workflows/deploy-pages.yaml` | Fallback GH Actions sync of `dashboard/` → gh-pages |
+
+### Environment variables
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `MM2_REPO_DIR` | (required) | Per-run clone destination; set by `submit.sh` to `CLONE_DIR` |
+| `MM2_DATA_DIR` | `/home/AMD/souchatt/work/minimap2-perf-tracking` | perf-tracking-dashboard checkout |
+| `MM2_REMOTE` | `git@amd.github.com:AMD-AIOSS/minimap2.git` | Git remote to clone source from |
+| `MM2_BRANCH` | `amd-integration-2.24` | Branch to clone and benchmark |
+| `MM2_RUN_TAG` | (generated by submit.sh) | ISO8601 timestamp string; names staging dirs |
+| `MM2_UPSTREAM_BINARY` | `/scratch/.../minimap2-upstream-v2.24` | Pre-built upstream v2.24 binary (optional) |
+| `MM2_LOG_DIR` | `/scratch/users/rocm-ls/logs` | Where cron + SLURM logs go |
+| `MM2_PLATFORM` | (required for benchmark_job) | `mi300x` or `mi355x` |
+| `MM2_GPU_ARCH` | (required for benchmark_job) | `gfx942` or `gfx950` |
+
+### Cron setup (ctr2-alola-login-03)
+
+```bash
+3 2 * * * MM2_DATA_DIR=/path/to/minimap2-perf-tracking \
+  /path/to/minimap2/scripts/perf_ci/submit.sh \
+  >>/scratch/users/rocm-ls/logs/mm2_perf_ci.cron.$(date +\%d).log 2>&1
+```
+
+### Dashboard
+
+Results published to GitHub Pages: `https://ubiquitous-train-o3k1r99.pages.github.io/` (AMD org SSO required). Data branch: `perf-tracking-dashboard`. Dashboard code: `dashboard/` directory on that branch.
+
+### Shared filesystem layout (`/scratch/users/rocm-ls/minimap2/`)
+
+```
+builds/<RUN_TAG>/          per-run clone (deleted after publish)
+perf_ci_output/<RUN_TAG>/
+  <platform>/
+    amd/<preset>/          all_mode_results.json from AMD fork
+    upstream/<preset>/     all_mode_results.json from upstream v2.24
+    comparison/<preset>/   comparison.json from compare_benchmark_data.py
+    comparison/status.txt  "comparison_passed" | "comparison_failed"
+    source_commit.txt      short SHA of the benchmarked commit
+    source_branch.txt      branch name
+perf_ci_logs/              build_%j.log, bench_%x_%j.log
+input/
+  ref.fa                   full reference genome (shared across presets)
+  preset_data_1pct/        1% query subsets per preset
+bin/minimap2-upstream-v2.24  pre-built upstream binary (built once manually)
+```
+
+## Architecture
+
+### Three-Stage Mapping Pipeline
+
+Every read goes through three stages in sequence:
+
+1. **Seeding** (`mm_map_seed`) — extracts k-mer minimizers and looks them up in the reference index to produce `mm128_t` anchors.
+2. **Chaining** (`mm_map_chain`) — runs DP or RMQ to link anchors into colinear chains. **This is GPU-accelerated with `--gpu-chain`.**
+3. **Alignment** (`mm_map_align`) — performs base-level DP alignment and generates CIGAR strings. **This is GPU-accelerated with `--gpu-align`.**
+
+### I/O-Parallel Pipeline (`kt_pipeline`)
+
+The pipeline runs three stages concurrently across batches using worker threads that cycle through all stages (0=Read → 1=Map → 2=Output → repeat). A batch of reads currently being mapped by Stage 1 overlaps with Stage 0 reading the next batch and Stage 2 writing the previous batch. Stage 1 uses `kt_for()` with work-stealing to distribute reads across all threads.
+
+### GPU Batch Pipeline (`mm_trbuf_t`)
+
+When GPU chaining is enabled, each worker thread maintains a three-batch rotation: `acc_batch` (accumulating reads) → `pending_batch` (ready for GPU) → `launched_batch` (on GPU). This allows CPU seeding of new reads to overlap with GPU chaining of the previous batch. After GPU completion, batches rotate in reverse.
+
+### Source Layout
+
+```
+minimap2/
+├── src/          # Main pipeline: map.c (worker_pipeline, worker_for, init_step, free_step)
+│                 #                main.c (CLI flags), splitidx.c, format.c
+├── include/      # minimap.h — public API, mm_tbuf_t, mm_mapopt_t
+├── core/
+│   ├── src/      # kthread.c (kt_pipeline, kt_for), bseq.c, kalloc.c, mm_log.cpp, mm_profiler.cpp
+│   └── include/  # mm_log.h, mm_profiler.h, chain_read.h
+├── seed/
+│   ├── src/      # seed_map.c (mm_map_seed), seed.c, sketch.c
+│   └── include/  # mm2_seed.h
+├── chain/
+│   ├── src/      # chain_map.c (mm_map_chain), lchain.c
+│   │   └── gpu/  # plchain.cu (GPU chaining kernel), plmem.cu (GPU memory management)
+│   └── include/  # mm2_chain.h
+├── align/
+│   ├── src/      # align.c (mm_map_align), ksw2_*.c (DP kernels), esterr.c, hit.c, pe.c
+│   │   └── gpu/  # ksw2_gpu_wrapper.cpp (GPU alignment dispatch)
+│   └── include/  # mm2_align.h
+└── ksw2_gpu/     # GPU KSW2 alignment standalone
+cli/              # Staged CLI tools: mm2_seed, mm2_chain, mm2_align (output JSON)
+tests/
+├── core/         # CPU unit tests (test_core binary, Google Test)
+└── gpu/          # GPU unit tests (test_gpu binary)
+test_suite/       # Test data JSON + FASTA files (auto-discovered by parameterized tests)
+configs/          # GPU config files (gpu_config.json, mi210_*.json, a6000_*.json)
+scripts/          # Benchmarking, profiling, test data generation, and validation scripts
+```
+
+### Key Data Structures
+
+| Structure | Location | Purpose |
+|-----------|----------|---------|
+| `step_t` | `minimap2/src/map_priv.h` | One pipeline batch: seq[], reg[], buf[], trbuf[] |
+| `pipeline_t` | `minimap2/src/map_priv.h` | Pipeline context: fp, opt, mi, n_threads |
+| `mm_tbuf_t` | `minimap2/include/minimap.h` | Per-thread memory arena (kalloc) + timing stats |
+| `mm_trbuf_t` | `minimap2/src/map_priv.h` | GPU 3-batch pipeline: acc/pending/launched |
+| `chain_read_t` | `minimap2/core/include/chain_read.h` | Per-read mapping data passed between stages |
+
+### Logging Rules
+
+Two logging systems coexist — do not mix them:
+
+- **`mm_print()` / `mm_log()`** — Upstream-compatible, plain `%v` format. Output must remain byte-for-byte identical to upstream minimap2 v2.24. **Never add timestamps, levels, or decorations to these.**
+- **`mm_log_info/debug/warn/error()`** — AMD-specific code uses these spdlog-backed macros. They include timestamp + source location automatically. Use fmt-style `{}` in C++ files, printf-style `%d/%s` in C files.
+- spdlog appends newlines automatically — **do not add `\n`** to log format strings.
+- In C++ files, `#include "mm_log.h"` must appear **before** any `extern "C"` block (spdlog templates cannot be inside `extern "C"`).
+
+### Profiling Instrumentation
+
+Build with `cmake --preset profile` to enable. Use stage-colored macros:
+
+```c
+// C files
+MM_PROFILE_SEED("my_function");   // push green range
+MM_PROFILE_RANGE_POP();           // pop
+
+// C++ files (RAII — auto-pops on scope exit)
+MM_PROFILE_SCOPE_CHAIN("my_function");
+```
+
+Color codes: Seed=Green, Chain=Blue, Align=Red, I/O=Yellow, GPU=Cyan.
+
+## GPU Configuration
+
+GPU chaining behavior is tuned via JSON config files in `configs/`. Key parameters:
+
+- `min_n` — minimum anchor count to use GPU (smaller batches fall back to CPU)
+- `max_total_n` — maximum anchors per microbatch
+- `max_read` — maximum reads per microbatch
+
+GPU alignment does **not** use a config file. GPU chaining is incompatible with the RMQ algorithm (`-r` flag).
+
+## Staged CLI Tools (Debugging)
+
+Three single-stage executables expose intermediate JSON for debugging:
+
+```bash
+# Run staged pipeline to inspect intermediates
+./mm2_seed ref.fa query.fa -o seeds.json
+./mm2_chain ref.fa -s seeds.json -o chains.json
+./mm2_align ref.fa query.fa -c chains.json -o alignments.json
+
+# With GPU chaining
+./mm2_chain --use-gpu --gpu-config configs/gpu_config.json ref.fa -s seeds.json -o chains.json
+```
+
+## Comparing with Upstream Baseline
+
+The upstream v2.24 baseline lives on branch `upstream_v2.24_with_benchmarking`. The standard benchmark comparison flow:
+
+1. Generate baseline data from upstream branch.
+2. Generate AMD fork data with `scripts/generate_all_mode_benchmark_data.py`.
+3. Compare with `scripts/compare_benchmark_data.py` — reports both correctness (per-query seed/chain/alignment match) and timing (wall time, stage breakdown, speedup).
+
+## GPU Performance State (as of April 2026)
+
+Current measured results vs upstream v2.24 3-thread baseline (1% map-hifi, 601 reads, t=3, MI300X):
+
+| Mode | map-hifi wall | Notes |
+|------|--------------|-------|
+| cpu_t3 (upstream v2.24) | 48s (1%) / 422s (full) | baseline |
+| gpu_chain (stage speedup) | 2.20x faster chain | chain only; 3.26x for map-ont |
+| gpu_align serial (AIOSS-4672, dccf20f) | **197s** (4× slower wall) | GpuAlignWorkerPool, 56 hipStreamSynchronize/read |
+| gpu_align Option A (AIOSS-4683, 0613d24) | **170s** (3.5× slower wall) | batched first-pass; 12 launches/read; 24 serial z-drop 2nd-passes |
+
+**Current bottleneck — z-drop second passes (AIOSS-4684)**:
+- Option A batches first-pass gaps; 37% trigger serial z-drop second passes via GpuAlignWorkerPool
+- Each z-drop second pass: 1 kernel + 1 `hipStreamSynchronize` + ~5 `hipMalloc` — still serial
+- Fix target (AIOSS-4684): batch z-drop second passes → 24 serial syncs → 1 batched sync → GPU ≤ CPU wall
+- Branch: `AIOSS-4684-batch-zdrop-second-pass` (not yet created)
+
+**rocprofv3 profile (Option A, 1 read, 65 gaps)**:
+- 12 batched `ksw_extd2_gpu_multialign<<<N,64>>>` first-pass launches (grid=64–960)
+- 24 serial z-drop second passes (was 56 serial first-passes before Option A)
+- `hipStreamSynchronize`: 36 (was 56); `hipMalloc`: 132 (was 311)
+
+**GPU chaining** (`chain/src/gpu/plchain.cu`) is working but limited by:
+- Single CPU thread (no `kt_for` parallelism with GPU)
+- 0.3–7.2% DP score divergence from CPU (different chain counts/compositions)
+- ~38–41 GB pinned host memory overhead (`hipHostMalloc`)
+
+**Note on `rocprofv3` usage**: use `--runtime-trace` (not `--hip-trace`) and `--` separator before the app:
+```bash
+rocprofv3 --runtime-trace -- ./out/amd-default/build/bin/minimap2 -a -x map-hifi ...
+```
+
+**GPU chaining** (`chain/src/gpu/plchain.cu`) is working but limited by:
+- Single CPU thread (no `kt_for` parallelism with GPU)
+- 0.3–7.2% DP score divergence from CPU (different chain counts/compositions)
+- ~38–41 GB pinned host memory overhead (`hipHostMalloc`)
+
+## AMD GPU Optimization Patterns (MI300X / gfx942)
+
+**Hardware context**: 304 CUs total (8 XCDs × 40 CUs). Wavefront = 64 lanes. Optimal block size = 256 (4 waves, fills all 4 SIMDs). LDS = 64 KB/CU. Target ≤ 8-12 KB LDS/block for 5-8 concurrent blocks per CU.
+
+**Pattern 1 — Kernel batching (highest priority)**:
+Batch multiple work items (alignments, environments) into a single kernel launch. Each block handles one work item. Eliminates per-item `hipMalloc/hipDeviceSynchronize/hipFree` overhead.
+```c
+// Anti-pattern: one launch per alignment
+for (int i = 0; i < n_aln; i++) {
+    hipMalloc(&buf, size);
+    hipLaunchKernel(ksw_extd2_gpu, dim3(1), dim3(64), ...);
+    hipDeviceSynchronize();
+    hipFree(buf);
+}
+
+// Target: one launch for all alignments
+hipLaunchKernel(ksw_extd2_gpu_batched, dim3(n_aln), dim3(256), ...);
+// gridDim.x = alignment index, blockDim.x = threads cooperating on that alignment
+hipDeviceSynchronize();  // once only
+```
+
+**Pattern 2 — LDS batch size tuning**:
+If per-element shared memory > 10 KB, process in sub-batches:
+`max_batch_size = (8 * 1024) / bytes_per_element` (rounded down to multiple of 64).
+Compile with `-Rpass-analyze=kernel-resource-usage` to see LDS usage, VGPR count, and occupancy.
+
+**Pattern 3 — Async dispatch**:
+Pre-allocate all device memory at startup. Use HIP streams to overlap batch N kernel with batch N+1 CPU preparation.
+
+**Pattern 4 — Occupancy vs ILP**:
+- Memory-bound kernels (ksw2 DP): prefer high occupancy → reduce VGPR count, use `__launch_bounds__`
+- Compute-bound: prefer ILP → multiple accumulators, `#pragma unroll`, FMA (`fma(a,b,c)`)
+- Check register spill: `--save-temps` → `.hip-amdgcn-amd-amdhsa-gfx942.s` → `.vgpr_spill_count`
+
+**Pattern 5 — Wave intrinsics for reductions** (avoid LDS + syncthreads):
+```c
+// Butterfly XOR reduction across 64 lanes
+for (int offset = 32; offset >= 1; offset >>= 1)
+    val += __shfl_xor(val, offset);
+```
+
+**Pattern 6 — Memory coalescing**:
+Wavefront threads must access contiguous addresses. Use SoA layout (not AoS) for sequence data. Use `float4`/`int4` vectorized loads.
+
+**Profiling workflow**:
+1. `rocprofv3 --hip-trace ./mm2` → verify dispatch counts
+2. `rocprofv3 --stats ./mm2` → per-kernel time after changes
+3. `-Rpass-analyze=kernel-resource-usage` → VGPR/LDS/occupancy at compile time
+4. `rocm-compute-profiler` → roofline chart (memory-bound vs compute-bound)
+
+## GPU Kernel Correctness: Known Bugs and Fixes
+
+### sc_N wildcard mask bug (FIXED — April 2025, AIOSS-4672)
+
+**File**: `align/src/gpu/ksw2_extd2_gpu.cpp`, non-generic-sc kernel, two instances (~lines 186-187 and 710-711)
+
+**Symptom**: On reads with a large insertion gap (e.g., 169-insertion), the GPU alignment split the read into 2 supplementary records (`zd:i:1` + `zd:i:2`) instead of 1 contiguous record. CPU produced correct `AS:i:19931 NM:i:372`; GPU produced wrong `AS:i=-496`.
+
+**Root cause**: The GPU DP kernel computed the "wildcard match" substitution score `sc_N` only when **both** the target and query base were the wildcard base `m1` (AND logic). The CPU SSE kernel (`ksw2_extd2_sse.c`) correctly uses OR: `sc_N` applies when **either** base is the wildcard. This caused a 3-point score error at every position where exactly one base was the wildcard, causing premature z-drop on the first pass and a split supplementary read.
+
+**Fix**:
+```cpp
+// WRONG (both bases must be wildcard — AND):
+uint8_t mask = target[tid] == m1 ? 1 : 0;
+mask *= (query[qlen - 1 - r + tid] == m1 ? 1 : 0);
+
+// CORRECT (either base is wildcard — OR, matches CPU):
+uint8_t mask = (target[tid] == m1) | (query[qlen - 1 - r + tid] == m1);
+```
+
+**Two-pass z-drop context**: `mm_align1` in `align.c` does two passes. Pass 1 uses `KSW_EZ_APPROX_MAX` (approximate max tracking, no exact z-drop). If the GPU kernel's score was wrong in pass 1, `mm_test_zdrop()` received a truncated CIGAR → triggered a second pass that only re-aligned the truncated region → split into supplementary records.
+
+**How to avoid in future GPU kernel ports**: Always diff the substitution score computation (especially the wildcard/N-base path) against `ksw2_extd2_sse.c`'s `__dp_code_block1` macro. The GPU query array is pre-reversed (`qseq_rev[i] = query[qlen-1-i]`) so `GPU_kernel_query[qlen-1-r+t]` == `original_query[r-t]` — this is correct, not a bug.
+
+### 64-thread chunk carry bug (FIXED — April 2025, AIOSS-4672)
+
+**File**: `align/src/gpu/ksw2_extd2_gpu.cpp`
+
+**Symptom**: Alignment scores for reads spanning multiple 64-thread chunks were wrong.
+
+**Root cause**: After writing updated values to `x[tid]`, `x2[tid]`, `v[tid]` for the current diagonal, the code passed those new values (not the prior-diagonal boundary values) as carry into the next chunk. This read current-diagonal boundary values via `__shfl(x_new, last_lane)` when it should read prior-diagonal values.
+
+**Fix**: Save prior-diagonal boundary values **before** any writes using `__shfl(x[tid], last_lane)`, then use those saved values as carry at the end of the diagonal loop.
+
+---
+
+## Known Issues
+
+- **hg00438 dataset**: GPU chaining produces non-deterministic chain counts (7731/7733/7861 across runs) that diverge from the CPU baseline. This is a known open issue originating in GPU chaining, not alignment.
+- **GPU chain DP divergence**: 0.3–7.2% of queries produce different chain scores than CPU across presets, cascading into different chain counts/compositions.
+- **Fixed overhead regression**: AMD fork adds ~100s overhead vs ~45s baseline (HIP init, GPU worker pool, device alloc).
+
+## PR Requirements
+
+Every PR commit message must include: ticket number, what changed, why it was needed, and how it was tested. See `.github/PULL_REQUEST_TEMPLATE.md`.

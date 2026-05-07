@@ -2,17 +2,21 @@
 # Cron entry point: submit the minimap2 performance CI pipeline to SLURM.
 #
 # Pipeline:
-#   build_job (CPUONLY) — pulls latest amd-integration-2.24, builds gfx942+gfx950
+#   build_job (CPUONLY) — clones amd-integration-2.24 fresh, builds gfx942+gfx950
 #     └── benchmark_job mi300x  ─┐
 #     └── benchmark_job mi355x  ─┤ (parallel, after build)
 #                                └── publish_job (afterany — runs even on bench failure)
 #
-# Two directories involved:
-#   REPO_DIR  - checkout of amd-integration-2.24 (source code + these scripts)
-#   DATA_DIR  - checkout of perf-tracking-dashboard (benchmark_history.json + dashboard)
+# Two repositories involved:
+#   CLONE_DIR (= MM2_REPO_DIR) - fresh per-run clone of amd-integration-2.24 (source + scripts)
+#   DATA_DIR                   - checkout of perf-tracking-dashboard (benchmark_history.json + dashboard)
+#
+# The clone is written to a per-run scratch directory so each nightly run is hermetically
+# isolated from developer activity on shared checkouts.  publish_job cleans it up after
+# results are published.
 #
 # Cron example (nightly at 02:03 on ctr2-alola-login-03):
-#   3 2 * * * MM2_REPO_DIR=... MM2_DATA_DIR=... \
+#   3 2 * * * MM2_DATA_DIR=... \
 #     .../scripts/perf_ci/submit.sh \
 #     >>/scratch/users/rocm-ls/logs/mm2_perf_ci.cron.$(date +\%d).log 2>&1
 #
@@ -22,28 +26,38 @@
 
 set -euo pipefail
 
-REPO_DIR="${MM2_REPO_DIR:-/home/AMD/souchatt/work/minimap2}"
+# Where benchmark history and dashboard live (a separate git checkout).
 DATA_DIR="${MM2_DATA_DIR:-/home/AMD/souchatt/work/minimap2-perf-tracking}"
+
+# Remote to clone source from (default: AMD internal mirror).
+MM2_REMOTE="${MM2_REMOTE:-git@amd.github.com:AMD-AIOSS/minimap2.git}"
+MM2_BRANCH="${MM2_BRANCH:-amd-integration-2.24}"
+
 LOG_DIR="${MM2_LOG_DIR:-/scratch/users/rocm-ls/logs}"
-SCRIPTS="$REPO_DIR/scripts/perf_ci"
 
 UPSTREAM_BINARY="${MM2_UPSTREAM_BINARY:-/scratch/users/rocm-ls/minimap2/bin/minimap2-upstream-v2.24}"
 
 RUN_TAG="$(date -u +%Y%m%dT%H%M%SZ)"
 
+# Per-run clone directory — built fresh by build_job, consumed by benchmark_jobs,
+# deleted by publish_job.  Using a tagged subdir prevents concurrent runs from
+# clobbering each other.
+CLONE_DIR="/scratch/users/rocm-ls/minimap2/builds/${RUN_TAG}"
+
 mkdir -p "$LOG_DIR"
 
 echo "=== Submitting minimap2 perf CI: $RUN_TAG ==="
-echo "Source repo: $REPO_DIR"
-echo "Data repo:   $DATA_DIR"
+echo "Remote:    $MM2_REMOTE  branch: $MM2_BRANCH"
+echo "Clone dir: $CLONE_DIR"
+echo "Data repo: $DATA_DIR"
 
-COMMON_EXPORT="MM2_REPO_DIR=${REPO_DIR},MM2_DATA_DIR=${DATA_DIR},MM2_RUN_TAG=${RUN_TAG},MM2_UPSTREAM_BINARY=${UPSTREAM_BINARY}"
+COMMON_EXPORT="MM2_REPO_DIR=${CLONE_DIR},MM2_DATA_DIR=${DATA_DIR},MM2_RUN_TAG=${RUN_TAG},MM2_UPSTREAM_BINARY=${UPSTREAM_BINARY},MM2_REMOTE=${MM2_REMOTE},MM2_BRANCH=${MM2_BRANCH}"
 
-# ── Step 1: Build (CPU-only node, pulls latest amd-integration-2.24) ─────────
+# ── Step 1: Build (CPU-only node, clones latest amd-integration-2.24) ────────
 BUILD_JOB=$(sbatch \
     --parsable \
     --export="${COMMON_EXPORT}" \
-    "$SCRIPTS/build_job.sh")
+    "$(dirname "$0")/build_job.sh")
 echo "Build job: $BUILD_JOB"
 
 # ── Step 2a: MI300X benchmark ─────────────────────────────────────────────────
@@ -53,7 +67,7 @@ MI300X_JOB=$(sbatch \
     --job-name="mm2-bench-mi300x" \
     --gres="gpu:gfx942-mi300x:1" \
     --export="${COMMON_EXPORT},MM2_PLATFORM=mi300x,MM2_GPU_ARCH=gfx942" \
-    "$SCRIPTS/benchmark_job.sh")
+    "$(dirname "$0")/benchmark_job.sh")
 echo "MI300X benchmark job: $MI300X_JOB"
 
 # ── Step 2b: MI355X benchmark ─────────────────────────────────────────────────
@@ -63,7 +77,7 @@ MI355X_JOB=$(sbatch \
     --job-name="mm2-bench-mi355x" \
     --gres="gpu:gfx950-mi355x:1" \
     --export="${COMMON_EXPORT},MM2_PLATFORM=mi355x,MM2_GPU_ARCH=gfx950" \
-    "$SCRIPTS/benchmark_job.sh")
+    "$(dirname "$0")/benchmark_job.sh")
 echo "MI355X benchmark job: $MI355X_JOB"
 
 # ── Step 3: Publish (afterany — skips missing platforms, never blocks) ────────
@@ -72,7 +86,7 @@ PUBLISH_JOB=$(sbatch \
     --dependency="afterany:${MI300X_JOB}:${MI355X_JOB}" \
     --prefer=CPUONLY \
     --export="${COMMON_EXPORT}" \
-    "$SCRIPTS/publish_job.sh")
+    "$(dirname "$0")/publish_job.sh")
 echo "Publish job: $PUBLISH_JOB"
 
 echo ""
