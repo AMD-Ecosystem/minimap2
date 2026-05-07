@@ -86,18 +86,24 @@ class Mode:
 def get_modes(threads: int) -> List[Mode]:
     """Return mode definitions using the given thread count for multi-threaded modes."""
     return [
-        Mode(f"cpu_t{threads}", f"CPU Multi-threaded ({threads} threads)", threads=threads),
         Mode("cpu_t1", "CPU Single-threaded (1 thread)", threads=1),
-        Mode("gpu_chain", "GPU Chain Only", threads=threads,
+        Mode(f"cpu_t{threads}", f"CPU Multi-threaded ({threads} threads)", threads=threads),
+        Mode("gpu_chain_t1", "GPU Chain Only (1 thread)", threads=1,
              extra_flags=["--gpu-chain"], is_gpu=True, needs_gpu_cfg=True),
-        Mode("gpu_align", "GPU Align Only", threads=threads,
+        Mode(f"gpu_chain_t{threads}", f"GPU Chain Only ({threads} threads)", threads=threads,
+             extra_flags=["--gpu-chain"], is_gpu=True, needs_gpu_cfg=True),
+        Mode("gpu_align_t1", "GPU Align Only (1 thread)", threads=1,
              extra_flags=["--gpu-align"], is_gpu=True),
-        Mode("gpu_both", "GPU Chain + Align", threads=threads,
+        Mode(f"gpu_align_t{threads}", f"GPU Align Only ({threads} threads)", threads=threads,
+             extra_flags=["--gpu-align"], is_gpu=True),
+        Mode("gpu_both_t1", "GPU Chain + Align (1 thread)", threads=1,
+             extra_flags=["--gpu-chain", "--gpu-align"], is_gpu=True, needs_gpu_cfg=True),
+        Mode(f"gpu_both_t{threads}", f"GPU Chain + Align ({threads} threads)", threads=threads,
              extra_flags=["--gpu-chain", "--gpu-align"], is_gpu=True, needs_gpu_cfg=True),
     ]
 
 
-MODE_NAMES = ["cpu_mt", "cpu_t1", "gpu_chain", "gpu_align", "gpu_both"]
+MODE_NAMES = ["cpu_t1", "cpu_mt", "gpu_chain_t1", "gpu_chain", "gpu_align_t1", "gpu_align", "gpu_both_t1", "gpu_both"]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -345,11 +351,14 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 MODES:
-  cpu_mt      CPU multi-threaded  (-t N, default 3)
-  cpu_t1      CPU single-threaded (-t 1)
-  gpu_chain   GPU chain only      (--gpu-chain)
-  gpu_align   GPU align only      (--gpu-align)
-  gpu_both    GPU chain + align   (--gpu-chain --gpu-align)
+  cpu_t1          CPU single-threaded (-t 1)
+  cpu_mt          CPU multi-threaded  (-t N, default 5)
+  gpu_chain_t1    GPU chain only      (1 thread)
+  gpu_chain       GPU chain only      (-t N threads)
+  gpu_align_t1    GPU align only      (1 thread)
+  gpu_align       GPU align only      (-t N threads)
+  gpu_both_t1     GPU chain + align   (1 thread)
+  gpu_both        GPU chain + align   (-t N threads)
 
 EXAMPLES:
   python3 scripts/generate_all_mode_benchmark_data.py -r ref.fa -q reads.fq -n 3
@@ -437,9 +446,12 @@ EXAMPLES:
     selected_modes = []
     for m in all_modes:
         if args.modes:
-            # Map generic "cpu_mt" to the actual cpu_t<N> name
+            # Map generic names to actual cpu_t<N>/gpu_*_t<N> names
             is_mt_match = m.threads > 1 and not m.is_gpu and "cpu_mt" in args.modes
-            if m.name not in args.modes and not is_mt_match:
+            is_gpu_chain_match = "gpu_chain" in args.modes and m.name.startswith("gpu_chain_t") and m.threads > 1
+            is_gpu_align_match = "gpu_align" in args.modes and m.name.startswith("gpu_align_t") and m.threads > 1
+            is_gpu_both_match = "gpu_both" in args.modes and m.name.startswith("gpu_both_t") and m.threads > 1
+            if m.name not in args.modes and not is_mt_match and not is_gpu_chain_match and not is_gpu_align_match and not is_gpu_both_match:
                 continue
         if args.skip_gpu and m.is_gpu:
             continue
