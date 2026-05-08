@@ -42,7 +42,10 @@ LOCAL_OUTPUT="$LOCAL_DIR/output"
 
 AMD_BINARY="$REPO_DIR/out/release-${GPU_ARCH}/build/bin/minimap2"
 GPU_CFG="$REPO_DIR/configs/gpu_config.json"
-SCRIPTS="$REPO_DIR/scripts"
+# Use the pipeline checkout's scripts — they may be newer than the cloned
+# source branch and are always compatible with this benchmark_job.sh.
+PIPELINE_DIR="${MM2_PIPELINE_DIR:-$REPO_DIR}"
+SCRIPTS="$PIPELINE_DIR/scripts"
 
 PRESETS=("map-hifi" "map-pb" "map-ont")
 N_TIMING_RUNS=5
@@ -108,7 +111,7 @@ for preset in "${PRESETS[@]}"; do
         --query "$LOCAL_INPUT/$qfile" \
         --binary "$AMD_BINARY" \
         --skip-build \
-        -B "$preset" \
+        -p "$preset" \
         -n "$N_TIMING_RUNS" \
         -t "$N_THREADS" \
         --gpu-cfg "$GPU_CFG" \
