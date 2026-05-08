@@ -44,6 +44,7 @@ git clone \
     --branch "$BRANCH" \
     --depth 1 \
     --recurse-submodules \
+    --shallow-submodules \
     "$REMOTE" "$REPO_DIR"
 
 echo "Source: $BRANCH @ $(git -C "$REPO_DIR" rev-parse --short HEAD)"
