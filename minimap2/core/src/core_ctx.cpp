@@ -48,12 +48,8 @@ void mm_core_ctx_destroy(mm_core_ctx_t* ctx)
 void mm_core_ctx_reset(mm_core_ctx_t* ctx)
 {
 	if (!ctx) return;
-	mm_logger_t* saved_log = ctx->log;
-	mm_json_dump_cfg_t saved_json = ctx->json_cfg;
 	ctx->verbose = mm_verbose;
 	ctx->dbg_flag = mm_dbg_flag;
-	ctx->log = saved_log;
-	ctx->json_cfg = saved_json;
 }
 
 void mm_core_ctx_set_verbose(mm_core_ctx_t* ctx, int verbose)
