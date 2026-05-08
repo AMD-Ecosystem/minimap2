@@ -29,7 +29,7 @@ HIP_COMPILER="$ROCM_HOME/bin/amdclang++"
 # MM2_REPO_DIR is a per-run clone destination set by submit.sh.
 # It must not already exist — the clone creates it.
 REPO_DIR="${MM2_REPO_DIR:?MM2_REPO_DIR not set — submit via submit.sh}"
-REMOTE="${MM2_REMOTE:-git@amd.github.com:AMD-AIOSS/minimap2.git}"
+REMOTE="${MM2_REMOTE:-git@github.com:AMD-AIOSS/minimap2.git}"
 BRANCH="${MM2_BRANCH:-amd-integration-2.24}"
 
 echo "=== minimap2 build job: $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="

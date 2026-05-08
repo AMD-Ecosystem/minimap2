@@ -27,15 +27,37 @@
 set -euo pipefail
 
 # Where benchmark history and dashboard live (a separate git checkout).
-DATA_DIR="${MM2_DATA_DIR:-/home/AMD/souchatt/work/minimap2-perf-tracking}"
+DATA_DIR="${MM2_DATA_DIR:-/scratch/users/rocm-ls/minimap2/perf-tracking}"
 
-# Remote to clone source from (default: AMD internal mirror).
-MM2_REMOTE="${MM2_REMOTE:-git@amd.github.com:AMD-AIOSS/minimap2.git}"
+# Remote to clone source from.
+MM2_REMOTE="${MM2_REMOTE:-git@github.com:AMD-AIOSS/minimap2.git}"
 MM2_BRANCH="${MM2_BRANCH:-amd-integration-2.24}"
 
 LOG_DIR="${MM2_LOG_DIR:-/scratch/users/rocm-ls/logs}"
 
 UPSTREAM_BINARY="${MM2_UPSTREAM_BINARY:-/scratch/users/rocm-ls/minimap2/bin/minimap2-upstream-v2.24}"
+
+# ── Auto-update the pipeline scripts checkout (this repo) ────────────────────
+# The cron calls submit.sh from a stable long-lived checkout at
+#   /scratch/users/rocm-ls/minimap2/pipeline/
+# Pull the latest scripts before submitting so that any changes merged to
+# MM2_BRANCH are picked up automatically.  --ff-only is intentional: if the
+# local checkout has diverged (e.g. manual edits) the update fails loudly
+# rather than silently creating a merge commit.
+PIPELINE_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
+echo "--- Auto-updating pipeline scripts: $PIPELINE_DIR ---"
+git -C "$PIPELINE_DIR" fetch origin
+git -C "$PIPELINE_DIR" merge --ff-only "origin/${MM2_BRANCH}" \
+    || { echo "ERROR: pipeline checkout cannot be fast-forwarded — resolve manually at $PIPELINE_DIR"; exit 1; }
+echo "Pipeline scripts at: $(git -C "$PIPELINE_DIR" rev-parse --short HEAD)"
+
+# ── Auto-update the data repo (perf-tracking-dashboard) ──────────────────────
+# publish_job.sh also does a reset --hard, but pulling here catches obvious
+# problems (e.g. SSH key issues) before we've submitted any SLURM jobs.
+echo "--- Auto-updating data repo: $DATA_DIR ---"
+git -C "$DATA_DIR" fetch origin
+git -C "$DATA_DIR" merge --ff-only origin/perf-tracking-dashboard \
+    || { echo "WARNING: data repo cannot be fast-forwarded — publish_job will reset --hard anyway"; }
 
 RUN_TAG="$(date -u +%Y%m%dT%H%M%SZ)"
 
