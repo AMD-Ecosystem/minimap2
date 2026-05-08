@@ -14,7 +14,7 @@
 #SBATCH --output=/scratch/users/rocm-ls/logs/build_%j.log
 #SBATCH --error=/scratch/users/rocm-ls/logs/build_%j.log
 #SBATCH --time=02:00:00
-#SBATCH --exclude=quanta-ccs-aus-e15-19,quanta-ccs-aus-j02-45
+#SBATCH --exclude=quanta-ccs-aus-e15-[01-31],quanta-ccs-aus-f01-[19,40],quanta-ccs-aus-j02-45,quanta-ccs-aus-k09-[03-31],quanta-ccs-aus-k10-[03-31]
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=32
