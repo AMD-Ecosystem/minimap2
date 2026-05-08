@@ -99,7 +99,7 @@ MI355X_JOB=$(sbatch \
     --dependency="afterok:${BUILD_JOB}" \
     --job-name="mm2-bench-mi355x" \
     --gres="gpu:gfx950-mi355x:1" \
-    --export="${COMMON_EXPORT},MM2_PLATFORM=mi355x,MM2_GPU_ARCH=gfx942" \
+    --export="${COMMON_EXPORT},MM2_PLATFORM=mi355x,MM2_GPU_ARCH=gfx950" \
     "$(dirname "$0")/benchmark_job.sh")
 echo "MI355X benchmark job: $MI355X_JOB"
 

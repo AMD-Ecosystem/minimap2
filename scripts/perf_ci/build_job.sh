@@ -58,16 +58,25 @@ echo "Source: $BRANCH @ $(git -C "$REPO_DIR" rev-parse --short HEAD)"
 
 cd "$REPO_DIR"
 
-# Build using release-gfx942 preset (multi-arch: gfx942 + gfx950).
-# The release-gfx950 preset is only present on perf-ci-pipeline; on
-# amd-integration-2.24 the multi-arch release-gfx942 preset is used instead.
-# benchmark_job.sh maps both MI300X (gfx942) and MI355X (gfx950) to the
-# release-gfx942 binary via MM2_GPU_ARCH=gfx942 for both platforms.
+# Build MI300X binary (gfx942) using release-gfx942 preset.
 echo ""
-echo "--- Building release-gfx942 (multi-arch: gfx942+gfx950) ---"
+echo "--- Building release-gfx942 (MI300X) ---"
 cmake --fresh --preset release-gfx942 -DCMAKE_HIP_COMPILER="$HIP_COMPILER"
 cmake --build --preset release-gfx942 -j"${SLURM_CPUS_PER_TASK:-32}"
 
+# Build MI355X binary (gfx950).
+# amd-integration-2.24 has no release-gfx950 preset, so configure manually
+# by inheriting the release-gfx942 preset settings and overriding GPUARCH + -B.
+# cmake --build <dir> is used directly (no --preset) to target the correct dir.
+echo ""
+echo "--- Building release-gfx950 (MI355X) ---"
+cmake --fresh --preset release-gfx942 \
+    -DCMAKE_HIP_COMPILER="$HIP_COMPILER" \
+    -DGPUARCH=gfx950 \
+    -B "$REPO_DIR/out/release-gfx950/build"
+cmake --build "$REPO_DIR/out/release-gfx950/build" -j"${SLURM_CPUS_PER_TASK:-32}"
+
 echo ""
 echo "Build complete: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-echo "  Binary (gfx942+gfx950): $REPO_DIR/out/release-gfx942/build/bin/minimap2"
+echo "  MI300X binary: $REPO_DIR/out/release-gfx942/build/bin/minimap2"
+echo "  MI355X binary: $REPO_DIR/out/release-gfx950/build/bin/minimap2"
