@@ -116,7 +116,8 @@ for preset in "${PRESETS[@]}"; do
         -t "$N_THREADS" \
         --gpu-cfg "$GPU_CFG" \
         --export-json \
-        -o "$outdir"
+        -o "$outdir" \
+        || echo "  WARNING: [$preset] benchmark exited non-zero (some modes may have failed — results still staged)"
 done
 
 # ── Upstream baseline benchmarks (if binary available) ───────────────────────
@@ -136,13 +137,14 @@ if [[ -x "$UPSTREAM_BINARY" ]]; then
             --query "$LOCAL_INPUT/$qfile" \
             --binary "$UPSTREAM_BINARY" \
             --skip-build \
-            -B "$preset" \
+            -p "$preset" \
             --modes cpu_t1 \
             -n "$N_TIMING_RUNS" \
             -t 1 \
             --skip-gpu \
             --export-json \
-            -o "$outdir"
+            -o "$outdir" \
+            || echo "  WARNING: [$preset] upstream baseline exited non-zero"
     done
 else
     echo ""
