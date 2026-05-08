@@ -49,19 +49,17 @@ git clone \
 
 echo "Source: $BRANCH @ $(git -C "$REPO_DIR" rev-parse --short HEAD)"
 
+cd "$REPO_DIR"
+
 # Build MI300X binary (gfx942)
 echo ""
 echo "--- Building release-gfx942 ---"
-cmake --fresh --preset release-gfx942 \
-    -S "$REPO_DIR" -B "$REPO_DIR/out/release-gfx942/build" \
-    -DCMAKE_HIP_COMPILER="$HIP_COMPILER"
+cmake --fresh --preset release-gfx942 -DCMAKE_HIP_COMPILER="$HIP_COMPILER"
 cmake --build --preset release-gfx942 -j"${SLURM_CPUS_PER_TASK:-32}"
 
 echo ""
 echo "--- Building release-gfx950 ---"
-cmake --fresh --preset release-gfx950 \
-    -S "$REPO_DIR" -B "$REPO_DIR/out/release-gfx950/build" \
-    -DCMAKE_HIP_COMPILER="$HIP_COMPILER"
+cmake --fresh --preset release-gfx950 -DCMAKE_HIP_COMPILER="$HIP_COMPILER"
 cmake --build --preset release-gfx950 -j"${SLURM_CPUS_PER_TASK:-32}"
 
 echo ""
