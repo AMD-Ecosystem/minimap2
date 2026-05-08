@@ -45,9 +45,10 @@ UPSTREAM_BINARY="${MM2_UPSTREAM_BINARY:-/scratch/users/rocm-ls/minimap2/bin/mini
 # local checkout has diverged (e.g. manual edits) the update fails loudly
 # rather than silently creating a merge commit.
 PIPELINE_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
-echo "--- Auto-updating pipeline scripts: $PIPELINE_DIR ---"
+PIPELINE_BRANCH="$(git -C "$PIPELINE_DIR" rev-parse --abbrev-ref HEAD)"
+echo "--- Auto-updating pipeline scripts: $PIPELINE_DIR (branch: $PIPELINE_BRANCH) ---"
 git -C "$PIPELINE_DIR" fetch origin
-git -C "$PIPELINE_DIR" merge --ff-only "origin/${MM2_BRANCH}" \
+git -C "$PIPELINE_DIR" merge --ff-only "origin/${PIPELINE_BRANCH}" \
     || { echo "ERROR: pipeline checkout cannot be fast-forwarded — resolve manually at $PIPELINE_DIR"; exit 1; }
 echo "Pipeline scripts at: $(git -C "$PIPELINE_DIR" rev-parse --short HEAD)"
 
