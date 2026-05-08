@@ -22,14 +22,11 @@
 set -euo pipefail
 
 # cmake is provided as a cluster module on compute nodes (not in default PATH).
-# Load the default version; LMOD_CMD may not be sourced in non-interactive jobs.
-if command -v module &>/dev/null; then
-    module load cmake
-elif [[ -f /etc/profile.d/lmod.sh ]]; then
-    # shellcheck source=/dev/null
-    source /etc/profile.d/lmod.sh
-    module load cmake
-fi
+# LMOD's module function is not exported to subshells in non-interactive jobs;
+# source the bash init script directly to activate it.
+# shellcheck source=/dev/null
+source /usr/share/lmod/lmod/init/bash
+module load cmake
 
 export ROCM_HOME="${ROCM_HOME:-/opt/rocm}"
 export ROCM_PATH="${ROCM_PATH:-$ROCM_HOME}"
