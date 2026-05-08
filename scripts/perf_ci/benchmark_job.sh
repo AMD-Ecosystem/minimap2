@@ -18,7 +18,7 @@
 #SBATCH --job-name=mm2-bench
 #SBATCH --output=/scratch/users/rocm-ls/logs/bench_%x_%j.log
 #SBATCH --error=/scratch/users/rocm-ls/logs/bench_%x_%j.log
-#SBATCH --time=04:00:00
+#SBATCH --time=08:00:00
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=8
