@@ -11,8 +11,8 @@
 # Dependency:   none
 #
 #SBATCH --job-name=mm2-build
-#SBATCH --output=/scratch/users/rocm-ls/minimap2/perf_ci_logs/build_%j.log
-#SBATCH --error=/scratch/users/rocm-ls/minimap2/perf_ci_logs/build_%j.log
+#SBATCH --output=/scratch/users/rocm-ls/logs/build_%j.log
+#SBATCH --error=/scratch/users/rocm-ls/logs/build_%j.log
 #SBATCH --time=01:00:00
 #SBATCH --prefer=CPUONLY
 #SBATCH --nodes=1

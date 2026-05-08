@@ -16,8 +16,8 @@
 # Dependency:   build_job (afterok)
 #
 #SBATCH --job-name=mm2-bench
-#SBATCH --output=/scratch/users/rocm-ls/minimap2/perf_ci_logs/bench_%x_%j.log
-#SBATCH --error=/scratch/users/rocm-ls/minimap2/perf_ci_logs/bench_%x_%j.log
+#SBATCH --output=/scratch/users/rocm-ls/logs/bench_%x_%j.log
+#SBATCH --error=/scratch/users/rocm-ls/logs/bench_%x_%j.log
 #SBATCH --time=04:00:00
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
