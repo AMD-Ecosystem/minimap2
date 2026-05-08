@@ -210,6 +210,9 @@ static void print_usage(const char* prog)
 
 int main(int argc, char* argv[])
 {
+	mm_logger_t* logger = mm_logger_create(0, NULL);
+	mm_set_tl_logger(logger);
+
 	int k = 15, w = 10;
 	const char* chains_path = NULL;
 	const char* output_path = NULL;
@@ -432,7 +435,7 @@ int main(int argc, char* argv[])
 			mm_reg1_t* regs = NULL;
 			int n_regs = 0;
 
-			mm_map_align(ctx.mi, &ctx.opt, &read, &regs, &n_regs, NULL, km);
+			mm_map_align(ctx.mi, &ctx.opt, &read, &regs, &n_regs, NULL, km, NULL);
 
 			for (int j = 0; j < n_regs; j++) {
 				cJSON_AddItemToArray(alignments_arr, alignment_to_json(&regs[j]));
@@ -455,5 +458,6 @@ int main(int argc, char* argv[])
 	}
 
 	mm_log_info("Alignment complete. Processed {} queries.", ctx.n_seqs);
+	mm_logger_destroy(logger);
 	return 0;
 }

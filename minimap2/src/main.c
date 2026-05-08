@@ -26,28 +26,34 @@
 #include <errno.h>
 #include <signal.h>
 #include <stdint.h>
+#include <unistd.h>
 #include "minimap.h"
 #include "map_priv.h"
 #include "ketopt.h"
 #include "mm_log.h"
 #include "mm_json_dump.h"
 
-#if defined(MM_ENABLE_HIP)
+static volatile sig_atomic_t s_signal_received = 0;
+static mm_logger_t* s_signal_logger;
 
-#include "gpu/plutils.h"
-#endif // (MM_ENABLE_HIP)
-
-// Signal handler to flush logs before termination
 static void signal_handler(int sig)
 {
-	mm_log_shutdown();
+	s_signal_received = sig;
+	const char msg[] = "\n[minimap2] caught signal, shutting down...\n";
+	(void)!write(STDERR_FILENO, msg, sizeof(msg) - 1);
 	// Re-raise the signal with default handler to get proper exit behavior
 	signal(sig, SIG_DFL);
 	raise(sig);
 }
 
+static void atexit_flush_logger(void)
+{
+	if (s_signal_logger) s_signal_logger->flush(s_signal_logger);
+}
+
 static void setup_signal_handlers(void)
 {
+	atexit(atexit_flush_logger);
 	signal(SIGTERM, signal_handler);
 	signal(SIGINT, signal_handler);
 	signal(SIGABRT, signal_handler);
@@ -195,14 +201,12 @@ int main(int argc, char* argv[])
 
 	mm_verbose = 3;
 	liftrlimit();
-	mm_realtime0 = realtime();
 	mm_set_opt(0, &ipt, &opt);
-	mm_timer_stats_t ts;
-	mm_timer_stats_init(&ts);
-	opt.timer_stats = &ts;
 
 	// Initialize async logging system (will be re-initialized if --debug-log is provided)
-	mm_log_init(1, NULL); // 1 = async mode, NULL = stderr for debug
+	mm_logger_t* logger = mm_logger_create(1, NULL); // 1 = async mode, NULL = stderr for debug
+	mm_set_tl_logger(logger);
+	s_signal_logger = logger;
 	setup_signal_handlers(); // Flush logs on SIGTERM, SIGINT, SIGABRT
 
 	while ((c = ketopt(&o, argc, argv, 1, opt_str, long_options)) >= 0) { // test command line options and apply option -x/preset first
@@ -511,12 +515,23 @@ int main(int argc, char* argv[])
 
 	// Re-initialize logging if --debug-log was provided
 	if (debug_log_file) {
-		mm_log_shutdown(); // Shutdown existing loggers
-		mm_log_init(1, debug_log_file); // Re-init with file output
+		mm_set_tl_logger(NULL);
+		mm_logger_destroy(logger);
+		logger = mm_logger_create(1, debug_log_file);
+		mm_set_tl_logger(logger);
+		s_signal_logger = logger;
 	}
 
 	if (argc == o.ind || help_to_stdout) {
-		void (*help_out)(const char*, ...) = help_to_stdout ? mm_print : mm_log;
+#define help_out(fmt, ...) \
+	do { \
+		mm_logger_t* _lg = mm_tl_logger(); \
+		const char* _msg = mm_log_format(fmt, ##__VA_ARGS__); \
+		if (help_to_stdout) \
+			_lg->print(_lg, _msg); \
+		else \
+			_lg->log(_lg, _msg); \
+	} while (0)
 		help_out("Usage: minimap2 [options] <target.fa>|<target.idx> [query.fa] [...]");
 		help_out("Options:");
 		help_out("  Indexing:");
@@ -577,6 +592,7 @@ int main(int argc, char* argv[])
 		help_out("                 - splice/splice:hq - long-read/Pacbio-CCS spliced alignment");
 		help_out("                 - sr - genomic short-read mapping");
 		help_out("\nSee `man minimap2' for detailed description of these and other advanced command-line options.");
+#undef help_out
 		return help_to_stdout ? 0 : 1;
 	}
 
@@ -597,15 +613,12 @@ int main(int argc, char* argv[])
 	if (opt.best_n == 0 && (opt.flag & MM_F_CIGAR) && mm_verbose >= 2)
 		mm_log("[WARNING]\033[1;31m `-N 0' reduces alignment accuracy. Please use --secondary=no to suppress secondary alignments.\033[0m");
 
-	/* Hoist the GPU chaining context to process scope: gpu_chain_init/free
-	 * used to run once per index part inside the loop below -- on multi-part
-	 * indices that meant rebuilding the GPU worker pool, pinned host
-	 * buffers, device buffers and stream/event objects every part.
-	 * mm_gpu_chain_ctx_create returns NULL on the CPU-only path (or if
-	 * MM_F_GPU_CHAIN is unset), in which case all the mm_map_file*_ctx()
-	 * calls below run the CPU chain unchanged. The same ctx is also passed
-	 * into mm_split_merge_ctx after the loop. */
-	mm_gpu_chain_ctx_t* gpu_chain = mm_gpu_chain_ctx_create(&opt, n_threads);
+	/* Hoist the mapping context to process scope: the GPU chaining context
+	 * and core context are created once up front.  mm_mapctx_create
+	 * internally calls mm_core_ctx_create and mm_gpu_chain_ctx_create.
+	 * On CPU-only paths (or if MM_F_GPU_CHAIN is unset) the gpu_chain
+	 * member is NULL and all calls run the CPU chain unchanged. */
+	mm_mapctx_t* mapctx = mm_mapctx_create(logger, &opt, n_threads);
 
 	while ((mi = mm_idx_reader_read(idx_rdr, n_threads)) != 0) {
 		int ret;
@@ -643,16 +656,16 @@ int main(int argc, char* argv[])
 			mm_idx_destroy(mi);
 			continue; // no query files
 		}
-		/* The hoisted gpu_chain ctx is reused for every index part now;
+		/* The hoisted mapctx is reused for every index part now;
 		 * no per-part HIP init/teardown. */
 		ret = 0;
 		if (!(opt.flag & MM_F_FRAG_MODE)) {
 			for (i = o.ind + 1; i < argc; ++i) {
-				ret = mm_map_file_ctx(mi, argv[i], &opt, n_threads, gpu_chain);
+				ret = mm_map_file_ctx(mi, argv[i], &opt, n_threads, mapctx);
 				if (ret < 0) break;
 			}
 		} else {
-			ret = mm_map_file_frag_ctx(mi, argc - (o.ind + 1), (const char**)&argv[o.ind + 1], &opt, n_threads, gpu_chain);
+			ret = mm_map_file_frag_ctx(mi, argc - (o.ind + 1), (const char**)&argv[o.ind + 1], &opt, n_threads, mapctx);
 		}
 		mm_idx_destroy(mi);
 		if (ret < 0) {
@@ -664,10 +677,9 @@ int main(int argc, char* argv[])
 	mm_idx_reader_close(idx_rdr);
 
 	if (opt.split_prefix)
-		mm_split_merge_ctx(argc - (o.ind + 1), (const char**)&argv[o.ind + 1], &opt, n_parts, gpu_chain);
+		mm_split_merge_ctx(argc - (o.ind + 1), (const char**)&argv[o.ind + 1], &opt, n_parts, mapctx);
 
-	/* Tear down the process-scope GPU chain ctx after split-merge runs. */
-	mm_gpu_chain_ctx_destroy(gpu_chain);
+	mm_timer_stats_t* ts = mapctx->timer_stats;
 
 	if (fflush(stdout) == EOF) {
 		mm_log("[ERROR] failed to write the results: %s", strerror(errno));
@@ -676,7 +688,7 @@ int main(int argc, char* argv[])
 
 	if (mm_json_is_enabled()) {
 		double wall_time = realtime() - mm_realtime0;
-		(void)mm_json_dump_timer_stats(&ts, wall_time, cputime(), peakrss() / 1024.0 / 1024.0 / 1024.0, n_threads);
+		(void)mm_json_dump_timer_stats(ts, wall_time, cputime(), peakrss() / 1024.0 / 1024.0 / 1024.0, n_threads);
 	}
 
 	if (mm_verbose >= 3) {
@@ -689,36 +701,39 @@ int main(int argc, char* argv[])
 		mm_log("[M::%s] CMD: %s", __func__, cmd_buf);
 		const double wall_time = realtime() - mm_realtime0;
 		mm_log("[M::%s] Real time: %.3f sec; CPU: %.3f sec; Peak RSS: %.3f GB", __func__, wall_time, cputime(), peakrss() / 1024.0 / 1024.0 / 1024.0);
-		const double total_sum = ts.seed_sum + ts.chain_sum + ts.align_sum;
-		const double inv = 1.0 / (double)n_threads;
-		const double stage_per_thread_equiv = total_sum * inv;
-		const double overhead = wall_time - stage_per_thread_equiv;
-		const double per_batch_thread = (ts.batch_count > 0) ? (total_sum / ((double)n_threads * (double)ts.batch_count)) : 0.0;
-		const double per_query = (ts.query_count > 0) ? (total_sum / (double)ts.query_count) : 0.0;
-		mm_log_debug("----------------------------------------------------");
-		mm_log_debug("          Sum (sec)  Avg/thread (sec)");
-		mm_log_debug("----------------------------------------------------");
-		mm_log_debug("Seed    = %11.3f %11.3f", ts.seed_sum, ts.seed_sum * inv);
-		mm_log_debug("Chain   = %11.3f %11.3f", ts.chain_sum, ts.chain_sum * inv);
-		mm_log_debug("Align   = %11.3f %11.3f", ts.align_sum, ts.align_sum * inv);
-		mm_log_debug("----------------------------------------------------");
-		mm_log_debug("Per-call (per-read) statistics:");
-		mm_log_debug("          Min (sec)    Max (sec)    Avg (sec)    Count");
-		mm_log_debug("Seed    = %11.6f %11.6f %11.6f %llu", ts.seed_call_min, ts.seed_call_max, ts.seed_call_avg, (unsigned long long)ts.seed_call_count);
-		mm_log_debug("Chain   = %11.6f %11.6f %11.6f %llu", ts.chain_call_min, ts.chain_call_max, ts.chain_call_avg, (unsigned long long)ts.chain_call_count);
-		mm_log_debug("Align   = %11.6f %11.6f %11.6f %llu", ts.align_call_min, ts.align_call_max, ts.align_call_avg, (unsigned long long)ts.align_call_count);
-		mm_log_debug("----------------------------------------------------");
-		mm_log_debug("Batches processed = %llu", (unsigned long long)ts.batch_count);
-		mm_log_debug("Queries processed = %llu", (unsigned long long)ts.query_count);
-		mm_log_debug("Pool resets = %llu", (unsigned long long)ts.pool_reset_count);
-		mm_log_debug("Avg total per thread per batch = %.3f secs", per_batch_thread);
-		mm_log_debug("Avg total per query = %.6f secs", per_query);
-		mm_log_debug("Approx non-stage overhead (wall - stage/thread) = %.3f secs", overhead);
-		mm_log_debug("Total (seed + chain + align) for %d thread(s) = %.3f secs", n_threads, total_sum);
+		if (ts) {
+			const double total_sum = ts->seed_sum + ts->chain_sum + ts->align_sum;
+			const double inv = 1.0 / (double)n_threads;
+			const double stage_per_thread_equiv = total_sum * inv;
+			const double overhead = wall_time - stage_per_thread_equiv;
+			const double per_batch_thread = (ts->batch_count > 0) ? (total_sum / ((double)n_threads * (double)ts->batch_count)) : 0.0;
+			const double per_query = (ts->query_count > 0) ? (total_sum / (double)ts->query_count) : 0.0;
+			mm_log_debug("----------------------------------------------------");
+			mm_log_debug("          Sum (sec)  Avg/thread (sec)");
+			mm_log_debug("----------------------------------------------------");
+			mm_log_debug("Seed    = %11.3f %11.3f", ts->seed_sum, ts->seed_sum * inv);
+			mm_log_debug("Chain   = %11.3f %11.3f", ts->chain_sum, ts->chain_sum * inv);
+			mm_log_debug("Align   = %11.3f %11.3f", ts->align_sum, ts->align_sum * inv);
+			mm_log_debug("----------------------------------------------------");
+			mm_log_debug("Per-call (per-read) statistics:");
+			mm_log_debug("          Min (sec)    Max (sec)    Avg (sec)    Count");
+			mm_log_debug("Seed    = %11.6f %11.6f %11.6f %llu", ts->seed_call_min, ts->seed_call_max, ts->seed_call_avg, (unsigned long long)ts->seed_call_count);
+			mm_log_debug("Chain   = %11.6f %11.6f %11.6f %llu", ts->chain_call_min, ts->chain_call_max, ts->chain_call_avg, (unsigned long long)ts->chain_call_count);
+			mm_log_debug("Align   = %11.6f %11.6f %11.6f %llu", ts->align_call_min, ts->align_call_max, ts->align_call_avg, (unsigned long long)ts->align_call_count);
+			mm_log_debug("----------------------------------------------------");
+			mm_log_debug("Batches processed = %llu", (unsigned long long)ts->batch_count);
+			mm_log_debug("Queries processed = %llu", (unsigned long long)ts->query_count);
+			mm_log_debug("Pool resets = %llu", (unsigned long long)ts->pool_reset_count);
+			mm_log_debug("Avg total per thread per batch = %.3f secs", per_batch_thread);
+			mm_log_debug("Avg total per query = %.6f secs", per_query);
+			mm_log_debug("Approx non-stage overhead (wall - stage/thread) = %.3f secs", overhead);
+			mm_log_debug("Total (seed + chain + align) for %d thread(s) = %.3f secs", n_threads, total_sum);
+		}
 	}
 
 	// Shutdown logging system and flush buffers
-	mm_log_shutdown();
+	mm_mapctx_destroy(mapctx);
+	mm_logger_destroy(logger);
 
 	return 0;
 }

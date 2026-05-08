@@ -364,9 +364,9 @@ class MapTestFixture : public ::testing::Test
      */
 	void runAlignPipeline(chain_read_t& read, mm_reg1_t** regs, int* n_regs, void* km)
 	{
-		mm_map_seed(mi, &opt, &read, &tbuf->timers.seed, km);
+		mm_map_seed(mi, &opt, &read, &tbuf->timers.seed, km, NULL);
 		mm_map_chain(mi, &opt, &read, &tbuf->timers.chain, km);
-		mm_map_align(mi, &opt, &read, regs, n_regs, &tbuf->timers.align, km);
+		mm_map_align(mi, &opt, &read, regs, n_regs, &tbuf->timers.align, km, NULL);
 	}
 
 	// ========================================================================

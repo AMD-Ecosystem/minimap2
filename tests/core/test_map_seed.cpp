@@ -100,7 +100,7 @@ TEST_P(MapSeedParamTest, MapRealSequence)
 
 	EXPECT_EQ(read.n, 0) << "Initially should have no anchors";
 
-	mm_map_seed(mi, &opt, &read, &tbuf->timers.seed, km);
+	mm_map_seed(mi, &opt, &read, &tbuf->timers.seed, km, NULL);
 
 	EXPECT_EQ(read.seq.qlen_sum, getQueryLen()) << "qlen_sum should be set";
 	if (tc.n_expected_anchors > 0) {
@@ -171,7 +171,7 @@ TEST_F(MapSeedBehavioralTest, SeedDeterminismAndSubsequence)
 		// First run
 		ScopedMemPool km1;
 		chain_read_t read1 = createRead(getQueryName(), getQuerySeq(), km1, getQueryLen());
-		mm_map_seed(mi, &opt, &read1, &tbuf->timers.seed, km1);
+		mm_map_seed(mi, &opt, &read1, &tbuf->timers.seed, km1, NULL);
 
 		std::vector<std::pair<uint64_t, uint64_t>> anchors1;
 		for (int64_t i = 0; i < read1.n; i++) {
@@ -181,7 +181,7 @@ TEST_F(MapSeedBehavioralTest, SeedDeterminismAndSubsequence)
 		// Second run
 		ScopedMemPool km2;
 		chain_read_t read2 = createRead(getQueryName(), getQuerySeq(), km2, getQueryLen());
-		mm_map_seed(mi, &opt, &read2, &tbuf->timers.seed, km2);
+		mm_map_seed(mi, &opt, &read2, &tbuf->timers.seed, km2, NULL);
 
 		ASSERT_EQ(read2.n, read1.n) << "Anchor count should be deterministic";
 		for (int64_t i = 0; i < read2.n; i++) {
@@ -200,7 +200,7 @@ TEST_F(MapSeedBehavioralTest, SeedDeterminismAndSubsequence)
 
 		ScopedMemPool km;
 		chain_read_t read = createRead("query_1000bp", subseq, km, qlen);
-		mm_map_seed(mi, &opt, &read, &tbuf->timers.seed, km);
+		mm_map_seed(mi, &opt, &read, &tbuf->timers.seed, km, NULL);
 
 		EXPECT_EQ(read.seq.qlen_sum, qlen) << "qlen_sum should match substring length";
 		// Only expect anchors if query is long enough and has similarity to reference
@@ -231,7 +231,7 @@ TEST_F(MapSeedBehavioralTest, SeedEdgeCases)
 	}
 
 	chain_read_t read_ns = createRead("query_with_ns", seq_with_ns.c_str(), km, seq_with_ns.length());
-	mm_map_seed(mi, &opt, &read_ns, &tbuf->timers.seed, km);
+	mm_map_seed(mi, &opt, &read_ns, &tbuf->timers.seed, km, NULL);
 
 	// Ambiguous bases (N) should not crash, may reduce anchor count
 	EXPECT_GE(read_ns.n, 0) << "N-containing sequences should be handled without crash";
@@ -240,7 +240,7 @@ TEST_F(MapSeedBehavioralTest, SeedEdgeCases)
 	// Test 2: Homopolymer sequence (low information content)
 	std::string homopolymer(1000, 'A');
 	chain_read_t read_homo = createRead("homopolymer", homopolymer.c_str(), km, homopolymer.length());
-	mm_map_seed(mi, &opt, &read_homo, &tbuf->timers.seed, km);
+	mm_map_seed(mi, &opt, &read_homo, &tbuf->timers.seed, km, NULL);
 
 	EXPECT_GE(read_homo.n, 0) << "Homopolymer should not crash";
 	// Note: may have 0 anchors if reference doesn't contain matching homopolymers
@@ -253,7 +253,7 @@ TEST_F(MapSeedBehavioralTest, SeedEdgeCases)
 	}
 
 	chain_read_t read_lowcplx = createRead("low_complexity", low_complexity.c_str(), km, low_complexity.length());
-	mm_map_seed(mi, &opt, &read_lowcplx, &tbuf->timers.seed, km);
+	mm_map_seed(mi, &opt, &read_lowcplx, &tbuf->timers.seed, km, NULL);
 
 	EXPECT_GE(read_lowcplx.n, 0) << "Low complexity should not crash";
 }
@@ -271,13 +271,13 @@ TEST_F(MapSeedBehavioralTest, SeedFlagEffects)
 		mm_mapopt_t opt_with_sdust = opt;
 		opt_with_sdust.sdust_thres = 10;
 		chain_read_t read1 = createRead(getQueryName(), getQuerySeq(), km, getQueryLen());
-		mm_map_seed(mi, &opt_with_sdust, &read1, &tbuf->timers.seed, km);
+		mm_map_seed(mi, &opt_with_sdust, &read1, &tbuf->timers.seed, km, NULL);
 		int64_t n_with = read1.n;
 
 		mm_mapopt_t opt_no_sdust = opt;
 		opt_no_sdust.sdust_thres = 0;
 		chain_read_t read2 = createRead(getQueryName(), getQuerySeq(), km, getQueryLen());
-		mm_map_seed(mi, &opt_no_sdust, &read2, &tbuf->timers.seed, km);
+		mm_map_seed(mi, &opt_no_sdust, &read2, &tbuf->timers.seed, km, NULL);
 		int64_t n_without = read2.n;
 		// SDUST should filter or maintain anchor count
 		EXPECT_LE(n_with, n_without);
@@ -287,20 +287,20 @@ TEST_F(MapSeedBehavioralTest, SeedFlagEffects)
 	{
 		// Baseline: no strand filtering
 		chain_read_t read_both = createRead(nullptr, getQuerySeq(), km, getQueryLen());
-		mm_map_seed(mi, &opt, &read_both, &tbuf->timers.seed, km);
+		mm_map_seed(mi, &opt, &read_both, &tbuf->timers.seed, km, NULL);
 		int64_t n_both_strands = read_both.n;
 
 		// Forward strand only
 		mm_mapopt_t opt_fwd = opt;
 		opt_fwd.flag |= MM_F_FOR_ONLY;
 		chain_read_t read_fwd = createRead(nullptr, getQuerySeq(), km, getQueryLen());
-		mm_map_seed(mi, &opt_fwd, &read_fwd, &tbuf->timers.seed, km);
+		mm_map_seed(mi, &opt_fwd, &read_fwd, &tbuf->timers.seed, km, NULL);
 
 		// Reverse strand only
 		mm_mapopt_t opt_rev = opt;
 		opt_rev.flag |= MM_F_REV_ONLY;
 		chain_read_t read_rev = createRead(nullptr, getQuerySeq(), km, getQueryLen());
-		mm_map_seed(mi, &opt_rev, &read_rev, &tbuf->timers.seed, km);
+		mm_map_seed(mi, &opt_rev, &read_rev, &tbuf->timers.seed, km, NULL);
 
 		// Verify that with strand filtering, we get different results
 		if (n_both_strands > 0) {
@@ -318,13 +318,13 @@ TEST_F(MapSeedBehavioralTest, SeedFlagEffects)
 		mm_mapopt_t opt_normal = opt;
 		opt_normal.flag &= ~MM_F_HEAP_SORT;
 		chain_read_t read1 = createRead(getQueryName(), getQuerySeq(), km, getQueryLen());
-		mm_map_seed(mi, &opt_normal, &read1, &tbuf->timers.seed, km);
+		mm_map_seed(mi, &opt_normal, &read1, &tbuf->timers.seed, km, NULL);
 		int64_t n_normal = read1.n;
 
 		mm_mapopt_t opt_heap = opt;
 		opt_heap.flag |= MM_F_HEAP_SORT;
 		chain_read_t read2 = createRead(getQueryName(), getQuerySeq(), km, getQueryLen());
-		mm_map_seed(mi, &opt_heap, &read2, &tbuf->timers.seed, km);
+		mm_map_seed(mi, &opt_heap, &read2, &tbuf->timers.seed, km, NULL);
 		int64_t n_heap = read2.n;
 		// Both methods should find the same anchors (just different collection order)
 		EXPECT_EQ(n_heap, n_normal)
@@ -336,21 +336,21 @@ TEST_F(MapSeedBehavioralTest, SeedFlagEffects)
 	// --- MM_F_NO_DUAL (symmetric all-vs-all, map once per pair) ---
 	{
 		chain_read_t read_baseline = createRead(getQueryName(), getQuerySeq(), km, getQueryLen());
-		mm_map_seed(mi, &opt, &read_baseline, &tbuf->timers.seed, km);
+		mm_map_seed(mi, &opt, &read_baseline, &tbuf->timers.seed, km, NULL);
 		int64_t n_baseline = read_baseline.n;
 
 		// NO_DIAG: should still find anchors unless query exactly matches reference
 		mm_mapopt_t opt_no_diag = opt;
 		opt_no_diag.flag |= MM_F_NO_DIAG;
 		chain_read_t read_no_diag = createRead(getQueryName(), getQuerySeq(), km, getQueryLen());
-		mm_map_seed(mi, &opt_no_diag, &read_no_diag, &tbuf->timers.seed, km);
+		mm_map_seed(mi, &opt_no_diag, &read_no_diag, &tbuf->timers.seed, km, NULL);
 		EXPECT_GE(read_no_diag.n, 0) << "MM_F_NO_DIAG should not crash";
 
 		// NO_DUAL: skips pairs where query name > reference name lexicographically
 		mm_mapopt_t opt_no_dual = opt;
 		opt_no_dual.flag |= MM_F_NO_DUAL;
 		chain_read_t read_no_dual = createRead(getQueryName(), getQuerySeq(), km, getQueryLen());
-		mm_map_seed(mi, &opt_no_dual, &read_no_dual, &tbuf->timers.seed, km);
+		mm_map_seed(mi, &opt_no_dual, &read_no_dual, &tbuf->timers.seed, km, NULL);
 		// MM_F_NO_DUAL should find same or fewer anchors (symmetric filtering)
 		EXPECT_LE(read_no_dual.n, n_baseline)
 		    << "MM_F_NO_DUAL should not increase anchors. "
@@ -370,14 +370,14 @@ TEST_F(MapSeedBehavioralTest, SeedOccupancyAndParameters)
 		mm_mapopt_t opt_no_flt = opt;
 		opt_no_flt.q_occ_frac = 0.0f;
 		chain_read_t read1 = createRead(getQueryName(), getQuerySeq(), km, getQueryLen());
-		mm_map_seed(mi, &opt_no_flt, &read1, &tbuf->timers.seed, km);
+		mm_map_seed(mi, &opt_no_flt, &read1, &tbuf->timers.seed, km, NULL);
 		int64_t n_no_filter = read1.n;
 
 		// With aggressive occupancy filtering
 		mm_mapopt_t opt_with_flt = opt;
 		opt_with_flt.q_occ_frac = 0.01f;
 		chain_read_t read2 = createRead(getQueryName(), getQuerySeq(), km, getQueryLen());
-		mm_map_seed(mi, &opt_with_flt, &read2, &tbuf->timers.seed, km);
+		mm_map_seed(mi, &opt_with_flt, &read2, &tbuf->timers.seed, km, NULL);
 		int64_t n_with_filter = read2.n;
 		// Filtering should reduce or maintain anchor count (remove high-occupancy seeds)
 		EXPECT_LE(n_with_filter, n_no_filter)
@@ -389,7 +389,7 @@ TEST_F(MapSeedBehavioralTest, SeedOccupancyAndParameters)
 	{
 		// Baseline seeding
 		chain_read_t read_baseline = createRead(getQueryName(), getQuerySeq(), km, getQueryLen());
-		mm_map_seed(mi, &opt, &read_baseline, &tbuf->timers.seed, km);
+		mm_map_seed(mi, &opt, &read_baseline, &tbuf->timers.seed, km, NULL);
 		int64_t n_baseline = read_baseline.n;
 
 		if (n_baseline > 0) {
@@ -397,7 +397,7 @@ TEST_F(MapSeedBehavioralTest, SeedOccupancyAndParameters)
 			mm_mapopt_t opt_strict = opt;
 			opt_strict.q_occ_frac = 0.5; // Filter seeds that are too common
 			chain_read_t read_strict = createRead(getQueryName(), getQuerySeq(), km, getQueryLen());
-			mm_map_seed(mi, &opt_strict, &read_strict, &tbuf->timers.seed, km);
+			mm_map_seed(mi, &opt_strict, &read_strict, &tbuf->timers.seed, km, NULL);
 			EXPECT_LE(read_strict.n, n_baseline)
 			    << "Stricter filtering should find <= anchors. "
 			    << "Strict: " << read_strict.n << ", Baseline: " << n_baseline;

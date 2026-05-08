@@ -276,9 +276,9 @@ TEST_F(GpuAlignBehavioralTest, GpuAlignFlagVariants)
 
 		mm_reg1_t* regs[1] = {nullptr};
 		int n_regs[1] = {0};
-		mm_map_seed(mi, &opt_no_cigar, &read, &tbuf->timers.seed, km);
+		mm_map_seed(mi, &opt_no_cigar, &read, &tbuf->timers.seed, km, NULL);
 		mm_map_chain(mi, &opt_no_cigar, &read, &tbuf->timers.chain, km);
-		mm_map_align(mi, &opt_no_cigar, &read, regs, n_regs, &tbuf->timers.align, km);
+		mm_map_align(mi, &opt_no_cigar, &read, regs, n_regs, &tbuf->timers.align, km, NULL);
 
 		if (n_regs[0] > 0) {
 			EXPECT_GT(regs[0][0].score, 0) << "GPU should have positive score without CIGAR";
@@ -300,7 +300,7 @@ TEST_F(GpuAlignBehavioralTest, GpuAlignFlagVariants)
 
 			mm_reg1_t* regs[1] = {nullptr};
 			int n_regs[1] = {0};
-			mm_map_align(mi, &opt_eqx, &read, regs, n_regs, &tbuf->timers.align, km);
+			mm_map_align(mi, &opt_eqx, &read, regs, n_regs, &tbuf->timers.align, km, NULL);
 
 			if (n_regs[0] > 0) {
 				mm_reg1_t* r = &regs[0][0];
@@ -343,7 +343,7 @@ TEST_P(GpuChainCpuAlignParamTest, VerifyGpuChainCpuAlignVsBaseline)
 	ScopedMemPool km;
 	const mm_bseq1_t& seq = getPrimaryQuery();
 	chain_read_t read = createReadFromSeq(km, seq);
-	mm_map_seed(mi, &opt, &read, &tbuf->timers.seed, km);
+	mm_map_seed(mi, &opt, &read, &tbuf->timers.seed, km, NULL);
 
 	if (read.n < GpuEnvironment::s_min_n) {
 		GTEST_SKIP() << "Too few anchors (" << read.n << ") for GPU chaining (min: " << GpuEnvironment::s_min_n << ")";
@@ -355,7 +355,7 @@ TEST_P(GpuChainCpuAlignParamTest, VerifyGpuChainCpuAlignVsBaseline)
 	// Step 3: Align (CPU) - MM_F_GPU_ALIGN is NOT set
 	mm_reg1_t* regs[1] = {nullptr};
 	int n_regs[1] = {0};
-	mm_map_align(mi, &opt, &read, regs, n_regs, &tbuf->timers.align, km);
+	mm_map_align(mi, &opt, &read, regs, n_regs, &tbuf->timers.align, km, NULL);
 
 	verifyAlignments(regs[0], n_regs[0], tc, "GPU chain + CPU align vs baseline");
 
@@ -392,7 +392,7 @@ TEST_P(GpuFullPipelineParamTest, VerifyFullGpuPipelineVsCpuBaseline)
 	ScopedMemPool km;
 	const mm_bseq1_t& seq = getPrimaryQuery();
 	chain_read_t read = createReadFromSeq(km, seq);
-	mm_map_seed(mi, &opt, &read, &tbuf->timers.seed, km);
+	mm_map_seed(mi, &opt, &read, &tbuf->timers.seed, km, NULL);
 
 	if (read.n < GpuEnvironment::s_min_n) {
 		GTEST_SKIP() << "Too few anchors (" << read.n << ") for GPU chaining (min: " << GpuEnvironment::s_min_n << ")";
@@ -404,7 +404,7 @@ TEST_P(GpuFullPipelineParamTest, VerifyFullGpuPipelineVsCpuBaseline)
 	// Step 3: Align (GPU) - MM_F_GPU_ALIGN is already set in SetUp
 	mm_reg1_t* regs[1] = {nullptr};
 	int n_regs[1] = {0};
-	mm_map_align(mi, &opt, &read, regs, n_regs, &tbuf->timers.align, km);
+	mm_map_align(mi, &opt, &read, regs, n_regs, &tbuf->timers.align, km, NULL);
 
 	verifyAlignments(regs[0], n_regs[0], tc, "Full GPU pipeline vs CPU baseline");
 
@@ -435,9 +435,9 @@ class GpuAlignRegressionTest : public GpuAlignBehavioralTest
 	void runAlignWithOpt(const mm_mapopt_t& run_opt, chain_read_t& read,
 	    mm_reg1_t** regs, int* n_regs, void* km)
 	{
-		mm_map_seed(mi, &run_opt, &read, &tbuf->timers.seed, km);
+		mm_map_seed(mi, &run_opt, &read, &tbuf->timers.seed, km, NULL);
 		mm_map_chain(mi, &run_opt, &read, &tbuf->timers.chain, km);
-		mm_map_align(mi, &run_opt, &read, regs, n_regs, &tbuf->timers.align, km);
+		mm_map_align(mi, &run_opt, &read, regs, n_regs, &tbuf->timers.align, km, NULL);
 	}
 
 	// CPU-opt: identical to fixture opt but with GPU_ALIGN flag cleared.

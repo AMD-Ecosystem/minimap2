@@ -36,6 +36,7 @@
 #include "minimap.h"
 #include "bseq.h"
 #include "kseq.h"
+#include "core_ctx.h"
 
 /* Core headers */
 #include "misc.h"
@@ -89,13 +90,20 @@ typedef struct pipeline_s {
 	FILE* fp_split; // split output file
 	FILE** fp_parts; // part input files
 
-	// GPU chaining context, threaded through from the public mm_map*_ctx
-	// entry points. NULL = no GPU chain for this run; the
-	// process_chaining_batch_gpu / finish_chaining_batch_gpu helpers handle
-	// NULL by falling back to the CPU path. Stored as the public opaque
-	// type because the internal gpu_chain_ctx_t typedef lives in plutils.h
-	// (HIP-only); the two are compatible at pointer level.
-	mm_gpu_chain_ctx_t* gpu_chain;
+	// Chain context, threaded through from the public mm_map*_ctx
+	// entry points. NULL = no chain ctx for this run; GPU helpers
+	// check chain_ctx->gpu_chain before dispatching to GPU.
+	mm_chain_ctx_t* chain_ctx;
+
+	// Core context threaded from the public mm_map*_ctx entry points.
+	// Carries the per-run logger, verbose/dbg_flag overrides, and JSON
+	// dump config. NULL when called from the legacy non-_ctx wrappers.
+	mm_core_ctx_t* core_ctx;
+
+	// Optional timing statistics from the mapping context.
+	// NULL when called from legacy non-_ctx wrappers or when timing is
+	// not requested.
+	mm_timer_stats_t* timer_stats;
 } pipeline_t;
 
 
@@ -138,7 +146,6 @@ typedef struct step_s {
 	int batch_max_reads; // maximum reads per batch
 	size_t batch_max_anchors; // maximum anchors per batch
 	mm_trbuf_t** trbuf; // thread read buffers
-	int gpu_min_n; // minimum anchors for GPU chaining
 } step_t;
 
 // mm_map_seed is declared in mm2_seed.h
@@ -146,15 +153,11 @@ typedef struct step_s {
 // mm_map_align is declared in align_priv.h
 
 // Internal ctx-aware version of mm_split_merge (which is not part of
-// minimap.h). main.c calls this so the process-scope GPU chain ctx covers the
+// minimap.h). main.c calls this so the process-scope chain ctx covers the
 // post-loop split-merge phase too. The non-_ctx mm_split_merge in splitidx.h
 // is rewritten as a thin wrapper that passes NULL.
-//
-// The gpu_chain_ctx_* getters used by init_step() are declared in
-// chain_priv.h (included above), which is the right home for chain-internal
-// API the mapping pipeline needs to call regardless of MM_ENABLE_HIP.
 int mm_split_merge_ctx(int n_segs, const char** fn, const mm_mapopt_t* opt,
-    int n_split_idx, mm_gpu_chain_ctx_t* gpu_chain);
+    int n_split_idx, mm_mapctx_t* mapctx);
 
 // Helper to record a batch of n_calls into a stage timer when only the
 // aggregate batch wall time is available (e.g. GPU-batched stages that lack

@@ -98,7 +98,8 @@ extern "C" {
  */
 MM_ALIGN_API void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
     chain_read_t* read_, mm_reg1_t** regs, int* n_regs,
-    mm_stage_timer_t* t_align, void* km);
+    mm_stage_timer_t* t_align, void* km,
+    const mm_core_ctx_t* ctx);
 
 /* ============================================================================
  * Alignment result utilities

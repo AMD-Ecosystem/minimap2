@@ -41,7 +41,8 @@ extern "C" {
 #define kroundup32(x) (--(x), (x) |= (x) >> 1, (x) |= (x) >> 2, (x) |= (x) >> 4, (x) |= (x) >> 8, (x) |= (x) >> 16, ++(x))
 #endif
 
-/* Global variables */
+/* Application-level global defaults; see minimap.h for full comment.
+ * Pipeline code should prefer core_ctx->verbose / core_ctx->dbg_flag. */
 extern int mm_verbose;
 extern int mm_dbg_flag;
 extern double mm_realtime0;

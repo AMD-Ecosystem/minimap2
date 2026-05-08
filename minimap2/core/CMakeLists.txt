@@ -35,6 +35,7 @@ set(MM2_CORE_SOURCES
     src/options.c
     src/mm_log.cpp
     src/mm_json_dump.cpp
+    src/core_ctx.cpp
 )
 
 # Only include profiler backend when profiling is enabled (avoids dead code)

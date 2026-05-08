@@ -36,6 +36,7 @@
 #include "mm2_seed.h" /* For collect_seed_hits, collect_seed_hits_heap wrappers */
 #include "misc.h" /* For radix_sort_128x */
 #include "chain_read.h"
+#include "plchain.h" /* gpu_chain_ctx_t, lifecycle, getters, config types */
 
 /* Chaining Options */
 
@@ -93,123 +94,15 @@ static inline Misc build_misc(const mm_idx_t* mi, const mm_mapopt_t* opt, const 
 	return misc;
 }
 
-/* GPU stream configuration - all values parsed from a JSON config file.
- * Can also be constructed directly (e.g. in tests) to avoid file I/O. */
-typedef struct {
-	// batch config
-	int min_n; // queries with fewer anchors go to CPU
-	size_t max_total_n; // max anchors per micro batch (0 = auto-detect)
-	int max_read; // max reads per micro batch (0 = auto-detect)
-	size_t long_seg_buffer_size; // max anchors in long segment buffer
-	size_t avg_read_n; // avg anchors per read (used when auto-detecting)
-
-	// range kernel config
-	int range_blockdim;
-	int range_cut_check_anchors;
-	int range_anchor_per_block;
-
-	// score kernel config
-	int score_micro_batch;
-	int score_mid_blockdim;
-	int score_short_griddim;
-	int score_long_griddim;
-	int score_mid_griddim;
-	int score_long_seg_cutoff;
-	int score_mid_seg_cutoff;
-} gpu_stream_config_t;
-
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
 
-/* Opaque GPU chaining context handle.
- * Real definition lives in plmem.cuh; non-chain TUs see only the typedef. */
-typedef struct mm_gpu_chain_ctx_s gpu_chain_ctx_t;
-
-/* Heap allocate / free a zeroed gpu_chain_ctx_t. Used by
- * mm_gpu_chain_ctx_create (in C-only map.c, which cannot sizeof the
- * opaque struct because cudaDeviceProp / pthread_* live in HIP-only
- * headers). gpu_chain_init must be called before the ctx is used;
- * gpu_chain_free returns it to a zeroed state, after which gpu_chain_dealloc
- * frees the struct itself. dealloc is NULL-safe. */
-gpu_chain_ctx_t* gpu_chain_alloc(void);
-void gpu_chain_dealloc(gpu_chain_ctx_t* ctx);
-
-// configuration parsing (file path -> config struct)
-gpu_stream_config_t parse_gpu_config(const char* gpu_config_file);
-// initialization and cleanup
-//
-// gpu_chain_init now owns the post-derivation batch sizing on the ctx; the
-// previous size_t*/int*/int* out-parameters that wrote back into
-// mm_mapopt_t::gpu_chain_* are gone. Callers that need those values read them
-// via the getters below (gpu_chain_ctx_max_anchors / _max_reads / _min_n).
-//
-// init no longer touches device __constant__ memory; the chaining Misc
-// parameters are uploaded lazily on the first gpu_chain_submit via the
-// per-device cache, so init does not need a Misc argument at all.
-void gpu_chain_init(gpu_chain_ctx_t* ctx, const gpu_stream_config_t* config,
-    int n_threads, int n_gpu_workers);
-void gpu_chain_finish(gpu_chain_ctx_t* ctx, const mm_idx_t* mi, const mm_mapopt_t* opt, chain_read_t** batches,
-    int* num_reads, int num_batch, void* km); // for stream_gpu
-void gpu_chain_free(gpu_chain_ctx_t* ctx, int n_threads); // for stream_gpu free pinned memory
-// chaining method
-void gpu_chain_submit(gpu_chain_ctx_t* ctx, const mm_idx_t* mi, const mm_mapopt_t* opt, chain_read_t** in_arr_ptr, int* n_read_ptr, int thread_id, void* km);
-
-// Internal getters used by map.c so the chaining pipeline can size per-thread
-// batches without touching mm_mapopt_t::gpu_chain_* (which gpu_chain_init no
-// longer writes). NULL ctx returns 0 (CPU-only fast path).
-size_t gpu_chain_ctx_max_anchors(const gpu_chain_ctx_t* ctx);
-int gpu_chain_ctx_max_reads(const gpu_chain_ctx_t* ctx);
-int gpu_chain_ctx_min_n(const gpu_chain_ctx_t* ctx);
-
-// Pool dimensions resolved by plmem_stream_initialize -- exposed for tests
-// that exercise the worker pool with explicit n_threads / n_gpu_workers and
-// want to assert the values stuck. NULL ctx returns 0.
-int gpu_chain_ctx_n_workers(const gpu_chain_ctx_t* ctx);
-int gpu_chain_ctx_n_threads(const gpu_chain_ctx_t* ctx);
-
-/* Per-device constant-memory upload + cache. See plconst.cu for details.
- *
- * gpu_chain_apply_constants(ctx, misc):
- *   Acquires the per-device reader-writer lock and ensures the device-side
- *   __constant__ memory matches `misc` (plus the cutoff fields read off ctx).
- *   The lock is RETAINED on return so the caller's subsequent kernel launches
- *   are protected from concurrent constant uploads on the same device.
- *
- *   Behaviour:
- *     - NULL ctx -> no lock taken; returns false.
- *     - Cache HIT (params already resident): read lock acquired and held;
- *       returns true. Concurrent same-params submitters all hold the read
- *       lock simultaneously and queue their kernels in parallel.
- *     - Cache MISS: write lock acquired, cudaMemcpyToSymbol for every
- *       relevant field, cache updated, write lock held; returns true.
- *
- *   In ALL non-NULL cases the caller MUST call gpu_chain_release_constants
- *   AFTER plchain_cal_score_async has finished queueing kernels (which
- *   ends with cudaEventRecord(w->stopevent, w->cudastream)). The HIT path
- *   holds the lock across queueing too because plchain_cal_score_async
- *   includes host-blocking cudaStreamSynchronize calls during which a
- *   concurrent miss-upload from another ctx with different params could
- *   otherwise overwrite the constants before our long kernel is queued.
- *
- *   Compile with -DMM_GPU_CHAIN_CONST_CACHE=0 to disable the read-lock
- *   fast path (every submit takes the write path under the rwlock).
- *
- * gpu_chain_release_constants(ctx):
- *   Releases whichever side of the rwlock was acquired by apply_constants.
- *   pthread_rwlock_unlock handles both readers and writers; no state needed.
- *
- * mm_gpu_chain_const_upload_count: process-wide atomic counter of
- *   miss-path uploads since process start; used by tests.
- */
+/* Per-device constant-memory upload + cache. See plconst.cu for details. */
 bool gpu_chain_apply_constants(const gpu_chain_ctx_t* ctx, Misc misc);
 void gpu_chain_release_constants(const gpu_chain_ctx_t* ctx);
 uint64_t mm_gpu_chain_const_upload_count(void);
 
-/* Maximum number of concurrent CUDA/HIP devices supported by the per-device
- * cache + rwlock array. Asserted at gpu_chain_init time. The static
- * PTHREAD_RWLOCK_INITIALIZER list in plconst.cu is sized to this constant;
- * extend the list there if you raise this. */
 #ifndef MM_MAX_DEVICES
 #define MM_MAX_DEVICES 16
 #endif

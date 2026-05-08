@@ -24,133 +24,158 @@
 #define MM_LOG_H
 
 #include <stdint.h>
+#include "minimap.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/**
- * Initialize logging system
- * @param async_mode 1 for async logging (recommended), 0 for synchronous
- * @param debug_file Optional path to file for debug/log output (NULL for stderr).
- *                   When set, mm_log() and mm_log_[debug,trace,warn,error] write to this file.
- *                   mm_log_info() always writes to stdout regardless of this setting.
- */
-void mm_log_init(int async_mode, const char* debug_file);
-
-/**
- * Shutdown logging system and flush all buffers
- */
-void mm_log_shutdown(void);
-
-/**
- * Flush all pending log messages
- */
-void mm_log_flush(void);
-
-/* ---- stdout print (no formatting) ---- */
-
-/**
- * Print to stdout without any formatting - for SAM/PAF output, version, help text.
- * Matches upstream minimap2 puts()/printf()/fprintf(stdout,...) behavior.
- * Newline is appended automatically; do not add trailing \n in format strings.
- * Uses printf-style format strings (%d, %s, etc.) since it's called from C code.
- */
-void mm_print(const char* fmt, ...);
-
-/* ---- stderr / debug_file log (no formatting) ---- */
-
-/**
- * Log to stderr (or debug_file if given) without formatting.
- * Replacement for upstream fprintf(stderr, ...) status messages like [M::...].
- * Newline is appended automatically; do not add trailing \n in format strings.
- * Uses printf-style format strings (%d, %s, etc.) since it's called from C code.
- */
-void mm_log(const char* fmt, ...);
-
-/* ---- AMD-specific formatted loggers ---- */
-/*
- * All formatted loggers include timestamp, source location (file:line).
- * Newline is appended automatically; do not add trailing \n.
+/* ============================================================================
+ * Logger helpers — thread-local plumbing and logging macros
  *
- * In C++ (.cpp/.cu/.cuh): uses spdlog/fmt natively with {} placeholders.
- *   Example: mm_log_error("GPU error: {}", hipGetErrorString(err));
+ * The mm_logger_t struct is defined in minimap.h so that library users can
+ * provide custom implementations.  This header adds the internal
+ * thread-local binding, the format helper, and the convenience macros
+ * used throughout the minimap2 codebase.
  *
- * In C (.c): uses printf-style format strings via _impl functions.
- *   Example: mm_log_error("GPU error: %s", hipGetErrorString(err));
- */
+ * Thread-local override:
+ *   mm_set_tl_logger(lg) — bind `lg` to the calling thread.  A diagnostic
+ *                           message is printed to stderr if the thread
+ *                           already had a different logger bound (indicates
+ *                           an unexpected double-set).
+ *   mm_tl_logger()       — return the thread-local logger if set,
+ *                           otherwise fall back to the active logger.
+ *                           If neither exists, a sync fallback logger is
+ *                           created automatically.
+ *                           This function never returns NULL.
+ *
+ * All logging macros (mm_log, mm_print, mm_log_debug, …) call
+ * mm_tl_logger() internally, so callers never pass a logger explicitly.
+ * Entry points (main(), worker callbacks, CLI main()) should call
+ * mm_set_tl_logger() once after creating or obtaining their logger so
+ * that every function on that thread automatically uses it.
+ * ============================================================================ */
 
-/* _impl functions for C callers (printf-style) — always available */
-void mm_log_debug_impl(const char* file, int line, const char* func, const char* fmt, ...);
-void mm_log_trace_impl(const char* file, int line, const char* func, const char* fmt, ...);
-void mm_log_info_impl(const char* file, int line, const char* func, const char* fmt, ...);
-void mm_log_warn_impl(const char* file, int line, const char* func, const char* fmt, ...);
-void mm_log_error_impl(const char* file, int line, const char* func, const char* fmt, ...);
-void mm_gpu_log_info_impl(const char* file, int line, const char* func, const char* fmt, ...);
+mm_logger_t* mm_get_default_logger(void);
+
+void mm_set_tl_logger(mm_logger_t* logger);
+mm_logger_t* mm_tl_logger(void);
+
+/* ---- printf-style format helper (returns thread-local buffer) ---- */
+const char* mm_log_format(const char* fmt, ...);
 
 #ifdef __cplusplus
 } /* extern "C" */
 
-/* ---- C++ path: call spdlog directly with fmt-style {} formatting ---- */
-#include <spdlog/logger.h>
-
-spdlog::logger* mm_get_debug_logger();
-spdlog::logger* mm_get_error_logger();
-spdlog::logger* mm_get_info_logger();
+/* ---- C++ path: fmt::format through logger struct ---- */
+#include <spdlog/fmt/fmt.h>
 
 #define mm_log_debug(...) \
 	do { \
-		auto* _lg = mm_get_debug_logger(); \
-		if (_lg) _lg->log(spdlog::source_loc{__FILE__, __LINE__, static_cast<const char*>(__FUNCTION__)}, spdlog::level::debug, __VA_ARGS__); \
+		mm_logger_t* _lg = mm_tl_logger(); \
+		_lg->log_debug(_lg, __FILE__, __LINE__, \
+		    static_cast<const char*>(__FUNCTION__), \
+		    fmt::format(__VA_ARGS__).c_str()); \
 	} while (0)
 
 #define mm_log_trace(...) \
 	do { \
-		auto* _lg = mm_get_debug_logger(); \
-		if (_lg) _lg->log(spdlog::source_loc{__FILE__, __LINE__, static_cast<const char*>(__FUNCTION__)}, spdlog::level::trace, __VA_ARGS__); \
+		mm_logger_t* _lg = mm_tl_logger(); \
+		_lg->log_trace(_lg, __FILE__, __LINE__, \
+		    static_cast<const char*>(__FUNCTION__), \
+		    fmt::format(__VA_ARGS__).c_str()); \
 	} while (0)
 
 #define mm_log_info(...) \
 	do { \
-		auto* _lg = mm_get_info_logger(); \
-		if (_lg) _lg->log(spdlog::source_loc{__FILE__, __LINE__, static_cast<const char*>(__FUNCTION__)}, spdlog::level::info, __VA_ARGS__); \
+		mm_logger_t* _lg = mm_tl_logger(); \
+		_lg->log_info(_lg, __FILE__, __LINE__, \
+		    static_cast<const char*>(__FUNCTION__), \
+		    fmt::format(__VA_ARGS__).c_str()); \
 	} while (0)
 
 #define mm_log_warn(...) \
 	do { \
-		auto* _lg = mm_get_error_logger(); \
-		if (_lg) _lg->log(spdlog::source_loc{__FILE__, __LINE__, static_cast<const char*>(__FUNCTION__)}, spdlog::level::warn, __VA_ARGS__); \
+		mm_logger_t* _lg = mm_tl_logger(); \
+		_lg->log_warn(_lg, __FILE__, __LINE__, \
+		    static_cast<const char*>(__FUNCTION__), \
+		    fmt::format(__VA_ARGS__).c_str()); \
 	} while (0)
 
 #define mm_log_error(...) \
 	do { \
-		auto* _lg = mm_get_error_logger(); \
-		if (_lg) _lg->log(spdlog::source_loc{__FILE__, __LINE__, static_cast<const char*>(__FUNCTION__)}, spdlog::level::err, __VA_ARGS__); \
+		mm_logger_t* _lg = mm_tl_logger(); \
+		_lg->log_error(_lg, __FILE__, __LINE__, \
+		    static_cast<const char*>(__FUNCTION__), \
+		    fmt::format(__VA_ARGS__).c_str()); \
 	} while (0)
 
 #define mm_gpu_log_info(...) \
 	do { \
-		auto* _lg = mm_get_debug_logger(); \
-		if (_lg) _lg->log(spdlog::source_loc{__FILE__, __LINE__, static_cast<const char*>(__FUNCTION__)}, spdlog::level::info, __VA_ARGS__); \
+		mm_logger_t* _lg = mm_tl_logger(); \
+		_lg->log_debug(_lg, __FILE__, __LINE__, \
+		    static_cast<const char*>(__FUNCTION__), \
+		    fmt::format(__VA_ARGS__).c_str()); \
 	} while (0)
 
 #else
-/* ---- C path: printf-style through _impl functions ---- */
+/* ---- C path: printf-style format + dispatch through struct ---- */
 
 #define mm_log_debug(fmt, ...) \
-	mm_log_debug_impl(__FILE__, __LINE__, __FUNCTION__, fmt, ##__VA_ARGS__)
+	do { \
+		mm_logger_t* _lg = mm_tl_logger(); \
+		_lg->log_debug(_lg, __FILE__, __LINE__, __FUNCTION__, \
+		    mm_log_format(fmt, ##__VA_ARGS__)); \
+	} while (0)
 #define mm_log_trace(fmt, ...) \
-	mm_log_trace_impl(__FILE__, __LINE__, __FUNCTION__, fmt, ##__VA_ARGS__)
+	do { \
+		mm_logger_t* _lg = mm_tl_logger(); \
+		_lg->log_trace(_lg, __FILE__, __LINE__, __FUNCTION__, \
+		    mm_log_format(fmt, ##__VA_ARGS__)); \
+	} while (0)
 #define mm_log_info(fmt, ...) \
-	mm_log_info_impl(__FILE__, __LINE__, __FUNCTION__, fmt, ##__VA_ARGS__)
+	do { \
+		mm_logger_t* _lg = mm_tl_logger(); \
+		_lg->log_info(_lg, __FILE__, __LINE__, __FUNCTION__, \
+		    mm_log_format(fmt, ##__VA_ARGS__)); \
+	} while (0)
 #define mm_log_warn(fmt, ...) \
-	mm_log_warn_impl(__FILE__, __LINE__, __FUNCTION__, fmt, ##__VA_ARGS__)
+	do { \
+		mm_logger_t* _lg = mm_tl_logger(); \
+		_lg->log_warn(_lg, __FILE__, __LINE__, __FUNCTION__, \
+		    mm_log_format(fmt, ##__VA_ARGS__)); \
+	} while (0)
 #define mm_log_error(fmt, ...) \
-	mm_log_error_impl(__FILE__, __LINE__, __FUNCTION__, fmt, ##__VA_ARGS__)
+	do { \
+		mm_logger_t* _lg = mm_tl_logger(); \
+		_lg->log_error(_lg, __FILE__, __LINE__, __FUNCTION__, \
+		    mm_log_format(fmt, ##__VA_ARGS__)); \
+	} while (0)
 #define mm_gpu_log_info(fmt, ...) \
-	mm_gpu_log_info_impl(__FILE__, __LINE__, __FUNCTION__, fmt, ##__VA_ARGS__)
+	do { \
+		mm_logger_t* _lg = mm_tl_logger(); \
+		_lg->log_debug(_lg, __FILE__, __LINE__, __FUNCTION__, \
+		    mm_log_format(fmt, ##__VA_ARGS__)); \
+	} while (0)
 
 #endif /* __cplusplus */
+
+/* ---- mm_print / mm_log: shared by C and C++ ---- */
+#define mm_print(fmt, ...) \
+	do { \
+		mm_logger_t* _lg = mm_tl_logger(); \
+		_lg->print(_lg, mm_log_format(fmt, ##__VA_ARGS__)); \
+	} while (0)
+#define mm_print_str(s) \
+	do { \
+		mm_logger_t* _lg = mm_tl_logger(); \
+		_lg->print(_lg, (s)); \
+	} while (0)
+#define mm_log(fmt, ...) \
+	do { \
+		mm_logger_t* _lg = mm_tl_logger(); \
+		_lg->log(_lg, mm_log_format(fmt, ##__VA_ARGS__)); \
+	} while (0)
 
 /* ============================================================================
  * Profiler Trace Logging

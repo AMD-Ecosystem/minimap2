@@ -37,6 +37,7 @@
 #include "misc.h" /* for mm_verbose */
 #include "mm_log.h"
 #include "mm_profiler.h"
+#include "core_ctx.h"
 
 static inline int32_t get_for_qpos(int32_t qlen, const mm128_t* a)
 {
@@ -64,7 +65,8 @@ static int get_mini_idx(int qlen, const mm128_t* a, int32_t n, const uint64_t* m
 	return -1;
 }
 
-void mm_est_err(const mm_idx_t* mi, int qlen, int n_regs, mm_reg1_t* regs, const mm128_t* a, int32_t n, const uint64_t* mini_pos)
+void mm_est_err(const mm_idx_t* mi, int qlen, int n_regs, mm_reg1_t* regs, const mm128_t* a, int32_t n, const uint64_t* mini_pos,
+    const mm_core_ctx_t* ctx)
 {
 	MM_PROFILE_ALIGN("est_err");
 	int i;
@@ -86,7 +88,7 @@ void mm_est_err(const mm_idx_t* mi, int qlen, int n_regs, mm_reg1_t* regs, const
 		if (r->cnt == 0) continue;
 		st = en = get_mini_idx(qlen, r->rev ? &a[r->as + r->cnt - 1] : &a[r->as], n, mini_pos);
 		if (st < 0) {
-			if (mm_verbose >= 2)
+			if (mm_core_ctx_verbose(ctx) >= 2)
 				mm_log("[WARNING] logic inconsistency in mm_est_err(). Please contact the developer.");
 			continue;
 		}

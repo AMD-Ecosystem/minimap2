@@ -66,7 +66,7 @@ extern "C" {
  */
 mm_reg1_t* mm_align_skeleton(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
     int qlen, const char* qstr, int* n_regs_, mm_reg1_t* regs,
-    mm128_t* a);
+    mm128_t* a, const mm_core_ctx_t* ctx);
 
 /**
  * @brief Update DP max scores based on divergence
@@ -110,7 +110,8 @@ double mm_event_identity(const mm_reg1_t* r);
  * @param mini_pos  Minimizer positions array
  */
 void mm_est_err(const mm_idx_t* mi, int qlen, int n_regs, mm_reg1_t* regs,
-    const mm128_t* a, int32_t n, const uint64_t* mini_pos);
+    const mm128_t* a, int32_t n, const uint64_t* mini_pos,
+    const mm_core_ctx_t* ctx);
 
 #ifdef __cplusplus
 }

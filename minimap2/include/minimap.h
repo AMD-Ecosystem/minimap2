@@ -284,8 +284,6 @@ typedef struct {
 	const char* split_prefix;
 
 	const char* gpu_config_file; // GPU stream-config JSON path; NULL or "" means unset
-
-	mm_timer_stats_t* timer_stats; // optional timing statistics (NULL to skip)
 } mm_mapopt_t;
 
 // index reader
@@ -303,8 +301,13 @@ typedef struct {
 // memory buffer for thread-local storage during mapping
 typedef struct mm_tbuf_s mm_tbuf_t;
 
-// global variables
-extern int mm_verbose, mm_dbg_flag; // verbose level: 0 for no info, 1 for error, 2 for warning, 3 for message (default); debugging flag
+// Application-level global defaults.  These are set once at startup
+// (e.g. from CLI flags) and used as the initial values when creating
+// a new mm_core_ctx_t.  Pipeline code should read the per-context
+// copies (core_ctx->verbose / core_ctx->dbg_flag) rather than these
+// globals so that each mapping context can carry its own settings.
+extern int mm_verbose; // verbose level: 0 for no info, 1 for error, 2 for warning, 3 for message (default)
+extern int mm_dbg_flag; // debugging flag bitmask (MM_DBG_*); see map_priv.h
 extern double mm_realtime0; // wall-clock timer
 
 /**
@@ -486,37 +489,94 @@ int mm_map_file(const mm_idx_t* idx, const char* fn, const mm_mapopt_t* opt, int
 
 int mm_map_file_frag(const mm_idx_t* idx, int n_segs, const char** fn, const mm_mapopt_t* opt, int n_threads);
 
-/* GPU chaining context: opaque handle. Real definition in
- * minimap2/chain/include/gpu/plmem.cuh.
+/* Chain library context: wraps the GPU chain context and any future
+ * chain-library-wide state.  Forward-declared here; full definition
+ * and lifecycle functions live in chain_priv.h (internal). */
+struct mm_chain_ctx_s;
+typedef struct mm_chain_ctx_s mm_chain_ctx_t;
+
+struct mm_core_ctx_s;
+typedef struct mm_core_ctx_s mm_core_ctx_t;
+
+/* Logger — function-pointer-based dispatch table.
+ *
+ * The full struct is exposed so that library users can provide custom
+ * logger implementations (populate the function pointers and pass the
+ * resulting mm_logger_t* to mm_mapctx_create).  The default spdlog-backed
+ * implementation is created via mm_logger_create / mm_logger_destroy.
+ *
+ * mm_log.h (internal) adds logging macros (mm_log, mm_log_debug, …) and
+ * the thread-local plumbing; public API consumers only need this struct
+ * and the create/destroy pair declared below. */
+typedef struct mm_logger_s {
+	/* SAM/PAF alignment output — message is a complete, pre-formatted
+	 * output line (no trailing newline; the implementation adds one).
+	 * Routed to stdout by the default spdlog backend. */
+	void (*print)(struct mm_logger_s* self, const char* message);
+
+	/* Diagnostic/status messages (e.g. "[M::main] loaded index") —
+	 * message is a pre-formatted string.  Routed to stderr (or the
+	 * debug log file when --debug-log is set). */
+	void (*log)(struct mm_logger_s* self, const char* message);
+
+	/* Structured log levels — file is __FILE__, line is __LINE__,
+	 * func is __FUNCTION__, message is the pre-formatted log text.
+	 * trace: high-frequency instrumentation (compiled out unless MM_TRACE)
+	 * debug: developer diagnostics (stderr or debug log file)
+	 * info:  informational milestones (stdout via ts_pattern)
+	 * warn:  recoverable problems (stderr or debug log file)
+	 * error: fatal/unexpected failures (stderr or debug log file) */
+	void (*log_trace)(struct mm_logger_s* self, const char* file, int line,
+	    const char* func, const char* message);
+	void (*log_debug)(struct mm_logger_s* self, const char* file, int line,
+	    const char* func, const char* message);
+	void (*log_info)(struct mm_logger_s* self, const char* file, int line,
+	    const char* func, const char* message);
+	void (*log_warn)(struct mm_logger_s* self, const char* file, int line,
+	    const char* func, const char* message);
+	void (*log_error)(struct mm_logger_s* self, const char* file, int line,
+	    const char* func, const char* message);
+
+	/* Flush all sinks (print + log + debug + info).  Called at
+	 * program exit or between mapping runs to ensure output is
+	 * fully written. */
+	void (*flush)(struct mm_logger_s* self);
+} mm_logger_t;
+
+mm_logger_t* mm_logger_create(int async_mode, const char* debug_file);
+void mm_logger_destroy(mm_logger_t* logger);
+
+
+/* Mapping context — bundles per-run state so callers manage a single handle.
  *
  * Lifecycle:
- *   mm_gpu_chain_ctx_t *ctx = mm_gpu_chain_ctx_create(&opt, n_threads);
- *   ... pass ctx into one or more mm_map_file*_ctx() calls ...
- *   mm_gpu_chain_ctx_destroy(ctx);
+ *   mm_logger_t    *lg  = mm_logger_create(1, NULL);
+ *   mm_mapctx_t    *ctx = mm_mapctx_create(lg, &opt, n_threads);
+ *   ... mm_map_file_ctx(idx, fn, &opt, n_threads, ctx) ...
+ *   mm_mapctx_destroy(ctx);
+ *   mm_logger_destroy(lg);
  *
- * mm_gpu_chain_ctx_create returns NULL when MM_F_GPU_CHAIN is unset, the
- * build is CPU-only, opt->gpu_config_file is unreadable, or GPU init failed.
- * n_threads <= 0 is clamped to 1 to match mm_map_file_frag_ctx's pipeline
- * width clamp.
- * mm_gpu_chain_ctx_destroy is NULL-safe; passing NULL ctx into a
- * mm_map_file*_ctx() call runs the CPU chain path.
- *
- * The ctx is index-independent so it can be reused across
- * mm_idx_reader_read() parts. mm_map / mm_map_frag have no _ctx variant
- * because per-read GPU chaining is not implemented. */
-struct mm_gpu_chain_ctx_s;
-typedef struct mm_gpu_chain_ctx_s mm_gpu_chain_ctx_t;
+ * The logger is borrowed (not owned); caller creates and destroys it
+ * separately.  mm_mapctx_create internally creates the core_ctx and
+ * gpu_chain sub-contexts.  mm_mapctx_destroy tears them down in the
+ * correct order. */
+typedef struct mm_mapctx_s {
+	mm_core_ctx_t* core_ctx;
+	mm_chain_ctx_t* chain_ctx;
+	mm_timer_stats_t* timer_stats;
+} mm_mapctx_t;
 
-mm_gpu_chain_ctx_t* mm_gpu_chain_ctx_create(const mm_mapopt_t* opt, int n_threads);
-void mm_gpu_chain_ctx_destroy(mm_gpu_chain_ctx_t* ctx);
+mm_mapctx_t* mm_mapctx_create(mm_logger_t* logger, const mm_mapopt_t* opt, int n_threads);
+void mm_mapctx_destroy(mm_mapctx_t* ctx);
+void mm_mapctx_reset(mm_mapctx_t* ctx);
 
 int mm_map_file_ctx(const mm_idx_t* idx, const char* fn,
     const mm_mapopt_t* opt, int n_threads,
-    mm_gpu_chain_ctx_t* gpu_chain);
+    mm_mapctx_t* ctx);
 int mm_map_file_frag_ctx(const mm_idx_t* idx, int n_segs,
     const char** fn, const mm_mapopt_t* opt,
     int n_threads,
-    mm_gpu_chain_ctx_t* gpu_chain);
+    mm_mapctx_t* ctx);
 
 /**
  * Generate the cs tag (new in 2.12)

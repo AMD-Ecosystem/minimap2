@@ -170,7 +170,7 @@ int mm_write_sam_hdr(const mm_idx_t* idx, const char* rg, const char* ver, int a
 		for (i = 1; i < argc; ++i)
 			mm_sprintf_lite(&str, " %s", argv[i]);
 	}
-	mm_err_puts(str.s);
+	mm_print_str(str.s);
 	free(str.s);
 	return ret;
 }
