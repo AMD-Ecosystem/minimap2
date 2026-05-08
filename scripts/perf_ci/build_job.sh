@@ -14,7 +14,6 @@
 #SBATCH --output=/scratch/users/rocm-ls/logs/build_%j.log
 #SBATCH --error=/scratch/users/rocm-ls/logs/build_%j.log
 #SBATCH --time=01:00:00
-#SBATCH --prefer=CPUONLY
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=32
