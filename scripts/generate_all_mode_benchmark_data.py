@@ -124,17 +124,60 @@ class Colors:
 
 
 def detect_gpu_count() -> int:
-    """Detect the number of AMD GPUs available via rocm-smi."""
+    """Detect the number of AMD GPUs available.
+
+    Detection order:
+      1. MM2_GPU_COUNT env var (explicit override)
+      2. HIP_VISIBLE_DEVICES / ROCR_VISIBLE_DEVICES env var
+      3. hipGetDeviceCount via libamdhip64.so (most accurate, respects
+         ROCR_VISIBLE_DEVICES, works in containers with HIP runtime)
+      4. rocminfo agent count (fallback when HIP runtime unavailable)
+    """
+    override = os.environ.get("MM2_GPU_COUNT")
+    if override is not None:
+        return int(override)
+
+    for env_var in ("HIP_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES"):
+        val = os.environ.get(env_var)
+        if val is not None:
+            return len([x for x in val.split(",") if x.strip()])
+
+    try:
+        import ctypes
+        hip = None
+        for lib in ("libamdhip64.so", "/opt/rocm/lib/libamdhip64.so"):
+            try:
+                hip = ctypes.CDLL(lib)
+                break
+            except OSError:
+                continue
+        if hip is not None:
+            count = ctypes.c_int(0)
+            if hip.hipGetDeviceCount(ctypes.byref(count)) == 0 and count.value > 0:
+                return count.value
+    except (OSError, AttributeError):
+        pass
+
     try:
         result = subprocess.run(
-            ["rocm-smi", "-i"],
+            ["rocminfo"],
             capture_output=True, text=True, timeout=10,
         )
         if result.returncode == 0:
-            gpus = set(re.findall(r'GPU\[(\d+)\]', result.stdout))
-            return len(gpus)
+            # Split rocminfo output into agent blocks (delimited by *****)
+            # and count blocks that have a Vendor Name other than "CPU".
+            blocks = re.split(r'\*{7,}', result.stdout)
+            gpu_count = 0
+            for block in blocks:
+                if re.search(r'Marketing Name:', block):
+                    vendor = re.search(r'Vendor Name:\s+(\S+)', block)
+                    if vendor and vendor.group(1) != 'CPU':
+                        gpu_count += 1
+            if gpu_count > 0:
+                return gpu_count
     except (FileNotFoundError, subprocess.TimeoutExpired):
         pass
+
     return 0
 
 
