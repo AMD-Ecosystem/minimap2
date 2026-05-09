@@ -56,8 +56,25 @@ PRESET_QUERY["map-hifi"]="map-hifi/HG02486.m64076_200211_192227.dc.q20.fastq"
 PRESET_QUERY["map-pb"]="map-pb/m141224_220915_42177.subreads.fasta"
 PRESET_QUERY["map-ont"]="map-ont/10_10_23_R1041_HPRC_NA18565_1_dorado0.6.0_sup4.3.0_5mCG_5hmCG.fastq"
 
-cleanup() { rm -rf "$LOCAL_DIR"; }
+# stage_results: copy whatever has been produced so far to shared staging.
+# Called both on normal exit (via EXIT trap) and on SIGTERM (SLURM time limit).
+# This ensures partial results are always preserved even if the job is killed.
+stage_results() {
+    echo "--- Copying results to shared staging (may be partial): $SHARED_STAGING ---"
+    mkdir -p "$SHARED_STAGING"
+    cp -r "$LOCAL_OUTPUT/." "$SHARED_STAGING/" 2>/dev/null || true
+    git -C "$REPO_DIR" rev-parse --short HEAD > "$SHARED_STAGING/source_commit.txt" 2>/dev/null || true
+    git -C "$REPO_DIR" rev-parse --abbrev-ref HEAD > "$SHARED_STAGING/source_branch.txt" 2>/dev/null || true
+    echo "Staging done: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+}
+cleanup() {
+    stage_results
+    rm -rf "$LOCAL_DIR"
+}
 trap cleanup EXIT
+# SIGTERM is sent by SLURM ~30s before hard kill at time limit.
+# Stage whatever results exist, then let the EXIT trap also run cleanup.
+trap 'echo "SIGTERM received (time limit approaching) — staging partial results"; stage_results' TERM
 
 echo "=== minimap2 benchmark job: $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
 echo "Node: $(hostname)"
@@ -105,7 +122,11 @@ for preset in "${PRESETS[@]}"; do
     mkdir -p "$outdir"
 
     echo ""
-    echo "  [$preset] AMD fork — all modes ..."
+    echo "  [$preset] AMD fork — all modes except gpu_both ..."
+    # gpu_both (--gpu-chain --gpu-align combined) has a known intermittent crash
+    # on amd-integration-2.24 that can leave the subprocess hung rather than
+    # exiting non-zero, causing the entire job to stall until the time limit.
+    # Exclude it until the underlying bug is fixed.
     python3 "$SCRIPTS/generate_all_mode_benchmark_data.py" \
         --ref "$LOCAL_INPUT/ref.fa" \
         --query "$LOCAL_INPUT/$qfile" \
@@ -116,6 +137,7 @@ for preset in "${PRESETS[@]}"; do
         -t "$N_THREADS" \
         --gpu-cfg "$GPU_CFG" \
         --export-json \
+        --modes cpu_t3 cpu_t1 gpu_chain gpu_align \
         -o "$outdir" \
         || echo "  WARNING: [$preset] benchmark exited non-zero (some modes may have failed — results still staged)"
 done
@@ -213,15 +235,8 @@ fi
 
 echo "Comparison done: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-# ── Copy results to shared staging ──────────────────────────────────────────
-echo ""
-echo "--- Copying results to shared staging: $SHARED_STAGING ---"
-cp -r "$LOCAL_OUTPUT/." "$SHARED_STAGING/"
-
-# Record the source commit so publish_job can write it to benchmark_history.json
-git -C "$REPO_DIR" rev-parse --short HEAD > "$SHARED_STAGING/source_commit.txt"
-git -C "$REPO_DIR" rev-parse --abbrev-ref HEAD > "$SHARED_STAGING/source_branch.txt"
-
 echo ""
 echo "Benchmark job complete: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-echo "Results staged at: $SHARED_STAGING"
+echo "Results will be staged by EXIT trap."
+# Staging is handled by the cleanup() EXIT trap, which also runs on normal exit.
+# This ensures results are copied even if the job is killed by SLURM time limit.

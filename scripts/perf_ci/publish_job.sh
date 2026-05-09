@@ -23,8 +23,11 @@
 set -euo pipefail
 
 REPO_DIR="${MM2_REPO_DIR:?MM2_REPO_DIR not set}"
-DATA_DIR="${MM2_DATA_DIR:-/home/AMD/souchatt/work/minimap2-perf-tracking}"
+DATA_DIR="${MM2_DATA_DIR:-/scratch/users/rocm-ls/minimap2/perf-tracking}"
 RUN_TAG="${MM2_RUN_TAG:?MM2_RUN_TAG not set}"
+# Use the pipeline checkout's scripts — the per-run clone (REPO_DIR) is deleted
+# at the end of this job, so we must not depend on it for script paths.
+PIPELINE_DIR="${MM2_PIPELINE_DIR:-$REPO_DIR}"
 STAGING_ROOT="/scratch/users/rocm-ls/minimap2/perf_ci_output/${RUN_TAG}"
 
 PRESETS=("map-hifi" "map-pb" "map-ont")
@@ -100,7 +103,7 @@ for platform_spec in "${PLATFORMS[@]}"; do
 
     # bash set -u safe expansion for potentially-empty arrays: the
     # ${arr[@]+"${arr[@]}"} idiom avoids "unbound variable" on empty arrays.
-    python3 "$REPO_DIR/scripts/append_benchmark_record.py" \
+    python3 "$PIPELINE_DIR/scripts/append_benchmark_record.py" \
         --history-file "$DATA_DIR/results/benchmark_history.json" \
         --platform "$platform" \
         --gpu-arch "$gpu_arch" \
