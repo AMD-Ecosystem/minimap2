@@ -63,10 +63,11 @@
 #include "kalloc.h"
 #endif
 
+#include "align_priv.h"
+#include "gpu/align_gpu.h"
 #include "ksw2.h"
 #include "mm_log.h"
 #include "mm_profiler.h"
-#include "align_priv.h"
 
 /* Forward declaration of the standard single-alignment GPU kernel.
  * p-buffer layout: p[r * n_col_ * 16 + col] — compatible with ksw_backtrack. */
@@ -818,25 +819,8 @@ void mm_gpu_align_ctx_destroy(mm_gpu_align_ctx_t* ctx)
 	delete ctx;
 }
 
-mm_align_ctx_t* mm_align_ctx_create(const mm_mapopt_t* opt, int n_threads)
-{
-	if (!opt || !(opt->flag & MM_F_GPU_ALIGN)) return NULL;
-	mm_align_ctx_t* ctx = (mm_align_ctx_t*)calloc(1, sizeof(mm_align_ctx_t));
-	if (!ctx) return NULL;
-	ctx->gpu_align = mm_gpu_align_ctx_create(N_GPU_WORKERS, n_threads);
-	if (!ctx->gpu_align) {
-		free(ctx);
-		return NULL;
-	}
-	return ctx;
-}
-
-void mm_align_ctx_destroy(mm_align_ctx_t* ctx)
-{
-	if (!ctx) return;
-	mm_gpu_align_ctx_destroy(ctx->gpu_align);
-	free(ctx);
-}
+/* mm_align_ctx_create / mm_align_ctx_destroy are CPU-side wrappers around the
+ * GPU context; defined in align.c so they're available in non-GPU builds. */
 
 /**
  * Submit one dual-affine alignment to the worker pool and block until the
