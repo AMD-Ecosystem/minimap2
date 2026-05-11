@@ -435,7 +435,7 @@ int main(int argc, char* argv[])
 			mm_reg1_t* regs = NULL;
 			int n_regs = 0;
 
-			mm_map_align(ctx.mi, &ctx.opt, &read, &regs, &n_regs, NULL, km, NULL);
+			mm_map_align(ctx.mi, &ctx.opt, &read, &regs, &n_regs, NULL, km, NULL, NULL, 0);
 
 			for (int j = 0; j < n_regs; j++) {
 				cJSON_AddItemToArray(alignments_arr, alignment_to_json(&regs[j]));

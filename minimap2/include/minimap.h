@@ -556,13 +556,20 @@ void mm_logger_destroy(mm_logger_t* logger);
  *   mm_mapctx_destroy(ctx);
  *   mm_logger_destroy(lg);
  *
- * The logger is borrowed (not owned); caller creates and destroys it
- * separately.  mm_mapctx_create internally creates the core_ctx and
- * gpu_chain sub-contexts.  mm_mapctx_destroy tears them down in the
- * correct order. */
+ * The logger is borrowed (not owned); caller creates and destroys it.
+ */
+struct mm_align_ctx_s;
+typedef struct mm_align_ctx_s mm_align_ctx_t;
+
+/* Full mapping context.  Bundles core_ctx, chain_ctx, and align_ctx so
+ * the pipeline owns all sub-contexts and can destroy them
+ * separately.  mm_mapctx_create internally creates the core_ctx,
+ * gpu_chain, and gpu_align sub-contexts.  mm_mapctx_destroy tears
+ * them down in the correct order. */
 typedef struct mm_mapctx_s {
 	mm_core_ctx_t* core_ctx;
 	mm_chain_ctx_t* chain_ctx;
+	mm_align_ctx_t* align_ctx;
 	mm_timer_stats_t* timer_stats;
 } mm_mapctx_t;
 
