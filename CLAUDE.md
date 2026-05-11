@@ -99,7 +99,7 @@ Automated nightly pipeline for tracking performance across GPU hardware over tim
 ### Pipeline overview
 
 ```
-scripts/perf_ci/submit.sh  (cron on ctr2-alola-login-03)
+scripts/perf_ci/submit.sh  (cron on ctr2-alola-login-01)
   └─ build_job.sh   (CPU node)   fresh clone of amd-integration-2.24, builds gfx942 + gfx950
        ├─ benchmark_job.sh [mi300x]  GPU node: all-mode benchmarks + upstream v2.24 baseline + correctness comparison
        └─ benchmark_job.sh [mi355x]  GPU node: same
@@ -120,6 +120,7 @@ scripts/perf_ci/submit.sh  (cron on ctr2-alola-login-03)
 - **Correctness comparison**: `benchmark_job.sh` runs `compare_benchmark_data.py` after each platform's benchmarks complete, comparing all AMD modes against the upstream v2.24 baseline. Results are staged as `comparison/<preset>/comparison.json` + `comparison/status.txt`. The `comparison_status` field in `benchmark_history.json` records per-run pass/fail.
 - **Pipeline auto-update uses its own branch**: `submit.sh` detects the pipeline checkout's current branch with `git rev-parse --abbrev-ref HEAD` and merges `origin/<that branch>` — not `MM2_BRANCH`. During development, the pipeline checkout may be on `perf-ci-pipeline`; in production it should be on `amd-integration-2.24`.
 - **Atomic history writes**: `append_benchmark_record.py` writes to a temp file then `os.replace()` to prevent partial JSON on crash.
+- **cpu_mt vs cpu_t3 mode naming**: `generate_all_mode_benchmark_data.py` accepts `cpu_mt` as the CLI argument (generic name) but exports JSON data under the key `cpu_t<N>` (e.g. `cpu_t3` for 3 threads). `benchmark_job.sh` must pass `--modes cpu_mt`; `append_benchmark_record.py`'s `AMD_MODE_MAP` must map `cpu_t3` (the JSON key). Passing `cpu_t3` to `--modes` is an invalid choice and causes silent benchmark failure.
 
 ### Scripts
 
@@ -148,33 +149,53 @@ scripts/perf_ci/submit.sh  (cron on ctr2-alola-login-03)
 | `MM2_PLATFORM` | (required for benchmark_job) | `mi300x` or `mi355x` |
 | `MM2_GPU_ARCH` | (required for benchmark_job) | `gfx942` (MI300X) or `gfx950` (MI355X) |
 | `MM2_PIPELINE_DIR` | `$MM2_REPO_DIR` (fallback) | Path to the long-lived pipeline scripts checkout; set by `submit.sh` to `PIPELINE_DIR`. Used by `benchmark_job.sh` to locate `scripts/` independently of the cloned source branch. |
+| `MM2_SHARED_INPUT` | `/scratch/users/rocm-ls/minimap2/input` | Root of input data: `ref.fa`, `preset_data/`, `preset_data_1pct/`. Override to `~/minimap2-perf-ci/input` when `/scratch` is unavailable. |
+| `MM2_OUTPUT_DIR` | `/scratch/users/rocm-ls/minimap2/perf_ci_output` | Root of per-run staging output. Override to `~/minimap2-perf-ci/perf_ci_output`. |
+| `MM2_BUILDS_DIR` | `/scratch/users/rocm-ls/minimap2/builds` | Root for per-run fresh clones. Override to `~/minimap2-perf-ci/builds`. |
 
-### Cron setup (ctr2-alola-login-03)
+### Cron setup (ctr2-alola-login-01)
 
-One-time setup (both checkouts already created manually):
+**Active cron node: `ctr2-alola-login-01`** (migrated from `-03` on 2026-05-11 because `-03` had
+broken SLURM munge). The crontab on `-03` has been cleared of the mm2 entry. If you switch login
+nodes, install the crontab there and remove it from `-01` to avoid duplicate submissions.
+
+The pipeline runs with `/home`-based overrides (input data, output, builds, logs all under
+`~/minimap2-perf-ci/`). This was set up as a fallback when `/scratch` was temporarily unavailable
+and is now the active configuration. The `/scratch/users/rocm-ls/minimap2/` layout still exists
+and the pipeline checkout there is kept in sync, but it is not the source of truth for cron runs.
+
+Active cron entry on `ctr2-alola-login-01`:
+```
+3 2 * * * MM2_DATA_DIR=/home/AMD/souchatt/work/minimap2-perf-tracking MM2_LOG_DIR=/home/AMD/souchatt/minimap2-perf-ci/logs MM2_SHARED_INPUT=/home/AMD/souchatt/minimap2-perf-ci/input MM2_OUTPUT_DIR=/home/AMD/souchatt/minimap2-perf-ci/perf_ci_output MM2_BUILDS_DIR=/home/AMD/souchatt/minimap2-perf-ci/builds MM2_UPSTREAM_BINARY=/home/AMD/souchatt/minimap2-perf-ci/bin/minimap2-upstream-v2.24 /home/AMD/souchatt/work/minimap2/scripts/perf_ci/submit.sh >>/home/AMD/souchatt/minimap2-perf-ci/logs/mm2_perf_ci.cron.$(date +\%d).log 2>&1
+```
+
+With these overrides the key paths resolve to:
+- `MM2_DATA_DIR` → `~/work/minimap2-perf-tracking` (perf-tracking-dashboard checkout)
+- `MM2_SHARED_INPUT` → `~/minimap2-perf-ci/input/` (ref.fa + preset_data_1pct/)
+- `MM2_OUTPUT_DIR` → `~/minimap2-perf-ci/perf_ci_output/`
+- `MM2_BUILDS_DIR` → `~/minimap2-perf-ci/builds/`
+- `MM2_LOG_DIR` → `~/minimap2-perf-ci/logs/`
+- `MM2_UPSTREAM_BINARY` → `~/minimap2-perf-ci/bin/minimap2-upstream-v2.24` (**not yet built**)
+- `MM2_PIPELINE_DIR` → set automatically to `~/work/minimap2` by `submit.sh`
+
+To manual-trigger a run (e.g. to test a fix):
 ```bash
-# Pipeline scripts checkout (long-lived; auto-updated by submit.sh on each run)
-# In production: on amd-integration-2.24. During development: may be on perf-ci-pipeline.
-git clone --branch amd-integration-2.24 git@github.com:AMD-AIOSS/minimap2.git \
-    /scratch/users/rocm-ls/minimap2/pipeline
-
-# Data repo checkout (perf-tracking-dashboard; auto-updated by submit.sh and publish_job)
-git clone --branch perf-tracking-dashboard git@github.com:AMD-AIOSS/minimap2.git \
-    /scratch/users/rocm-ls/minimap2/perf-tracking
+MM2_DATA_DIR=~/work/minimap2-perf-tracking \
+MM2_LOG_DIR=~/minimap2-perf-ci/logs \
+MM2_SHARED_INPUT=~/minimap2-perf-ci/input \
+MM2_OUTPUT_DIR=~/minimap2-perf-ci/perf_ci_output \
+MM2_BUILDS_DIR=~/minimap2-perf-ci/builds \
+MM2_UPSTREAM_BINARY=~/minimap2-perf-ci/bin/minimap2-upstream-v2.24 \
+~/work/minimap2/scripts/perf_ci/submit.sh
 ```
 
-Active cron entry (added to crontab on ctr2-alola-login-03):
+**To build the upstream binary** (one-time, any CPU-only SLURM node):
+```bash
+git clone --branch upstream_v2.24_with_benchmarking git@github.com:AMD-AIOSS/minimap2.git /tmp/upstream_build
+cd /tmp/upstream_build && cmake --preset cpu-only && cmake --build --preset cpu-only -j$(nproc)
+mkdir -p ~/minimap2-perf-ci/bin
+cp /tmp/upstream_build/out/cpu-only/build/bin/minimap2 ~/minimap2-perf-ci/bin/minimap2-upstream-v2.24
 ```
-3 2 * * * /scratch/users/rocm-ls/minimap2/pipeline/scripts/perf_ci/submit.sh >>/scratch/users/rocm-ls/logs/mm2_perf_ci.cron.$(date +\%d).log 2>&1
-```
-
-No env vars needed — all defaults resolve correctly:
-- `MM2_DATA_DIR` → `/scratch/users/rocm-ls/minimap2/perf-tracking`
-- `MM2_REMOTE` → `git@github.com:AMD-AIOSS/minimap2.git`
-- `MM2_BRANCH` → `amd-integration-2.24`
-- `MM2_LOG_DIR` → `/scratch/users/rocm-ls/logs`
-- `MM2_UPSTREAM_BINARY` → `/scratch/users/rocm-ls/minimap2/bin/minimap2-upstream-v2.24`
-- `MM2_PIPELINE_DIR` → set automatically to the pipeline checkout path by `submit.sh`
 
 **Auto-update behaviour**: `submit.sh` runs `git fetch + merge --ff-only` on both the pipeline
 checkout and the data repo before submitting any SLURM jobs.  The pipeline checkout is updated
@@ -187,23 +208,41 @@ fast-forwarded, `submit.sh` exits with an error before any jobs are submitted.
 
 Results published to GitHub Pages: `https://ubiquitous-train-o3k1r99.pages.github.io/` (AMD org SSO required). Data branch: `perf-tracking-dashboard`. Dashboard code: `dashboard/` directory on that branch.
 
-### Shared filesystem layout (`/scratch/users/rocm-ls/minimap2/`)
+### Filesystem layout
+
+Active layout (cron runs with `/home` overrides — see Cron setup above):
 
 ```
-builds/<RUN_TAG>/          per-run clone (deleted after publish)
-perf_ci_output/<RUN_TAG>/
-  <platform>/
-    amd/<preset>/          all_mode_results.json from AMD fork
-    upstream/<preset>/     all_mode_results.json from upstream v2.24
-    comparison/<preset>/   comparison.json from compare_benchmark_data.py
-    comparison/status.txt  "comparison_passed" | "comparison_failed"
-    source_commit.txt      short SHA of the benchmarked commit
-    source_branch.txt      branch name
-perf_ci_logs/              build_%j.log, bench_%x_%j.log
-input/
-  ref.fa                   full reference genome (shared across presets)
-  preset_data_1pct/        1% query subsets per preset
-bin/minimap2-upstream-v2.24  pre-built upstream binary (built once manually)
+~/minimap2-perf-ci/
+  builds/<RUN_TAG>/        per-run clone (deleted after publish)
+  perf_ci_output/<RUN_TAG>/
+    <platform>/
+      amd/<preset>/        all_mode_results.json from AMD fork
+      upstream/<preset>/   all_mode_results.json from upstream v2.24
+      comparison/<preset>/ comparison.json from compare_benchmark_data.py
+      comparison/status.txt  "comparison_passed" | "comparison_failed"
+      source_commit.txt    short SHA of the benchmarked commit
+      source_branch.txt    branch name
+  logs/                    build_%j.log, bench_%x_%j.log, mm2_perf_ci.cron.%d.log
+  input/
+    preset_data/           full query sets per preset (map-hifi, map-pb, map-ont)
+    preset_data_1pct/      1% subsets (used for nightly benchmarks)
+    ref.fa                 GRCh38 no-alt reference (3 GB)
+  bin/minimap2-upstream-v2.24  pre-built upstream binary (NOT YET BUILT)
+~/work/minimap2/           pipeline scripts checkout (perf-ci-pipeline branch)
+~/work/minimap2-perf-tracking/  data repo (perf-tracking-dashboard branch)
+```
+
+Legacy scratch layout (still exists; `/scratch/users/rocm-ls/minimap2/pipeline/` is kept in sync
+by `submit.sh` auto-update, but cron no longer runs from there):
+
+```
+/scratch/users/rocm-ls/minimap2/
+  pipeline/      long-lived pipeline checkout (perf-ci-pipeline; auto-updated)
+  perf-tracking/ data repo checkout (perf-tracking-dashboard; auto-updated)
+  input/         full + 1pct data (owned by rocm-ls — not readable by souchatt cron jobs)
+  builds/        (inactive — cron now writes to ~/minimap2-perf-ci/builds/)
+  perf_ci_output/ (inactive — cron now writes to ~/minimap2-perf-ci/perf_ci_output/)
 ```
 
 ## Architecture
