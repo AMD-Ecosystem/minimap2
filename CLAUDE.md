@@ -121,6 +121,7 @@ scripts/perf_ci/submit.sh  (cron on ctr2-alola-login-01)
 - **Pipeline auto-update uses its own branch**: `submit.sh` detects the pipeline checkout's current branch with `git rev-parse --abbrev-ref HEAD` and merges `origin/<that branch>` — not `MM2_BRANCH`. During development, the pipeline checkout may be on `perf-ci-pipeline`; in production it should be on `amd-integration-2.24`.
 - **Atomic history writes**: `append_benchmark_record.py` writes to a temp file then `os.replace()` to prevent partial JSON on crash.
 - **cpu_mt vs cpu_t3 mode naming**: `generate_all_mode_benchmark_data.py` accepts `cpu_mt` as the CLI argument (generic name) but exports JSON data under the key `cpu_t<N>` (e.g. `cpu_t3` for 3 threads). `benchmark_job.sh` must pass `--modes cpu_mt`; `append_benchmark_record.py`'s `AMD_MODE_MAP` must map `cpu_t3` (the JSON key). Passing `cpu_t3` to `--modes` is an invalid choice and causes silent benchmark failure.
+- **AMD_MODE_MAP and PR #59**: PR #59 (AIOSS-4732, hipMemPool) renames the existing GPU modes (`gpu_chain`/`gpu_align`/`gpu_both`) to `gpu_chain_tN`/`gpu_align_tN`/`gpu_both_tN` in `generate_all_mode_benchmark_data.py` output JSON. When PR #59 merges, `scripts/append_benchmark_record.py`'s `AMD_MODE_MAP` must be updated to map the new key names (e.g. `"gpu_chain_t1"`, `"gpu_chain_t3"`, `"gpu_align_t1"`, etc.) or all GPU timing data will be silently absent from `benchmark_history.json`. Keep the old keys too — existing history records use them.
 
 ### Scripts
 
@@ -159,12 +160,16 @@ scripts/perf_ci/submit.sh  (cron on ctr2-alola-login-01)
 broken SLURM munge). The crontab on `-03` has been cleared of the mm2 entry. If you switch login
 nodes, install the crontab there and remove it from `-01` to avoid duplicate submissions.
 
+**⚠️ CRON CURRENTLY DISABLED (2026-05-11)** — cleared with `crontab -r` to avoid duplicate runs
+after three simultaneous jobs saturated the same GPU node and all hit the 8h time limit.
+Re-enable once the current manual run (job 298922) completes successfully.
+
 The pipeline runs with `/home`-based overrides (input data, output, builds, logs all under
 `~/minimap2-perf-ci/`). This was set up as a fallback when `/scratch` was temporarily unavailable
 and is now the active configuration. The `/scratch/users/rocm-ls/minimap2/` layout still exists
 and the pipeline checkout there is kept in sync, but it is not the source of truth for cron runs.
 
-Active cron entry on `ctr2-alola-login-01`:
+Cron entry to restore on `ctr2-alola-login-01` (run `crontab -e`):
 ```
 3 2 * * * MM2_DATA_DIR=/home/AMD/souchatt/work/minimap2-perf-tracking MM2_LOG_DIR=/home/AMD/souchatt/minimap2-perf-ci/logs MM2_SHARED_INPUT=/home/AMD/souchatt/minimap2-perf-ci/input MM2_OUTPUT_DIR=/home/AMD/souchatt/minimap2-perf-ci/perf_ci_output MM2_BUILDS_DIR=/home/AMD/souchatt/minimap2-perf-ci/builds MM2_UPSTREAM_BINARY=/home/AMD/souchatt/minimap2-perf-ci/bin/minimap2-upstream-v2.24 /home/AMD/souchatt/work/minimap2/scripts/perf_ci/submit.sh >>/home/AMD/souchatt/minimap2-perf-ci/logs/mm2_perf_ci.cron.$(date +\%d).log 2>&1
 ```
@@ -175,7 +180,7 @@ With these overrides the key paths resolve to:
 - `MM2_OUTPUT_DIR` → `~/minimap2-perf-ci/perf_ci_output/`
 - `MM2_BUILDS_DIR` → `~/minimap2-perf-ci/builds/`
 - `MM2_LOG_DIR` → `~/minimap2-perf-ci/logs/`
-- `MM2_UPSTREAM_BINARY` → `~/minimap2-perf-ci/bin/minimap2-upstream-v2.24` (**not yet built**)
+- `MM2_UPSTREAM_BINARY` → `~/minimap2-perf-ci/bin/minimap2-upstream-v2.24`
 - `MM2_PIPELINE_DIR` → set automatically to `~/work/minimap2` by `submit.sh`
 
 To manual-trigger a run (e.g. to test a fix):
