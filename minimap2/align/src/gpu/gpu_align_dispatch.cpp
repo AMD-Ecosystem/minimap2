@@ -909,11 +909,28 @@ void ksw_extz2_gpu_worker_wrapper(mm_gpu_align_ctx_t* ctx,
  *   Clear the job list so the batch can be reused for the second pass.
  * ============================================================================ */
 
+/* Bounds-check the per-thread tid before indexing ctx->batches[]. std::vector's
+ * operator[] is unchecked and an out-of-range tid would silently corrupt the
+ * heap; log and treat the call as a no-op instead. Mirrored at every public
+ * entry point that uses tid to index into the per-thread state. */
+static inline bool gpu_align_tid_ok(const mm_gpu_align_ctx_t* ctx, int tid,
+    const char* fn)
+{
+	if (!ctx || tid < 0 || (size_t)tid >= ctx->batches.size()) {
+		mm_log_error("%s: invalid tid=%d (batches=%zu)", fn, tid,
+		    ctx ? ctx->batches.size() : 0);
+		return false;
+	}
+	return true;
+}
+
 void ksw_extd2_gpu_multialign_init_batch(mm_gpu_align_ctx_t* ctx, int tid,
     int8_t q, int8_t e, int8_t q2, int8_t e2,
     const int8_t* mat,
     int zdrop, int end_bonus)
 {
+	if (!gpu_align_tid_ok(ctx, tid, "ksw_extd2_gpu_multialign_init_batch"))
+		return;
 	MultialignBatch& b = ctx->batches[tid];
 	b.jobs.clear();
 	b.q = q;
@@ -930,11 +947,15 @@ void ksw_extd2_gpu_multialign_submit(mm_gpu_align_ctx_t* ctx, int tid,
     int tlen, const uint8_t* target,
     int w, ksw_extz_t* ez)
 {
+	if (!gpu_align_tid_ok(ctx, tid, "ksw_extd2_gpu_multialign_submit"))
+		return;
 	ctx->batches[tid].jobs.emplace_back(km, qlen, query, tlen, target, w, ez);
 }
 
 int ksw_extd2_gpu_multialign_run(mm_gpu_align_ctx_t* ctx, int tid, int flag)
 {
+	if (!gpu_align_tid_ok(ctx, tid, "ksw_extd2_gpu_multialign_run"))
+		return 0;
 	MultialignBatch& b = ctx->batches[tid];
 	const int N = (int)b.jobs.size();
 	if (N == 0) return 0;
@@ -1058,7 +1079,14 @@ int ksw_extd2_gpu_multialign_run(mm_gpu_align_ctx_t* ctx, int tid, int flag)
 
 	/* Bulk D2H: copy entire p, off, and off_end arrays in 3 transfers
 	 * instead of 3×N per-job copies.  We then index into the host
-	 * buffers using the prefix-sum offsets already computed above. */
+	 * buffers using the prefix-sum offsets already computed above.
+	 *
+	 * Failure here is fatal for this batch: the per-task loop below
+	 * cannot synthesize CIGARs without the traceback arrays, and the
+	 * caller (mm_align1_gpu_inplace / mm_align_skeleton_batched) treats
+	 * `run() <= 0` as a hard error and exit()s. Returning 0 makes the
+	 * exit guard fire instead of emitting a batch of N alignments with
+	 * silently zeroed CIGARs into the output PAF/SAM. */
 	std::vector<uint8_t> h_p_all;
 	std::vector<int> h_off_all, h_off_end_all;
 	bool need_cigar_ok = false;
@@ -1075,10 +1103,13 @@ int ksw_extd2_gpu_multialign_run(mm_gpu_align_ctx_t* ctx, int tid, int flag)
 		    hipMemcpy(h_off_end_all.data(), b.off_end_d.get(),
 			total_off,
 			hipMemcpyDeviceToHost) != hipSuccess) {
-			mm_log_error("MultialignBatch: bulk D2H traceback failed");
-		} else {
-			need_cigar_ok = true;
+			mm_log_error("MultialignBatch: bulk D2H traceback failed (N=%d) — "
+				     "aborting batch to avoid emitting alignments with "
+				     "zeroed CIGARs",
+			    N);
+			return 0;
 		}
+		need_cigar_ok = true;
 	}
 
 	for (int i = 0; i < N; i++) {
@@ -1132,11 +1163,15 @@ int ksw_extd2_gpu_multialign_run(mm_gpu_align_ctx_t* ctx, int tid, int flag)
 
 const ksw_extz_t* ksw_extd2_gpu_multialign_results(mm_gpu_align_ctx_t* ctx, int tid)
 {
+	if (!gpu_align_tid_ok(ctx, tid, "ksw_extd2_gpu_multialign_results"))
+		return nullptr;
 	return ctx->batches[tid].ez_host.data();
 }
 
 void ksw_extd2_gpu_multialign_reset(mm_gpu_align_ctx_t* ctx, int tid)
 {
+	if (!gpu_align_tid_ok(ctx, tid, "ksw_extd2_gpu_multialign_reset"))
+		return;
 	ctx->batches[tid].jobs.clear();
 	ctx->batches[tid].ez_host.clear();
 }

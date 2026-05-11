@@ -1242,6 +1242,12 @@ mm_align_ctx_t* mm_align_ctx_create(const mm_mapopt_t* opt, int n_threads)
 {
 #ifdef HAVE_GPU_ALIGNMENT
 	if (!opt || !(opt->flag & MM_F_GPU_ALIGN)) return NULL;
+	/* Defensive parity with mm_gpu_align_ctx_create's own clamp: kt_for
+	 * hands tid=0 to indexed structures, so a zero-sized per-thread vector
+	 * would dereference out of bounds. mm_gpu_align_ctx_create currently
+	 * clamps internally too, but the two should stay in sync if either
+	 * side is ever refactored. */
+	if (n_threads < 1) n_threads = 1;
 	mm_align_ctx_t* ctx = (mm_align_ctx_t*)calloc(1, sizeof(mm_align_ctx_t));
 	if (!ctx) return NULL;
 	ctx->gpu_align = mm_gpu_align_ctx_create(0, n_threads); /* 0 -> default worker count */
