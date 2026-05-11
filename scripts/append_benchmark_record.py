@@ -27,7 +27,7 @@ append_benchmark_record.py — Merge per-preset benchmark outputs into benchmark
 
 Reads one or more all_mode_results.json files produced by generate_all_mode_benchmark_data.py
 and appends a single consolidated record (one per platform/commit) to:
-  results/benchmark_history.json
+  dashboard/benchmark_history.json
 
 Record schema:
   {
@@ -86,7 +86,7 @@ from pathlib import Path
 # When called from publish_job.sh the caller always passes --history-file explicitly,
 # pointing to DATA_DIR (the perf-tracking-dashboard checkout).  The default is only
 # useful for local manual runs from the minimap2 source tree.
-_DEFAULT_HISTORY_FILE = Path(__file__).resolve().parent.parent / "results" / "benchmark_history.json"
+_DEFAULT_HISTORY_FILE = Path(__file__).resolve().parent.parent / "dashboard" / "benchmark_history.json"
 
 # Map from generate_all_mode_benchmark_data mode names to history schema mode names.
 # The upstream baseline run uses mode name "cpu_t1" in the upstream all_mode_results.json;

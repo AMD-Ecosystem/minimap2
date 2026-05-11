@@ -104,7 +104,7 @@ for platform_spec in "${PLATFORMS[@]}"; do
     # bash set -u safe expansion for potentially-empty arrays: the
     # ${arr[@]+"${arr[@]}"} idiom avoids "unbound variable" on empty arrays.
     python3 "$PIPELINE_DIR/scripts/append_benchmark_record.py" \
-        --history-file "$DATA_DIR/results/benchmark_history.json" \
+        --history-file "$DATA_DIR/dashboard/benchmark_history.json" \
         --platform "$platform" \
         --gpu-arch "$gpu_arch" \
         "${input_args[@]}" \
@@ -122,12 +122,9 @@ if [[ ${#platforms_appended[@]} -eq 0 ]]; then
     exit 0
 fi
 
-# Sync history into dashboard dir for GitHub Pages
-cp "$DATA_DIR/results/benchmark_history.json" "$DATA_DIR/dashboard/benchmark_history.json"
-
 # Commit and push to perf-tracking-dashboard
 cd "$DATA_DIR"
-git add results/benchmark_history.json dashboard/benchmark_history.json
+git add dashboard/benchmark_history.json
 if git diff --cached --quiet; then
     echo "No changes to benchmark_history.json — skipping commit."
 else
