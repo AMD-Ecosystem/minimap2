@@ -30,9 +30,11 @@ PLATFORM="${MM2_PLATFORM:?MM2_PLATFORM not set}"
 GPU_ARCH="${MM2_GPU_ARCH:?MM2_GPU_ARCH not set}"
 RUN_TAG="${MM2_RUN_TAG:?MM2_RUN_TAG not set}"
 
-# Shared filesystem paths
-SHARED_INPUT="/scratch/users/rocm-ls/minimap2/input"
-SHARED_STAGING="/scratch/users/rocm-ls/minimap2/perf_ci_output/${RUN_TAG}/${PLATFORM}"
+# Shared filesystem paths (overridable via env so the pipeline can run from
+# /home when /scratch is unavailable — set MM2_SHARED_INPUT and MM2_OUTPUT_DIR
+# in submit.sh's COMMON_EXPORT when redirecting away from /scratch).
+SHARED_INPUT="${MM2_SHARED_INPUT:-/scratch/users/rocm-ls/minimap2/input}"
+SHARED_STAGING="${MM2_OUTPUT_DIR:-/scratch/users/rocm-ls/minimap2/perf_ci_output}/${RUN_TAG}/${PLATFORM}"
 UPSTREAM_BINARY="${MM2_UPSTREAM_BINARY:-/scratch/users/rocm-ls/minimap2/bin/minimap2-upstream-v2.24}"
 
 # Local (node-local) temp — fast I/O for benchmarks

@@ -28,7 +28,7 @@ RUN_TAG="${MM2_RUN_TAG:?MM2_RUN_TAG not set}"
 # Use the pipeline checkout's scripts — the per-run clone (REPO_DIR) is deleted
 # at the end of this job, so we must not depend on it for script paths.
 PIPELINE_DIR="${MM2_PIPELINE_DIR:-$REPO_DIR}"
-STAGING_ROOT="/scratch/users/rocm-ls/minimap2/perf_ci_output/${RUN_TAG}"
+STAGING_ROOT="${MM2_OUTPUT_DIR:-/scratch/users/rocm-ls/minimap2/perf_ci_output}/${RUN_TAG}"
 
 PRESETS=("map-hifi" "map-pb" "map-ont")
 PLATFORMS=("mi300x:gfx942" "mi355x:gfx950")

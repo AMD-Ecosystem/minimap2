@@ -37,6 +37,14 @@ LOG_DIR="${MM2_LOG_DIR:-/scratch/users/rocm-ls/logs}"
 
 UPSTREAM_BINARY="${MM2_UPSTREAM_BINARY:-/scratch/users/rocm-ls/minimap2/bin/minimap2-upstream-v2.24}"
 
+# Input data root (ref.fa + preset_data_1pct/).
+# Override via MM2_SHARED_INPUT when /scratch is unavailable.
+SHARED_INPUT="${MM2_SHARED_INPUT:-/scratch/users/rocm-ls/minimap2/input}"
+
+# Root directory for per-run staging output (perf_ci_output/<RUN_TAG>/).
+# Override via MM2_OUTPUT_DIR when /scratch is unavailable.
+OUTPUT_DIR="${MM2_OUTPUT_DIR:-/scratch/users/rocm-ls/minimap2/perf_ci_output}"
+
 # ── Auto-update the pipeline scripts checkout (this repo) ────────────────────
 # The cron calls submit.sh from a stable long-lived checkout at
 #   /scratch/users/rocm-ls/minimap2/pipeline/
@@ -65,7 +73,9 @@ RUN_TAG="$(date -u +%Y%m%dT%H%M%SZ)"
 # Per-run clone directory — built fresh by build_job, consumed by benchmark_jobs,
 # deleted by publish_job.  Using a tagged subdir prevents concurrent runs from
 # clobbering each other.
-CLONE_DIR="/scratch/users/rocm-ls/minimap2/builds/${RUN_TAG}"
+# MM2_BUILDS_DIR can override the root (e.g. when /scratch is unavailable).
+BUILDS_DIR="${MM2_BUILDS_DIR:-/scratch/users/rocm-ls/minimap2/builds}"
+CLONE_DIR="${BUILDS_DIR}/${RUN_TAG}"
 
 mkdir -p "$LOG_DIR"
 
@@ -74,11 +84,13 @@ echo "Remote:    $MM2_REMOTE  branch: $MM2_BRANCH"
 echo "Clone dir: $CLONE_DIR"
 echo "Data repo: $DATA_DIR"
 
-COMMON_EXPORT="MM2_REPO_DIR=${CLONE_DIR},MM2_DATA_DIR=${DATA_DIR},MM2_RUN_TAG=${RUN_TAG},MM2_UPSTREAM_BINARY=${UPSTREAM_BINARY},MM2_REMOTE=${MM2_REMOTE},MM2_BRANCH=${MM2_BRANCH},MM2_PIPELINE_DIR=${PIPELINE_DIR}"
+COMMON_EXPORT="MM2_REPO_DIR=${CLONE_DIR},MM2_DATA_DIR=${DATA_DIR},MM2_RUN_TAG=${RUN_TAG},MM2_UPSTREAM_BINARY=${UPSTREAM_BINARY},MM2_REMOTE=${MM2_REMOTE},MM2_BRANCH=${MM2_BRANCH},MM2_PIPELINE_DIR=${PIPELINE_DIR},MM2_SHARED_INPUT=${SHARED_INPUT},MM2_OUTPUT_DIR=${OUTPUT_DIR}"
 
 # ── Step 1: Build (CPU-only node, clones latest amd-integration-2.24) ────────
 BUILD_JOB=$(sbatch \
     --parsable \
+    --output="${LOG_DIR}/build_%j.log" \
+    --error="${LOG_DIR}/build_%j.log" \
     --export="${COMMON_EXPORT}" \
     "$(dirname "$0")/build_job.sh")
 echo "Build job: $BUILD_JOB"
@@ -89,6 +101,8 @@ MI300X_JOB=$(sbatch \
     --dependency="afterok:${BUILD_JOB}" \
     --job-name="mm2-bench-mi300x" \
     --gres="gpu:gfx942-mi300x:1" \
+    --output="${LOG_DIR}/bench_mm2-bench-mi300x_%j.log" \
+    --error="${LOG_DIR}/bench_mm2-bench-mi300x_%j.log" \
     --export="${COMMON_EXPORT},MM2_PLATFORM=mi300x,MM2_GPU_ARCH=gfx942" \
     "$(dirname "$0")/benchmark_job.sh")
 echo "MI300X benchmark job: $MI300X_JOB"
@@ -99,6 +113,8 @@ MI355X_JOB=$(sbatch \
     --dependency="afterok:${BUILD_JOB}" \
     --job-name="mm2-bench-mi355x" \
     --gres="gpu:gfx950-mi355x:1" \
+    --output="${LOG_DIR}/bench_mm2-bench-mi355x_%j.log" \
+    --error="${LOG_DIR}/bench_mm2-bench-mi355x_%j.log" \
     --export="${COMMON_EXPORT},MM2_PLATFORM=mi355x,MM2_GPU_ARCH=gfx950" \
     "$(dirname "$0")/benchmark_job.sh")
 echo "MI355X benchmark job: $MI355X_JOB"
@@ -108,6 +124,8 @@ PUBLISH_JOB=$(sbatch \
     --parsable \
     --dependency="afterany:${MI300X_JOB}:${MI355X_JOB}" \
     --prefer=CPUONLY \
+    --output="${LOG_DIR}/publish_%j.log" \
+    --error="${LOG_DIR}/publish_%j.log" \
     --export="${COMMON_EXPORT}" \
     "$(dirname "$0")/publish_job.sh")
 echo "Publish job: $PUBLISH_JOB"
