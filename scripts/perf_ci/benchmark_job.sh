@@ -139,7 +139,7 @@ for preset in "${PRESETS[@]}"; do
         -t "$N_THREADS" \
         --gpu-cfg "$GPU_CFG" \
         --export-json \
-        --modes cpu_t3 cpu_t1 gpu_chain gpu_align \
+        --modes cpu_mt cpu_t1 gpu_chain gpu_align \
         -o "$outdir" \
         || echo "  WARNING: [$preset] benchmark exited non-zero (some modes may have failed — results still staged)"
 done

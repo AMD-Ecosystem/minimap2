@@ -43,7 +43,7 @@ Record schema:
         "modes": {
           "upstream_t1": {"wall_time_s": 98.3, "stages": {"seed_s": 0.84, "chain_s": 2.03, "align_s": 6.11}},
           "cpu_t1":      {"wall_time_s": ..., "stages": {...}},
-          "cpu_t3":      {...},
+          "cpu_mt":      {...},
           "gpu_chain":   {...},
           "gpu_align":   {...},
           "gpu_both":    {...}
@@ -93,7 +93,7 @@ _DEFAULT_HISTORY_FILE = Path(__file__).resolve().parent.parent / "results" / "be
 # we store it as "upstream_t1" to distinguish it from the AMD fork cpu_t1.
 AMD_MODE_MAP = {
     "cpu_t1":    "cpu_t1",
-    "cpu_t3":    "cpu_t3",
+    "cpu_mt":    "cpu_mt",
     "gpu_chain": "gpu_chain",
     "gpu_align": "gpu_align",
     "gpu_both":  "gpu_both",
