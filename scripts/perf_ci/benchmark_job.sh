@@ -189,6 +189,7 @@ COMPARE_DIR="$LOCAL_OUTPUT/comparison"
 mkdir -p "$COMPARE_DIR"
 
 comparison_ok=true
+any_comparison_ran=false
 
 for preset in "${PRESETS[@]}"; do
     baseline_dir="$LOCAL_OUTPUT/upstream/$preset/cpu_t1"
@@ -218,6 +219,7 @@ for preset in "${PRESETS[@]}"; do
     fi
 
     echo "  [$preset] Comparing ${#mode_dirs[@]} AMD modes against upstream baseline ..."
+    any_comparison_ran=true
     python3 "$COMPARE_SCRIPT" \
         "$baseline_dir" \
         "${mode_dirs[@]}" \
@@ -229,7 +231,9 @@ done
 
 # Write a top-level flag so publish_job can set a pass/fail field without
 # re-parsing every per-preset comparison JSON.
-if $comparison_ok; then
+if ! $any_comparison_ran; then
+    echo "skipped" > "$COMPARE_DIR/status.txt"
+elif $comparison_ok; then
     echo "comparison_passed" > "$COMPARE_DIR/status.txt"
 else
     echo "comparison_failed" > "$COMPARE_DIR/status.txt"
