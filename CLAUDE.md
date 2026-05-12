@@ -106,12 +106,14 @@ scripts/perf_ci/submit.sh  (cron on ctr2-alola-login-01)
                                      pushes perf-tracking-dashboard, syncs gh-pages, cleans clone
 ```
 
-**MI355X disabled (2026-05-12)**: All `gfx950-mi355x` SLURM nodes (`smci355-ccs-aus-n*`) are in
-the Austin CCS data center. They do not mount the `/home` NFS share used by the current `/home`-
-based pipeline configuration. The benchmark job fails in under 10 seconds with no log file.
-To re-enable: either (a) a local MI355X node that mounts `/home` becomes available, or (b) the
-crontab is updated to use `/scratch`-based paths accessible from Austin. See `submit.sh` for
-the commented-out MI355X submission block with full details.
+**MI355X re-enabled (2026-05-12)**: All `gfx950-mi355x` SLURM nodes (`smci355-ccs-aus-n*`) are in
+Austin CCS and do not mount `/home`, but `/scratch` is accessible from Austin. The pipeline now
+submits a **separate build job** (`Step 1b`) that clones into `/scratch` so MI355X nodes can
+access the build artifacts. MI355X uses `MM2_MI355X_*` env var overrides (defaulting to
+`/scratch/users/rocm-ls/minimap2/...`) for all I/O paths. This can be overridden per-run in
+the crontab if needed. The scratch upstream binary at
+`/scratch/users/rocm-ls/minimap2/bin/minimap2-upstream-v2.24` must be present (built 2026-05-12
+from `upstream/v2.24` by job 299808).
 
 ### Key design decisions
 

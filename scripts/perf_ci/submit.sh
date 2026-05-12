@@ -86,14 +86,41 @@ echo "Data repo: $DATA_DIR"
 
 COMMON_EXPORT="MM2_REPO_DIR=${CLONE_DIR},MM2_DATA_DIR=${DATA_DIR},MM2_RUN_TAG=${RUN_TAG},MM2_UPSTREAM_BINARY=${UPSTREAM_BINARY},MM2_REMOTE=${MM2_REMOTE},MM2_BRANCH=${MM2_BRANCH},MM2_PIPELINE_DIR=${PIPELINE_DIR},MM2_SHARED_INPUT=${SHARED_INPUT},MM2_OUTPUT_DIR=${OUTPUT_DIR}"
 
+# MI355X nodes are in Austin CCS; they cannot access /home NFS but CAN access /scratch.
+# These overrides route MI355X jobs to /scratch paths that are Austin-accessible.
+# /scratch/users/rocm-ls/minimap2/input/preset_data_1pct/ has the required 1% query files.
+MI355X_SCRATCH_INPUT="${MM2_MI355X_SHARED_INPUT:-/scratch/users/rocm-ls/minimap2/input}"
+MI355X_SCRATCH_OUTPUT="${MM2_MI355X_OUTPUT_DIR:-/scratch/users/rocm-ls/minimap2/perf_ci_output}"
+MI355X_SCRATCH_LOG="${MM2_MI355X_LOG_DIR:-/scratch/users/rocm-ls/logs}"
+# The build artifacts (REPO_DIR) are also on /home — MI355X cannot read them from /scratch.
+# build_job.sh writes the per-run clone to BUILDS_DIR; MI355X needs its own scratch clone path.
+MI355X_SCRATCH_BUILDS="${MM2_MI355X_BUILDS_DIR:-/scratch/users/rocm-ls/minimap2/builds}"
+MI355X_CLONE_DIR="${MI355X_SCRATCH_BUILDS}/${RUN_TAG}"
+MI355X_UPSTREAM_BINARY="${MM2_MI355X_UPSTREAM_BINARY:-/scratch/users/rocm-ls/minimap2/bin/minimap2-upstream-v2.24}"
+
+MI355X_EXPORT="MM2_REPO_DIR=${MI355X_CLONE_DIR},MM2_DATA_DIR=${DATA_DIR},MM2_RUN_TAG=${RUN_TAG},MM2_UPSTREAM_BINARY=${MI355X_UPSTREAM_BINARY},MM2_REMOTE=${MM2_REMOTE},MM2_BRANCH=${MM2_BRANCH},MM2_PIPELINE_DIR=${PIPELINE_DIR},MM2_SHARED_INPUT=${MI355X_SCRATCH_INPUT},MM2_OUTPUT_DIR=${MI355X_SCRATCH_OUTPUT}"
+
+mkdir -p "$MI355X_SCRATCH_LOG" 2>/dev/null || true
+
 # ── Step 1: Build (CPU-only node, clones latest amd-integration-2.24) ────────
+# build_job.sh writes to MM2_REPO_DIR (= CLONE_DIR on /home).
+# A separate MI355X build into MI355X_CLONE_DIR on /scratch is submitted in parallel.
 BUILD_JOB=$(sbatch \
     --parsable \
     --output="${LOG_DIR}/build_%j.log" \
     --error="${LOG_DIR}/build_%j.log" \
     --export="${COMMON_EXPORT}" \
     "$(dirname "$0")/build_job.sh")
-echo "Build job: $BUILD_JOB"
+echo "Build job (MI300X, /home): $BUILD_JOB"
+
+# ── Step 1b: Parallel build for MI355X (writes to /scratch) ──────────────────
+MI355X_BUILD_JOB=$(sbatch \
+    --parsable \
+    --output="${MI355X_SCRATCH_LOG}/build_mi355x_%j.log" \
+    --error="${MI355X_SCRATCH_LOG}/build_mi355x_%j.log" \
+    --export="${MI355X_EXPORT}" \
+    "$(dirname "$0")/build_job.sh")
+echo "Build job (MI355X, /scratch): $MI355X_BUILD_JOB"
 
 # ── Step 2a: MI300X benchmark ─────────────────────────────────────────────────
 MI300X_JOB=$(sbatch \
@@ -107,35 +134,25 @@ MI300X_JOB=$(sbatch \
     "$(dirname "$0")/benchmark_job.sh")
 echo "MI300X benchmark job: $MI300X_JOB"
 
-# ── Step 2b: MI355X benchmark ─────────────────────────────────────────────────
-# DISABLED: All gfx950-mi355x SLURM nodes (smci355-ccs-aus-n*) are located in the
-# Austin CCS data center and do not mount the /home NFS share from the local cluster.
-# The benchmark job writes to MM2_LOG_DIR, MM2_OUTPUT_DIR, and reads MM2_REPO_DIR and
-# MM2_SHARED_INPUT — all of which resolve to /home paths in the current crontab config.
-# The job fails within seconds with no log file produced.
-#
-# To re-enable MI355X benchmarks, one of the following is required:
-#   (a) A local (non-Austin) MI355X node that mounts /home — none currently exist.
-#   (b) Override all paths to /scratch (NFS-mounted in Austin): set MM2_MI355X_LOG_DIR,
-#       MM2_MI355X_OUTPUT_DIR, MM2_MI355X_SHARED_INPUT, MM2_MI355X_BUILDS_DIR in the
-#       crontab, and add per-platform export handling here.
-# Until then, MI355X is excluded from the nightly pipeline.
-#
-# MI355X_JOB=$(sbatch \
-#     --parsable \
-#     --dependency="afterok:${BUILD_JOB}" \
-#     --job-name="mm2-bench-mi355x" \
-#     --gres="gpu:gfx950-mi355x:1" \
-#     --output="${LOG_DIR}/bench_mm2-bench-mi355x_%j.log" \
-#     --error="${LOG_DIR}/bench_mm2-bench-mi355x_%j.log" \
-#     --export="${COMMON_EXPORT},MM2_PLATFORM=mi355x,MM2_GPU_ARCH=gfx950" \
-#     "$(dirname "$0")/benchmark_job.sh")
-# echo "MI355X benchmark job: $MI355X_JOB"
+# ── Step 2b: MI355X benchmark (Austin CCS node, /scratch paths) ──────────────
+# MI355X nodes do not mount /home. Both the build artifacts (REPO_DIR) and all
+# I/O paths must be on /scratch, which is accessible from Austin. A separate
+# build job (Step 1b) writes the clone to MI355X_CLONE_DIR on /scratch.
+MI355X_JOB=$(sbatch \
+    --parsable \
+    --dependency="afterok:${MI355X_BUILD_JOB}" \
+    --job-name="mm2-bench-mi355x" \
+    --gres="gpu:gfx950-mi355x:1" \
+    --output="${MI355X_SCRATCH_LOG}/bench_mm2-bench-mi355x_%j.log" \
+    --error="${MI355X_SCRATCH_LOG}/bench_mm2-bench-mi355x_%j.log" \
+    --export="${MI355X_EXPORT},MM2_PLATFORM=mi355x,MM2_GPU_ARCH=gfx950" \
+    "$(dirname "$0")/benchmark_job.sh")
+echo "MI355X benchmark job: $MI355X_JOB"
 
-# ── Step 3: Publish (afterany on all bench jobs that were submitted) ──────────
+# ── Step 3: Publish (afterany — skips missing platforms, never blocks) ────────
 PUBLISH_JOB=$(sbatch \
     --parsable \
-    --dependency="afterany:${MI300X_JOB}" \
+    --dependency="afterany:${MI300X_JOB}:${MI355X_JOB}" \
     --prefer=CPUONLY \
     --output="${LOG_DIR}/publish_%j.log" \
     --error="${LOG_DIR}/publish_%j.log" \
@@ -147,5 +164,7 @@ echo ""
 echo "Pipeline submitted. Monitor with:"
 echo "  squeue -u \$USER"
 echo "  tail -f $LOG_DIR/build_${BUILD_JOB}.log"
+echo "  tail -f $MI355X_SCRATCH_LOG/build_mi355x_${MI355X_BUILD_JOB}.log"
 echo "  tail -f $LOG_DIR/bench_mm2-bench-mi300x_${MI300X_JOB}.log"
+echo "  tail -f $MI355X_SCRATCH_LOG/bench_mm2-bench-mi355x_${MI355X_JOB}.log"
 echo "  tail -f $LOG_DIR/publish_${PUBLISH_JOB}.log"
