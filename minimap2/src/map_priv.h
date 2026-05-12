@@ -50,6 +50,7 @@
 #include "chain_priv.h"
 #include "hit_priv.h"
 #include "align_priv.h"
+#include "mm2_align.h"
 
 /* Shared types */
 #include "chain_read.h"

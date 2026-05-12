@@ -37,7 +37,8 @@
 #include "core_ctx.h"
 
 #ifdef HAVE_GPU_ALIGNMENT
-#include "gpu/align_gpu.h"
+#include "gpu/gpu_align_ctx.h"
+#include "gpu/align_batch_priv.h"
 #endif
 
 void ksw_gen_simple_mat(int m, int8_t* mat, int8_t a, int8_t b, int8_t sc_ambi)
@@ -391,25 +392,9 @@ void mm_align_pair(void* km, const mm_mapopt_t* opt, int qlen, const uint8_t* qs
 	} else if (opt->flag & MM_F_SPLICE)
 		ksw_exts2_sse(km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, opt->q2, opt->noncan, zdrop, opt->junc_bonus, flag, junc, ez);
 	else if (opt->q == opt->q2 && opt->e == opt->e2)
-#ifdef HAVE_GPU_ALIGNMENT
-		if ((opt->flag & MM_F_GPU_ALIGN) && gpu_align_ctx) {
-			ksw_extz2_gpu_worker_wrapper(gpu_align_ctx, km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, w, zdrop, end_bonus, flag, ez);
-		} else
-#endif
-		{
-			// printf("calling extz2_sse\n");
-			ksw_extz2_sse(km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, w, zdrop, end_bonus, flag, ez);
-		}
+		ksw_extz2_sse(km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, w, zdrop, end_bonus, flag, ez);
 	else
-#ifdef HAVE_GPU_ALIGNMENT
-	    if ((opt->flag & MM_F_GPU_ALIGN) && gpu_align_ctx) {
-		ksw_extd2_gpu_worker_wrapper(gpu_align_ctx, km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, opt->q2, opt->e2, w, zdrop, end_bonus, flag, ez);
-	} else
-#endif
-	{
-		// printf("calling extd2_sse\n");
 		ksw_extd2_sse(km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, opt->q2, opt->e2, w, zdrop, end_bonus, flag, ez);
-	}
 	// if (mm_core_ctx_dbg_flag(ctx) & MM_DBG_PRINT_ALN_SEQ) {
 	// 	int i;
 	// 	fprintf(stderr, "score=%d, cigar=", ez->score);
@@ -891,17 +876,9 @@ void mm_align1(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi, int qlen, u
 	re1 = rs, qe1 = qs;
 	assert(qs1 >= 0 && rs1 >= 0);
 
-#ifdef HAVE_GPU_ALIGNMENT
-	/* GPU multialign batch path: dual-affine gapped alignment only.
-	 * Aborts on unrecoverable GPU errors; no CPU fallback for system failures. */
-	if ((opt->flag & MM_F_GPU_ALIGN) && gpu_align_ctx && !is_sr && opt->q != opt->q2) {
-		mm_align1_gpu_inplace(km, opt, mi, qlen, qseq0, r, r2, n_a, a, extra_flag, rev, rid, as1,
-		    cnt1, rs, qs, tseq, mat, bw_long, &re1, &qe1, &dropped, gpu_align_ctx, tid);
-	} else
-#endif /* HAVE_GPU_ALIGNMENT */
-		mm_align1_cpu_gap_fill(km, opt, mi, qlen, qseq0, r, r2, a, as1, cnt1, &rs, &qs, &re1, &qe1,
-		    &dropped, tseq, junc, mat, bw_long, extra_flag, rev, rid, is_sr, ez, ctx,
-		    gpu_align_ctx);
+	mm_align1_cpu_gap_fill(km, opt, mi, qlen, qseq0, r, r2, a, as1, cnt1, &rs, &qs, &re1, &qe1,
+	    &dropped, tseq, junc, mat, bw_long, extra_flag, rev, rid, is_sr, ez, ctx,
+	    gpu_align_ctx);
 
 	if (!dropped && qe < qe0 && re < re0) { // right extension
 		if (opt->flag & MM_F_QSTRAND) {
@@ -1190,7 +1167,7 @@ mm_reg1_t* mm_align_skeleton(void* km, const mm_mapopt_t* opt, const mm_idx_t* m
 /**
  * chain_post: Post-process chains - set parent relationships and select suboptimal chains
  */
-static void chain_post(const mm_mapopt_t* opt, int max_chain_gap_ref, const mm_idx_t* mi,
+void chain_post(const mm_mapopt_t* opt, int max_chain_gap_ref, const mm_idx_t* mi,
     void* km, int qlen, int n_segs, const int* qlens,
     int* n_regs, mm_reg1_t* regs, mm128_t* a)
 {
@@ -1218,12 +1195,7 @@ static mm_reg1_t* align_regs(const mm_mapopt_t* opt, const mm_idx_t* mi, void* k
 		MM_PROFILE_RANGE_POP();
 		return regs;
 	}
-#ifdef HAVE_GPU_ALIGNMENT
-	if ((opt->flag & MM_F_GPU_ALIGN) && gpu_align_ctx)
-		regs = mm_align_skeleton_batched(km, opt, mi, qlen, seq, n_regs, regs, a, ctx, gpu_align_ctx, tid);
-	else
-#endif
-		regs = mm_align_skeleton(km, opt, mi, qlen, seq, n_regs, regs, a, ctx, gpu_align_ctx, tid); // this calls mm_filter_regs()
+	regs = mm_align_skeleton(km, opt, mi, qlen, seq, n_regs, regs, a, ctx, gpu_align_ctx, tid); // this calls mm_filter_regs()
 	if (!(opt->flag & MM_F_ALL_CHAINS)) { // don't choose primary mapping(s)
 		mm_set_parent(km, opt->mask_level, opt->mask_len, *n_regs, regs, opt->a * 2 + opt->b, opt->flag & MM_F_HARD_MLEVEL, opt->alt_drop);
 		mm_select_sub(km, opt->pri_ratio, mi->k * 2, opt->best_n, 0, opt->max_gap * 0.8, n_regs, regs);
@@ -1250,7 +1222,7 @@ mm_align_ctx_t* mm_align_ctx_create(const mm_mapopt_t* opt, int n_threads)
 	if (n_threads < 1) n_threads = 1;
 	mm_align_ctx_t* ctx = (mm_align_ctx_t*)calloc(1, sizeof(mm_align_ctx_t));
 	if (!ctx) return NULL;
-	ctx->gpu_align = mm_gpu_align_ctx_create(0, n_threads); /* 0 -> default worker count */
+	ctx->gpu_align = mm_gpu_align_ctx_create(n_threads);
 	if (!ctx->gpu_align) {
 		free(ctx);
 		return NULL;

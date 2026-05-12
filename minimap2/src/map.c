@@ -965,16 +965,41 @@ static void process_alignment_batch(step_t* s, mm_batch_trbuf_t* batch, mm_stage
 	}
 
 	// Run alignment and coordinate conversion
+#ifdef HAVE_GPU_ALIGNMENT
+	if (s->p->opt->flag & MM_F_GPU_ALIGN) {
+		gpu_align_accum_t* gpu_accum = mm_gpu_align_ctx_get_accum(
+		    s->p->align_ctx->gpu_align, tid, s->p->opt, s->p->mi);
+
+		for (iread = 0; iread < batch->count; iread++) {
+			i = batch->reads[iread].seq.i;
+			off = s->seg_off[i];
+			j = batch->reads[iread].seq.seg_id;
+			mm_gpu_accum_add_read(gpu_accum, &batch->reads[iread],
+			    &s->reg[off + j], &s->n_reg[off + j],
+			    timer, batch->km, s->p->core_ctx);
+		}
+
+		if (mm_gpu_accum_should_flush(gpu_accum))
+			mm_gpu_accum_flush(gpu_accum, timer, s->p->core_ctx);
+	} else
+#endif
+	{
+		for (iread = 0; iread < batch->count; iread++) {
+			i = batch->reads[iread].seq.i;
+			off = s->seg_off[i];
+			j = batch->reads[iread].seq.seg_id;
+			mm_map_align(s->p->mi, s->p->opt, &batch->reads[iread],
+			    &s->reg[off + j], &s->n_reg[off + j], timer, batch->km, s->p->core_ctx,
+			    s->p->align_ctx, tid);
+		}
+	}
+
+	// Coordinate conversion for reverse-complemented segments
 	for (iread = 0; iread < batch->count; iread++) {
 		i = batch->reads[iread].seq.i;
 		off = s->seg_off[i];
 		j = batch->reads[iread].seq.seg_id;
 
-		mm_map_align(s->p->mi, s->p->opt, &batch->reads[iread],
-		    &s->reg[off + j], &s->n_reg[off + j], timer, batch->km, s->p->core_ctx,
-		    s->p->align_ctx, tid);
-
-		// Coordinate conversion for reverse-complemented segments
 		if (s->p->opt->flag & MM_F_INDEPEND_SEG) {
 			if (s->n_seg[i] == 2 && ((j == 0 && (pe_ori >> 1 & 1)) || (j == 1 && (pe_ori & 1)))) {
 				mm_revcomp_bseq(&s->seq[off + j]);
@@ -1154,6 +1179,14 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 		}
 	}
 
+#ifdef HAVE_GPU_ALIGNMENT
+	if (i_in == -1 && (s->p->opt->flag & MM_F_GPU_ALIGN)) {
+		gpu_align_accum_t* gpu_accum = mm_gpu_align_ctx_get_accum(
+		    s->p->align_ctx->gpu_align, tid, s->p->opt, s->p->mi);
+		if (gpu_accum)
+			mm_gpu_accum_flush(gpu_accum, &b->timers.align, s->p->core_ctx);
+	}
+#endif
 	if (i_in == -1)
 		tr->flushed = 1;
 }
