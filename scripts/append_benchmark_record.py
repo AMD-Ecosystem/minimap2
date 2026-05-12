@@ -92,11 +92,19 @@ _DEFAULT_HISTORY_FILE = Path(__file__).resolve().parent.parent / "dashboard" / "
 # The upstream baseline run uses mode name "cpu_t1" in the upstream all_mode_results.json;
 # we store it as "upstream_t1" to distinguish it from the AMD fork cpu_t1.
 AMD_MODE_MAP = {
+    # Pre-PR#59 keys (kept for existing history records)
     "cpu_t1":    "cpu_t1",
     "cpu_t3":    "cpu_t3",
     "gpu_chain": "gpu_chain",
     "gpu_align": "gpu_align",
     "gpu_both":  "gpu_both",
+    # Post-PR#59 keys (generate_all_mode_benchmark_data.py now emits these)
+    "gpu_chain_t1": "gpu_chain_t1",
+    "gpu_chain_t3": "gpu_chain_t3",
+    "gpu_align_t1": "gpu_align_t1",
+    "gpu_align_t3": "gpu_align_t3",
+    "gpu_both_t1":  "gpu_both_t1",
+    "gpu_both_t3":  "gpu_both_t3",
 }
 
 UPSTREAM_MODE_MAP = {

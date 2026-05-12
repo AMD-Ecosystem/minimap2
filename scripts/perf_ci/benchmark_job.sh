@@ -124,11 +124,14 @@ for preset in "${PRESETS[@]}"; do
     mkdir -p "$outdir"
 
     echo ""
-    echo "  [$preset] AMD fork — all modes except gpu_both ..."
+    echo "  [$preset] AMD fork — all modes except gpu_both variants ..."
     # gpu_both (--gpu-chain --gpu-align combined) has a known intermittent crash
     # on amd-integration-2.24 that can leave the subprocess hung rather than
     # exiting non-zero, causing the entire job to stall until the time limit.
     # Exclude it until the underlying bug is fixed.
+    # Post-PR#59: benchmark script emits gpu_chain_t1/gpu_chain_tN/etc. instead
+    # of gpu_chain/gpu_align. Pass both old aliases (cpu_mt → cpu_t3) and new
+    # single-thread variants so we capture t1 and tN for each GPU mode.
     python3 "$SCRIPTS/generate_all_mode_benchmark_data.py" \
         --ref "$LOCAL_INPUT/ref.fa" \
         --query "$LOCAL_INPUT/$qfile" \
@@ -139,7 +142,7 @@ for preset in "${PRESETS[@]}"; do
         -t "$N_THREADS" \
         --gpu-cfg "$GPU_CFG" \
         --export-json \
-        --modes cpu_mt cpu_t1 gpu_chain gpu_align \
+        --modes cpu_mt cpu_t1 gpu_chain_t1 gpu_chain gpu_align_t1 gpu_align \
         -o "$outdir" \
         || echo "  WARNING: [$preset] benchmark exited non-zero (some modes may have failed — results still staged)"
 done
