@@ -455,6 +455,9 @@ watch -n 1 rocm-smi
 | `--gpu-chain` | GPU chaining | CPU |
 | `--gpu-align` | GPU alignment | CPU |
 | `--gpu-cfg FILE` | GPU config file (required for chaining) | None |
+| `--gpu-flush-threshold INT` | Accumulated tasks before GPU flush | 8192 |
+| `--gpu-batch-max-align INT` | Max alignments per GPU batch | 16384 |
+| `--gpu-batch-max-mem NUM` | GPU memory limit for batching | 4G |
 
 ### Splicing Options (for splice/splice:hq)
 
