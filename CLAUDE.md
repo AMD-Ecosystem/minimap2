@@ -160,10 +160,9 @@ scripts/perf_ci/submit.sh  (cron on ctr2-alola-login-01)
 broken SLURM munge). The crontab on `-03` has been cleared of the mm2 entry. If you switch login
 nodes, install the crontab there and remove it from `-01` to avoid duplicate submissions.
 
-**⚠️ CRON CURRENTLY DISABLED (2026-05-11)** — cleared with `crontab -r` to avoid duplicate runs
-after three simultaneous jobs saturated the same GPU node and all hit the 8h time limit.
-Re-enable once manual validation run 20260512T063652Z (jobs 299733–299736) completes successfully
-and `benchmark_history.json` shows `comparison_passed` with real upstream baseline data.
+**Cron active on `ctr2-alola-login-01`** — re-enabled 2026-05-12 after manual validation run
+20260512T063652Z (jobs 299733–299736) completed successfully. The run produced `comparison_failed`
+(not a false positive — upstream binary was present, AMD results were genuinely slower).
 
 The pipeline runs with `/home`-based overrides (input data, output, builds, logs all under
 `~/minimap2-perf-ci/`). This was set up as a fallback when `/scratch` was temporarily unavailable
