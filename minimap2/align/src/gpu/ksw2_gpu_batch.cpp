@@ -153,6 +153,7 @@ struct gpu_batch_s {
 
 	size_t avail_mem = 0;
 	size_t current_mem = 0;
+	int max_alignments = GPU_BATCH_MAX_ALIGNMENTS;
 
 	std::vector<batch_task_t> tasks;
 
@@ -212,7 +213,7 @@ static size_t estimate_alignment_memory(int qlen, int tlen, int w, int flag)
 
 extern "C" {
 
-gpu_batch_t* ksw_extd2_gpu_batch_init(size_t avail_mem,
+gpu_batch_t* ksw_extd2_gpu_batch_init(size_t avail_mem, int max_alignments,
     int8_t q, int8_t e, int8_t q2, int8_t e2,
     int w, int zdrop, int8_t a, int8_t b, int8_t sc_ambi,
     void* stream, void* mem_pool)
@@ -226,11 +227,13 @@ gpu_batch_t* ksw_extd2_gpu_batch_init(size_t avail_mem,
 	batch->w = w;
 	batch->zdrop = zdrop;
 	batch->mem_pool = (hipMemPool_t)mem_pool;
+	batch->max_alignments = (max_alignments > 0) ? max_alignments : GPU_BATCH_MAX_ALIGNMENTS;
 
 	ksw_gen_simple_mat(5, batch->mat, a, b, sc_ambi);
 
+	int ma = batch->max_alignments;
 	batch->avail_mem = (avail_mem > 0) ? avail_mem : GPU_BATCH_DEFAULT_MEM;
-	batch->current_mem = 25 * sizeof(int8_t) + GPU_BATCH_MAX_ALIGNMENTS * sizeof(ksw_extz_t);
+	batch->current_mem = 25 * sizeof(int8_t) + ma * sizeof(ksw_extz_t);
 
 	if (stream) {
 		batch->stream.adopt((hipStream_t)stream);
@@ -246,35 +249,35 @@ gpu_batch_t* ksw_extd2_gpu_batch_init(size_t avail_mem,
 	batch->tasks.reserve(1024);
 
 	/* Pre-allocate flush vectors */
-	batch->qlen_rounded_v.reserve(GPU_BATCH_MAX_ALIGNMENTS);
-	batch->tlen_rounded_v.reserve(GPU_BATCH_MAX_ALIGNMENTS);
-	batch->p_rounded.reserve(GPU_BATCH_MAX_ALIGNMENTS);
-	batch->off_v.reserve(GPU_BATCH_MAX_ALIGNMENTS);
-	batch->cigar_max.reserve(GPU_BATCH_MAX_ALIGNMENTS);
-	batch->cigar_offsets.reserve(GPU_BATCH_MAX_ALIGNMENTS + 1);
-	batch->n_cigar_host.reserve(GPU_BATCH_MAX_ALIGNMENTS);
-	batch->reach_end_host.reserve(GPU_BATCH_MAX_ALIGNMENTS);
+	batch->qlen_rounded_v.reserve(ma);
+	batch->tlen_rounded_v.reserve(ma);
+	batch->p_rounded.reserve(ma);
+	batch->off_v.reserve(ma);
+	batch->cigar_max.reserve(ma);
+	batch->cigar_offsets.reserve(ma + 1);
+	batch->n_cigar_host.reserve(ma);
+	batch->reach_end_host.reserve(ma);
 
 	if (batch->mat_d.grow(25) != hipSuccess ||
-	    batch->ez_d.grow(GPU_BATCH_MAX_ALIGNMENTS) != hipSuccess ||
-	    batch->qlen_d.grow(GPU_BATCH_MAX_ALIGNMENTS) != hipSuccess ||
-	    batch->tlen_d.grow(GPU_BATCH_MAX_ALIGNMENTS) != hipSuccess ||
-	    batch->qlen_ps_d.grow(GPU_BATCH_MAX_ALIGNMENTS) != hipSuccess ||
-	    batch->tlen_ps_d.grow(GPU_BATCH_MAX_ALIGNMENTS) != hipSuccess ||
-	    batch->p_ps_d.grow(GPU_BATCH_MAX_ALIGNMENTS) != hipSuccess)
+	    batch->ez_d.grow(ma) != hipSuccess ||
+	    batch->qlen_d.grow(ma) != hipSuccess ||
+	    batch->tlen_d.grow(ma) != hipSuccess ||
+	    batch->qlen_ps_d.grow(ma) != hipSuccess ||
+	    batch->tlen_ps_d.grow(ma) != hipSuccess ||
+	    batch->p_ps_d.grow(ma) != hipSuccess)
 		return NULL;
 
 	if (hipMemcpyAsync(batch->mat_d.get(), batch->mat, 25 * sizeof(int8_t),
 		hipMemcpyHostToDevice, batch->stream) != hipSuccess)
 		return NULL;
 
-	if (batch->h_qlen.alloc(GPU_BATCH_MAX_ALIGNMENTS) != hipSuccess ||
-	    batch->h_tlen.alloc(GPU_BATCH_MAX_ALIGNMENTS) != hipSuccess ||
-	    batch->h_qlen_ps.alloc(GPU_BATCH_MAX_ALIGNMENTS) != hipSuccess ||
-	    batch->h_tlen_ps.alloc(GPU_BATCH_MAX_ALIGNMENTS) != hipSuccess ||
-	    batch->h_p_ps.alloc(GPU_BATCH_MAX_ALIGNMENTS) != hipSuccess ||
-	    batch->h_off_ps.alloc(GPU_BATCH_MAX_ALIGNMENTS) != hipSuccess ||
-	    batch->h_ez.alloc(GPU_BATCH_MAX_ALIGNMENTS) != hipSuccess)
+	if (batch->h_qlen.alloc(ma) != hipSuccess ||
+	    batch->h_tlen.alloc(ma) != hipSuccess ||
+	    batch->h_qlen_ps.alloc(ma) != hipSuccess ||
+	    batch->h_tlen_ps.alloc(ma) != hipSuccess ||
+	    batch->h_p_ps.alloc(ma) != hipSuccess ||
+	    batch->h_off_ps.alloc(ma) != hipSuccess ||
+	    batch->h_ez.alloc(ma) != hipSuccess)
 		return NULL;
 
 	if (hipStreamSynchronize(batch->stream) != hipSuccess)
@@ -307,7 +310,7 @@ int ksw_extd2_gpu_batch_add(gpu_batch_t* batch,
 	}
 
 	if ((batch->current_mem + task_mem > batch->avail_mem ||
-		batch->tasks.size() >= GPU_BATCH_MAX_ALIGNMENTS) &&
+		(int)batch->tasks.size() >= batch->max_alignments) &&
 	    !batch->tasks.empty()) {
 		int ret = ksw_extd2_gpu_batch_flush(batch);
 		if (ret < 0) return -1;

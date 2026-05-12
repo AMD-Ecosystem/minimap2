@@ -54,23 +54,24 @@ typedef struct gpu_batch_s gpu_batch_t;
 /**
  * Initialize a GPU batch for accumulating alignments
  *
- * @param avail_mem  Available GPU memory in bytes (0 for default)
- * @param q          Gap open penalty (short gaps)
- * @param e          Gap extension penalty (short gaps)  
- * @param q2         Gap open penalty (long gaps)
- * @param e2         Gap extension penalty (long gaps)
- * @param w          Band width
- * @param zdrop      Z-drop threshold
- * @param a          Match score for scoring matrix generation
- * @param b          Mismatch penalty for scoring matrix generation
- * @param sc_ambi    Ambiguity score for scoring matrix generation
- * @param stream     HIP stream to use for all GPU operations (caller-owned).
- *                   If NULL, the batch creates its own stream.
- * @param mem_pool   HIP memory pool handle (from hipDeviceGetDefaultMemPool).
- *                   If NULL, pool features are not used.
- * @return           Batch handle, or NULL on error
+ * @param avail_mem      Available GPU memory in bytes (0 for default)
+ * @param max_alignments Maximum alignments per batch before forced flush (0 for default)
+ * @param q              Gap open penalty (short gaps)
+ * @param e              Gap extension penalty (short gaps)  
+ * @param q2             Gap open penalty (long gaps)
+ * @param e2             Gap extension penalty (long gaps)
+ * @param w              Band width
+ * @param zdrop          Z-drop threshold
+ * @param a              Match score for scoring matrix generation
+ * @param b              Mismatch penalty for scoring matrix generation
+ * @param sc_ambi        Ambiguity score for scoring matrix generation
+ * @param stream         HIP stream to use for all GPU operations (caller-owned).
+ *                       If NULL, the batch creates its own stream.
+ * @param mem_pool       HIP memory pool handle (from hipDeviceGetDefaultMemPool).
+ *                       If NULL, pool features are not used.
+ * @return               Batch handle, or NULL on error
  */
-gpu_batch_t* ksw_extd2_gpu_batch_init(size_t avail_mem,
+gpu_batch_t* ksw_extd2_gpu_batch_init(size_t avail_mem, int max_alignments,
     int8_t q, int8_t e, int8_t q2, int8_t e2,
     int w, int zdrop, int8_t a, int8_t b, int8_t sc_ambi,
     void* stream, void* mem_pool);

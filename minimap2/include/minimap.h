@@ -284,6 +284,9 @@ typedef struct {
 	const char* split_prefix;
 
 	const char* gpu_config_file; // GPU stream-config JSON path; NULL or "" means unset
+	int gpu_flush_threshold; // GPU align: accumulated tasks before flush (0 = default 8192)
+	int gpu_batch_max_align; // GPU align: max alignments per GPU batch (0 = default 16384)
+	int64_t gpu_batch_max_mem; // GPU align: GPU memory limit for batching in bytes (0 = default 4GB)
 } mm_mapopt_t;
 
 // index reader

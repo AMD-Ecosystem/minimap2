@@ -142,6 +142,9 @@ static ko_longopt_t long_options[] = {
     {"gpu-chain", ko_no_argument, 360}, // use gpu for chaining
     {"gpu-cfg", ko_required_argument, 361},
     {"gpu-align", ko_no_argument, 362}, // use gpu for alignment
+    {"gpu-flush-threshold", ko_required_argument, 365},
+    {"gpu-batch-max-align", ko_required_argument, 366},
+    {"gpu-batch-max-mem", ko_required_argument, 367},
 #endif
     {"json-dump-dir", ko_required_argument, 363}, // dump intermediate data to JSON files
     {"json-dump-intermediates", ko_no_argument, 364}, // enable dumping of intermediate seeds/chains/alignments
@@ -475,6 +478,12 @@ int main(int argc, char* argv[])
 			opt.gpu_config_file = o.arg;
 		} else if (c == 362) {
 			opt.flag |= MM_F_GPU_ALIGN; // use gpu for alignment
+		} else if (c == 365) {
+			opt.gpu_flush_threshold = atoi(o.arg);
+		} else if (c == 366) {
+			opt.gpu_batch_max_align = atoi(o.arg);
+		} else if (c == 367) {
+			opt.gpu_batch_max_mem = mm_parse_num(o.arg);
 		}
 #endif
 		else if (c == 363) {
@@ -580,8 +589,11 @@ int main(int argc, char* argv[])
 #if defined(MM_ENABLE_HIP)
 		help_out("  GPU Acceleration:");
 		help_out("    --gpu-chain        use GPU for chaining (forces -t 1)");
-		help_out("    --gpu-align        use GPU for alignment (forces -t 1)");
+		help_out("    --gpu-align        use GPU for alignment");
 		help_out("    --gpu-cfg FILE     GPU configuration JSON file (required for --gpu-chain) []");
+		help_out("    --gpu-flush-threshold INT  accumulated tasks before GPU flush [8192]");
+		help_out("    --gpu-batch-max-align INT  max alignments per GPU batch [16384]");
+		help_out("    --gpu-batch-max-mem NUM    GPU memory limit for batching [4G]");
 #endif
 		help_out("  Preset:");
 		help_out("    -x STR       preset (always applied before other options; see minimap2.1 for details) []");
