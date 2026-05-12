@@ -39,12 +39,6 @@
 extern "C" {
 #endif
 
-/* Default GPU memory limit for batching (in bytes) - 4GB */
-#define GPU_BATCH_DEFAULT_MEM (4ULL * 1024 * 1024 * 1024)
-
-/* Maximum number of alignments in a batch before forced flush */
-#define GPU_BATCH_MAX_ALIGNMENTS 16384
-
 /**
  * Opaque handle for GPU batch state
  * (Actual struct is defined in ksw2_gpu_batch.cpp using C++ containers)

@@ -33,6 +33,11 @@
 
 #include "minimap.h"
 
+/* GPU alignment batching defaults */
+#define MM_GPU_FLUSH_THRESHOLD_DEFAULT 8192
+#define MM_GPU_BATCH_MAX_ALIGNMENTS_DEFAULT 16384
+#define MM_GPU_BATCH_DEFAULT_MEM (4LL * 1024 * 1024 * 1024)
+
 #ifdef __cplusplus
 extern "C" {
 #endif

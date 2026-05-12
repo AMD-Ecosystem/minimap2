@@ -153,7 +153,7 @@ struct gpu_batch_s {
 
 	size_t avail_mem = 0;
 	size_t current_mem = 0;
-	int max_alignments = GPU_BATCH_MAX_ALIGNMENTS;
+	int max_alignments = 0;
 
 	std::vector<batch_task_t> tasks;
 
@@ -227,12 +227,12 @@ gpu_batch_t* ksw_extd2_gpu_batch_init(size_t avail_mem, int max_alignments,
 	batch->w = w;
 	batch->zdrop = zdrop;
 	batch->mem_pool = (hipMemPool_t)mem_pool;
-	batch->max_alignments = (max_alignments > 0) ? max_alignments : GPU_BATCH_MAX_ALIGNMENTS;
+	batch->max_alignments = max_alignments;
 
 	ksw_gen_simple_mat(5, batch->mat, a, b, sc_ambi);
 
 	int ma = batch->max_alignments;
-	batch->avail_mem = (avail_mem > 0) ? avail_mem : GPU_BATCH_DEFAULT_MEM;
+	batch->avail_mem = avail_mem;
 	batch->current_mem = 25 * sizeof(int8_t) + ma * sizeof(ksw_extz_t);
 
 	if (stream) {
@@ -430,7 +430,7 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 #define FAIL_FLUSH() \
 	do { \
 		batch->tasks.clear(); \
-		batch->current_mem = 25 * sizeof(int8_t) + GPU_BATCH_MAX_ALIGNMENTS * sizeof(ksw_extz_t); \
+		batch->current_mem = 25 * sizeof(int8_t) + batch->max_alignments * sizeof(ksw_extz_t); \
 		return -1; \
 	} while (0)
 
@@ -652,7 +652,7 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 
 	int result = (int)num_align;
 	batch->tasks.clear();
-	batch->current_mem = 25 * sizeof(int8_t) + GPU_BATCH_MAX_ALIGNMENTS * sizeof(ksw_extz_t);
+	batch->current_mem = 25 * sizeof(int8_t) + batch->max_alignments * sizeof(ksw_extz_t);
 
 #undef FAIL_FLUSH
 

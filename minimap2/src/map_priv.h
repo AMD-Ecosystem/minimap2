@@ -34,6 +34,7 @@
 
 #include <assert.h>
 #include "minimap.h"
+#include "mm_timer.h"
 #include "bseq.h"
 #include "kseq.h"
 #include "core_ctx.h"

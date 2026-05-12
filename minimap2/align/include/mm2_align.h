@@ -51,6 +51,7 @@
 
 #include <stdint.h>
 #include "minimap.h" /* Provides mm_idx_t, mm_mapopt_t, mm_reg1_t */
+#include "mm_timer.h" /* Provides mm_stage_timer_t */
 #include "chain_read.h" /* Provides chain_read_t */
 
 #ifdef __cplusplus
@@ -128,9 +129,6 @@ MM_ALIGN_API void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
  * Cross-batch GPU alignment accumulator
  * ============================================================================ */
 
-/** Default flush threshold: number of prepared alignment tasks before flushing */
-#define GPU_ACCUM_FLUSH_THRESHOLD 8192
-
 /** Set to 1 to run GAP_FILL on GPU (batched), 0 to run on CPU (sequential) */
 #define GPU_GAP_FILL_ENABLED 1
 
@@ -138,8 +136,7 @@ MM_ALIGN_API void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
  * (forward-declared above alongside mm_gpu_align_ctx_t) */
 
 MM_ALIGN_API gpu_align_accum_t* mm_gpu_accum_init(const mm_mapopt_t* opt,
-    const mm_idx_t* mi,
-    int flush_threshold, void* mem_pool);
+    const mm_idx_t* mi, void* mem_pool);
 
 MM_ALIGN_API void mm_gpu_accum_add_read(gpu_align_accum_t* accum,
     chain_read_t* rd,

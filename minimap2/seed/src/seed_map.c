@@ -37,6 +37,7 @@
 #include "misc.h"
 #include "mm_log.h"
 #include "mm_profiler.h"
+#include "mm_timer.h"
 #include "mm_json_dump.h"
 #include "core_ctx.h"
 

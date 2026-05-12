@@ -82,7 +82,7 @@ gpu_align_accum_t* mm_gpu_align_ctx_get_accum(mm_gpu_align_ctx_t* ctx,
 {
 	if (!ctx || tid < 0 || tid >= ctx->n_threads) return NULL;
 	if (!ctx->accums[tid]) {
-		ctx->accums[tid] = mm_gpu_accum_init(opt, mi, opt->gpu_flush_threshold, ctx->mem_pool);
+		ctx->accums[tid] = mm_gpu_accum_init(opt, mi, ctx->mem_pool);
 	}
 	return ctx->accums[tid];
 }

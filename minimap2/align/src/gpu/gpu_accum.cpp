@@ -31,6 +31,7 @@
 #include "khash.h"
 #include "mm_json_dump.h"
 #include "mm_log.h"
+#include "mm_timer.h"
 
 #ifdef HAVE_GPU_ALIGNMENT
 
@@ -72,8 +73,7 @@ void mm_region_gap_fill(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
     int qlen, uint8_t* qseq0[2], mm128_t* a, align_state_t* st,
     ksw_extz_t* ez, int n_a, const mm_core_ctx_t* core_ctx);
 
-gpu_align_accum_t* mm_gpu_accum_init(const mm_mapopt_t* opt, const mm_idx_t* mi,
-    int flush_threshold, void* mem_pool)
+gpu_align_accum_t* mm_gpu_accum_init(const mm_mapopt_t* opt, const mm_idx_t* mi, void* mem_pool)
 {
 	gpu_align_accum_t* accum = (gpu_align_accum_t*)calloc(1, sizeof(*accum));
 	if (!accum) return NULL;
@@ -85,9 +85,7 @@ gpu_align_accum_t* mm_gpu_accum_init(const mm_mapopt_t* opt, const mm_idx_t* mi,
 	accum->mi = mi;
 	accum->is_sr = !!(opt->flag & MM_F_SR);
 	accum->is_splice = (opt->flag & MM_F_SPLICE) && (opt->flag & MM_F_SPLICE_FOR) && (opt->flag & MM_F_SPLICE_REV);
-	accum->flush_threshold = flush_threshold > 0 ? flush_threshold
-	    : opt->gpu_flush_threshold > 0	     ? opt->gpu_flush_threshold
-						     : GPU_ACCUM_FLUSH_THRESHOLD;
+	accum->flush_threshold = opt->gpu_flush_threshold;
 
 	accum->gpu_batch = ksw_extd2_gpu_batch_init(
 	    opt->gpu_batch_max_mem, opt->gpu_batch_max_align,

@@ -37,6 +37,7 @@
 #include "misc.h" /* For radix_sort_128x, realtime() */
 #include "mm_log.h"
 #include "mm_profiler.h"
+#include "mm_timer.h"
 #include "mm_json_dump.h"
 
 /**
