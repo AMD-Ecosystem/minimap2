@@ -108,21 +108,34 @@ MI300X_JOB=$(sbatch \
 echo "MI300X benchmark job: $MI300X_JOB"
 
 # ── Step 2b: MI355X benchmark ─────────────────────────────────────────────────
-MI355X_JOB=$(sbatch \
-    --parsable \
-    --dependency="afterok:${BUILD_JOB}" \
-    --job-name="mm2-bench-mi355x" \
-    --gres="gpu:gfx950-mi355x:1" \
-    --output="${LOG_DIR}/bench_mm2-bench-mi355x_%j.log" \
-    --error="${LOG_DIR}/bench_mm2-bench-mi355x_%j.log" \
-    --export="${COMMON_EXPORT},MM2_PLATFORM=mi355x,MM2_GPU_ARCH=gfx950" \
-    "$(dirname "$0")/benchmark_job.sh")
-echo "MI355X benchmark job: $MI355X_JOB"
+# DISABLED: All gfx950-mi355x SLURM nodes (smci355-ccs-aus-n*) are located in the
+# Austin CCS data center and do not mount the /home NFS share from the local cluster.
+# The benchmark job writes to MM2_LOG_DIR, MM2_OUTPUT_DIR, and reads MM2_REPO_DIR and
+# MM2_SHARED_INPUT — all of which resolve to /home paths in the current crontab config.
+# The job fails within seconds with no log file produced.
+#
+# To re-enable MI355X benchmarks, one of the following is required:
+#   (a) A local (non-Austin) MI355X node that mounts /home — none currently exist.
+#   (b) Override all paths to /scratch (NFS-mounted in Austin): set MM2_MI355X_LOG_DIR,
+#       MM2_MI355X_OUTPUT_DIR, MM2_MI355X_SHARED_INPUT, MM2_MI355X_BUILDS_DIR in the
+#       crontab, and add per-platform export handling here.
+# Until then, MI355X is excluded from the nightly pipeline.
+#
+# MI355X_JOB=$(sbatch \
+#     --parsable \
+#     --dependency="afterok:${BUILD_JOB}" \
+#     --job-name="mm2-bench-mi355x" \
+#     --gres="gpu:gfx950-mi355x:1" \
+#     --output="${LOG_DIR}/bench_mm2-bench-mi355x_%j.log" \
+#     --error="${LOG_DIR}/bench_mm2-bench-mi355x_%j.log" \
+#     --export="${COMMON_EXPORT},MM2_PLATFORM=mi355x,MM2_GPU_ARCH=gfx950" \
+#     "$(dirname "$0")/benchmark_job.sh")
+# echo "MI355X benchmark job: $MI355X_JOB"
 
-# ── Step 3: Publish (afterany — skips missing platforms, never blocks) ────────
+# ── Step 3: Publish (afterany on all bench jobs that were submitted) ──────────
 PUBLISH_JOB=$(sbatch \
     --parsable \
-    --dependency="afterany:${MI300X_JOB}:${MI355X_JOB}" \
+    --dependency="afterany:${MI300X_JOB}" \
     --prefer=CPUONLY \
     --output="${LOG_DIR}/publish_%j.log" \
     --error="${LOG_DIR}/publish_%j.log" \
@@ -135,5 +148,4 @@ echo "Pipeline submitted. Monitor with:"
 echo "  squeue -u \$USER"
 echo "  tail -f $LOG_DIR/build_${BUILD_JOB}.log"
 echo "  tail -f $LOG_DIR/bench_mm2-bench-mi300x_${MI300X_JOB}.log"
-echo "  tail -f $LOG_DIR/bench_mm2-bench-mi355x_${MI355X_JOB}.log"
 echo "  tail -f $LOG_DIR/publish_${PUBLISH_JOB}.log"

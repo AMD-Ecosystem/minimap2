@@ -94,18 +94,24 @@ python3 scripts/generate_profiling_report.py \
 
 ## Nightly Performance CI Pipeline
 
-Automated nightly pipeline for tracking performance across GPU hardware over time. Goal: observe wall-time and correctness changes across presets (map-hifi, map-pb, map-ont), modes (cpu_t1, cpu_t3, gpu_chain, gpu_align, gpu_both), and platforms (MI300X, MI355X) as commits land on `amd-integration-2.24`.
+Automated nightly pipeline for tracking performance across GPU hardware over time. Goal: observe wall-time and correctness changes across presets (map-hifi, map-pb, map-ont), modes (cpu_t1, cpu_t3, gpu_chain, gpu_align, gpu_both), and platforms (MI300X; MI355X disabled — see below) as commits land on `amd-integration-2.24`.
 
 ### Pipeline overview
 
 ```
 scripts/perf_ci/submit.sh  (cron on ctr2-alola-login-01)
   └─ build_job.sh   (CPU node)   fresh clone of amd-integration-2.24, builds gfx942 + gfx950
-       ├─ benchmark_job.sh [mi300x]  GPU node: all-mode benchmarks + upstream v2.24 baseline + correctness comparison
-       └─ benchmark_job.sh [mi355x]  GPU node: same
+       └─ benchmark_job.sh [mi300x]  GPU node: all-mode benchmarks + upstream v2.24 baseline + correctness comparison
             └─ publish_job.sh        CPU node (afterany): merges into benchmark_history.json,
                                      pushes perf-tracking-dashboard, syncs gh-pages, cleans clone
 ```
+
+**MI355X disabled (2026-05-12)**: All `gfx950-mi355x` SLURM nodes (`smci355-ccs-aus-n*`) are in
+the Austin CCS data center. They do not mount the `/home` NFS share used by the current `/home`-
+based pipeline configuration. The benchmark job fails in under 10 seconds with no log file.
+To re-enable: either (a) a local MI355X node that mounts `/home` becomes available, or (b) the
+crontab is updated to use `/scratch`-based paths accessible from Austin. See `submit.sh` for
+the commented-out MI355X submission block with full details.
 
 ### Key design decisions
 
@@ -194,13 +200,15 @@ MM2_UPSTREAM_BINARY=~/minimap2-perf-ci/bin/minimap2-upstream-v2.24 \
 ~/work/minimap2/scripts/perf_ci/submit.sh
 ```
 
-**To build the upstream binary** (one-time — already done 2026-05-12, v2.24-r1122):
+**To build the upstream binary** (one-time, or after any upstream change):
 ```bash
 sbatch ~/work/minimap2/scripts/perf_ci/build_upstream.sh
 ```
 
-`build_upstream.sh` uses plain `make` with `--recurse-submodules` (the upstream branch has no
-CMakePresets.json). Output: `~/minimap2-perf-ci/bin/minimap2-upstream-v2.24`.
+`build_upstream.sh` clones from the `upstream/v2.24` branch (pure lh3/minimap2 v2.24, no AMD
+patches) and builds with plain `make`. Output: `~/minimap2-perf-ci/bin/minimap2-upstream-v2.24`.
+The binary is built from `upstream/v2.24` (commit `fe35e679`) — the `upstream_v2.24_with_benchmarking`
+branch was used previously but contains extra AMD commits and should be avoided for the baseline.
 
 **Auto-update behaviour**: `submit.sh` runs `git fetch + merge --ff-only` on both the pipeline
 checkout and the data repo before submitting any SLURM jobs.  The pipeline checkout is updated
@@ -212,6 +220,24 @@ fast-forwarded, `submit.sh` exits with an error before any jobs are submitted.
 ### Dashboard
 
 Results published to GitHub Pages: `https://ubiquitous-train-o3k1r99.pages.github.io/` (AMD org SSO required). Data branch: `perf-tracking-dashboard`. Dashboard code: `dashboard/` directory on that branch.
+
+**NVIDIA H100 competitive baselines** are displayed on the dashboard as bold solid horizontal lines
+for each preset. Data source: `knowledge/NVIDIA_h100_GPUvsCPU.pdf` (Prateek's report).
+Hardware: 8× H100 SXM5 / 128 CPU cores. Two lines per preset (wall-time view only):
+- **H100-box CPU (v2.30)**: lh3/minimap2 v2.30 + samtools sort, same 1% datasets we use.
+- **H100 GPU (Parabricks)**: pbrun minimap2 v4.7.0-1; includes ~18s fixed overhead (sort/markdup).
+
+| Preset | H100 CPU wall | H100 GPU wall |
+|--------|--------------|--------------|
+| map-hifi (601q) | 28.1s | 60.5s |
+| map-pb (1543q)  | 12.5s | 46.5s |
+| map-ont (512q)  | 61.1s | 153.0s |
+
+**Data capture alignment note**: Prateek used pre-built indexes to isolate alignment from indexing.
+Our nightly benchmarks pass the FASTA reference directly (minimap2 indexes on every run), so our
+wall times include indexing overhead (~14s for map-hifi). The H100 CPU line thus provides a
+slightly optimistic competitor reference. Correcting for this would require pre-building `.mmi`
+files in `benchmark_job.sh` and passing them as the reference argument.
 
 ### Filesystem layout
 

@@ -12,13 +12,15 @@
 set -euo pipefail
 
 BUILD_DIR="/tmp/upstream_build_${SLURM_JOB_ID}"
-DEST="/home/AMD/souchatt/minimap2-perf-ci/bin/minimap2-upstream-v2.24"
+DEST="${MM2_UPSTREAM_BINARY:-/home/AMD/souchatt/minimap2-perf-ci/bin/minimap2-upstream-v2.24}"
 
 echo "=== upstream v2.24 build: $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
 echo "Build dir: $BUILD_DIR"
+echo "Dest:      $DEST"
 
-# upstream_v2.24_with_benchmarking uses plain make (no CMakePresets.json).
-git clone --branch upstream_v2.24_with_benchmarking \
+# Clone from the pure upstream branch (no AMD patches or benchmarking scripts).
+# upstream/v2.24 tracks lh3/minimap2 v2.24 exactly; no CMakePresets.json, uses plain make.
+git clone --branch upstream/v2.24 \
     --recurse-submodules --shallow-submodules \
     git@github.com:AMD-AIOSS/minimap2.git "$BUILD_DIR"
 
