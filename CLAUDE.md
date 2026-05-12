@@ -162,7 +162,8 @@ nodes, install the crontab there and remove it from `-01` to avoid duplicate sub
 
 **⚠️ CRON CURRENTLY DISABLED (2026-05-11)** — cleared with `crontab -r` to avoid duplicate runs
 after three simultaneous jobs saturated the same GPU node and all hit the 8h time limit.
-Re-enable once the current manual run (job 298922) completes successfully.
+Re-enable once manual validation run 20260512T063652Z (jobs 299733–299736) completes successfully
+and `benchmark_history.json` shows `comparison_passed` with real upstream baseline data.
 
 The pipeline runs with `/home`-based overrides (input data, output, builds, logs all under
 `~/minimap2-perf-ci/`). This was set up as a fallback when `/scratch` was temporarily unavailable
@@ -194,13 +195,13 @@ MM2_UPSTREAM_BINARY=~/minimap2-perf-ci/bin/minimap2-upstream-v2.24 \
 ~/work/minimap2/scripts/perf_ci/submit.sh
 ```
 
-**To build the upstream binary** (one-time, any CPU-only SLURM node):
+**To build the upstream binary** (one-time — already done 2026-05-12, v2.24-r1122):
 ```bash
-git clone --branch upstream_v2.24_with_benchmarking git@github.com:AMD-AIOSS/minimap2.git /tmp/upstream_build
-cd /tmp/upstream_build && cmake --preset cpu-only && cmake --build --preset cpu-only -j$(nproc)
-mkdir -p ~/minimap2-perf-ci/bin
-cp /tmp/upstream_build/out/cpu-only/build/bin/minimap2 ~/minimap2-perf-ci/bin/minimap2-upstream-v2.24
+sbatch ~/work/minimap2/scripts/perf_ci/build_upstream.sh
 ```
+
+`build_upstream.sh` uses plain `make` with `--recurse-submodules` (the upstream branch has no
+CMakePresets.json). Output: `~/minimap2-perf-ci/bin/minimap2-upstream-v2.24`.
 
 **Auto-update behaviour**: `submit.sh` runs `git fetch + merge --ff-only` on both the pipeline
 checkout and the data repo before submitting any SLURM jobs.  The pipeline checkout is updated
@@ -233,7 +234,7 @@ Active layout (cron runs with `/home` overrides — see Cron setup above):
     preset_data/           full query sets per preset (map-hifi, map-pb, map-ont)
     preset_data_1pct/      1% subsets (used for nightly benchmarks)
     ref.fa                 GRCh38 no-alt reference (3 GB)
-  bin/minimap2-upstream-v2.24  pre-built upstream binary (NOT YET BUILT)
+  bin/minimap2-upstream-v2.24  pre-built upstream binary (built 2026-05-12, v2.24-r1122)
 ~/work/minimap2/           pipeline scripts checkout (perf-ci-pipeline branch)
 ~/work/minimap2-perf-tracking/  data repo (perf-tracking-dashboard branch)
 ```
