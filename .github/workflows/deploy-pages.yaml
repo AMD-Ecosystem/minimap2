@@ -1,0 +1,52 @@
+name: Deploy Performance Dashboard
+
+on:
+  push:
+    branches:
+      - perf-tracking-dashboard
+    paths:
+      - dashboard/**
+  workflow_dispatch:
+
+concurrency:
+  group: gh-pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout perf-tracking-dashboard
+        uses: actions/checkout@v4
+        with:
+          ref: perf-tracking-dashboard
+          fetch-depth: 1
+
+      - name: Push dashboard/ to gh-pages branch
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          # Fetch gh-pages if it exists, otherwise create it
+          git fetch origin gh-pages:gh-pages 2>/dev/null || true
+
+          # Checkout gh-pages (orphan-safe)
+          git checkout gh-pages 2>/dev/null || git checkout --orphan gh-pages
+
+          # Remove everything, copy only dashboard content
+          git rm -rf . --quiet 2>/dev/null || true
+          git checkout perf-tracking-dashboard -- dashboard/
+          mv dashboard/* .
+          rmdir dashboard
+
+          # Commit and push only if changed
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to dashboard — skipping push."
+          else
+            COMMIT=$(git rev-parse --short perf-tracking-dashboard)
+            git commit -m "gh-pages: sync dashboard from perf-tracking-dashboard@${COMMIT}"
+            git push origin gh-pages
+            echo "Deployed to https://ubiquitous-train-o3k1r99.pages.github.io/"
+          fi
