@@ -289,17 +289,30 @@ def _sync_status_to_ghpages(data_dir: Path, status_path: Path, message: str) -> 
 # ── Comparison status lookup ─────────────────────────────────────────────────
 
 def read_comparison_status(data_dir: Path, run_tag: str) -> str | None:
-    """Read comparison_status from benchmark_history.json for this run."""
+    """Read comparison_status from benchmark_history.json for this run.
+
+    benchmark_history.json has schema {"schema_version":…, "runs":[…]} where
+    each run has a "timestamp" field (ISO 8601, e.g. "2026-05-13T06:32:48Z").
+    run_tag is the submit timestamp (e.g. "20260513T054406Z") — same date, but
+    recorded minutes/hours before publish writes the run record.  Match on the
+    YYYYMMDD date portion.
+    """
     history_path = data_dir / "dashboard" / "benchmark_history.json"
     if not history_path.exists():
         return None
     try:
+        # run_tag format: 20260513T054406Z — extract YYYYMMDD
+        run_date = run_tag[:8]  # "20260513"
         with open(history_path) as f:
             history = json.load(f)
-        # history is a list of records; find one where run_tag matches
-        # (publish_job.sh sets run_tag in each record)
-        for record in reversed(history):
-            if record.get("run_tag") == run_tag:
+        runs = history if isinstance(history, list) else history.get("runs", [])
+        for record in reversed(runs):
+            if not isinstance(record, dict):
+                continue
+            ts = record.get("timestamp", "")
+            # timestamp format: "2026-05-13T..." — normalize to YYYYMMDD
+            ts_date = ts[:10].replace("-", "")  # "20260513"
+            if ts_date == run_date:
                 return record.get("comparison_status")
     except (json.JSONDecodeError, OSError, KeyError):
         pass
