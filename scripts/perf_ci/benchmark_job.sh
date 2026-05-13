@@ -41,12 +41,17 @@ SHARED_INPUT="${MM2_SHARED_INPUT:-/scratch/users/rocm-ls/minimap2/input}"
 SHARED_STAGING="${MM2_OUTPUT_DIR:-/scratch/users/rocm-ls/minimap2/perf_ci_output}/${RUN_TAG}/${PLATFORM}"
 UPSTREAM_BINARY="${MM2_UPSTREAM_BINARY:-/scratch/users/rocm-ls/minimap2/bin/minimap2-upstream-v2.24}"
 
+# Dataset subdirectory under SHARED_INPUT (override via MM2_DATASET to run
+# heavier 10% or full-dataset runs: MM2_DATASET=preset_data_10pct).
+DATASET_SUBDIR="${MM2_DATASET:-preset_data_1pct}"
+
 # Local (node-local) temp — fast I/O for benchmarks
 LOCAL_DIR="/tmp/mm2_bench_${SLURM_JOB_ID}"
 LOCAL_INPUT="$LOCAL_DIR/input"
 LOCAL_OUTPUT="$LOCAL_DIR/output"
 
-AMD_BINARY="$REPO_DIR/out/release-${GPU_ARCH}/build/bin/minimap2"
+# Single multi-arch binary built by build_job (gfx942;gfx950 in one pass).
+AMD_BINARY="$REPO_DIR/out/release/build/bin/minimap2"
 GPU_CFG="$REPO_DIR/configs/gpu_config.json"
 # Use the pipeline checkout's scripts — they may be newer than the cloned
 # source branch and are always compatible with this benchmark_job.sh.
@@ -62,7 +67,11 @@ else
     echo "Multi-preset mode: ${ALL_PRESETS[*]}"
 fi
 N_TIMING_RUNS=5
-N_THREADS=3
+# GPU modes run at this thread count (matches --cpus-per-task=8, SMT gives 16 logical).
+GPU_THREADS=16
+# CPU thread sweep: one benchmark per count, stored as cpu_t<N> in history.
+# Upstream baseline is also swept at the same thread counts.
+CPU_THREAD_COUNTS=(1 16 32 64)
 
 declare -A PRESET_QUERY
 PRESET_QUERY["map-hifi"]="map-hifi/HG02486.m64076_200211_192227.dc.q20.fastq"
@@ -120,7 +129,7 @@ for preset in "${PRESETS[@]}"; do
     dest_dir="$LOCAL_INPUT/$(dirname "$qfile")"
     mkdir -p "$dest_dir"
     echo "  Copying $preset query ..."
-    cp "$SHARED_INPUT/preset_data_1pct/$qfile" "$LOCAL_INPUT/$qfile"
+    cp "$SHARED_INPUT/$DATASET_SUBDIR/$qfile" "$LOCAL_INPUT/$qfile"
 done
 
 echo "Input copy done: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -129,17 +138,78 @@ echo "Input copy done: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 echo ""
 echo "--- Running AMD fork benchmarks ---"
 
+# merge_thread_results: combine per-thread-count all_mode_results.json files into
+# a single JSON at the preset output dir, renaming cpu_mt → cpu_t<N> for each.
+# Also emits a merged all_mode_results.json that publish_job.sh / append_benchmark_record.py
+# can consume directly.
+merge_thread_results() {
+    local outdir="$1"; shift
+    local scratch_dirs=("$@")
+    python3 - "$outdir" "${scratch_dirs[@]}" <<'PYEOF'
+import json, sys, os
+from pathlib import Path
+
+outdir = Path(sys.argv[1])
+scratch_dirs = [Path(d) for d in sys.argv[2:]]
+
+merged = {"modes": {}}
+for scratch in scratch_dirs:
+    src = scratch / "all_mode_results.json"
+    if not src.exists():
+        continue
+    with open(src) as f:
+        data = json.load(f)
+    # Rename cpu_mt → cpu_t<N> using the thread count embedded in the dir name
+    n = scratch.name  # e.g. "t16"
+    for key, val in data.get("modes", {}).items():
+        new_key = f"cpu_{n}" if key == "cpu_mt" else key
+        merged["modes"][new_key] = val
+    # Preserve top-level metadata from the first non-empty file
+    for k in ("ref", "query", "output_dir", "n_runs"):
+        if k not in merged and k in data:
+            merged[k] = data[k]
+
+# Update output_dir to the merged location
+merged["output_dir"] = str(outdir)
+
+out_path = outdir / "all_mode_results.json"
+with open(out_path, "w") as f:
+    json.dump(merged, f, indent=2)
+    f.write("\n")
+print(f"  Merged {len(merged['modes'])} modes → {out_path}")
+PYEOF
+}
+
 for preset in "${PRESETS[@]}"; do
     qfile="${PRESET_QUERY[$preset]}"
     outdir="$LOCAL_OUTPUT/amd/$preset"
     mkdir -p "$outdir"
 
     echo ""
-    echo "  [$preset] AMD fork — all modes except gpu_both variants ..."
-    # gpu_both has a known intermittent crash on amd-integration-2.24 — excluded.
-    # Mode names: amd-integration-2.24 uses cpu_mt/gpu_chain/gpu_align (pre-PR#59).
-    # gpu_chain_t1/gpu_align_t1 are post-PR#59 names not yet on this branch;
-    # they are intentionally omitted until PR#59 merges.
+    echo "  [$preset] AMD fork — CPU thread sweep (${CPU_THREAD_COUNTS[*]} threads) ..."
+    cpu_scratch_dirs=()
+    for t in "${CPU_THREAD_COUNTS[@]}"; do
+        scratch="$LOCAL_OUTPUT/amd_scratch/$preset/t${t}"
+        mkdir -p "$scratch"
+        python3 "$SCRIPTS/generate_all_mode_benchmark_data.py" \
+            --ref "$LOCAL_INPUT/ref.fa" \
+            --query "$LOCAL_INPUT/$qfile" \
+            --binary "$AMD_BINARY" \
+            --skip-build \
+            -p "$preset" \
+            -n "$N_TIMING_RUNS" \
+            -t "$t" \
+            --skip-gpu \
+            --export-json \
+            --modes cpu_mt \
+            -o "$scratch" \
+            || echo "  WARNING: [$preset] cpu_t${t} exited non-zero"
+        cpu_scratch_dirs+=("$scratch")
+    done
+
+    echo "  [$preset] AMD fork — cpu_t1 (single-threaded fixed mode) ..."
+    scratch_t1="$LOCAL_OUTPUT/amd_scratch/$preset/t1_fixed"
+    mkdir -p "$scratch_t1"
     python3 "$SCRIPTS/generate_all_mode_benchmark_data.py" \
         --ref "$LOCAL_INPUT/ref.fa" \
         --query "$LOCAL_INPUT/$qfile" \
@@ -147,18 +217,38 @@ for preset in "${PRESETS[@]}"; do
         --skip-build \
         -p "$preset" \
         -n "$N_TIMING_RUNS" \
-        -t "$N_THREADS" \
+        -t 1 \
+        --skip-gpu \
+        --export-json \
+        --modes cpu_t1 \
+        -o "$outdir" \
+        || echo "  WARNING: [$preset] cpu_t1 exited non-zero"
+
+    echo "  [$preset] AMD fork — GPU modes (t=${GPU_THREADS}) ..."
+    # gpu_both has a known intermittent crash on amd-integration-2.24 — excluded.
+    # gpu_chain_t1/gpu_align_t1 are post-PR#59 names; omitted until PR#59 merges.
+    python3 "$SCRIPTS/generate_all_mode_benchmark_data.py" \
+        --ref "$LOCAL_INPUT/ref.fa" \
+        --query "$LOCAL_INPUT/$qfile" \
+        --binary "$AMD_BINARY" \
+        --skip-build \
+        -p "$preset" \
+        -n "$N_TIMING_RUNS" \
+        -t "$GPU_THREADS" \
         --gpu-cfg "$GPU_CFG" \
         --export-json \
-        --modes cpu_mt cpu_t1 gpu_chain gpu_align \
+        --modes gpu_chain gpu_align \
         -o "$outdir" \
-        || echo "  WARNING: [$preset] benchmark exited non-zero (some modes may have failed — results still staged)"
+        || echo "  WARNING: [$preset] GPU modes exited non-zero (results still staged)"
+
+    echo "  [$preset] Merging CPU thread-sweep results ..."
+    merge_thread_results "$outdir" "${cpu_scratch_dirs[@]}"
 done
 
 # ── Upstream baseline benchmarks (if binary available) ───────────────────────
 if [[ -x "$UPSTREAM_BINARY" ]]; then
     echo ""
-    echo "--- Running upstream v2.24 baseline (cpu_t1 only) ---"
+    echo "--- Running upstream v2.24 baseline (CPU thread sweep: ${CPU_THREAD_COUNTS[*]}) ---"
 
     for preset in "${PRESETS[@]}"; do
         qfile="${PRESET_QUERY[$preset]}"
@@ -166,7 +256,7 @@ if [[ -x "$UPSTREAM_BINARY" ]]; then
         mkdir -p "$outdir"
 
         echo ""
-        echo "  [$preset] upstream baseline ..."
+        echo "  [$preset] upstream — cpu_t1 (fixed single-threaded mode) ..."
         python3 "$SCRIPTS/generate_all_mode_benchmark_data.py" \
             --ref "$LOCAL_INPUT/ref.fa" \
             --query "$LOCAL_INPUT/$qfile" \
@@ -179,7 +269,34 @@ if [[ -x "$UPSTREAM_BINARY" ]]; then
             --skip-gpu \
             --export-json \
             -o "$outdir" \
-            || echo "  WARNING: [$preset] upstream baseline exited non-zero"
+            || echo "  WARNING: [$preset] upstream cpu_t1 exited non-zero"
+
+        echo "  [$preset] upstream — CPU thread sweep ..."
+        cpu_scratch_dirs=()
+        for t in "${CPU_THREAD_COUNTS[@]}"; do
+            [[ "$t" -eq 1 ]] && continue  # cpu_t1 already captured above
+            scratch="$LOCAL_OUTPUT/upstream_scratch/$preset/t${t}"
+            mkdir -p "$scratch"
+            python3 "$SCRIPTS/generate_all_mode_benchmark_data.py" \
+                --ref "$LOCAL_INPUT/ref.fa" \
+                --query "$LOCAL_INPUT/$qfile" \
+                --binary "$UPSTREAM_BINARY" \
+                --skip-build \
+                -p "$preset" \
+                --modes cpu_mt \
+                -n "$N_TIMING_RUNS" \
+                -t "$t" \
+                --skip-gpu \
+                --export-json \
+                -o "$scratch" \
+                || echo "  WARNING: [$preset] upstream cpu_t${t} exited non-zero"
+            cpu_scratch_dirs+=("$scratch")
+        done
+
+        if [[ ${#cpu_scratch_dirs[@]} -gt 0 ]]; then
+            echo "  [$preset] Merging upstream thread-sweep results ..."
+            merge_thread_results "$outdir" "${cpu_scratch_dirs[@]}"
+        fi
     done
 else
     echo ""

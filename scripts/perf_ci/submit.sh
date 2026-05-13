@@ -71,6 +71,37 @@ git -C "$DATA_DIR" fetch origin
 git -C "$DATA_DIR" merge --ff-only origin/perf-tracking-dashboard \
     || { echo "WARNING: data repo cannot be fast-forwarded — publish_job will reset --hard anyway"; }
 
+# ── Commit-dedup check ────────────────────────────────────────────────────────
+# Resolve the current HEAD of the source branch without cloning (ls-remote).
+# If benchmark_history.json already contains a record for that commit + platform,
+# skip the run to avoid wasting GPU node hours on repeated commits.
+# Pass --force to override (e.g. for a rerun after a failed publish).
+FORCE_RUN="${MM2_FORCE_RUN:-0}"
+SOURCE_COMMIT=$(git ls-remote "$MM2_REMOTE" "refs/heads/$MM2_BRANCH" 2>/dev/null | awk '{print substr($1,1,7)}')
+if [[ -n "$SOURCE_COMMIT" && "$FORCE_RUN" != "1" ]]; then
+    HISTORY_FILE="$DATA_DIR/dashboard/benchmark_history.json"
+    if [[ -f "$HISTORY_FILE" ]]; then
+        EXISTING=$(python3 - <<EOF
+import json, sys
+with open("$HISTORY_FILE") as f:
+    h = json.load(f)
+runs = h.get("runs", [])
+commit = "$SOURCE_COMMIT"
+match = [r for r in runs if r.get("git_commit","").startswith(commit) or commit.startswith(r.get("git_commit",""))]
+print("yes" if match else "no")
+EOF
+        )
+        if [[ "$EXISTING" == "yes" ]]; then
+            echo "SKIP: commit $SOURCE_COMMIT already in benchmark_history.json."
+            echo "  Set MM2_FORCE_RUN=1 to rerun anyway."
+            exit 0
+        fi
+    fi
+    echo "Source commit: $SOURCE_COMMIT (not yet in history — proceeding)"
+else
+    [[ "$FORCE_RUN" == "1" ]] && echo "MM2_FORCE_RUN=1: skipping dedup check" || true
+fi
+
 RUN_TAG="$(date -u +%Y%m%dT%H%M%SZ)"
 
 # Per-run clone directory — built fresh by build_job, consumed by benchmark_jobs,
@@ -89,7 +120,9 @@ echo "Remote:    $MM2_REMOTE  branch: $MM2_BRANCH"
 echo "Clone dir: $CLONE_DIR"
 echo "Data repo: $DATA_DIR"
 
-COMMON_EXPORT="MM2_REPO_DIR=${CLONE_DIR},MM2_DATA_DIR=${DATA_DIR},MM2_RUN_TAG=${RUN_TAG},MM2_UPSTREAM_BINARY=${UPSTREAM_BINARY},MM2_REMOTE=${MM2_REMOTE},MM2_BRANCH=${MM2_BRANCH},MM2_PIPELINE_DIR=${PIPELINE_DIR},MM2_SHARED_INPUT=${SHARED_INPUT},MM2_OUTPUT_DIR=${OUTPUT_DIR}"
+DATASET_SUBDIR="${MM2_DATASET:-preset_data_1pct}"
+
+COMMON_EXPORT="MM2_REPO_DIR=${CLONE_DIR},MM2_DATA_DIR=${DATA_DIR},MM2_RUN_TAG=${RUN_TAG},MM2_UPSTREAM_BINARY=${UPSTREAM_BINARY},MM2_REMOTE=${MM2_REMOTE},MM2_BRANCH=${MM2_BRANCH},MM2_PIPELINE_DIR=${PIPELINE_DIR},MM2_SHARED_INPUT=${SHARED_INPUT},MM2_OUTPUT_DIR=${OUTPUT_DIR},MM2_DATASET=${DATASET_SUBDIR}"
 
 # MI355X nodes are in Austin CCS; they cannot access /home NFS but CAN access /scratch.
 # These overrides route MI355X jobs to /scratch paths that are Austin-accessible.

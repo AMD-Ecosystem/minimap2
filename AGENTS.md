@@ -40,3 +40,27 @@ For architecture details, see [`docs/ARCHITECTURE_GUIDE.md`](./docs/ARCHITECTURE
 | Scripts | [`scripts/README.md`](./scripts/README.md) |
 | Staged CLI tools | [`cli/README.md`](./cli/README.md) |
 | Versioning | [`docs/VERSIONING.md`](./docs/VERSIONING.md) |
+| Nightly perf CI pipeline | [`CLAUDE.md`](./CLAUDE.md) — pipeline scripts, env vars, cron setup, dashboard |
+
+## Nightly performance CI pipeline
+
+The pipeline tracks wall-time performance across presets and GPU platforms nightly. Key scripts are under `scripts/perf_ci/`. See [`CLAUDE.md`](./CLAUDE.md) for full details.
+
+**Build commands (from `CLAUDE.md`):**
+```bash
+# Standard GPU build (auto-detects arch)
+cmake --preset amd-default && cmake --build --preset amd-default -j$(nproc)
+
+# Release build for MI300X (gfx942)
+cmake --preset release-gfx942 && cmake --build --preset release-gfx942 -j$(nproc)
+```
+
+**Pipeline entry point:** `scripts/perf_ci/submit.sh` (cron on `ctr2-alola-login-01`).
+
+**Dashboard:** https://ubiquitous-train-o3k1r99.pages.github.io/ (AMD SSO required).
+
+**When working on pipeline scripts**, note:
+- `benchmark_job.sh` runs CPU thread sweep (t1/t16/t32/t64) + GPU modes per preset
+- `append_benchmark_record.py` maps mode names from `all_mode_results.json` → `benchmark_history.json`
+- Dataset size is controlled via `MM2_DATASET` env var (default: `preset_data_1pct`)
+- Skip redundant runs: `submit.sh` checks if the source commit is already in history; set `MM2_FORCE_RUN=1` to override

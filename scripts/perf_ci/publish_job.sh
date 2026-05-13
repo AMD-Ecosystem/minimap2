@@ -150,7 +150,7 @@ else
 Automated nightly performance tracking run.
 Platforms with results: ${PLATFORMS_STR}
 Presets: map-hifi, map-pb, map-ont
-Modes: cpu_t1, cpu_t3, gpu_chain, gpu_align, gpu_both
+Modes: cpu_t1, cpu_t16, cpu_t32, cpu_t64, gpu_chain, gpu_align
 
 Co-Authored-By: Claude Sonnet 4 <noreply@anthropic.com>"
 

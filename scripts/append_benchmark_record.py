@@ -92,13 +92,20 @@ _DEFAULT_HISTORY_FILE = Path(__file__).resolve().parent.parent / "dashboard" / "
 # The upstream baseline run uses mode name "cpu_t1" in the upstream all_mode_results.json;
 # we store it as "upstream_t1" to distinguish it from the AMD fork cpu_t1.
 AMD_MODE_MAP = {
-    # Pre-PR#59 keys (kept for existing history records)
-    "cpu_t1":    "cpu_t1",
-    "cpu_t3":    "cpu_t3",
+    # CPU single-threaded (always emitted by generate_all_mode_benchmark_data.py --modes cpu_t1)
+    "cpu_t1":  "cpu_t1",
+    # CPU multi-threaded sweep: benchmark_job emits these after merging per-thread scratch dirs.
+    # Thread counts currently benchmarked: 16, 32, 64 (CPU_THREAD_COUNTS in benchmark_job.sh).
+    "cpu_t16": "cpu_t16",
+    "cpu_t32": "cpu_t32",
+    "cpu_t64": "cpu_t64",
+    # Legacy cpu_t3 key (kept for existing history records from earlier pipeline runs)
+    "cpu_t3":  "cpu_t3",
+    # GPU modes — pre-PR#59 naming (kept for existing history records)
     "gpu_chain": "gpu_chain",
     "gpu_align": "gpu_align",
     "gpu_both":  "gpu_both",
-    # Post-PR#59 keys (generate_all_mode_benchmark_data.py now emits these)
+    # GPU modes — post-PR#59 naming (t1 and tN variants)
     "gpu_chain_t1": "gpu_chain_t1",
     "gpu_chain_t3": "gpu_chain_t3",
     "gpu_align_t1": "gpu_align_t1",
@@ -108,7 +115,12 @@ AMD_MODE_MAP = {
 }
 
 UPSTREAM_MODE_MAP = {
-    "cpu_t1": "upstream_t1",
+    # Single-threaded baseline (stored separately from AMD cpu_t1 to distinguish sources)
+    "cpu_t1":  "upstream_t1",
+    # Multi-threaded upstream baselines from the thread sweep
+    "cpu_t16": "upstream_t16",
+    "cpu_t32": "upstream_t32",
+    "cpu_t64": "upstream_t64",
 }
 
 QUERY_COUNTS = {
