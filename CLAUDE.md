@@ -94,17 +94,31 @@ python3 scripts/generate_profiling_report.py \
 
 ## Nightly Performance CI Pipeline
 
-Automated nightly pipeline for tracking performance across GPU hardware over time. Goal: observe wall-time and correctness changes across presets (map-hifi, map-pb, map-ont), modes (cpu_t1, cpu_t3, gpu_chain, gpu_align, gpu_both), and platforms (MI300X; MI355X disabled — see below) as commits land on `amd-integration-2.24`.
+Automated nightly pipeline for tracking performance across GPU hardware over time. Goal: observe wall-time and correctness changes across presets (map-hifi, map-pb, map-ont), modes (cpu_t1, cpu_t3, gpu_chain, gpu_align, gpu_both), and platforms (MI300X, MI355X) as commits land on `amd-integration-2.24`.
 
 ### Pipeline overview
 
-```
+```text
 scripts/perf_ci/submit.sh  (cron on ctr2-alola-login-01)
-  └─ build_job.sh   (CPU node)   fresh clone of amd-integration-2.24, builds gfx942 + gfx950
-       └─ benchmark_job.sh [mi300x]  GPU node: all-mode benchmarks + upstream v2.24 baseline + correctness comparison
-            └─ publish_job.sh        CPU node (afterany): merges into benchmark_history.json,
-                                     pushes perf-tracking-dashboard, syncs gh-pages, cleans clone
+  ├─ build_job.sh [mi300x]  (CPU node)   fresh clone, builds gfx942
+  ├─ build_job.sh [mi355x]  (CPU node)   fresh clone into /scratch, builds gfx950
+  ├─ benchmark_job.sh [mi300x, map-hifi]  }
+  ├─ benchmark_job.sh [mi300x, map-pb]    }  GPU nodes: parallel per-preset
+  ├─ benchmark_job.sh [mi300x, map-ont]   }  benchmarks + upstream baseline +
+  ├─ benchmark_job.sh [mi355x, map-hifi]  }  correctness comparison
+  ├─ benchmark_job.sh [mi355x, map-pb]    }
+  ├─ benchmark_job.sh [mi355x, map-ont]   }
+  └─ publish_job.sh  (CPU node, afterany all 6 bench jobs)
+       merges into benchmark_history.json, pushes perf-tracking-dashboard,
+       syncs gh-pages, cleans clone
 ```
+
+**Per-preset parallelism (2026-05-13)**: `submit.sh` now submits 3 MI300X + 3 MI355X bench jobs
+simultaneously (one per preset), reducing wall-clock latency from ~8h to ~3h. `benchmark_job.sh`
+runs in single-preset mode when `MM2_PRESET` env var is set; without it runs all three sequentially
+(backward-compatible for manual/debug use). The `.jobs` file now has 9 entries: 2 build, 6 bench,
+1 publish. `publish_job.sh` aggregates comparison status from per-preset
+`comparison/<preset>/status.txt` files with fallback to legacy single `comparison/status.txt`.
 
 **MI355X re-enabled (2026-05-12)**: All `gfx950-mi355x` SLURM nodes (`smci355-ccs-aus-n*`) are in
 Austin CCS and do not mount `/home`, but `/scratch` is accessible from Austin. The pipeline now
@@ -125,7 +139,8 @@ from `upstream/v2.24` by job 299808).
 - **cmake on compute nodes via LMOD**: cmake is not in the default PATH for non-interactive SLURM jobs on this cluster. `build_job.sh` activates it with `source /usr/share/lmod/lmod/init/bash && module load cmake`. Using `/etc/profile.d/lmod.sh` does not work because it's `/bin/sh` and cannot define bash functions.
 - **Quanta node exclusion**: All quanta nodes are excluded from `build_job.sh` via `#SBATCH --exclude` because they have poor GitHub connectivity and slow NFS, causing git clone to take >20 min or fail.
 - **Non-fatal benchmark failures**: Each `generate_all_mode_benchmark_data.py` call in `benchmark_job.sh` is followed by `|| echo "WARNING: ..."` so that a crash in one mode (e.g., `gpu_both` intermittent crash — see Known Issues) does not abort the job before partial results are copied to shared staging.
-- **Correctness comparison**: `benchmark_job.sh` runs `compare_benchmark_data.py` after each platform's benchmarks complete, comparing all AMD modes against the upstream v2.24 baseline. Results are staged as `comparison/<preset>/comparison.json` + `comparison/status.txt`. The `comparison_status` field in `benchmark_history.json` records per-run pass/fail.
+- **Correctness comparison**: `benchmark_job.sh` runs `compare_benchmark_data.py` after each platform's benchmarks complete, comparing all AMD modes against the upstream v2.24 baseline. Results are staged as `comparison/<preset>/comparison.json` + `comparison/<preset>/status.txt`. In parallel mode, each of the 6 bench jobs writes its own per-preset status file; `publish_job.sh` aggregates them. The `comparison_status` field in `benchmark_history.json` records per-run pass/fail.
+- **Output validation**: `monitor_pipeline.py` checks `$output_dir/$run_tag/$platform/amd/$preset/all_mode_results.json` exists after each bench job COMPLETED. If missing, synthetic state `OUTPUT_MISSING` (terminal) is set. This catches jobs that exit 0 but produced no data (the `|| echo "WARNING:"` pattern swallows errors in `benchmark_job.sh`).
 - **Pipeline auto-update uses its own branch**: `submit.sh` detects the pipeline checkout's current branch with `git rev-parse --abbrev-ref HEAD` and merges `origin/<that branch>` — not `MM2_BRANCH`. During development, the pipeline checkout may be on `perf-ci-pipeline`; in production it should be on `amd-integration-2.24`.
 - **Atomic history writes**: `append_benchmark_record.py` writes to a temp file then `os.replace()` to prevent partial JSON on crash.
 - **cpu_mt vs cpu_t3 mode naming**: `generate_all_mode_benchmark_data.py` accepts `cpu_mt` as the CLI argument (generic name) but exports JSON data under the key `cpu_t<N>` (e.g. `cpu_t3` for 3 threads). `benchmark_job.sh` must pass `--modes cpu_mt`; `append_benchmark_record.py`'s `AMD_MODE_MAP` must map `cpu_t3` (the JSON key). Passing `cpu_t3` to `--modes` is an invalid choice and causes silent benchmark failure.
@@ -135,10 +150,11 @@ from `upstream/v2.24` by job 299808).
 
 | Script | Purpose |
 |--------|---------|
-| `scripts/perf_ci/submit.sh` | Cron entry point — submits SLURM pipeline, defines per-run `CLONE_DIR` |
+| `scripts/perf_ci/submit.sh` | Cron entry point — submits SLURM pipeline (2+6+1 jobs), writes `.jobs` file |
 | `scripts/perf_ci/build_job.sh` | Fresh clone + cmake build for gfx942 and gfx950 |
-| `scripts/perf_ci/benchmark_job.sh` | All-mode benchmarks + upstream baseline + correctness comparison |
-| `scripts/perf_ci/publish_job.sh` | Merges results into `benchmark_history.json`, syncs gh-pages, removes clone |
+| `scripts/perf_ci/benchmark_job.sh` | Single-preset or all-preset benchmarks + upstream baseline + correctness comparison |
+| `scripts/perf_ci/publish_job.sh` | Aggregates per-preset comparison status, merges into history, syncs gh-pages |
+| `scripts/perf_ci/monitor_pipeline.py` | Polls SLURM states, validates output files, pushes pipeline_status.json to gh-pages |
 | `scripts/append_benchmark_record.py` | Merges per-preset JSON outputs + comparison results into history |
 | `scripts/benchmark_compare.py` | Ad-hoc per-branch comparison (Prateek's script): clone + Docker + compare |
 | `scripts/submit_benchmark.sh` | sbatch wrapper for `benchmark_compare.py` |
@@ -223,23 +239,45 @@ fast-forwarded, `submit.sh` exits with an error before any jobs are submitted.
 
 Results published to GitHub Pages: `https://ubiquitous-train-o3k1r99.pages.github.io/` (AMD org SSO required). Data branch: `perf-tracking-dashboard`. Dashboard code: `dashboard/` directory on that branch.
 
-**NVIDIA H100 competitive baselines** are displayed on the dashboard as bold solid horizontal lines
-for each preset. Data source: `knowledge/NVIDIA_h100_GPUvsCPU.pdf` (Prateek's report).
-Hardware: 8× H100 SXM5 / 128 CPU cores. Two lines per preset (wall-time view only):
-- **H100-box CPU (v2.30)**: lh3/minimap2 v2.30 + samtools sort, same 1% datasets we use.
-- **H100 GPU (Parabricks)**: pbrun minimap2 v4.7.0-1; includes ~18s fixed overhead (sort/markdup).
+**Dashboard v2 (2026-05-13)**: Three-tab layout (Wall Time | Speedup | Stage Breakdown).
+Clickable commit data points open the GitHub commit page. Pipeline status panel (collapsible chevron)
+shows per-preset job states with `OUTPUT_MISSING` synthetic state for silent failures.
+Speedup tab has three sections: AMD speedup ladder over time, cross-platform absolute wall time,
+and GPU vs CPU t32 efficiency comparison. NVIDIA data is embedded as static JS constants with
+placeholder CPU t1 values (marked `estimated_t1: true` — update when Prateek provides actuals).
 
-| Preset | H100 CPU wall | H100 GPU wall |
-|--------|--------------|--------------|
+**NVIDIA H100 competitive data** (from Prateek's 2026-05-13 revised report, 8× H100 SXM5, 128 CPU cores).
+Embedded in `dashboard/index.html` as `const NVIDIA = {...}`. Full-dataset numbers:
+
+| Preset | H100 CPU t1 | H100 CPU t32 | H100 GPU (Parabricks) |
+|--------|------------|-------------|----------------------|
+| map-hifi (63K q) | ~1920s (est) | 119s | 115s |
+| map-ont (52K q)  | ~6720s (est) | 516s | 757s |
+| map-pb (154K q)  | ~1140s (est) | 73s  | n/a (preset mismatch) |
+
+1% subset numbers (same dataset scale as AMD nightly runs):
+
+| Preset | H100 CPU | H100 GPU (Parabricks) |
+|--------|---------|----------------------|
 | map-hifi (601q) | 28.1s | 60.5s |
 | map-pb (1543q)  | 12.5s | 46.5s |
 | map-ont (512q)  | 61.1s | 153.0s |
 
-**Data capture alignment note**: Prateek used pre-built indexes to isolate alignment from indexing.
-Our nightly benchmarks pass the FASTA reference directly (minimap2 indexes on every run), so our
-wall times include indexing overhead (~14s for map-hifi). The H100 CPU line thus provides a
-slightly optimistic competitor reference. Correcting for this would require pre-building `.mmi`
-files in `benchmark_job.sh` and passing them as the reference argument.
+**Key competitive finding**: NVIDIA GPU (Parabricks v4.7.0-1) beats CPU t3 by 3–6.5× but is
+*slower* than CPU t32 for map-ont and map-pb. AMD's relevant competitive target is CPU t32.
+map-pb is not cross-platform comparable (Parabricks uses map-pbmm2 preset with different scoring).
+
+**Data capture alignment note**: Prateek used pre-built indexes; our nightly benchmarks re-index
+every run (~14s overhead for map-hifi). H100 CPU line is slightly optimistic vs AMD wall times.
+Phase 2 work will add pre-built `.mmi` indexing correction to equalize this.
+
+**Per-stage instrumentation — AMD fork only**: The seed / chain / align stage timing breakdown
+(`seed_s`, `chain_s`, `align_s` in `benchmark_history.json`) is a capability introduced in the
+AMD port as part of the modular architecture (ROCm/HIP refactor). Neither comparison target has it:
+- **Upstream lh3/minimap2 v2.24** — monolithic; stage fields are absent/zero in `upstream_t1` records.
+- **NVIDIA Clara Parabricks** — closed-source; only wall time is reported.
+The dashboard stage breakdown chart therefore filters out `upstream_t1` and any non-AMD mode.
+Any cross-tool comparison must use wall time only; per-stage analysis applies only to AMD fork runs.
 
 ### Filesystem layout
 
