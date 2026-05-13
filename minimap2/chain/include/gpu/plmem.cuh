@@ -184,6 +184,7 @@ typedef struct mm_gpu_chain_ctx_s {
 	size_t max_anchors_per_batch;
 	int max_reads_per_batch;
 	int min_n_anchors;
+	size_t target_batch_anchors;  // Auto-derived optimal batch size for accumulation
 
 	// Device info captured once at init (formerly ~5 redundant
 	// cudaGetDeviceProperties calls in plmem.cu). hipGetDevicePropertiesR0600

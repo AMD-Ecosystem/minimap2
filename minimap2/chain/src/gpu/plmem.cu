@@ -831,6 +831,31 @@ void plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 	ctx->max_reads_per_batch = resolved_max_read;
 	ctx->min_n_anchors = min_anchors_local;
 
+	// Heuristic: Derive optimal batch size from max_total_n and micro_batch
+	// Each host batch should accumulate max_total_n / micro_batch anchors
+	// to saturate the GPU when micro_batch host batches are aggregated
+
+	// Validate micro_batch to prevent division by zero
+	if (ctx->score_config.micro_batch <= 0) {
+		mm_log_warn("Invalid micro_batch (%d), defaulting to 1",
+			ctx->score_config.micro_batch);
+		ctx->score_config.micro_batch = 1;
+	}
+
+	ctx->target_batch_anchors = resolved_max_total_n / ctx->score_config.micro_batch;
+
+	// Enforce minimum threshold to prevent starvation with pathological configs
+	if (ctx->target_batch_anchors < 1000) {
+		mm_log_warn("Auto-derived target_batch_anchors (%zu) too small, using minimum 1000",
+			ctx->target_batch_anchors);
+		ctx->target_batch_anchors = 1000;
+	}
+
+#ifdef DEBUG_PRINT
+	mm_gpu_log_info("Auto-derived target_batch_anchors: %zu (max_total_n=%zu, micro_batch=%d)",
+		ctx->target_batch_anchors, resolved_max_total_n, ctx->score_config.micro_batch);
+#endif
+
 	// Optional out-params: preserved so existing tests can read sizing without
 	// going through the getters. NULL = uninterested.
 	if (max_total_n_) *max_total_n_ = resolved_max_total_n;

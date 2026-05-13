@@ -740,6 +740,11 @@ extern "C" int gpu_chain_ctx_min_n(const gpu_chain_ctx_t* ctx)
 {
 	return ctx ? ctx->min_n_anchors : 0;
 }
+extern "C" size_t gpu_chain_ctx_target_batch_anchors(const gpu_chain_ctx_t* ctx)
+{
+	// Return auto-derived value, or SIZE_MAX for CPU mode
+	return ctx ? ctx->target_batch_anchors : SIZE_MAX;
+}
 extern "C" int gpu_chain_ctx_n_workers(const gpu_chain_ctx_t* ctx)
 {
 	return ctx ? ctx->n_workers : 0;

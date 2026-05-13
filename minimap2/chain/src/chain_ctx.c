@@ -139,6 +139,11 @@ int gpu_chain_ctx_min_n(const gpu_chain_ctx_t* ctx)
 	(void)ctx;
 	return 0;
 }
+size_t gpu_chain_ctx_target_batch_anchors(const gpu_chain_ctx_t* ctx)
+{
+	(void)ctx;
+	return SIZE_MAX;
+}
 int gpu_chain_ctx_n_workers(const gpu_chain_ctx_t* ctx)
 {
 	(void)ctx;

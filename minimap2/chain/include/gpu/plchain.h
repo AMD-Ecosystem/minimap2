@@ -111,6 +111,7 @@ void gpu_chain_finish(gpu_chain_ctx_t* ctx, const mm_idx_t* mi,
 size_t gpu_chain_ctx_max_anchors(const gpu_chain_ctx_t* ctx);
 int gpu_chain_ctx_max_reads(const gpu_chain_ctx_t* ctx);
 int gpu_chain_ctx_min_n(const gpu_chain_ctx_t* ctx);
+size_t gpu_chain_ctx_target_batch_anchors(const gpu_chain_ctx_t* ctx);
 int gpu_chain_ctx_n_workers(const gpu_chain_ctx_t* ctx);
 int gpu_chain_ctx_n_threads(const gpu_chain_ctx_t* ctx);
 
