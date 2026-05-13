@@ -168,3 +168,20 @@ echo "  tail -f $MI355X_SCRATCH_LOG/build_mi355x_${MI355X_BUILD_JOB}.log"
 echo "  tail -f $LOG_DIR/bench_mm2-bench-mi300x_${MI300X_JOB}.log"
 echo "  tail -f $MI355X_SCRATCH_LOG/bench_mm2-bench-mi355x_${MI355X_JOB}.log"
 echo "  tail -f $LOG_DIR/publish_${PUBLISH_JOB}.log"
+
+# ── Write .jobs file for monitor_pipeline.py ─────────────────────────────────
+JOBS_FILE="${LOG_DIR}/${RUN_TAG}.jobs"
+cat > "$JOBS_FILE" <<EOF
+RUN_TAG=${RUN_TAG}
+DATA_DIR=${DATA_DIR}
+build_mi300x=${BUILD_JOB}
+build_mi355x=${MI355X_BUILD_JOB}
+bench_mi300x=${MI300X_JOB}
+bench_mi355x=${MI355X_JOB}
+publish=${PUBLISH_JOB}
+EOF
+echo ""
+echo "Jobs file written: $JOBS_FILE"
+echo ""
+echo "To monitor live status and push to dashboard (run in a tmux window):"
+echo "  python3 $PIPELINE_DIR/scripts/perf_ci/monitor_pipeline.py $JOBS_FILE"
