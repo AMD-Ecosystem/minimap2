@@ -26,27 +26,48 @@ SSH disconnects.
 import argparse
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 TERMINAL = frozenset([
     "COMPLETED", "FAILED", "CANCELLED", "TIMEOUT",
-    "NODE_FAIL", "OUT_OF_MEMORY",
+    "NODE_FAIL", "OUT_OF_MEMORY", "OUTPUT_MISSING",
 ])
 
-# Job keys in the order they appear in the pipeline
-KNOWN_JOBS = ["build_mi300x", "build_mi355x", "bench_mi300x", "bench_mi355x", "publish"]
+# Job keys in pipeline order — must match the keys written by submit.sh .jobs file
+KNOWN_JOBS = [
+    "build_mi300x", "build_mi355x",
+    "bench_mi300x_map-hifi", "bench_mi300x_map-pb", "bench_mi300x_map-ont",
+    "bench_mi355x_map-hifi", "bench_mi355x_map-pb", "bench_mi355x_map-ont",
+    "publish",
+]
 
 JOB_DISPLAY = {
-    "build_mi300x": "Build MI300X",
-    "build_mi355x": "Build MI355X",
-    "bench_mi300x": "Bench MI300X",
-    "bench_mi355x": "Bench MI355X",
-    "publish":      "Publish",
+    "build_mi300x":          "Build MI300X",
+    "build_mi355x":          "Build MI355X",
+    "bench_mi300x_map-hifi": "mi300x/hifi",
+    "bench_mi300x_map-pb":   "mi300x/pb",
+    "bench_mi300x_map-ont":  "mi300x/ont",
+    "bench_mi355x_map-hifi": "mi355x/hifi",
+    "bench_mi355x_map-pb":   "mi355x/pb",
+    "bench_mi355x_map-ont":  "mi355x/ont",
+    "publish":               "Publish",
+}
+
+# (platform, preset) for output-file validation after a bench job completes
+BENCH_JOB_PARAMS: dict[str, tuple[str, str]] = {
+    "bench_mi300x_map-hifi": ("mi300x", "map-hifi"),
+    "bench_mi300x_map-pb":   ("mi300x", "map-pb"),
+    "bench_mi300x_map-ont":  ("mi300x", "map-ont"),
+    "bench_mi355x_map-hifi": ("mi355x", "map-hifi"),
+    "bench_mi355x_map-pb":   ("mi355x", "map-pb"),
+    "bench_mi355x_map-ont":  ("mi355x", "map-ont"),
 }
 
 STATUS_FILE_REL = "dashboard/pipeline_status.json"
@@ -88,11 +109,21 @@ def query_job(job_id: str) -> tuple[str, str | None]:
     return "UNKNOWN", None
 
 
+def validate_bench_output(job_key: str, output_dir: str, run_tag: str) -> bool:
+    """Return True if the expected all_mode_results.json exists for this bench job."""
+    params = BENCH_JOB_PARAMS.get(job_key)
+    if not params:
+        return True
+    platform, preset = params
+    expected = Path(output_dir) / run_tag / platform / "amd" / preset / "all_mode_results.json"
+    return expected.exists()
+
+
 # ── Pipeline state derivation ────────────────────────────────────────────────
 
 def derive_pipeline_state(jobs: dict) -> str:
     states = {info["state"] for info in jobs.values() if info["state"] != "N/A"}
-    hard_fail = {"FAILED", "CANCELLED", "TIMEOUT", "NODE_FAIL", "OUT_OF_MEMORY"}
+    hard_fail = {"FAILED", "CANCELLED", "TIMEOUT", "NODE_FAIL", "OUT_OF_MEMORY", "OUTPUT_MISSING"}
 
     if jobs.get("publish", {}).get("state") == "COMPLETED":
         # Publish completed — check if any upstream bench failed
@@ -180,24 +211,79 @@ def git_push(data_dir: Path, message: str) -> bool:
         if diff.returncode == 0:
             return True  # nothing changed, skip push
 
-        # Pull latest before committing to avoid diverge
-        subprocess.run(
-            ["git", "-C", str(data_dir), "pull", "--rebase", "origin",
-             "perf-tracking-dashboard"],
-            check=True, capture_output=True,
-        )
+        # Commit first so the working tree is clean before any network operation.
         subprocess.run(
             ["git", "-C", str(data_dir), "commit", "-m", message],
             check=True, capture_output=True,
         )
-        subprocess.run(
+        # Push; if rejected (remote has new commits), rebase and retry once.
+        push = subprocess.run(
             ["git", "-C", str(data_dir), "push", "origin", "perf-tracking-dashboard"],
-            check=True, capture_output=True,
+            capture_output=True,
         )
+        if push.returncode != 0:
+            subprocess.run(
+                ["git", "-C", str(data_dir), "pull", "--rebase", "origin",
+                 "perf-tracking-dashboard"],
+                check=True, capture_output=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(data_dir), "push", "origin", "perf-tracking-dashboard"],
+                check=True, capture_output=True,
+            )
+        # Sync pipeline_status.json to gh-pages so the live dashboard can see it.
+        # GitHub Pages serves gh-pages; perf-tracking-dashboard is data-only.
+        _sync_status_to_ghpages(data_dir, data_dir / STATUS_FILE_REL, message)
         return True
     except subprocess.CalledProcessError as e:
         print(f"  WARNING: git operation failed: {e}", file=sys.stderr)
         return False
+
+
+def _sync_status_to_ghpages(data_dir: Path, status_path: Path, message: str) -> None:
+    """Copy pipeline_status.json into a gh-pages worktree and push.
+
+    gh-pages is the branch served by GitHub Pages. The monitor only writes to
+    perf-tracking-dashboard; without this sync the dashboard fetch silently
+    returns 404 and the pipeline status panel stays hidden.
+    """
+    ghp_work = tempfile.mkdtemp(prefix="mm2_ghp_")
+    try:
+        subprocess.run(
+            ["git", "-C", str(data_dir), "fetch", "origin", "gh-pages:gh-pages"],
+            capture_output=True,
+        )
+        subprocess.run(
+            ["git", "-C", str(data_dir), "worktree", "add", ghp_work, "gh-pages"],
+            check=True, capture_output=True,
+        )
+        shutil.copy(status_path, Path(ghp_work) / "pipeline_status.json")
+        subprocess.run(
+            ["git", "-C", ghp_work, "add", "pipeline_status.json"],
+            check=True, capture_output=True,
+        )
+        ghp_diff = subprocess.run(
+            ["git", "-C", ghp_work, "diff", "--cached", "--quiet"],
+            capture_output=True,
+        )
+        if ghp_diff.returncode != 0:
+            subprocess.run(
+                ["git", "-C", ghp_work, "commit", "-m",
+                 f"monitor: sync pipeline status to gh-pages ({message})"],
+                check=True, capture_output=True,
+            )
+            subprocess.run(
+                ["git", "-C", ghp_work, "push", "origin", "gh-pages"],
+                check=True, capture_output=True,
+            )
+    except subprocess.CalledProcessError as e:
+        print(f"  WARNING: gh-pages sync failed: {e}", file=sys.stderr)
+    finally:
+        subprocess.run(
+            ["git", "-C", str(data_dir), "worktree", "remove", ghp_work, "--force"],
+            capture_output=True,
+        )
+        shutil.rmtree(ghp_work, ignore_errors=True)
 
 
 # ── Comparison status lookup ─────────────────────────────────────────────────
@@ -228,7 +314,7 @@ def fmt_state(state: str, elapsed: str | None) -> str:
 
 
 def poll_and_report(job_ids: dict, data_dir: Path, run_tag: str,
-                    interval: int) -> None:
+                    interval: int, output_dir: str = "") -> None:
     """Main loop: poll every interval seconds until all jobs terminal."""
     status_path = data_dir / STATUS_FILE_REL
     prev_states: dict[str, str] = {}
@@ -246,6 +332,8 @@ def poll_and_report(job_ids: dict, data_dir: Path, run_tag: str,
     print(f"Monitoring run: {run_tag}")
     print(f"Jobs: {', '.join(f'{k}={v}' for k,v in job_ids.items() if v)}")
     print(f"Poll interval: {interval}s  |  Status file: {status_path}")
+    if output_dir:
+        print(f"Output validation: {output_dir}/{run_tag}/<platform>/amd/<preset>/all_mode_results.json")
     print("-" * 60)
 
     while True:
@@ -259,6 +347,14 @@ def poll_and_report(job_ids: dict, data_dir: Path, run_tag: str,
                 jobs[key] = {"id": None, "state": "N/A", "elapsed": None}
                 continue
             state, elapsed = query_job(job_id)
+            # For completed bench jobs, verify the expected output file exists.
+            # A job can exit 0 while producing no data if the benchmark script
+            # swallowed an error; flag those as OUTPUT_MISSING so the dashboard
+            # and pipeline-state derivation treat them as failures.
+            if state == "COMPLETED" and key in BENCH_JOB_PARAMS and output_dir:
+                if not validate_bench_output(key, output_dir, run_tag):
+                    state = "OUTPUT_MISSING"
+                    print(f"  WARNING: {key} completed but output file missing", file=sys.stderr)
             jobs[key] = {"id": job_id, "state": state, "elapsed": elapsed}
             if prev_states.get(key) != state:
                 changed = True
@@ -358,9 +454,15 @@ def main() -> None:
         print(f"ERROR: DATA_DIR not found or missing: {data_dir}", file=sys.stderr)
         sys.exit(1)
 
+    output_dir = cfg.get("MM2_OUTPUT_DIR", "")
+    if output_dir and not Path(output_dir).exists():
+        print(f"WARNING: MM2_OUTPUT_DIR does not exist: {output_dir} — output validation disabled",
+              file=sys.stderr)
+        output_dir = ""
+
     job_ids = {k: cfg[k] for k in KNOWN_JOBS if k in cfg}
 
-    poll_and_report(job_ids, data_dir, run_tag, args.interval)
+    poll_and_report(job_ids, data_dir, run_tag, args.interval, output_dir)
 
 
 if __name__ == "__main__":

@@ -84,12 +84,28 @@ for platform_spec in "${PLATFORMS[@]}"; do
         continue
     fi
 
-    # Read the per-platform correctness pass/fail written by benchmark_job.
+    # Aggregate comparison status from per-preset status files (parallel mode)
+    # or fall back to the top-level status.txt (sequential/legacy mode).
     comparison_status_args=()
-    if [[ -f "$staging/comparison/status.txt" ]]; then
-        status=$(cat "$staging/comparison/status.txt")
-        comparison_status_args+=("--comparison-status" "$status")
-        echo "  Comparison status: $status"
+    aggregate_status=""
+    for preset in "${PRESETS[@]}"; do
+        pf="$staging/comparison/$preset/status.txt"
+        [[ -f "$pf" ]] || continue
+        s=$(cat "$pf")
+        if [[ "$s" == "comparison_failed" ]]; then
+            aggregate_status="comparison_failed"
+        elif [[ "$s" == "comparison_passed" && "$aggregate_status" != "comparison_failed" ]]; then
+            aggregate_status="comparison_passed"
+        elif [[ "$s" == "skipped" && -z "$aggregate_status" ]]; then
+            aggregate_status="skipped"
+        fi
+    done
+    if [[ -z "$aggregate_status" && -f "$staging/comparison/status.txt" ]]; then
+        aggregate_status=$(cat "$staging/comparison/status.txt")
+    fi
+    if [[ -n "$aggregate_status" ]]; then
+        comparison_status_args+=("--comparison-status" "$aggregate_status")
+        echo "  Comparison status: $aggregate_status"
     fi
 
     # Use the minimap2 source commit recorded by benchmark_job.

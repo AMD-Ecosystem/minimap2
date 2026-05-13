@@ -30,6 +30,10 @@ PLATFORM="${MM2_PLATFORM:?MM2_PLATFORM not set}"
 GPU_ARCH="${MM2_GPU_ARCH:?MM2_GPU_ARCH not set}"
 RUN_TAG="${MM2_RUN_TAG:?MM2_RUN_TAG not set}"
 
+# When MM2_PRESET is set (submit.sh parallel mode), run only that preset.
+# When unset, run all three presets sequentially (manual/debug fallback).
+SINGLE_PRESET="${MM2_PRESET:-}"
+
 # Shared filesystem paths (overridable via env so the pipeline can run from
 # /home when /scratch is unavailable — set MM2_SHARED_INPUT and MM2_OUTPUT_DIR
 # in submit.sh's COMMON_EXPORT when redirecting away from /scratch).
@@ -49,7 +53,14 @@ GPU_CFG="$REPO_DIR/configs/gpu_config.json"
 PIPELINE_DIR="${MM2_PIPELINE_DIR:-$REPO_DIR}"
 SCRIPTS="$PIPELINE_DIR/scripts"
 
-PRESETS=("map-hifi" "map-pb" "map-ont")
+ALL_PRESETS=("map-hifi" "map-pb" "map-ont")
+if [[ -n "$SINGLE_PRESET" ]]; then
+    PRESETS=("$SINGLE_PRESET")
+    echo "Single-preset mode: $SINGLE_PRESET"
+else
+    PRESETS=("${ALL_PRESETS[@]}")
+    echo "Multi-preset mode: ${ALL_PRESETS[*]}"
+fi
 N_TIMING_RUNS=5
 N_THREADS=3
 
@@ -125,13 +136,10 @@ for preset in "${PRESETS[@]}"; do
 
     echo ""
     echo "  [$preset] AMD fork — all modes except gpu_both variants ..."
-    # gpu_both (--gpu-chain --gpu-align combined) has a known intermittent crash
-    # on amd-integration-2.24 that can leave the subprocess hung rather than
-    # exiting non-zero, causing the entire job to stall until the time limit.
-    # Exclude it until the underlying bug is fixed.
-    # Post-PR#59: benchmark script emits gpu_chain_t1/gpu_chain_tN/etc. instead
-    # of gpu_chain/gpu_align. Pass both old aliases (cpu_mt → cpu_t3) and new
-    # single-thread variants so we capture t1 and tN for each GPU mode.
+    # gpu_both has a known intermittent crash on amd-integration-2.24 — excluded.
+    # Mode names: amd-integration-2.24 uses cpu_mt/gpu_chain/gpu_align (pre-PR#59).
+    # gpu_chain_t1/gpu_align_t1 are post-PR#59 names not yet on this branch;
+    # they are intentionally omitted until PR#59 merges.
     python3 "$SCRIPTS/generate_all_mode_benchmark_data.py" \
         --ref "$LOCAL_INPUT/ref.fa" \
         --query "$LOCAL_INPUT/$qfile" \
@@ -142,7 +150,7 @@ for preset in "${PRESETS[@]}"; do
         -t "$N_THREADS" \
         --gpu-cfg "$GPU_CFG" \
         --export-json \
-        --modes cpu_mt cpu_t1 gpu_chain_t1 gpu_chain gpu_align_t1 gpu_align \
+        --modes cpu_mt cpu_t1 gpu_chain gpu_align \
         -o "$outdir" \
         || echo "  WARNING: [$preset] benchmark exited non-zero (some modes may have failed — results still staged)"
 done
@@ -232,14 +240,21 @@ for preset in "${PRESETS[@]}"; do
         || { echo "  [$preset] WARNING: comparison script exited non-zero (mismatches found)"; comparison_ok=false; }
 done
 
-# Write a top-level flag so publish_job can set a pass/fail field without
-# re-parsing every per-preset comparison JSON.
-if ! $any_comparison_ran; then
-    echo "skipped" > "$COMPARE_DIR/status.txt"
-elif $comparison_ok; then
-    echo "comparison_passed" > "$COMPARE_DIR/status.txt"
+# Write comparison status so publish_job can aggregate pass/fail per preset.
+# In single-preset mode each job writes to comparison/<preset>/status.txt to
+# avoid a race when 3 jobs stage to the same SHARED_STAGING concurrently.
+# In multi-preset (sequential) mode fall back to the legacy top-level file.
+if [[ -n "$SINGLE_PRESET" ]]; then
+    status_file="$COMPARE_DIR/$SINGLE_PRESET/status.txt"
 else
-    echo "comparison_failed" > "$COMPARE_DIR/status.txt"
+    status_file="$COMPARE_DIR/status.txt"
+fi
+if ! $any_comparison_ran; then
+    echo "skipped" > "$status_file"
+elif $comparison_ok; then
+    echo "comparison_passed" > "$status_file"
+else
+    echo "comparison_failed" > "$status_file"
 fi
 
 echo "Comparison done: $(date -u +%Y-%m-%dT%H:%M:%SZ)"

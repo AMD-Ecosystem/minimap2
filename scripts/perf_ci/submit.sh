@@ -3,9 +3,12 @@
 #
 # Pipeline:
 #   build_job (CPUONLY) — clones amd-integration-2.24 fresh, builds gfx942+gfx950
-#     └── benchmark_job mi300x  ─┐
-#     └── benchmark_job mi355x  ─┤ (parallel, after build)
-#                                └── publish_job (afterany — runs even on bench failure)
+#     ├── bench mi300x map-hifi ─┐
+#     ├── bench mi300x map-pb   ─┤
+#     ├── bench mi300x map-ont  ─┤ (6 parallel bench jobs after build)
+#     ├── bench mi355x map-hifi ─┤
+#     ├── bench mi355x map-pb   ─┤
+#     └── bench mi355x map-ont  ─┴── publish_job (afterany all 6)
 #
 # Two repositories involved:
 #   CLONE_DIR (= MM2_REPO_DIR) - fresh per-run clone of amd-integration-2.24 (source + scripts)
@@ -77,6 +80,8 @@ RUN_TAG="$(date -u +%Y%m%dT%H%M%SZ)"
 BUILDS_DIR="${MM2_BUILDS_DIR:-/scratch/users/rocm-ls/minimap2/builds}"
 CLONE_DIR="${BUILDS_DIR}/${RUN_TAG}"
 
+PRESETS=("map-hifi" "map-pb" "map-ont")
+
 mkdir -p "$LOG_DIR"
 
 echo "=== Submitting minimap2 perf CI: $RUN_TAG ==="
@@ -122,37 +127,54 @@ MI355X_BUILD_JOB=$(sbatch \
     "$(dirname "$0")/build_job.sh")
 echo "Build job (MI355X, /scratch): $MI355X_BUILD_JOB"
 
-# ── Step 2a: MI300X benchmark ─────────────────────────────────────────────────
-MI300X_JOB=$(sbatch \
-    --parsable \
-    --dependency="afterok:${BUILD_JOB}" \
-    --job-name="mm2-bench-mi300x" \
-    --gres="gpu:gfx942-mi300x:1" \
-    --output="${LOG_DIR}/bench_mm2-bench-mi300x_%j.log" \
-    --error="${LOG_DIR}/bench_mm2-bench-mi300x_%j.log" \
-    --export="${COMMON_EXPORT},MM2_PLATFORM=mi300x,MM2_GPU_ARCH=gfx942" \
-    "$(dirname "$0")/benchmark_job.sh")
-echo "MI300X benchmark job: $MI300X_JOB"
+# ── Step 2a: MI300X benchmark jobs (one per preset, run in parallel) ──────────
+declare -A MI300X_BENCH_JOBS
+for preset in "${PRESETS[@]}"; do
+    job_id=$(sbatch \
+        --parsable \
+        --dependency="afterok:${BUILD_JOB}" \
+        --time=03:00:00 \
+        --job-name="mm2-bench-mi300x-${preset}" \
+        --gres="gpu:gfx942-mi300x:1" \
+        --output="${LOG_DIR}/bench_mm2-bench-mi300x-${preset}_%j.log" \
+        --error="${LOG_DIR}/bench_mm2-bench-mi300x-${preset}_%j.log" \
+        --export="${COMMON_EXPORT},MM2_PLATFORM=mi300x,MM2_GPU_ARCH=gfx942,MM2_PRESET=${preset}" \
+        "$(dirname "$0")/benchmark_job.sh")
+    MI300X_BENCH_JOBS["$preset"]="$job_id"
+    echo "MI300X bench job [$preset]: $job_id"
+done
 
-# ── Step 2b: MI355X benchmark (Austin CCS node, /scratch paths) ──────────────
+# ── Step 2b: MI355X benchmark jobs (one per preset, Austin CCS /scratch) ──────
 # MI355X nodes do not mount /home. Both the build artifacts (REPO_DIR) and all
 # I/O paths must be on /scratch, which is accessible from Austin. A separate
 # build job (Step 1b) writes the clone to MI355X_CLONE_DIR on /scratch.
-MI355X_JOB=$(sbatch \
-    --parsable \
-    --dependency="afterok:${MI355X_BUILD_JOB}" \
-    --job-name="mm2-bench-mi355x" \
-    --gres="gpu:gfx950-mi355x:1" \
-    --output="${MI355X_SCRATCH_LOG}/bench_mm2-bench-mi355x_%j.log" \
-    --error="${MI355X_SCRATCH_LOG}/bench_mm2-bench-mi355x_%j.log" \
-    --export="${MI355X_EXPORT},MM2_PLATFORM=mi355x,MM2_GPU_ARCH=gfx950" \
-    "$(dirname "$0")/benchmark_job.sh")
-echo "MI355X benchmark job: $MI355X_JOB"
+declare -A MI355X_BENCH_JOBS
+for preset in "${PRESETS[@]}"; do
+    job_id=$(sbatch \
+        --parsable \
+        --dependency="afterok:${MI355X_BUILD_JOB}" \
+        --time=03:00:00 \
+        --job-name="mm2-bench-mi355x-${preset}" \
+        --gres="gpu:gfx950-mi355x:1" \
+        --output="${MI355X_SCRATCH_LOG}/bench_mm2-bench-mi355x-${preset}_%j.log" \
+        --error="${MI355X_SCRATCH_LOG}/bench_mm2-bench-mi355x-${preset}_%j.log" \
+        --export="${MI355X_EXPORT},MM2_PLATFORM=mi355x,MM2_GPU_ARCH=gfx950,MM2_PRESET=${preset}" \
+        "$(dirname "$0")/benchmark_job.sh")
+    MI355X_BENCH_JOBS["$preset"]="$job_id"
+    echo "MI355X bench job [$preset]: $job_id"
+done
 
-# ── Step 3: Publish (afterany — skips missing platforms, never blocks) ────────
+# ── Step 3: Publish (afterany — skips missing platforms/presets, never blocks) ─
+ALL_BENCH_IDS=""
+for preset in "${PRESETS[@]}"; do
+    ALL_BENCH_IDS="${ALL_BENCH_IDS:+${ALL_BENCH_IDS}:}${MI300X_BENCH_JOBS[$preset]}"
+done
+for preset in "${PRESETS[@]}"; do
+    ALL_BENCH_IDS="${ALL_BENCH_IDS}:${MI355X_BENCH_JOBS[$preset]}"
+done
 PUBLISH_JOB=$(sbatch \
     --parsable \
-    --dependency="afterany:${MI300X_JOB}:${MI355X_JOB}" \
+    --dependency="afterany:${ALL_BENCH_IDS}" \
     --prefer=CPUONLY \
     --output="${LOG_DIR}/publish_%j.log" \
     --error="${LOG_DIR}/publish_%j.log" \
@@ -163,23 +185,34 @@ echo "Publish job: $PUBLISH_JOB"
 echo ""
 echo "Pipeline submitted. Monitor with:"
 echo "  squeue -u \$USER"
-echo "  tail -f $LOG_DIR/build_${BUILD_JOB}.log"
-echo "  tail -f $MI355X_SCRATCH_LOG/build_mi355x_${MI355X_BUILD_JOB}.log"
-echo "  tail -f $LOG_DIR/bench_mm2-bench-mi300x_${MI300X_JOB}.log"
-echo "  tail -f $MI355X_SCRATCH_LOG/bench_mm2-bench-mi355x_${MI355X_JOB}.log"
-echo "  tail -f $LOG_DIR/publish_${PUBLISH_JOB}.log"
+echo "  tail -f ${LOG_DIR}/build_${BUILD_JOB}.log"
+echo "  tail -f ${MI355X_SCRATCH_LOG}/build_mi355x_${MI355X_BUILD_JOB}.log"
+for preset in "${PRESETS[@]}"; do
+    echo "  tail -f ${LOG_DIR}/bench_mm2-bench-mi300x-${preset}_${MI300X_BENCH_JOBS[$preset]}.log"
+done
+for preset in "${PRESETS[@]}"; do
+    echo "  tail -f ${MI355X_SCRATCH_LOG}/bench_mm2-bench-mi355x-${preset}_${MI355X_BENCH_JOBS[$preset]}.log"
+done
+echo "  tail -f ${LOG_DIR}/publish_${PUBLISH_JOB}.log"
 
 # ── Write .jobs file for monitor_pipeline.py ─────────────────────────────────
 JOBS_FILE="${LOG_DIR}/${RUN_TAG}.jobs"
-cat > "$JOBS_FILE" <<EOF
+{
+    cat <<EOF
 RUN_TAG=${RUN_TAG}
 DATA_DIR=${DATA_DIR}
+MM2_OUTPUT_DIR=${OUTPUT_DIR}
 build_mi300x=${BUILD_JOB}
 build_mi355x=${MI355X_BUILD_JOB}
-bench_mi300x=${MI300X_JOB}
-bench_mi355x=${MI355X_JOB}
-publish=${PUBLISH_JOB}
 EOF
+    for preset in "${PRESETS[@]}"; do
+        echo "bench_mi300x_${preset}=${MI300X_BENCH_JOBS[$preset]}"
+    done
+    for preset in "${PRESETS[@]}"; do
+        echo "bench_mi355x_${preset}=${MI355X_BENCH_JOBS[$preset]}"
+    done
+    echo "publish=${PUBLISH_JOB}"
+} > "$JOBS_FILE"
 echo ""
 echo "Jobs file written: $JOBS_FILE"
 echo ""
