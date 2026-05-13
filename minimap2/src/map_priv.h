@@ -34,6 +34,7 @@
 
 #include <assert.h>
 #include "minimap.h"
+#include "mm_timer.h"
 #include "bseq.h"
 #include "kseq.h"
 #include "core_ctx.h"
@@ -50,6 +51,7 @@
 #include "chain_priv.h"
 #include "hit_priv.h"
 #include "align_priv.h"
+#include "mm2_align.h"
 
 /* Shared types */
 #include "chain_read.h"

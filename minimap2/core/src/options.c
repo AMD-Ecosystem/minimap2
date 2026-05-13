@@ -107,6 +107,9 @@ void mm_mapopt_init(mm_mapopt_t* opt)
 	 * the string literal has static storage so it lives forever. CLI wiring
 	 * may override this by assigning a different argv pointer. */
 	opt->gpu_config_file = "gpu_config.json";
+	opt->gpu_flush_threshold = MM_GPU_FLUSH_THRESHOLD_DEFAULT;
+	opt->gpu_batch_max_align = MM_GPU_BATCH_MAX_ALIGNMENTS_DEFAULT;
+	opt->gpu_batch_max_mem = MM_GPU_BATCH_DEFAULT_MEM;
 }
 
 void mm_mapopt_max_intron_len(mm_mapopt_t* opt, int max_intron_len)

@@ -199,6 +199,7 @@ if(GPU STREQUAL "AMD")
     target_compile_definitions(mm2_align_gpu_objects PRIVATE
         MM_ENABLE_HIP
         USEHIP
+        HAVE_GPU_ALIGNMENT
     )
     # Note: HAVE_KALLOC and DEBUG_* definitions are inherited from root CMakeLists.txt
     

@@ -310,7 +310,7 @@ t5    | Step 2: Output B3 | Step 1: Map B4    | Step 0: Read B5
 | `step_t` | [map_priv.h](../minimap2/src/map_priv.h) | `seq`, `n_seq`, `reg`, `n_reg`, `buf`, `trbuf` | Represents one pipeline batch |
 | `ktp_t` | [kthread.c](../minimap2/core/src/kthread.c) | `n_workers`, `n_steps`, `workers`, `mutex`, `cv` | Pipeline state & coordination |
 | `ktp_worker_t` | [kthread.c](../minimap2/core/src/kthread.c) | `step`, `index`, `data` | Individual worker state |
-| `mm_tbuf_t` | [minimap.h](../minimap2/include/minimap.h) | `km`, `rep_len`, `frag_gap` | Per-thread memory management |
+| `mm_tbuf_t` | [minimap.h](../minimap2/include/minimap.h) | `km`, `rep_len`, `frag_gap`, `timers`, `pool_reset_count` | Per-thread memory management |
 | `mm_trbuf_t` | [map_priv.h](../minimap2/src/map_priv.h) | `acc_batch`, `pending_batch`, `launched_batch` | GPU batch pipeline |
 | `chain_read_t` | [chain_read.h](../minimap2/core/include/chain_read.h) | `qseqs`, `qlens`, `a`, `u`, `n` | Per-read mapping data |
 | `pipeline_t` | [map_priv.h](../minimap2/src/map_priv.h) | `fp`, `opt`, `mi`, `n_threads` | Pipeline context |
@@ -355,7 +355,8 @@ classDiagram
         +void* km
         +int rep_len
         +int frag_gap
-        +double[8] timers
+        +mm_tbuf_timers_t timers
+        +uint64_t pool_reset_count
     }
 
     class step_t {

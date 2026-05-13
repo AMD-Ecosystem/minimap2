@@ -585,6 +585,24 @@ Maximum anchors per batch (default: 500000000). Adjust based on GPU memory.
 .B max_read
 Maximum reads per batch (default: 500000).
 .RE
+.TP
+.BI --gpu-flush-threshold \ INT
+Number of accumulated alignment tasks before flushing to the GPU [8192].
+Only used when
+.B --gpu-align
+is enabled.
+.TP
+.BI --gpu-batch-max-align \ INT
+Maximum number of alignments per GPU batch before a forced flush [16384].
+Only used when
+.B --gpu-align
+is enabled.
+.TP
+.BI --gpu-batch-max-mem \ NUM
+GPU memory limit for alignment batching [4G]. Accepts suffixes K/M/G.
+Only used when
+.B --gpu-align
+is enabled.
 .SS Preset options
 .TP 10
 .BI -x \ STR

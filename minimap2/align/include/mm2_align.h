@@ -51,6 +51,7 @@
 
 #include <stdint.h>
 #include "minimap.h" /* Provides mm_idx_t, mm_mapopt_t, mm_reg1_t */
+#include "mm_timer.h" /* Provides mm_stage_timer_t */
 #include "chain_read.h" /* Provides chain_read_t */
 
 #ifdef __cplusplus
@@ -71,12 +72,18 @@ extern "C" {
 struct mm_gpu_align_ctx_s;
 typedef struct mm_gpu_align_ctx_s mm_gpu_align_ctx_t;
 
+struct gpu_align_accum_s;
+typedef struct gpu_align_accum_s gpu_align_accum_t;
+
 typedef struct mm_align_ctx_s {
 	mm_gpu_align_ctx_t* gpu_align;
 } mm_align_ctx_t;
 
 MM_ALIGN_API mm_align_ctx_t* mm_align_ctx_create(const mm_mapopt_t* opt, int n_threads);
 MM_ALIGN_API void mm_align_ctx_destroy(mm_align_ctx_t* ctx);
+
+MM_ALIGN_API gpu_align_accum_t* mm_gpu_align_ctx_get_accum(mm_gpu_align_ctx_t* ctx,
+    int tid, const mm_mapopt_t* opt, const mm_idx_t* mi);
 
 /**
  * @brief Main alignment stage entry point - align chains and generate mappings
@@ -117,6 +124,30 @@ MM_ALIGN_API void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
     mm_stage_timer_t* t_align, void* km,
     const mm_core_ctx_t* ctx,
     mm_align_ctx_t* align_ctx, int tid);
+
+/* ============================================================================
+ * Cross-batch GPU alignment accumulator
+ * ============================================================================ */
+
+/** Set to 1 to run GAP_FILL on GPU (batched), 0 to run on CPU (sequential) */
+#define GPU_GAP_FILL_ENABLED 1
+
+/** Opaque accumulator type for cross-batch GPU alignment
+ * (forward-declared above alongside mm_gpu_align_ctx_t) */
+
+MM_ALIGN_API gpu_align_accum_t* mm_gpu_accum_init(const mm_mapopt_t* opt,
+    const mm_idx_t* mi, void* mem_pool);
+
+MM_ALIGN_API void mm_gpu_accum_add_read(gpu_align_accum_t* accum,
+    chain_read_t* rd,
+    mm_reg1_t** out_regs, int* out_n_regs,
+    mm_stage_timer_t* t_align, void* batch_km, const mm_core_ctx_t* core_ctx);
+
+MM_ALIGN_API int mm_gpu_accum_should_flush(const gpu_align_accum_t* accum);
+
+MM_ALIGN_API void mm_gpu_accum_flush(gpu_align_accum_t* accum, mm_stage_timer_t* t_align, const mm_core_ctx_t* core_ctx);
+
+MM_ALIGN_API void mm_gpu_accum_destroy(gpu_align_accum_t* accum);
 
 /* ============================================================================
  * Alignment result utilities

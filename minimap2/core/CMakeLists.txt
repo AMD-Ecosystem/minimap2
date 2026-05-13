@@ -73,7 +73,10 @@ set_target_properties(mm2_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # transitively propagate OBJECT targets through chains of static libraries,
 # so each consumer must add $<TARGET_OBJECTS:mm2_version> explicitly.
 add_library(mm2_version OBJECT src/mm_version.c)
-target_include_directories(mm2_version PRIVATE ${CMAKE_SOURCE_DIR}/minimap2/include)
+target_include_directories(mm2_version PRIVATE
+    ${CMAKE_SOURCE_DIR}/minimap2/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
 target_compile_definitions(mm2_version PRIVATE ${MM_VERSION_DEFINITIONS})
 set_target_properties(mm2_version PROPERTIES POSITION_INDEPENDENT_CODE ON)
 

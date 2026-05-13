@@ -33,6 +33,7 @@
  */
 
 #include <getopt.h>
+#include <vector>
 #include "cli_common.h"
 
 extern "C" {
@@ -199,6 +200,9 @@ static void print_usage(const char* prog)
 #ifdef MM_ENABLE_HIP
 	mm_log("\nGPU options:");
 	mm_log("  --use-gpu           Enable GPU acceleration for alignment");
+	mm_log("  --gpu-flush-threshold INT  accumulated tasks before GPU flush [8192]");
+	mm_log("  --gpu-batch-max-align INT  max alignments per GPU batch [16384]");
+	mm_log("  --gpu-batch-max-mem NUM    GPU memory limit for batching [4G]");
 #endif
 	mm_log("\nOther options:");
 	mm_log("  -V                  Show version");
@@ -219,12 +223,18 @@ int main(int argc, char* argv[])
 	const char* preset = nullptr;
 #ifdef MM_ENABLE_HIP
 	bool use_gpu = false;
+	int gpu_flush_threshold = 0;
+	int gpu_batch_max_align = 0;
+	int64_t gpu_batch_max_mem = 0;
 #endif
 
 	// Parse long options
 	static struct option long_options[] = {
 #ifdef MM_ENABLE_HIP
 	    {"use-gpu", no_argument, 0, 0},
+	    {"gpu-flush-threshold", required_argument, 0, 1},
+	    {"gpu-batch-max-align", required_argument, 0, 2},
+	    {"gpu-batch-max-mem", required_argument, 0, 3},
 #endif
 	    {"version", no_argument, 0, 'V'},
 	    {0, 0, 0, 0}};
@@ -243,8 +253,26 @@ int main(int argc, char* argv[])
 	while ((c = getopt_long(argc, argv, "x:k:w:c:o:A:B:O:E:z:s:Vh", long_options, &option_index)) != -1) {
 #ifdef MM_ENABLE_HIP
 		if (c == 0) {
-			// --use-gpu
 			use_gpu = true;
+			continue;
+		}
+		if (c == 1) {
+			gpu_flush_threshold = atoi(optarg);
+			continue;
+		}
+		if (c == 2) {
+			gpu_batch_max_align = atoi(optarg);
+			continue;
+		}
+		if (c == 3) {
+			double x = strtod(optarg, &s);
+			if (*s == 'G' || *s == 'g')
+				x *= 1e9;
+			else if (*s == 'M' || *s == 'm')
+				x *= 1e6;
+			else if (*s == 'K' || *s == 'k')
+				x *= 1e3;
+			gpu_batch_max_mem = (int64_t)(x + .499);
 			continue;
 		}
 #endif
@@ -388,6 +416,9 @@ int main(int argc, char* argv[])
 	// Apply GPU settings if enabled
 	if (use_gpu) {
 		ctx.opt.flag |= MM_F_GPU_ALIGN;
+		if (gpu_flush_threshold > 0) ctx.opt.gpu_flush_threshold = gpu_flush_threshold;
+		if (gpu_batch_max_align > 0) ctx.opt.gpu_batch_max_align = gpu_batch_max_align;
+		if (gpu_batch_max_mem > 0) ctx.opt.gpu_batch_max_mem = gpu_batch_max_mem;
 		mm_log_info("GPU alignment enabled");
 	}
 #endif
@@ -399,55 +430,117 @@ int main(int argc, char* argv[])
 	cJSON* queries_arr = cJSON_CreateArray();
 	cJSON* input_queries = ctx.get_input_queries();
 
-	// Process each query
-	for (int i = 0; i < ctx.n_seqs; i++) {
-		KallocGuard km;
+#ifdef MM_ENABLE_HIP
+	if (use_gpu) {
+		mm_align_ctx_t* align_ctx = mm_align_ctx_create(&ctx.opt, 1);
+		gpu_align_accum_t* accum = mm_gpu_align_ctx_get_accum(
+		    align_ctx->gpu_align, 0, &ctx.opt, ctx.mi);
 
-		chain_read_t read;
-		init_chain_read(&read, &ctx.seqs[i], km);
+		struct read_result {
+			chain_read_t read;
+			mm_reg1_t* regs;
+			int n_regs;
+			cJSON* query_item;
+		};
 
-		// Load seeds and chains from input JSON
-		cJSON* chain_query = json_find_query(input_queries, ctx.seqs[i].name);
-		if (chain_query) {
-			read.n = load_seeds_from_json(chain_query, &read.a, km);
-			read.n_u = load_chains_from_json(chain_query, &read.u, km);
+		std::vector<read_result> results(ctx.n_seqs);
 
-			// Load frag_gap and rep_len from chain JSON if available
-			cJSON* frag_gap_item = cJSON_GetObjectItem(chain_query, "frag_gap");
-			read.frag_gap = frag_gap_item ? frag_gap_item->valueint : 1000;
+		for (int i = 0; i < ctx.n_seqs; i++) {
+			read_result& rr = results[i];
+			rr.regs = NULL;
+			rr.n_regs = 0;
 
-			cJSON* rep_len_item = cJSON_GetObjectItem(chain_query, "rep_len");
-			read.rep_len = rep_len_item ? rep_len_item->valueint : 0;
-		}
+			init_chain_read(&rr.read, &ctx.seqs[i], NULL);
 
-		// Create query JSON with seeds and chains
-		cJSON* query_item = cJSON_CreateObject();
-		cJSON_AddStringToObject(query_item, "name", ctx.seqs[i].name);
-		cJSON_AddNumberToObject(query_item, "length", ctx.seqs[i].l_seq);
+			cJSON* chain_query = json_find_query(input_queries, ctx.seqs[i].name);
+			if (chain_query) {
+				rr.read.n = load_seeds_from_json(chain_query, &rr.read.a, NULL);
+				rr.read.n_u = load_chains_from_json(chain_query, &rr.read.u, NULL);
 
-		add_seeds_to_query(query_item, read.a, read.n);
-		add_chains_to_query_json(query_item, &read);
+				cJSON* frag_gap_item = cJSON_GetObjectItem(chain_query, "frag_gap");
+				rr.read.frag_gap = frag_gap_item ? frag_gap_item->valueint : 1000;
 
-		// Run alignment if we have chains
-		cJSON* alignments_arr = cJSON_CreateArray();
-
-		if (read.n > 0 && read.n_u > 0) {
-			mm_reg1_t* regs = NULL;
-			int n_regs = 0;
-
-			mm_map_align(ctx.mi, &ctx.opt, &read, &regs, &n_regs, NULL, km, NULL, NULL, 0);
-
-			for (int j = 0; j < n_regs; j++) {
-				cJSON_AddItemToArray(alignments_arr, alignment_to_json(&regs[j]));
-				if (regs[j].p) free(regs[j].p);
+				cJSON* rep_len_item = cJSON_GetObjectItem(chain_query, "rep_len");
+				rr.read.rep_len = rep_len_item ? rep_len_item->valueint : 0;
 			}
-			free(regs);
+
+			rr.query_item = cJSON_CreateObject();
+			cJSON_AddStringToObject(rr.query_item, "name", ctx.seqs[i].name);
+			cJSON_AddNumberToObject(rr.query_item, "length", ctx.seqs[i].l_seq);
+			add_seeds_to_query(rr.query_item, rr.read.a, rr.read.n);
+			add_chains_to_query_json(rr.query_item, &rr.read);
+
+			if (rr.read.n > 0 && rr.read.n_u > 0) {
+				mm_gpu_accum_add_read(accum, &rr.read,
+				    &rr.regs, &rr.n_regs, NULL, NULL, NULL);
+				if (mm_gpu_accum_should_flush(accum))
+					mm_gpu_accum_flush(accum, NULL, NULL);
+			}
 		}
 
-		cJSON_AddItemToObject(query_item, "alignments", alignments_arr);
-		cJSON_AddItemToArray(queries_arr, query_item);
+		mm_gpu_accum_flush(accum, NULL, NULL);
 
-		free_chain_read(&read);
+		for (int i = 0; i < ctx.n_seqs; i++) {
+			read_result& rr = results[i];
+			cJSON* alignments_arr = cJSON_CreateArray();
+			for (int j = 0; j < rr.n_regs; j++) {
+				cJSON_AddItemToArray(alignments_arr, alignment_to_json(&rr.regs[j]));
+				if (rr.regs[j].p) free(rr.regs[j].p);
+			}
+			free(rr.regs);
+			cJSON_AddItemToObject(rr.query_item, "alignments", alignments_arr);
+			cJSON_AddItemToArray(queries_arr, rr.query_item);
+			free_chain_read(&rr.read);
+		}
+
+		mm_align_ctx_destroy(align_ctx);
+	} else
+#endif
+	{
+		// CPU path
+		for (int i = 0; i < ctx.n_seqs; i++) {
+			KallocGuard km;
+
+			chain_read_t read;
+			init_chain_read(&read, &ctx.seqs[i], km);
+
+			cJSON* chain_query = json_find_query(input_queries, ctx.seqs[i].name);
+			if (chain_query) {
+				read.n = load_seeds_from_json(chain_query, &read.a, km);
+				read.n_u = load_chains_from_json(chain_query, &read.u, km);
+
+				cJSON* frag_gap_item = cJSON_GetObjectItem(chain_query, "frag_gap");
+				read.frag_gap = frag_gap_item ? frag_gap_item->valueint : 1000;
+
+				cJSON* rep_len_item = cJSON_GetObjectItem(chain_query, "rep_len");
+				read.rep_len = rep_len_item ? rep_len_item->valueint : 0;
+			}
+
+			cJSON* query_item = cJSON_CreateObject();
+			cJSON_AddStringToObject(query_item, "name", ctx.seqs[i].name);
+			cJSON_AddNumberToObject(query_item, "length", ctx.seqs[i].l_seq);
+			add_seeds_to_query(query_item, read.a, read.n);
+			add_chains_to_query_json(query_item, &read);
+
+			cJSON* alignments_arr = cJSON_CreateArray();
+
+			if (read.n > 0 && read.n_u > 0) {
+				mm_reg1_t* regs = NULL;
+				int n_regs = 0;
+
+				mm_map_align(ctx.mi, &ctx.opt, &read, &regs, &n_regs, NULL, km, NULL, NULL, 0);
+
+				for (int j = 0; j < n_regs; j++) {
+					cJSON_AddItemToArray(alignments_arr, alignment_to_json(&regs[j]));
+					if (regs[j].p) free(regs[j].p);
+				}
+				free(regs);
+			}
+
+			cJSON_AddItemToObject(query_item, "alignments", alignments_arr);
+			cJSON_AddItemToArray(queries_arr, query_item);
+			free_chain_read(&read);
+		}
 	}
 
 	cJSON_AddItemToObject(ctx.output_json, "queries", queries_arr);

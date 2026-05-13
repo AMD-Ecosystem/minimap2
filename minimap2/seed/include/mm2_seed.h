@@ -47,6 +47,7 @@
 #define MM2_SEED_H
 
 #include "minimap.h"
+#include "mm_timer.h"
 #include "chain_read.h"
 
 #ifdef __cplusplus

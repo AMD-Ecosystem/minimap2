@@ -128,7 +128,7 @@ class GpuEnvironment : public ::testing::Environment
 		if (s_initialized) return;
 		(void)mi;
 		(void)opt; // Misc is uploaded lazily on first submit;
-		    // init no longer needs it.
+		// init no longer needs it.
 		s_default_ctx = gpu_chain_alloc();
 		gpu_stream_config_t config = make_gpu_config();
 		gpu_chain_init(s_default_ctx, &config, 1, 0);
@@ -195,6 +195,21 @@ inline void runGpuChaining(const mm_idx_t* mi, const mm_mapopt_t* opt,
 			reads[i].rep_len = out_reads[i].rep_len;
 		}
 	}
+}
+
+// ============================================================================
+// GPU align helper — single-read accumulator path
+// ============================================================================
+
+inline void runGpuAlign(const mm_idx_t* mi, const mm_mapopt_t* opt,
+    chain_read_t* read, mm_reg1_t** regs, int* n_regs, void* km = NULL)
+{
+	mm_align_ctx_t* align_ctx = mm_align_ctx_create(opt, 1);
+	gpu_align_accum_t* accum = mm_gpu_align_ctx_get_accum(
+	    align_ctx->gpu_align, 0, opt, mi);
+	mm_gpu_accum_add_read(accum, read, regs, n_regs, NULL, km, NULL);
+	mm_gpu_accum_flush(accum, NULL, NULL);
+	mm_align_ctx_destroy(align_ctx);
 }
 
 // ============================================================================
@@ -290,10 +305,14 @@ class GpuAlignParamTest : public MapParamTestFixture
 		MapParamTestFixture::SetUp();
 		ASSERT_NE(mi, nullptr) << "Index must be loaded for GPU align tests";
 		opt.flag |= MM_F_CIGAR;
-		// GPU alignment (MM_F_GPU_ALIGN) has its own init path via the align
-		// kernel — no need to call GpuEnvironment::ensureInitialized() here,
-		// which only initializes the GPU chaining stream (gpu_chain_init).
 		opt.flag |= MM_F_GPU_ALIGN;
+	}
+
+	void runAlignPipeline(chain_read_t& read, mm_reg1_t** regs, int* n_regs, void* km)
+	{
+		mm_map_seed(mi, &opt, &read, &tbuf->timers.seed, km, NULL);
+		mm_map_chain(mi, &opt, &read, &tbuf->timers.chain, km);
+		runGpuAlign(mi, &opt, &read, regs, n_regs, km);
 	}
 };
 
@@ -309,14 +328,16 @@ class GpuAlignBehavioralTest : public GpuBehavioralFixture
 		GpuBehavioralFixture::SetUp();
 		ASSERT_NE(mi, nullptr) << "Index must be loaded for GPU align tests";
 		opt.flag |= MM_F_CIGAR;
-		// GPU alignment has its own init path — no GpuEnvironment::ensureInitialized() needed.
 		opt.flag |= MM_F_GPU_ALIGN;
 	}
 
-	/**
-     * Run GPU alignment on a read populated with constant chains from test data.
-     * Returns alignment results with owning memory pool.
-     */
+	void runAlignPipeline(chain_read_t& read, mm_reg1_t** regs, int* n_regs, void* km)
+	{
+		mm_map_seed(mi, &opt, &read, &tbuf->timers.seed, km, NULL);
+		mm_map_chain(mi, &opt, &read, &tbuf->timers.chain, km);
+		runGpuAlign(mi, &opt, &read, regs, n_regs, km);
+	}
+
 	struct ConstantChainAlignResult {
 		mm_reg1_t* regs = nullptr;
 		int n_regs = 0;
@@ -332,7 +353,7 @@ class GpuAlignBehavioralTest : public GpuBehavioralFixture
 		if (read.n > 0) {
 			mm_reg1_t* r[1] = {nullptr};
 			int nr[1] = {0};
-			mm_map_align(mi, use_opt ? use_opt : &opt, &read, r, nr, &tbuf->timers.align, res->km, NULL, NULL, 0);
+			runGpuAlign(mi, use_opt ? use_opt : &opt, &read, r, nr, res->km);
 			res->regs = r[0];
 			res->n_regs = nr[0];
 		}
@@ -374,6 +395,11 @@ class GpuFullPipelineParamTest : public MapParamTestFixture
 		opt.flag |= MM_F_CIGAR;
 		opt.flag |= MM_F_GPU_ALIGN;
 		GpuEnvironment::ensureInitialized(mi, &opt);
+	}
+
+	void runGpuAlignAfterChain(chain_read_t& read, mm_reg1_t** regs, int* n_regs, void* km = NULL)
+	{
+		runGpuAlign(mi, &opt, &read, regs, n_regs, km);
 	}
 };
 
