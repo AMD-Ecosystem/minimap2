@@ -817,6 +817,13 @@ void plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 	mm_gpu_log_info("GPU free mem: {:.2f} GB, total mem: {:.2f} GB", (float)gpu_free_mem / OneG, (float)gpu_total_mem / OneG);
 #endif
 
+	// Validate micro_batch before using it in calculations
+	if (ctx->score_config.micro_batch <= 0) {
+		mm_log_warn("Invalid micro_batch (%d), defaulting to 1",
+			ctx->score_config.micro_batch);
+		ctx->score_config.micro_batch = 1;
+	}
+
 	const size_t resolved_max_total_n = max_anchors_stream * ctx->score_config.micro_batch;
 	const int resolved_max_read = max_read_local * ctx->score_config.micro_batch;
 
@@ -834,14 +841,6 @@ void plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 	// Heuristic: Derive optimal batch size from max_total_n and micro_batch
 	// Each host batch should accumulate max_total_n / micro_batch anchors
 	// to saturate the GPU when micro_batch host batches are aggregated
-
-	// Validate micro_batch to prevent division by zero
-	if (ctx->score_config.micro_batch <= 0) {
-		mm_log_warn("Invalid micro_batch (%d), defaulting to 1",
-			ctx->score_config.micro_batch);
-		ctx->score_config.micro_batch = 1;
-	}
-
 	ctx->target_batch_anchors = resolved_max_total_n / ctx->score_config.micro_batch;
 
 	// Enforce minimum threshold to prevent starvation with pathological configs

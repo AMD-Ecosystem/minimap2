@@ -279,14 +279,16 @@ static step_t* init_step(pipeline_t* p)
 				j = i;
 			}
 		// MM_F_GPU_CHAIN flag indicates --gpu-chain CLI flag was provided
-		if (s->p->opt->flag & MM_F_GPU_CHAIN) {
+		if (s->p->opt->flag & MM_F_GPU_CHAIN && s->p->chain_ctx && s->p->chain_ctx->gpu_chain) {
 			// GPU mode: use auto-derived anchor threshold, increase batch size
-			s->batch_max_anchors = gpu_chain_ctx_target_batch_anchors(s->p->chain_ctx ? s->p->chain_ctx->gpu_chain : NULL);
+			s->batch_max_anchors = gpu_chain_ctx_target_batch_anchors(s->p->chain_ctx->gpu_chain);
 			// Increase max reads to allow accumulation for short-read datasets
 			// Assumes worst-case ~10K anchors/read: 125M / 10K = 12,500 reads
-			s->batch_max_reads = (s->batch_max_anchors / 10000) + N_ACCUM;
+			// Cap to prevent overflow: max 1M reads per batch
+			size_t computed_max_reads = (s->batch_max_anchors / 10000) + N_ACCUM;
+			s->batch_max_reads = (int)MIN(computed_max_reads, 1000000);
 		} else {
-			// CPU mode: unlimited anchors, static read threshold
+			// CPU mode or GPU not available: unlimited anchors, static read threshold
 			s->batch_max_anchors = SIZE_MAX;
 			s->batch_max_reads = N_ACCUM;
 		}
@@ -728,10 +730,11 @@ static void mm_trbuf_is_full(mm_trbuf_t* tr, step_t* s)
 	// After the while loop that moves excess reads to pending
 	// If we're in GPU mode and acc_batch has sufficient anchors, mark full
 	if ((s->p->opt->flag & MM_F_GPU_CHAIN) &&
-	    tr->acc_batch.total_n >= s->batch_max_anchors &&
-	    tr->is_pending) {
-		// Anchor threshold reached and we have reads in pending - mark batch full
-		tr->is_full = 1;
+	    tr->acc_batch.total_n >= s->batch_max_anchors) {
+		// Anchor threshold reached - mark batch full if we have any reads to dispatch
+		if (tr->acc_batch.count > 0) {
+			tr->is_full = 1;
+		}
 	}
 }
 
@@ -1087,13 +1090,24 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 		} else {
 			// Read count threshold reached
 			if (s->p->opt->flag & MM_F_GPU_CHAIN) {
-				// GPU mode: Keep accumulating in acc_batch (ignore read count)
-				// Let anchor threshold decide when to dispatch
-				target_batch = &tr->acc_batch;
-				read_ptr = tr->acc_batch.reads + tr->acc_batch.count;
-				tr->acc_batch.count += n_indep_reads;
-				km = tr->acc_batch.km;
-				// Don't set is_full - mm_trbuf_is_full() will decide based on anchors
+				// GPU mode: Keep accumulating in acc_batch beyond N_ACCUM if capacity allows
+				// Safety check: ensure we don't overflow allocated capacity
+				if (tr->acc_batch.count + n_indep_reads <= s->batch_max_reads) {
+					// Still have capacity - continue accumulating
+					target_batch = &tr->acc_batch;
+					read_ptr = tr->acc_batch.reads + tr->acc_batch.count;
+					tr->acc_batch.count += n_indep_reads;
+					km = tr->acc_batch.km;
+					// Don't set is_full - mm_trbuf_is_full() will decide based on anchors
+				} else {
+					// Capacity exhausted - mark full and use pending batch
+					target_batch = &tr->pending_batch;
+					read_ptr = tr->pending_batch.reads + tr->pending_batch.count;
+					tr->pending_batch.count += n_indep_reads;
+					tr->is_full = 1;
+					tr->is_pending = 1;
+					km = tr->pending_batch.km;
+				}
 			} else {
 				// CPU mode: use existing behavior (mark full immediately)
 				target_batch = &tr->pending_batch;
