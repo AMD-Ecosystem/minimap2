@@ -745,6 +745,7 @@ int main(int argc, char* argv[])
 
 	// Shutdown logging system and flush buffers
 	mm_mapctx_destroy(mapctx);
+	s_signal_logger = NULL;
 	mm_logger_destroy(logger);
 
 	return 0;
