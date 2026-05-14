@@ -385,13 +385,10 @@ watch -n 1 rocm-smi
 
 ### <a name="gpu-limitations"></a>GPU Known Limitations
 
-- This release exhibits performance degradation when using GPU acceleration compared to CPU-only execution. GPU kernels have not yet been optimized for throughput.
-- Due to the current architecture, the number of workers is limited to 1 in GPU runs.
+- GPU acceleration performance is slightly behind CPU-only execution in this release. Optimization efforts are ongoing.
 - Seeding acceleration is pending.
 - RMQ mode in chaining runs on the CPU.
 - Spliced mRNA alignment runs on the CPU.
-- Validation of the current release is limited to datasets up to 3 GB. Larger datasets have not been validated with the current release.
-- Batching, kernel tuning, and other performance optimizations are planned for future releases.
 - When enabling `--gpu-chain`, `--gpu-align`, or both, output may differ slightly from CPU-only results. A small discrepancy (<1%) has been observed in CIGAR strings when comparing CPU and GPU results on the PacBio dataset. This is expected behavior because the tie-breaking logic in the CPU and GPU implementations is not identical. While exact matching would be ideal, multiple CIGAR strings can validly represent the same alignment.
 - **Limited Testing:** This version has not undergone rigorous validation across diverse datasets and use cases.
 - **Potential Defects:** Users should expect bugs and edge cases that have not been identified or resolved.
