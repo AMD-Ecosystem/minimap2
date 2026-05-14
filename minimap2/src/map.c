@@ -284,9 +284,10 @@ static step_t* init_step(pipeline_t* p)
 			s->batch_max_anchors = gpu_chain_ctx_target_batch_anchors(s->p->chain_ctx->gpu_chain);
 			// Increase max reads to allow accumulation for short-read datasets
 			// Assumes worst-case ~10K anchors/read: 125M / 10K = 12,500 reads
-			// Cap to prevent overflow: max 1M reads per batch
+			// Cap to GPU's preallocated memory limit
+			int gpu_max_reads = gpu_chain_ctx_max_reads(s->p->chain_ctx->gpu_chain);
 			size_t computed_max_reads = (s->batch_max_anchors / 10000) + N_ACCUM;
-			s->batch_max_reads = (int)MIN(computed_max_reads, 1000000);
+			s->batch_max_reads = (int)MIN(computed_max_reads, gpu_max_reads);
 		} else {
 			// CPU mode or GPU not available: unlimited anchors, static read threshold
 			s->batch_max_anchors = SIZE_MAX;
