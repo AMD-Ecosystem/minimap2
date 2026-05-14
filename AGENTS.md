@@ -40,10 +40,6 @@ For architecture details, see [`docs/ARCHITECTURE_GUIDE.md`](./docs/ARCHITECTURE
 | Scripts | [`scripts/README.md`](./scripts/README.md) |
 | Staged CLI tools | [`cli/README.md`](./cli/README.md) |
 | Versioning | [`docs/VERSIONING.md`](./docs/VERSIONING.md) |
-| Nightly perf CI pipeline | see *Nightly Performance CI Pipeline* section below |
-
----
-
 ## Overview
 
 This is the **AMD fork of minimap2** — a sequence alignment tool with GPU acceleration for chaining and alignment stages via ROCm/HIP. The primary development target is AMD MI300X/MI300A (gfx942). The goal is maximum performance improvement over the upstream v2.24 CPU baseline.
@@ -119,12 +115,6 @@ python3 scripts/generate_test_data.py \
 ## Performance Benchmarking
 
 ```bash
-# Generate benchmark data across all modes (cpu, gpu_chain, gpu_align, gpu_both)
-python3 scripts/generate_all_mode_benchmark_data.py -r ref.fa -q reads.fq -n 5
-
-# Compare AMD fork against upstream v2.24 baseline
-python3 scripts/compare_benchmark_data.py /tmp/v224_baseline /tmp/amd_gpu_both --labels v224 AMD-gpu
-
 # Profile stage breakdown (VTune + rocprofv3 + trace logs)
 python3 scripts/analyze_stages.py -- -ax map-ont --gpu-chain \
     --gpu-cfg configs/gpu_config.json --gpu-align ref.fa reads.fa
@@ -132,232 +122,6 @@ python3 scripts/analyze_stages.py -- -ax map-ont --gpu-chain \
 # Generate profiling comparison report (CPU vs GPU)
 python3 scripts/generate_profiling_report.py \
     /tmp/cpu_analysis.json /tmp/gpu_analysis.json --output-dir /tmp/report
-```
-
-## Nightly Performance CI Pipeline
-
-Automated nightly pipeline for tracking performance across GPU hardware over time. Goal: observe wall-time and correctness changes across presets (map-hifi, map-pb, map-ont), modes (cpu_t1, cpu_t16, cpu_t32, cpu_t64, gpu_chain, gpu_align), and platforms (MI300X, MI355X) as commits land on `amd-integration-2.24`.
-
-### Pipeline overview
-
-```text
-scripts/perf_ci/submit.sh  (cron on ctr2-alola-login-01)
-  ├─ build_job.sh [mi300x]  (CPU node)   fresh clone, builds gfx942
-  ├─ build_job.sh [mi355x]  (CPU node)   fresh clone into /scratch, builds gfx950
-  ├─ benchmark_job.sh [mi300x, map-hifi]  }
-  ├─ benchmark_job.sh [mi300x, map-pb]    }  GPU nodes: parallel per-preset
-  ├─ benchmark_job.sh [mi300x, map-ont]   }  benchmarks + upstream baseline +
-  ├─ benchmark_job.sh [mi355x, map-hifi]  }  correctness comparison
-  ├─ benchmark_job.sh [mi355x, map-pb]    }
-  ├─ benchmark_job.sh [mi355x, map-ont]   }
-  └─ publish_job.sh  (CPU node, afterany all 6 bench jobs)
-       merges into benchmark_history.json, pushes perf-tracking-dashboard,
-       syncs gh-pages, cleans clone
-```
-
-**Per-preset parallelism (2026-05-13)**: `submit.sh` now submits 3 MI300X + 3 MI355X bench jobs
-simultaneously (one per preset), reducing wall-clock latency from ~8h to ~3h. `benchmark_job.sh`
-runs in single-preset mode when `MM2_PRESET` env var is set; without it runs all three sequentially
-(backward-compatible for manual/debug use). The `.jobs` file now has 9 entries: 2 build, 6 bench,
-1 publish. `publish_job.sh` aggregates comparison status from per-preset
-`comparison/<preset>/status.txt` files with fallback to legacy single `comparison/status.txt`.
-
-**MI355X re-enabled (2026-05-12)**: All `gfx950-mi355x` SLURM nodes (`smci355-ccs-aus-n*`) are in
-Austin CCS and do not mount `/home`, but `/scratch` is accessible from Austin. The pipeline now
-submits a **separate build job** (`Step 1b`) that clones into `/scratch` so MI355X nodes can
-access the build artifacts. MI355X uses `MM2_MI355X_*` env var overrides (defaulting to
-`/scratch/users/rocm-ls/minimap2/...`) for all I/O paths. This can be overridden per-run in
-the crontab if needed. The scratch upstream binary at
-`/scratch/users/rocm-ls/minimap2/bin/minimap2-upstream-v2.24` must be present (built 2026-05-12
-from `upstream/v2.24` by job 299808).
-
-### Key design decisions
-
-- **Fresh clone per run** (`CLONE_DIR=/scratch/.../builds/<RUN_TAG>`): `build_job.sh` clones the repo fresh into a per-run scratch directory rather than pulling a shared checkout. This ensures hermetic builds regardless of developer activity. The clone is deleted by `publish_job.sh` after results are published.
-- **REPO_DIR / DATA_DIR split**: source code lives on `amd-integration-2.24` (`MM2_REPO_DIR` = per-run clone); benchmark history, dashboard, and pipeline scripts live in `Domains_SDK_Utils` `products/minimap2` branch (`MM2_DATA_DIR` = persistent checkout of that repo). No rebasing needed as new commits land.
-- **Pipeline scripts vs cloned-branch scripts**: `benchmark_job.sh` uses `SCRIPTS="$MM2_PIPELINE_DIR/scripts"` (the long-lived pipeline checkout) rather than `$MM2_REPO_DIR/scripts` (the freshly cloned `amd-integration-2.24`). This avoids API mismatches when the pipeline's benchmark scripts have been updated but the source branch hasn't been rebased. `MM2_PIPELINE_DIR` is passed from `submit.sh` via `COMMON_EXPORT`.
-- **Single multi-arch build**: `build_job.sh` uses `cmake --fresh --preset release -DGPUARCH="gfx942;gfx950"` to produce one binary that runs on both MI300X and MI355X. The `release` preset has no hardcoded GPUARCH; semicolon-separated CMake list syntax matches how `package-base-amd` in CMakePresets.json already builds. Output binary: `out/release/build/bin/minimap2`.
-- **cmake preset CWD requirement**: `cmake --build --preset <name>` reads `CMakePresets.json` from the current working directory. `build_job.sh` must `cd "$REPO_DIR"` before any cmake calls — running from `$HOME` causes a "CMakePresets.json not found" failure.
-- **cmake on compute nodes via LMOD**: cmake is not in the default PATH for non-interactive SLURM jobs on this cluster. `build_job.sh` activates it with `source /usr/share/lmod/lmod/init/bash && module load cmake`. Using `/etc/profile.d/lmod.sh` does not work because it's `/bin/sh` and cannot define bash functions.
-- **Quanta node exclusion**: All quanta nodes are excluded from `build_job.sh` via `#SBATCH --exclude` because they have poor GitHub connectivity and slow NFS, causing git clone to take >20 min or fail.
-- **Non-fatal benchmark failures**: Each `generate_all_mode_benchmark_data.py` call in `benchmark_job.sh` is followed by `|| echo "WARNING: ..."` so that a crash in one mode (e.g., `gpu_both` intermittent crash — see Known Issues) does not abort the job before partial results are copied to shared staging.
-- **Correctness comparison**: `benchmark_job.sh` runs `compare_benchmark_data.py` after each platform's benchmarks complete, comparing all AMD modes against the upstream v2.24 baseline. Results are staged as `comparison/<preset>/comparison.json` + `comparison/<preset>/status.txt`. In parallel mode, each of the 6 bench jobs writes its own per-preset status file; `publish_job.sh` aggregates them. The `comparison_status` field in `benchmark_history.json` records per-run pass/fail.
-- **Output validation**: `monitor_pipeline.py` checks `$output_dir/$run_tag/$platform/amd/$preset/all_mode_results.json` exists after each bench job COMPLETED. If missing, synthetic state `OUTPUT_MISSING` (terminal) is set. This catches jobs that exit 0 but produced no data (the `|| echo "WARNING:"` pattern swallows errors in `benchmark_job.sh`).
-- **Pipeline auto-update uses its own branch**: `submit.sh` detects the pipeline checkout's current branch with `git rev-parse --abbrev-ref HEAD` and merges `origin/<that branch>` — not `MM2_BRANCH`. The pipeline checkout is now on `amd-integration-2.24` (PR #56 merged 2026-05-13).
-- **Atomic history writes**: `append_benchmark_record.py` writes to a temp file then `os.replace()` to prevent partial JSON on crash.
-- **cpu_mt thread sweep**: `benchmark_job.sh` runs `--modes cpu_mt` once per thread count in `CPU_THREAD_COUNTS=(1 16 32 64)`, each into a scratch outdir. `merge_thread_results()` merges them into one `all_mode_results.json` keyed as `cpu_t1`, `cpu_t16`, `cpu_t32`, `cpu_t64`. GPU modes run at `GPU_THREADS=16`. Passing `cpu_t3` to `--modes` is invalid and causes silent failure.
-- **AMD_MODE_MAP**: `append_benchmark_record.py` maps all 8+ modes: `cpu_t1/t16/t32/t64`, `gpu_chain/align/both` (legacy pre-PR#59), `gpu_chain_t1/t3`, `gpu_align_t1/t3`, `gpu_both_t1/t3` (post-PR#59). Legacy keys are kept for backward compat with existing history records.
-- **Commit dedup**: `submit.sh` resolves the HEAD SHA of `MM2_BRANCH` via `git ls-remote` and skips submission if that commit is already in `benchmark_history.json`. Set `MM2_FORCE_RUN=1` to override.
-- **Dataset parameterization**: `MM2_DATASET` env var controls which input subdirectory is used (default: `preset_data_1pct`). Set to `preset_data_10pct` or `preset_data` for heavier runs.
-
-### Scripts
-
-| Script | Purpose |
-|--------|---------|
-| `scripts/perf_ci/submit.sh` | Cron entry point — submits SLURM pipeline (2+6+1 jobs), writes `.jobs` file |
-| `scripts/perf_ci/build_job.sh` | Fresh clone + single multi-arch cmake build (gfx942;gfx950) |
-| `scripts/perf_ci/benchmark_job.sh` | Single-preset or all-preset benchmarks + upstream baseline + correctness comparison |
-| `scripts/perf_ci/publish_job.sh` | Aggregates per-preset comparison status, merges into history, syncs gh-pages |
-| `scripts/perf_ci/monitor_pipeline.py` | Polls SLURM states, validates output files, pushes pipeline_status.json to gh-pages |
-| `scripts/append_benchmark_record.py` | Merges per-preset JSON outputs + comparison results into history |
-| `scripts/benchmark_compare.py` | Ad-hoc per-branch comparison: clone + Docker + compare |
-| `scripts/submit_benchmark.sh` | sbatch wrapper for `benchmark_compare.py` |
-| `.github/workflows/deploy-pages.yaml` | Fallback GH Actions sync of `dashboard/` → gh-pages |
-
-### Environment variables
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `MM2_REPO_DIR` | (required) | Per-run clone destination; set by `submit.sh` to `CLONE_DIR` |
-| `MM2_DATA_DIR` | `/scratch/users/rocm-ls/minimap2/perf-tracking` | Domains_SDK_Utils checkout (products/minimap2 branch) |
-| `MM2_REMOTE` | `git@github.com:AMD-AIOSS/minimap2.git` | Git remote to clone source from |
-| `MM2_BRANCH` | `amd-integration-2.24` | Branch to clone and benchmark |
-| `MM2_RUN_TAG` | (generated by submit.sh) | ISO8601 timestamp string; names staging dirs |
-| `MM2_UPSTREAM_BINARY` | `/scratch/users/rocm-ls/minimap2/bin/minimap2-upstream-v2.24` | Pre-built upstream v2.24 binary (optional) |
-| `MM2_LOG_DIR` | `/scratch/users/rocm-ls/logs` | Where cron + SLURM logs go |
-| `MM2_PLATFORM` | (required for benchmark_job) | `mi300x` or `mi355x` |
-| `MM2_GPU_ARCH` | (required for benchmark_job) | `gfx942` (MI300X) or `gfx950` (MI355X) |
-| `MM2_PIPELINE_DIR` | `$MM2_REPO_DIR` (fallback) | Path to the long-lived pipeline scripts checkout; set by `submit.sh` to `PIPELINE_DIR`. Used by `benchmark_job.sh` to locate `scripts/` independently of the cloned source branch. |
-| `MM2_SHARED_INPUT` | `/scratch/users/rocm-ls/minimap2/input` | Root of input data: `ref.fa`, `preset_data/`, `preset_data_1pct/`. Override to `~/minimap2-perf-ci/input` when `/scratch` is unavailable. |
-| `MM2_OUTPUT_DIR` | `/scratch/users/rocm-ls/minimap2/perf_ci_output` | Root of per-run staging output. Override to `~/minimap2-perf-ci/perf_ci_output`. |
-| `MM2_BUILDS_DIR` | `/scratch/users/rocm-ls/minimap2/builds` | Root for per-run fresh clones. Override to `~/minimap2-perf-ci/builds`. |
-
-### Cron setup (ctr2-alola-login-01)
-
-**Active cron node: `ctr2-alola-login-01`** (migrated from `-03` on 2026-05-11 because `-03` had
-broken SLURM munge). The crontab on `-03` has been cleared of the mm2 entry. If you switch login
-nodes, install the crontab there and remove it from `-01` to avoid duplicate submissions.
-
-**Cron active on `ctr2-alola-login-01`** — pipeline scripts migrated to
-`AMD-AIOSS/Domains_SDK_Utils` `products/minimap2` branch (2026-05-14).
-Schedule: **18:30 UTC = 00:00 IST** (`30 14 * * *` EDT).
-
-Pipeline scripts and dashboard now live in `~/work/Domains_SDK_Utils/projects/minimap2/`.
-I/O paths (input, output, builds, logs, upstream binary) remain under `~/minimap2-perf-ci/`.
-
-Active cron entry on `ctr2-alola-login-01`:
-```
-30 14 * * * MM2_DATA_DIR=/home/AMD/souchatt/work/Domains_SDK_Utils MM2_LOG_DIR=/home/AMD/souchatt/minimap2-perf-ci/logs MM2_SHARED_INPUT=/home/AMD/souchatt/minimap2-perf-ci/input MM2_OUTPUT_DIR=/home/AMD/souchatt/minimap2-perf-ci/perf_ci_output MM2_BUILDS_DIR=/home/AMD/souchatt/minimap2-perf-ci/builds MM2_UPSTREAM_BINARY=/home/AMD/souchatt/minimap2-perf-ci/bin/minimap2-upstream-v2.24 /home/AMD/souchatt/work/Domains_SDK_Utils/projects/minimap2/scripts/perf_ci/submit.sh >>/home/AMD/souchatt/minimap2-perf-ci/logs/mm2_perf_ci.cron.$(date +\%d).log 2>&1
-```
-
-With these overrides the key paths resolve to:
-- `MM2_DATA_DIR` → `~/work/Domains_SDK_Utils` (Domains_SDK_Utils checkout, products/minimap2 branch)
-- `MM2_SHARED_INPUT` → `~/minimap2-perf-ci/input/` (ref.fa + preset_data_1pct/)
-- `MM2_OUTPUT_DIR` → `~/minimap2-perf-ci/perf_ci_output/`
-- `MM2_BUILDS_DIR` → `~/minimap2-perf-ci/builds/`
-- `MM2_LOG_DIR` → `~/minimap2-perf-ci/logs/`
-- `MM2_UPSTREAM_BINARY` → `~/minimap2-perf-ci/bin/minimap2-upstream-v2.24`
-- `MM2_PIPELINE_DIR` → set automatically to `~/work/Domains_SDK_Utils/projects/minimap2` by `submit.sh`
-
-To manual-trigger a run (e.g. to test a fix):
-```bash
-MM2_DATA_DIR=~/work/Domains_SDK_Utils \
-MM2_LOG_DIR=~/minimap2-perf-ci/logs \
-MM2_SHARED_INPUT=~/minimap2-perf-ci/input \
-MM2_OUTPUT_DIR=~/minimap2-perf-ci/perf_ci_output \
-MM2_BUILDS_DIR=~/minimap2-perf-ci/builds \
-MM2_UPSTREAM_BINARY=~/minimap2-perf-ci/bin/minimap2-upstream-v2.24 \
-~/work/Domains_SDK_Utils/projects/minimap2/scripts/perf_ci/submit.sh
-```
-
-**To build the upstream binary** (one-time, or after any upstream change):
-```bash
-sbatch ~/work/Domains_SDK_Utils/projects/minimap2/scripts/perf_ci/build_upstream.sh
-```
-
-`build_upstream.sh` clones from the `upstream/v2.24` branch (pure lh3/minimap2 v2.24, no AMD
-patches) and builds with plain `make`. Output: `~/minimap2-perf-ci/bin/minimap2-upstream-v2.24`.
-The binary is built from `upstream/v2.24` (commit `fe35e679`) — the `upstream_v2.24_with_benchmarking`
-branch was used previously but contains extra AMD commits and should be avoided for the baseline.
-
-**Auto-update behaviour**: `submit.sh` runs `git fetch + merge --ff-only` on both the pipeline
-checkout and the data repo before submitting any SLURM jobs.  The pipeline checkout is updated
-on its own current branch (auto-detected via `git rev-parse --abbrev-ref HEAD`) — not on
-`MM2_BRANCH`.  This means every nightly run picks up the latest `scripts/perf_ci/` changes from
-whichever branch the pipeline checkout is on.  If either checkout has diverged and cannot be
-fast-forwarded, `submit.sh` exits with an error before any jobs are submitted.
-
-### Dashboard
-
-Results published to GitHub Pages: `https://ubiquitous-train-o3k1r99.pages.github.io/` (AMD org SSO required). Data branch: `perf-tracking-dashboard`. Dashboard code: `dashboard/` directory on that branch.
-
-**Dashboard v2 (2026-05-13)**: Three-tab layout (Wall Time | Speedup | Stage Breakdown).
-Clickable commit data points open the GitHub commit page. Pipeline status panel (collapsible chevron)
-shows per-preset job states with `OUTPUT_MISSING` synthetic state for silent failures.
-Speedup tab has three sections: AMD speedup ladder over time, cross-platform absolute wall time,
-and GPU vs CPU t32 efficiency comparison. NVIDIA data is embedded as static JS constants with
-placeholder CPU t1 values (marked `estimated_t1: true` — update when actuals are available).
-
-**NVIDIA H100 competitive data** (DCGPU AI Solutions Team, 2026-05-13, 8× H100 SXM5, 128 CPU cores).
-Embedded in `dashboard/index.html` as `const NVIDIA = {...}`. Full-dataset numbers:
-
-| Preset | H100 CPU t1 | H100 CPU t32 | H100 GPU (Parabricks) |
-|--------|------------|-------------|----------------------|
-| map-hifi (63K q) | ~1920s (est) | 119s | 115s |
-| map-ont (52K q)  | ~6720s (est) | 516s | 757s |
-| map-pb (154K q)  | ~1140s (est) | 73s  | n/a (preset mismatch) |
-
-1% subset numbers (same dataset scale as AMD nightly runs):
-
-| Preset | H100 CPU | H100 GPU (Parabricks) |
-|--------|---------|----------------------|
-| map-hifi (601q) | 28.1s | 60.5s |
-| map-pb (1543q)  | 12.5s | 46.5s |
-| map-ont (512q)  | 61.1s | 153.0s |
-
-**Key competitive finding**: NVIDIA GPU (Parabricks v4.7.0-1) beats CPU t3 by 3–6.5× but is
-*slower* than CPU t32 for map-ont and map-pb. AMD's relevant competitive target is CPU t32.
-map-pb is not cross-platform comparable (Parabricks uses map-pbmm2 preset with different scoring).
-
-**Data capture alignment note**: NVIDIA data used pre-built indexes; our nightly benchmarks re-index
-every run (~14s overhead for map-hifi). H100 CPU line is slightly optimistic vs AMD wall times.
-Phase 2 work will add pre-built `.mmi` indexing correction to equalize this.
-
-**Per-stage instrumentation — AMD fork only**: The seed / chain / align stage timing breakdown
-(`seed_s`, `chain_s`, `align_s` in `benchmark_history.json`) is a capability introduced in the
-AMD port as part of the modular architecture (ROCm/HIP refactor). Neither comparison target has it:
-- **Upstream lh3/minimap2 v2.24** — monolithic; stage fields are absent/zero in `upstream_t1` records.
-- **NVIDIA Clara Parabricks** — closed-source; only wall time is reported.
-The dashboard stage breakdown chart therefore filters out `upstream_t1` and any non-AMD mode.
-Any cross-tool comparison must use wall time only; per-stage analysis applies only to AMD fork runs.
-
-### Filesystem layout
-
-Active layout (cron runs with `/home` overrides — see Cron setup above):
-
-```
-~/minimap2-perf-ci/
-  builds/<RUN_TAG>/        per-run clone (deleted after publish)
-  perf_ci_output/<RUN_TAG>/
-    <platform>/
-      amd/<preset>/        all_mode_results.json from AMD fork
-      upstream/<preset>/   all_mode_results.json from upstream v2.24
-      comparison/<preset>/ comparison.json from compare_benchmark_data.py
-      comparison/status.txt  "comparison_passed" | "comparison_failed"
-      source_commit.txt    short SHA of the benchmarked commit
-      source_branch.txt    branch name
-  logs/                    build_%j.log, bench_%x_%j.log, mm2_perf_ci.cron.%d.log
-  input/
-    preset_data/           full query sets per preset (map-hifi, map-pb, map-ont)
-    preset_data_1pct/      1% subsets (used for nightly benchmarks)
-    ref.fa                 GRCh38 no-alt reference (3 GB)
-  bin/minimap2-upstream-v2.24  pre-built upstream binary (built 2026-05-12, v2.24-r1122)
-~/work/minimap2/           source code checkout (amd-integration-2.24 branch)
-~/work/Domains_SDK_Utils/  pipeline scripts + dashboard checkout (products/minimap2 branch)
-  projects/minimap2/
-    scripts/perf_ci/       SLURM pipeline scripts
-    scripts/               benchmark drivers, append_benchmark_record.py
-    dashboard/             index.html + benchmark_history.json (committed by publish_job)
-```
-
-Legacy scratch layout (still exists but no longer used by cron):
-```
-/scratch/users/rocm-ls/minimap2/
-  pipeline/      (stale — was long-lived minimap2 checkout; cron now uses Domains_SDK_Utils)
-  perf-tracking/ (stale — was data repo checkout; replaced by Domains_SDK_Utils)
-  input/         full + 1pct data (owned by rocm-ls — not readable by souchatt cron jobs)
-  builds/        (inactive — cron now writes to ~/minimap2-perf-ci/builds/)
-  perf_ci_output/ (inactive — cron now writes to ~/minimap2-perf-ci/perf_ci_output/)
 ```
 
 ## Architecture
@@ -469,11 +233,7 @@ Three single-stage executables expose intermediate JSON for debugging:
 
 ## Comparing with Upstream Baseline
 
-The upstream v2.24 baseline lives on branch `upstream_v2.24_with_benchmarking`. The standard benchmark comparison flow:
-
-1. Generate baseline data from upstream branch.
-2. Generate AMD fork data with `scripts/generate_all_mode_benchmark_data.py`.
-3. Compare with `scripts/compare_benchmark_data.py` — reports both correctness (per-query seed/chain/alignment match) and timing (wall time, stage breakdown, speedup).
+The upstream v2.24 baseline lives on branch `upstream/v2.24`. Benchmark generation and comparison scripts (`generate_all_mode_benchmark_data.py`, `compare_benchmark_data.py`) live in the `AMD-AIOSS/Domains_SDK_Utils` repo (`products/minimap2` branch) — see that repo's README for the comparison workflow.
 
 ## GPU Performance State (as of April 2026)
 
@@ -506,11 +266,6 @@ Current measured results vs upstream v2.24 3-thread baseline (1% map-hifi, 601 r
 ```bash
 rocprofv3 --runtime-trace -- ./out/amd-default/build/bin/minimap2 -a -x map-hifi ...
 ```
-
-**GPU chaining** (`chain/src/gpu/plchain.cu`) is working but limited by:
-- Single CPU thread (no `kt_for` parallelism with GPU)
-- 0.3–7.2% DP score divergence from CPU (different chain counts/compositions)
-- ~38–41 GB pinned host memory overhead (`hipHostMalloc`)
 
 ## AMD GPU Optimization Patterns (MI300X / gfx942)
 
