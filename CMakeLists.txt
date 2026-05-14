@@ -54,6 +54,10 @@ option(SSE2_ONLY "Build for SSE2 only (no SSE4.1)" OFF)
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
+# Set C++ standard
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
 # Base definitions
 add_compile_definitions(HAVE_KALLOC)
 
