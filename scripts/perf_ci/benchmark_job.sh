@@ -139,8 +139,8 @@ echo ""
 echo "--- Running AMD fork benchmarks ---"
 
 # merge_thread_results: combine per-thread-count all_mode_results.json files into
-# a single JSON at the preset output dir, renaming cpu_mt → cpu_t<N> for each.
-# Also emits a merged all_mode_results.json that publish_job.sh / append_benchmark_record.py
+# a single JSON at the preset output dir.
+# Emits a merged all_mode_results.json that publish_job.sh / append_benchmark_record.py
 # can consume directly.
 merge_thread_results() {
     local outdir="$1"; shift
@@ -159,11 +159,8 @@ for scratch in scratch_dirs:
         continue
     with open(src) as f:
         data = json.load(f)
-    # Rename cpu_mt → cpu_t<N> using the thread count embedded in the dir name
-    n = scratch.name  # e.g. "t16"
     for key, val in data.get("modes", {}).items():
-        new_key = f"cpu_{n}" if key == "cpu_mt" else key
-        merged["modes"][new_key] = val
+        merged["modes"][key] = val
     # Preserve top-level metadata from the first non-empty file
     for k in ("ref", "query", "output_dir", "n_runs"):
         if k not in merged and k in data:
@@ -201,32 +198,14 @@ for preset in "${PRESETS[@]}"; do
             -t "$t" \
             --skip-gpu \
             --export-json \
-            --modes cpu_mt \
+            --modes "cpu_t${t}" \
             -o "$scratch" \
             || echo "  WARNING: [$preset] cpu_t${t} exited non-zero"
         cpu_scratch_dirs+=("$scratch")
     done
 
-    echo "  [$preset] AMD fork — cpu_t1 (single-threaded fixed mode) ..."
-    scratch_t1="$LOCAL_OUTPUT/amd_scratch/$preset/t1_fixed"
-    mkdir -p "$scratch_t1"
-    python3 "$SCRIPTS/generate_all_mode_benchmark_data.py" \
-        --ref "$LOCAL_INPUT/ref.fa" \
-        --query "$LOCAL_INPUT/$qfile" \
-        --binary "$AMD_BINARY" \
-        --skip-build \
-        -p "$preset" \
-        -n "$N_TIMING_RUNS" \
-        -t 1 \
-        --skip-gpu \
-        --export-json \
-        --modes cpu_t1 \
-        -o "$outdir" \
-        || echo "  WARNING: [$preset] cpu_t1 exited non-zero"
-
     echo "  [$preset] AMD fork — GPU modes (t=${GPU_THREADS}) ..."
     # gpu_both has a known intermittent crash on amd-integration-2.24 — excluded.
-    # gpu_chain_t1/gpu_align_t1 are post-PR#59 names; omitted until PR#59 merges.
     python3 "$SCRIPTS/generate_all_mode_benchmark_data.py" \
         --ref "$LOCAL_INPUT/ref.fa" \
         --query "$LOCAL_INPUT/$qfile" \
@@ -237,7 +216,7 @@ for preset in "${PRESETS[@]}"; do
         -t "$GPU_THREADS" \
         --gpu-cfg "$GPU_CFG" \
         --export-json \
-        --modes gpu_chain gpu_align \
+        --modes "gpu_chain_t${GPU_THREADS}" "gpu_align_t${GPU_THREADS}" \
         -o "$outdir" \
         || echo "  WARNING: [$preset] GPU modes exited non-zero (results still staged)"
 
@@ -283,7 +262,7 @@ if [[ -x "$UPSTREAM_BINARY" ]]; then
                 --binary "$UPSTREAM_BINARY" \
                 --skip-build \
                 -p "$preset" \
-                --modes cpu_mt \
+                --modes "cpu_t${t}" \
                 -n "$N_TIMING_RUNS" \
                 -t "$t" \
                 --skip-gpu \

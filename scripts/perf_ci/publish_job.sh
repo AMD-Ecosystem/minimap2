@@ -160,7 +160,21 @@ fi
 # ── Sync gh-pages branch for GitHub Pages serving ────────────────────────────
 echo ""
 echo "--- Syncing gh-pages branch ---"
-GHP_WORK=$(mktemp -d)
+
+# Prune any stale worktrees left by a previous publish run that crashed before
+# cleanup.  Without this, 'worktree add' below fails with "already in use".
+git -C "$DATA_DIR" worktree prune 2>/dev/null || true
+# Force-remove any /tmp/mm2_ghp_* worktrees still registered after prune
+# (prune only removes worktrees whose directories are gone; if the dir still
+# exists from a prior run on the same node, we must remove it explicitly).
+while IFS= read -r wt_path; do
+    [[ "$wt_path" == /tmp/mm2_ghp_* ]] || continue
+    echo "  Removing stale gh-pages worktree: $wt_path"
+    git -C "$DATA_DIR" worktree remove "$wt_path" --force 2>/dev/null || true
+    rm -rf "$wt_path"
+done < <(git -C "$DATA_DIR" worktree list --porcelain | awk '/^worktree /{print $2}')
+
+GHP_WORK=$(mktemp -d -t mm2_ghp_XXXXXX)
 
 # Two separate cleanup concerns — both run on EXIT so neither is silently skipped:
 # 1. Remove the git worktree (git tracks it; must use git worktree remove, not rm).
@@ -174,8 +188,8 @@ trap cleanup_ghp EXIT
 git -C "$DATA_DIR" fetch origin gh-pages:gh-pages 2>/dev/null || true
 git -C "$DATA_DIR" worktree add "$GHP_WORK" gh-pages
 
-cp "$DATA_DIR/dashboard/benchmark_history.json" "$GHP_WORK/"
-cp "$DATA_DIR/dashboard/index.html"             "$GHP_WORK/"
+\cp "$DATA_DIR/dashboard/benchmark_history.json" "$GHP_WORK/"
+\cp "$DATA_DIR/dashboard/index.html"             "$GHP_WORK/"
 
 git -C "$GHP_WORK" add benchmark_history.json index.html
 if git -C "$GHP_WORK" diff --cached --quiet; then
