@@ -116,7 +116,10 @@ docker build -f packaging/Dockerfile.sles \
 
 ### GPU mode
 
-Requires `--device` flags for GPU access:
+Requires `--device` flags for GPU access. `--group-add=44` (`video`) and
+`--group-add=109` (`render`) grant the container process permission to open
+`/dev/dri` and `/dev/kfd` respectively (see the
+[Docker run flags reference](#docker-run-flags-reference) for details).
 
 ```bash
 docker run --rm -it \

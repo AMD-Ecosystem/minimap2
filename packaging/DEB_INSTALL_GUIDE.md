@@ -53,7 +53,12 @@ docker run -it --rm --entrypoint bash \
   rocm/dev-ubuntu-24.04:7.2-complete
 ```
 
-`--device=/dev/kfd` and `--device=/dev/dri` pass through the AMD GPU kernel driver and render nodes into the container, which are required for GPU access.
+| Flag | Purpose |
+|------|---------|
+| `--device=/dev/kfd` | AMD GPU kernel fusion driver — required for GPU compute access |
+| `--device=/dev/dri` | GPU render nodes — required for GPU device access |
+| `--group-add=44` | Add the `video` group (GID 44) — grants permission to access `/dev/dri` |
+| `--group-add=109` | Add the `render` group (GID 109) — grants permission to access `/dev/kfd` |
 
 Inside the container:
 
@@ -137,7 +142,7 @@ man mm2_chain
 man mm2_align
 ```
 
-**Note:** The package name is `amd-minimap2`, not `minimap2`. Querying the wrong name will show an error:
+**Note:** The Debian package name is `amd-minimap2`, not `minimap2`. However, the binary, shared library, and headers still use the `minimap2` name (e.g. `/usr/bin/minimap2`, `/usr/lib/libminimap2.so`). Querying the wrong package name will show an error:
 
 ```
 $ dpkg -s minimap2

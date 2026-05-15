@@ -46,6 +46,13 @@ docker run -it --rm --entrypoint bash \
   rocm/dev-centos-9:7.2-complete
 ```
 
+| Flag | Purpose |
+|------|---------|
+| `--device=/dev/kfd` | AMD GPU kernel fusion driver — required for GPU compute access |
+| `--device=/dev/dri` | GPU render nodes — required for GPU device access |
+| `--group-add=44` | Add the `video` group (GID 44) — grants permission to access `/dev/dri` |
+| `--group-add=109` | Add the `render` group (GID 109) — grants permission to access `/dev/kfd` |
+
 Inside the container:
 
 ```bash
@@ -142,7 +149,7 @@ man mm2_chain
 man mm2_align
 ```
 
-**Note:** The AMD GPU package name is `amd-minimap2`, not `minimap2`.
+**Note:** The RPM package name is `amd-minimap2`, not `minimap2`. However, the binary, shared library, and headers still use the `minimap2` name (e.g. `/usr/bin/minimap2`, `/usr/lib64/libminimap2.so`).
 
 **Expected output:**
 

@@ -869,7 +869,7 @@ void plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 	pthread_mutex_init(&ctx->pool_mutex, NULL);
 	pthread_cond_init(&ctx->pool_cond, NULL);
 
-	mm_log_info("[gpu] Worker pool: {} GPU workers for {} threads", n_workers, n_threads);
+	mm_log_debug("[gpu] Worker pool: {} GPU workers for {} threads", n_workers, n_threads);
 	cudaCheck();
 }
 
