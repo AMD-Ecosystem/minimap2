@@ -67,7 +67,7 @@ table QueryDump {
   name: string;
   meta: QueryMeta;
   seeds: [Anchor];
-  chained_seeds: [Anchor];
+  chained_seed_indices: [uint32];
   chains: [Chain];
   alignments: [Alignment];
 }

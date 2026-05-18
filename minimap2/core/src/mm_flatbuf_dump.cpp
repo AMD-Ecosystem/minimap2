@@ -38,6 +38,7 @@
 struct mm_flatbuf_state_s {
 	std::string base_dir;
 	bool initialized;
+	bool dump_chained_seeds;
 };
 
 namespace
@@ -45,7 +46,7 @@ namespace
 
 struct thread_buf_t {
 	std::vector<mm2::dump::Anchor> seeds;
-	std::vector<mm2::dump::Anchor> chained_seeds;
+	std::vector<uint32_t> chained_seed_indices;
 
 	struct chain_info_t {
 		int32_t score;
@@ -72,7 +73,7 @@ struct thread_buf_t {
 	void clear()
 	{
 		seeds.clear();
-		chained_seeds.clear();
+		chained_seed_indices.clear();
 		chains.clear();
 		qlen_sum = n_seg = rep_len = n_mini_pos = frag_gap = k = w = 0;
 	}
@@ -110,6 +111,7 @@ mm_flatbuf_state_t* mm_flatbuf_state_create(const char* dir)
 	if (!st) return NULL;
 	st->base_dir = dir ? dir : "./mm2_flatbuf_dump";
 	st->initialized = false;
+	st->dump_chained_seeds = false;
 	return st;
 }
 
@@ -118,6 +120,11 @@ void mm_flatbuf_state_destroy(mm_flatbuf_state_t* st)
 	if (!st) return;
 	mm_flatbuf_dump_cleanup(st);
 	delete st;
+}
+
+void mm_flatbuf_state_set_dump_chained_seeds(mm_flatbuf_state_t* st, int enable)
+{
+	if (st) st->dump_chained_seeds = (enable != 0);
 }
 
 int mm_flatbuf_dump_init(mm_flatbuf_state_t* st)
@@ -173,11 +180,9 @@ int mm_flatbuf_dump_chains(mm_flatbuf_state_t* st, const char* qname,
 
 	std::string key(qname);
 	thread_buf_t& buf = tl_qbufs[key];
-	// Preserve pre-chain seeds stored by dump_seeds; only clear chain data
-	buf.chained_seeds.clear();
+	buf.chained_seed_indices.clear();
 	buf.chains.clear();
 
-	// Capture metadata (since dump_seeds may not be called separately)
 	buf.qlen_sum = read->seq.qlen_sum;
 	buf.n_seg = read->n_seg;
 	buf.rep_len = read->rep_len;
@@ -193,10 +198,26 @@ int mm_flatbuf_dump_chains(mm_flatbuf_state_t* st, const char* qname,
 		}
 	}
 
-	if (read->a && actual_n_anchors > 0) {
-		buf.chained_seeds.reserve(static_cast<size_t>(actual_n_anchors));
+	// Build index lookup only if chained seed tracking is enabled
+	if (st->dump_chained_seeds && read->a && actual_n_anchors > 0 && !buf.seeds.empty()) {
+		struct PairHash {
+			size_t operator()(const std::pair<uint64_t, uint64_t>& p) const
+			{
+				return std::hash<uint64_t>()(p.first) ^ (std::hash<uint64_t>()(p.second) << 1);
+			}
+		};
+		std::unordered_map<std::pair<uint64_t, uint64_t>, uint32_t, PairHash> seed_idx_map;
+		seed_idx_map.reserve(buf.seeds.size());
+		for (size_t i = 0; i < buf.seeds.size(); i++) {
+			auto key_pair = std::make_pair(buf.seeds[i].x(), buf.seeds[i].y());
+			seed_idx_map.emplace(key_pair, static_cast<uint32_t>(i));
+		}
+
+		buf.chained_seed_indices.reserve(static_cast<size_t>(actual_n_anchors));
 		for (int64_t i = 0; i < actual_n_anchors; i++) {
-			buf.chained_seeds.emplace_back(read->a[i].x, read->a[i].y);
+			auto it = seed_idx_map.find(std::make_pair(read->a[i].x, read->a[i].y));
+			uint32_t idx = (it != seed_idx_map.end()) ? it->second : UINT32_MAX;
+			buf.chained_seed_indices.push_back(idx);
 		}
 	}
 
@@ -239,8 +260,9 @@ int mm_flatbuf_dump_chains(mm_flatbuf_state_t* st, const char* qname,
 
 int mm_flatbuf_dump_alignments(mm_flatbuf_state_t* st, const char* qname,
     int n_segs, int qlen_sum, const int* n_regs, mm_reg1_t** regs,
-    const mm_idx_t* mi)
+    const mm_idx_t* mi, int dump_chained_seeds)
 {
+	(void)dump_chained_seeds; // use st->dump_chained_seeds instead
 	if (!st || !st->initialized || !qname || !n_regs || !regs) return 0;
 
 	std::string key(qname);
@@ -252,7 +274,11 @@ int mm_flatbuf_dump_alignments(mm_flatbuf_state_t* st, const char* qname,
 	auto name = fbb.CreateString(qname);
 
 	auto seeds_vec = fbb.CreateVectorOfStructs(buf.seeds.data(), buf.seeds.size());
-	auto chained_vec = fbb.CreateVectorOfStructs(buf.chained_seeds.data(), buf.chained_seeds.size());
+
+	flatbuffers::Offset<flatbuffers::Vector<uint32_t>> chained_vec = 0;
+	if (st->dump_chained_seeds && !buf.chained_seed_indices.empty()) {
+		chained_vec = fbb.CreateVector(buf.chained_seed_indices);
+	}
 
 	std::vector<flatbuffers::Offset<mm2::dump::Chain>> chain_offsets;
 	chain_offsets.reserve(buf.chains.size());

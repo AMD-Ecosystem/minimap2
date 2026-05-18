@@ -48,6 +48,7 @@ int mm_dump_init(mm_core_ctx_t* ctx)
 	case MM_DUMP_FLATBUF: {
 		mm_flatbuf_state_t* st = mm_flatbuf_state_create(cfg->dir);
 		if (!st) return -1;
+		mm_flatbuf_state_set_dump_chained_seeds(st, cfg->dump_chained_seeds);
 		cfg->state = st;
 		return mm_flatbuf_dump_init(st);
 	}
@@ -121,7 +122,7 @@ int mm_dump_alignments(const mm_core_ctx_t* ctx, const char* qname,
 	case MM_DUMP_JSON:
 		return mm_json_dump_alignments((mm_json_state_t*)cfg->state, qname, n_segs, qlen_sum, n_regs, regs, mi);
 	case MM_DUMP_FLATBUF:
-		return mm_flatbuf_dump_alignments((mm_flatbuf_state_t*)cfg->state, qname, n_segs, qlen_sum, n_regs, regs, mi);
+		return mm_flatbuf_dump_alignments((mm_flatbuf_state_t*)cfg->state, qname, n_segs, qlen_sum, n_regs, regs, mi, cfg->dump_chained_seeds);
 	default:
 		return 0;
 	}

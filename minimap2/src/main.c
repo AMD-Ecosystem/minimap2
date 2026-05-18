@@ -149,6 +149,7 @@ static ko_longopt_t long_options[] = {
 #endif
     {"extra-out-dir", ko_required_argument, 363}, // extra output directory for timer stats and intermediates
     {"dump-intermediates", ko_optional_argument, 364}, // dump intermediate data: FLATBUF (default) or JSON
+    {"dump-chained-seeds", ko_no_argument, 368}, // include chained seed indices in FLATBUF dump
     {0, 0, 0}};
 
 static inline int64_t mm_parse_num2(const char* str, char** q)
@@ -202,6 +203,7 @@ int main(int argc, char* argv[])
 	int help_to_stdout = 0;
 	const char* extra_out_dir = NULL;
 	mm_dump_format_t dump_format = MM_DUMP_NONE;
+	int dump_chained_seeds = 0;
 	mm_idx_reader_t* idx_rdr;
 	mm_idx_t* mi;
 
@@ -500,6 +502,8 @@ int main(int argc, char* argv[])
 				mm_log("[ERROR] --dump-intermediates accepts 'FLATBUF' (default) or 'JSON'");
 				return 1;
 			}
+		} else if (c == 368) {
+			dump_chained_seeds = 1;
 		}
 	}
 	// Dump system is initialized after mapctx creation (see below)
@@ -590,6 +594,7 @@ int main(int argc, char* argv[])
 		help_out("    --debug-log FILE  redirect debug output to FILE [stderr]");
 		help_out("    --extra-out-dir DIR  output directory for timer stats and intermediate data");
 		help_out("    --dump-intermediates[=STR]  dump seeds/chains/alignments; STR is 'FLATBUF' (default) or 'JSON'");
+		help_out("    --dump-chained-seeds        include per-chain seed indices in FLATBUF dump (increases size)");
 		help_out("    --version    show version number");
 #if defined(MM_ENABLE_HIP)
 		help_out("  GPU Acceleration:");
@@ -648,6 +653,7 @@ int main(int argc, char* argv[])
 		}
 		if (extra_out_dir && dump_format != MM_DUMP_NONE) {
 			mm_core_ctx_set_dump(mapctx->core_ctx, dump_format, extra_out_dir);
+			mapctx->core_ctx->dump_cfg.dump_chained_seeds = dump_chained_seeds;
 			mm_dump_init(mapctx->core_ctx);
 		}
 	}

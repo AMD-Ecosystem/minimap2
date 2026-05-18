@@ -39,6 +39,7 @@ typedef enum mm_dump_format_e {
 typedef struct mm_dump_cfg_s {
 	mm_dump_format_t format;
 	int enabled;
+	int dump_chained_seeds;
 	char dir[PATH_MAX];
 	void* state;
 } mm_dump_cfg_t;

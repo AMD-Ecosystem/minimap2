@@ -28,6 +28,9 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
+import time
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 
@@ -212,40 +215,76 @@ def generate_intermediates(binary, ref, query, threads, inter_dir, preset,
         preset=preset, intermediates=True,
         dump_format=dump_format, extra_args=extra_args,
     )
-    if compress and dump_format == "FLATBUF":
-        import zipfile
-        bin_files = sorted(inter_dir.glob("*.bin"))
-        if bin_files:
-            zip_path = inter_dir / "intermediates.zip"
-            print(f"  Compressing {len(bin_files)} .bin files ...")
-            orig_bytes = sum(f.stat().st_size for f in bin_files)
-            with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-                for bf in bin_files:
-                    zf.write(bf, bf.name)
-            for bf in bin_files:
-                bf.unlink()
-            orig_mb = orig_bytes / 1e6
-            zip_mb = zip_path.stat().st_size / 1e6
-            print(f"  Compressed {orig_mb:.0f} MB -> {zip_mb:.0f} MB ({zip_mb/orig_mb*100:.0f}%)")
-    elif compress and dump_format == "JSON":
-        import zipfile
-        json_dirs = [d for d in inter_dir.iterdir() if d.is_dir() and d.name in ("seeds", "chains", "alignments")]
-        json_files = []
-        for d in json_dirs:
-            json_files.extend(d.glob("*.json"))
-        if json_files:
-            zip_path = inter_dir / "intermediates.zip"
-            print(f"  Compressing {len(json_files)} JSON files ...")
-            orig_bytes = sum(f.stat().st_size for f in json_files)
-            with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-                for jf in json_files:
-                    zf.write(jf, f"{jf.parent.name}/{jf.name}")
-            for d in json_dirs:
-                shutil.rmtree(d)
-            orig_mb = orig_bytes / 1e6
-            zip_mb = zip_path.stat().st_size / 1e6
-            print(f"  Compressed {orig_mb:.0f} MB -> {zip_mb:.0f} MB ({zip_mb/orig_mb*100:.0f}%)")
+    if compress:
+        _compress_intermediates(inter_dir, dump_format)
     print(f"  Intermediates written to {inter_dir}")
+
+
+def _gzip_one_file(src_path):
+    """Gzip a single file in-place (src -> src.gz), return (orig_size, gz_size)."""
+    src = Path(src_path)
+    dst = src.with_suffix(src.suffix + ".gz")
+    orig_size = src.stat().st_size
+    with open(src, "rb") as f_in, gzip.open(dst, "wb", compresslevel=6) as f_out:
+        shutil.copyfileobj(f_in, f_out, length=1 << 20)
+    gz_size = dst.stat().st_size
+    src.unlink()
+    return orig_size, gz_size
+
+
+def _compress_intermediates(inter_dir, dump_format):
+    """Parallel gzip individual files, then pack into a single .tar archive."""
+    if dump_format == "FLATBUF":
+        files = sorted(inter_dir.glob("*.bin"))
+    elif dump_format == "JSON":
+        files = []
+        for subdir in ("seeds", "chains", "alignments"):
+            d = inter_dir / subdir
+            if d.is_dir():
+                files.extend(sorted(d.glob("*.json")))
+    else:
+        return
+
+    if not files:
+        return
+
+    n_workers = min(os.cpu_count() or 4, len(files))
+    print(f"  Compressing {len(files)} files with {n_workers} parallel workers ...")
+    t0 = time.time()
+
+    total_orig = 0
+    total_gz = 0
+    with ProcessPoolExecutor(max_workers=n_workers) as pool:
+        results = pool.map(_gzip_one_file, [str(f) for f in files], chunksize=64)
+        for orig_size, gz_size in results:
+            total_orig += orig_size
+            total_gz += gz_size
+
+    elapsed = time.time() - t0
+    orig_mb = total_orig / 1e6
+    gz_mb = total_gz / 1e6
+    ratio = (gz_mb / orig_mb * 100) if orig_mb > 0 else 0
+    print(f"  Compressed {orig_mb:.0f} MB -> {gz_mb:.0f} MB "
+          f"({ratio:.0f}%) in {elapsed:.1f}s")
+
+    # Pack all .gz files into a single tar (no additional compression)
+    tar_path = inter_dir / "intermediates.tar"
+    gz_files = sorted(inter_dir.rglob("*.gz"))
+    print(f"  Packing {len(gz_files)} .gz files into {tar_path.name} ...")
+    with tarfile.open(tar_path, "w") as tf:
+        for gf in gz_files:
+            tf.add(gf, arcname=gf.relative_to(inter_dir))
+    tar_mb = tar_path.stat().st_size / 1e6
+    print(f"  Archive: {tar_mb:.0f} MB")
+
+    # Remove individual .gz files, keep only the tar
+    for gf in gz_files:
+        gf.unlink()
+    # Remove empty subdirs (JSON case)
+    for subdir in ("seeds", "chains", "alignments"):
+        d = inter_dir / subdir
+        if d.is_dir() and not any(d.iterdir()):
+            d.rmdir()
 
 
 def run_timing(binary, ref, query, threads, outdir, n_runs, preset, extra_args):
