@@ -311,7 +311,7 @@ class GpuAlignParamTest : public MapParamTestFixture
 	void runAlignPipeline(chain_read_t& read, mm_reg1_t** regs, int* n_regs, void* km)
 	{
 		mm_map_seed(mi, &opt, &read, &tbuf->timers.seed, km, NULL);
-		mm_map_chain(mi, &opt, &read, &tbuf->timers.chain, km);
+		mm_map_chain(mi, &opt, &read, &tbuf->timers.chain, km, NULL);
 		runGpuAlign(mi, &opt, &read, regs, n_regs, km);
 	}
 };
@@ -334,7 +334,7 @@ class GpuAlignBehavioralTest : public GpuBehavioralFixture
 	void runAlignPipeline(chain_read_t& read, mm_reg1_t** regs, int* n_regs, void* km)
 	{
 		mm_map_seed(mi, &opt, &read, &tbuf->timers.seed, km, NULL);
-		mm_map_chain(mi, &opt, &read, &tbuf->timers.chain, km);
+		mm_map_chain(mi, &opt, &read, &tbuf->timers.chain, km, NULL);
 		runGpuAlign(mi, &opt, &read, regs, n_regs, km);
 	}
 

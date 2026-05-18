@@ -81,6 +81,7 @@ ARG GPUARCH=gfx942;gfx950
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         build-essential git cmake ninja-build dpkg-dev zlib1g-dev \
+        flatbuffers-compiler libflatbuffers-dev \
         python3-setuptools python3-wheel \
         rocm-hip-sdk && \
     rm -rf /var/lib/apt/lists/*
@@ -106,6 +107,8 @@ RUN apt-get update && \
     apt-get install -y /build/packages/amd-minimap2*.deb && \
     rm -rf /var/lib/apt/lists/*
 
+FROM builder AS ci-artifacts-builder
+
 # Bundle CI artifacts: .deb, version.txt, minimap2-tests.tar.gz.
 # minimap2-tests.tar.gz ships the source tree + CTest metadata so the
 # downstream tester image can run `ctest` against the installed .deb.
@@ -127,7 +130,7 @@ RUN mkdir -p /ci-artifacts && \
 # .deb, version.txt, and minimap2-tests.tar.gz directly to the host.
 # Never executed by standalone `docker build` without an explicit --target.
 FROM scratch AS artifacts
-COPY --from=builder /ci-artifacts/ /
+COPY --from=ci-artifacts-builder /ci-artifacts/ /
 
 # ---- Stage 3: runtime -------------------------------------------------------
 # Slim image: inherits ROCm repo from rocm-base, installs only the .deb, and

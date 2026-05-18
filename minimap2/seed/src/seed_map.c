@@ -38,7 +38,7 @@
 #include "mm_log.h"
 #include "mm_profiler.h"
 #include "mm_timer.h"
-#include "mm_json_dump.h"
+#include "mm_dump.h"
 #include "core_ctx.h"
 
 /**
@@ -173,8 +173,7 @@ void mm_map_seed(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	mm_log_debug("=========================");
 #endif
 
-	/* JSON dump for test data generation */
-	mm_json_dump_seeds(qname, read_, mi);
+	mm_dump_seeds(ctx, qname, read_, mi);
 
 	// Keep minimizers only for potential re-chaining; otherwise free now.
 	if (opt->max_occ > opt->mid_occ && *rep_len > 0 && !(opt->flag & MM_F_RMQ)) {

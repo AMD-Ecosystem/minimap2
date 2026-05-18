@@ -442,7 +442,7 @@ int main(int argc, char* argv[])
 		/* Run chaining using mm_map_chain */
 		if (read.n > 0) {
 			mm_stage_timer_t t_chain = {0};
-			mm_map_chain(mi, &opt, &read, &t_chain, km.get());
+			mm_map_chain(mi, &opt, &read, &t_chain, km.get(), NULL);
 			n_chains_total += read.n_u;
 		}
 

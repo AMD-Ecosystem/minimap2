@@ -474,8 +474,8 @@ watch -n 1 rocm-smi
 | `-p NUM` | Minimal peak to rescue | Increase for low coverage |
 | `--cs` | Output cs (short) tag | For pangenome alignments |
 | `--debug-log FILE` | Redirect debug output to FILE | For troubleshooting |
-| `--json-dump-dir DIR` | Enable JSON dump and set output directory | Timer stats are always written; add `--json-dump-intermediates` for per-query data |
-| `--json-dump-intermediates` | Dump per-query seeds, chains, and alignments to JSON | Requires `--json-dump-dir`; produces files used by benchmark/comparison scripts |
+| `--extra-out-dir DIR` | Output directory for timer stats and intermediate data | Required for `--dump-intermediates`; timer stats always written |
+| `--dump-intermediates[=STR]` | Dump per-query seeds, chains, and alignments; STR is `FLATBUF` (default) or `JSON` | Requires `--extra-out-dir`; if STR is omitted, defaults to FLATBUF |
 | `--cap-kalloc NUM` | Free thread-local memory pool if total size exceeds NUM after alignment. Set 0 to disable [1g] | Reduce memory for many small reads |
 | `--cap-kalloc-largest NUM` | Free thread-local memory pool if largest allocation block exceeds NUM. Set 0 to disable [256m] | Tune pool reset frequency for large reads |
 | `--lj-min-ratio NUM` | Long join min ratio | Ultra-long read optimization |
@@ -484,40 +484,51 @@ watch -n 1 rocm-smi
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `MM_JSON_DUMP_ENABLE` | Set to `1` or `true` to enable JSON dumping (equivalent to `--json-dump-dir`) | Disabled |
-| `MM_JSON_DUMP_DIR` | Output directory for JSON dump files | `./mm2_json_dump` |
+| `MM2_EXTRA_OUT_DIR` | Output directory for timer stats and intermediate data (equivalent to `--extra-out-dir`) | Unset |
 
-These variables provide an alternative to the `--json-dump-dir` command-line option for enabling debug data output.
+This variable provides an alternative to the `--extra-out-dir` command-line option for setting the output directory.
 
-### JSON Dump Details
+### Intermediate Data Dump Details
 
-The `--json-dump-dir` flag enables the JSON dump system and sets the output directory.
-By default only timer/stats summary is written. Add `--json-dump-intermediates` to
-also write per-query seed, chain, and alignment files.
+The `--extra-out-dir` flag sets the output directory for timer stats. Add
+`--dump-intermediates` (defaults to FLATBUF) or `--dump-intermediates=JSON` to also
+dump per-query seed, chain, and alignment data.
 
 ```bash
 # Timer stats only
-minimap2 -ax map-ont --json-dump-dir /tmp/dump ref.fa reads.fq > aln.sam
+minimap2 -ax map-ont --extra-out-dir /tmp/dump ref.fa reads.fq > aln.sam
 
-# Timer stats + per-query intermediates
-minimap2 -ax map-ont --json-dump-dir /tmp/dump --json-dump-intermediates ref.fa reads.fq > aln.sam
+# Timer stats + per-query intermediates as JSON (one file per query per stage)
+minimap2 -ax map-ont --extra-out-dir /tmp/dump --dump-intermediates=JSON ref.fa reads.fq > aln.sam
+
+# Timer stats + per-query intermediates as FlatBuffers (one binary file per query)
+minimap2 -ax map-ont --extra-out-dir /tmp/dump --dump-intermediates ref.fa reads.fq > aln.sam
 ```
 
-**Output directory layout:**
+**FLATBUF output directory layout:**
 
 ```
 <dump-dir>/
   stats/
     timer_summary.json        # Per-stage timing (seed/chain/align min/max/avg)
-  seeds/                       # Only with --json-dump-intermediates
+  <query_name>.bin            # Only with --dump-intermediates FLATBUF
+```
+
+**JSON output directory layout:**
+
+```
+<dump-dir>/
+  stats/
+    timer_summary.json        # Per-stage timing (seed/chain/align min/max/avg)
+  seeds/                       # Only with --dump-intermediates JSON
     <query_name>.json          # Per-query seed matches
-  chains/                      # Only with --json-dump-intermediates
+  chains/                      # Only with --dump-intermediates JSON
     <query_name>.json          # Per-query chains
-  alignments/                  # Only with --json-dump-intermediates
+  alignments/                  # Only with --dump-intermediates JSON
     <query_name>.json          # Per-query alignments
 ```
 
-The per-query JSON files are used by the benchmark and comparison scripts
+The per-query files are used by the comparison scripts
 (see [scripts/README.md](scripts/README.md)).
 
 ## <a name="output"></a>Output Formats

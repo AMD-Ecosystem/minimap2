@@ -129,7 +129,7 @@ mm128_t* mg_lchain_rmq(int max_dist, int max_dist_inner, int bw, int max_chn_ski
  * Output stored in read_->u (chain info) and chains point back into read_->a.
  */
 void mm_map_chain(const mm_idx_t* mi, const mm_mapopt_t* opt,
-    chain_read_t* read_, mm_stage_timer_t* t_chain, void* km);
+    chain_read_t* read_, mm_stage_timer_t* t_chain, void* km, const mm_core_ctx_t* ctx);
 
 /* Opaque GPU chain context handle.  Full definition lives in plmem.cuh;
  * forward-declared here so mm_chain_ctx_t can hold a pointer without

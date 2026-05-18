@@ -23,7 +23,7 @@
 # SOFTWARE.
 
 """
-Shared utilities for parsing minimap2 --json-dump-dir output.
+Shared utilities for parsing minimap2 --extra-out-dir --dump-intermediates JSON output.
 
 Used by:
   - generate_test_data.py  (combines per-query JSON into test data)
@@ -35,7 +35,7 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
-# Subdirectory names under the --json-dump-dir output
+# Subdirectory names under the --extra-out-dir --dump-intermediates JSON output
 STAGE_DIRS = ("seeds", "chains", "alignments")
 
 # Field names in per-query JSON files

@@ -25,37 +25,52 @@
 """
 compare_benchmark_data.py — Compare 1 baseline against N test directories.
 
-Each directory (baseline and test) is expected to contain:
+Each directory (baseline and test) is expected to contain either:
+  *.bin                   FlatBuffers binary files (from --dump-intermediates FLATBUF)
+or:
   seeds/          per-query JSON files
   chains/         per-query JSON files
   alignments/     per-query JSON files
+
+Plus optionally:
   stats/timer_summary.json          (optional, from direct minimap2 run)
   timer_summary_avg.json            (optional, from generate_benchmark_data.py)
 
 The script compares every test directory against the single baseline:
-  1. Intermediate correctness — per-query JSON file comparison
+  1. Intermediate correctness — per-query comparison (FLATBUF or JSON)
   2. Timing comparison        — wall time, per-stage breakdown, speedup
 
 Usage:
   python3 scripts/compare_benchmark_data.py <baseline> <test1> [test2 ...] [OPTIONS]
 
 Examples:
-  python3 scripts/compare_benchmark_data.py /tmp/json_v224 /tmp/json_amd
-  python3 scripts/compare_benchmark_data.py baseline/ run1/ run2/ --labels v224 AMD-cpu AMD-gpu
-  python3 scripts/compare_benchmark_data.py baseline/ test/ -s chains -v
   python3 scripts/compare_benchmark_data.py baseline/ t1/ t2/ --timing-only
-  python3 scripts/compare_benchmark_data.py baseline/ test/ -o results.json
 """
 
 import argparse
+import atexit
+import gzip
 import json
+import shutil
 import sys
+import tempfile
+import zipfile
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 from json_dump_utils import STAGE_DIRS
-from compare_json_intermediates import compare_directories, SummaryStats
+from compare_json_intermediates import (
+    compare_directories as compare_json_directories,
+    SummaryStats as JsonSummaryStats,
+)
+from compare_binary_intermediates import (
+    compare_directories as compare_bin_directories,
+    SummaryStats as BinSummaryStats,
+)
+
+# Union type for either backend's SummaryStats
+AnySummaryStats = Union[JsonSummaryStats, BinSummaryStats]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -89,15 +104,85 @@ def subheader(msg: str):
 # Helpers
 # ─────────────────────────────────────────────────────────────────────────────
 
-def find_intermediates(data_dir: Path) -> Optional[Path]:
-    """Return the root path that contains seeds/chains/alignments.
+_TEMP_DIRS: List[Path] = []
 
-    Checks <dir> itself, then <dir>/intermediates/.
+
+def _cleanup_temps():
+    for d in _TEMP_DIRS:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+atexit.register(_cleanup_temps)
+
+
+def _extract_zip(zip_path: Path) -> Path:
+    """Extract a .zip archive to a temp dir; register cleanup at exit."""
+    tmp = Path(tempfile.mkdtemp(prefix="mm2_cmp_zip_"))
+    _TEMP_DIRS.append(tmp)
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        zf.extractall(tmp)
+    return tmp
+
+
+def _find_json_dir(data_dir: Path) -> Optional[Path]:
+    """Return the root path that contains seeds/chains/alignments JSON dirs.
+
+    Also handles intermediates.zip containing seeds/chains/alignments subdirs.
     """
     for candidate in [data_dir, data_dir / "intermediates"]:
         if any((candidate / s).is_dir() for s in STAGE_DIRS):
             return candidate
+        if candidate.is_dir():
+            zip_path = candidate / "intermediates.zip"
+            if zip_path.is_file():
+                with zipfile.ZipFile(zip_path, "r") as zf:
+                    names = zf.namelist()
+                if any(n.startswith(("seeds/", "chains/", "alignments/")) for n in names):
+                    return _extract_zip(zip_path)
     return None
+
+
+def _find_bin_dir(data_dir: Path) -> Optional[Path]:
+    """Return the directory path if it contains .bin FlatBuffers files or a .zip with .bin files."""
+    for candidate in [data_dir, data_dir / "intermediates"]:
+        if candidate.is_dir() and any(candidate.glob("*.bin")):
+            return candidate
+        if candidate.is_dir():
+            zip_path = candidate / "intermediates.zip"
+            if zip_path.is_file():
+                with zipfile.ZipFile(zip_path, "r") as zf:
+                    names = zf.namelist()
+                if any(n.endswith(".bin") for n in names):
+                    return _extract_zip(zip_path)
+    return None
+
+
+def find_intermediates(data_dir: Path) -> Tuple[Optional[Path], str]:
+    """Return (path, backend) where backend is 'bin', 'json', or 'none'.
+
+    Prefers bin > JSON if multiple exist.
+    """
+    bin_dir = _find_bin_dir(data_dir)
+    if bin_dir is not None:
+        return bin_dir, "bin"
+    json_dir = _find_json_dir(data_dir)
+    if json_dir is not None:
+        return json_dir, "json"
+    return None, "none"
+
+
+def _missing_baseline(stats: AnySummaryStats) -> int:
+    """Get missing-in-baseline count regardless of backend."""
+    return (getattr(stats, "missing_db1", 0)
+            or getattr(stats, "missing_dir1", 0)
+            or 0)
+
+
+def _missing_test(stats: AnySummaryStats) -> int:
+    """Get missing-in-test count regardless of backend."""
+    return (getattr(stats, "missing_db2", 0)
+            or getattr(stats, "missing_dir2", 0)
+            or 0)
 
 
 # Timer filenames in priority order.
@@ -131,23 +216,39 @@ def load_timing(path: Optional[Path]) -> Optional[dict]:
 # ─────────────────────────────────────────────────────────────────────────────
 
 def compare_intermediates(
-    baseline_dir: Path,
-    test_dir: Path,
+    baseline_path: Path,
+    baseline_backend: str,
+    test_path: Path,
+    test_backend: str,
     label: str,
     stages: List[str],
     read_filter: Optional[str],
     verbose: bool,
-) -> Dict[str, SummaryStats]:
+) -> Dict[str, AnySummaryStats]:
     """Compare intermediates between baseline and one test. Returns per-stage stats."""
     subheader(label)
-    print(f"  Baseline: {baseline_dir}")
-    print(f"  Test:     {test_dir}")
 
-    stats, _results = compare_directories(
-        baseline_dir, test_dir, stages,
-        read_filter=read_filter,
-        verbose=verbose,
-    )
+    # Both must use same backend
+    if baseline_backend != test_backend:
+        print(f"  {Colors.RED}Backend mismatch: baseline={baseline_backend}, "
+              f"test={test_backend}. Cannot compare.{Colors.NC}")
+        return {}
+
+    print(f"  Baseline: {baseline_path}  ({baseline_backend})")
+    print(f"  Test:     {test_path}  ({test_backend})")
+
+    if baseline_backend == "bin":
+        stats, _results = compare_bin_directories(
+            baseline_path, test_path, stages,
+            read_filter=read_filter,
+            verbose=verbose,
+        )
+    else:
+        stats, _results = compare_json_directories(
+            baseline_path, test_path, stages,
+            read_filter=read_filter,
+            verbose=verbose,
+        )
 
     total_m = sum(s.matches for s in stats.values())
     total_mm = sum(s.mismatches for s in stats.values())
@@ -155,15 +256,15 @@ def compare_intermediates(
     if total > 0:
         pct = total_m / total * 100
         color = Colors.GREEN if total_mm == 0 else Colors.RED
-        print(f"\n  {color}{total_m}/{total} files match ({pct:.1f}%){Colors.NC}")
+        print(f"\n  {color}{total_m}/{total} queries match ({pct:.1f}%){Colors.NC}")
     else:
-        print(f"  {Colors.YELLOW}No files to compare{Colors.NC}")
+        print(f"  {Colors.YELLOW}No queries to compare{Colors.NC}")
 
     return stats
 
 
 def print_intermediates_summary(
-    per_test: Dict[str, Dict[str, SummaryStats]],
+    per_test: Dict[str, Dict[str, AnySummaryStats]],
     test_labels: List[str],
 ) -> bool:
     """Print summary table. Returns True if all passed."""
@@ -188,17 +289,21 @@ def print_intermediates_summary(
         row = f"  {label:<28}"
         t_total = t_match = 0
         for s in stages:
-            st = stats.get(s, SummaryStats())
-            t_total += st.total
-            t_match += st.matches
-            if st.total == 0:
+            st = stats.get(s)
+            if st is None:
+                st_total, st_matches, st_mismatches = 0, 0, 0
+            else:
+                st_total, st_matches, st_mismatches = st.total, st.matches, st.mismatches
+            t_total += st_total
+            t_match += st_matches
+            if st_total == 0:
                 row += f" | {'—':^{col_w}}"
             else:
-                pct = st.matches / st.total * 100
-                color = Colors.GREEN if st.mismatches == 0 else Colors.RED
-                cell = f"{st.matches}/{st.total} ({pct:.0f}%)"
+                pct = st_matches / st_total * 100
+                color = Colors.GREEN if st_mismatches == 0 else Colors.RED
+                cell = f"{st_matches}/{st_total} ({pct:.0f}%)"
                 row += f" | {color}{cell:^{col_w}}{Colors.NC}"
-                if st.mismatches > 0:
+                if st_mismatches > 0:
                     all_pass = False
 
         if t_total > 0:
@@ -423,7 +528,7 @@ def print_wall_time_summary(
 # ─────────────────────────────────────────────────────────────────────────────
 
 def export_results(
-    per_test_stats: Dict[str, Dict[str, SummaryStats]],
+    per_test_stats: Dict[str, Dict[str, AnySummaryStats]],
     baseline_dir: Path,
     baseline_timing: Optional[dict],
     test_dirs: List[Path],
@@ -449,8 +554,8 @@ def export_results(
                 "total": s.total,
                 "matches": s.matches,
                 "mismatches": s.mismatches,
-                "missing_baseline": s.missing_dir1,
-                "missing_test": s.missing_dir2,
+                "missing_baseline": _missing_baseline(s),
+                "missing_test": _missing_test(s),
             }
 
     rw = baseline_timing.get("wall_time_sec", 0) if baseline_timing else 0
@@ -499,7 +604,7 @@ EXAMPLES:
     parser.add_argument("-r", "--read", dest="read_filter",
                         help="Filter to reads matching substring")
     parser.add_argument("-v", "--verbose", action="store_true",
-                        help="Show per-file match details")
+                        help="Show per-query match details")
     parser.add_argument("--summary-only", action="store_true",
                         help="Only show summary tables")
     parser.add_argument("--no-color", action="store_true",
@@ -546,36 +651,42 @@ EXAMPLES:
     stages = args.stages if args.stages else list(STAGE_DIRS)
 
     # ── Discover paths ─────────────────────────────────────────────────────
-    baseline_inter = find_intermediates(args.baseline)
+    baseline_inter, baseline_backend = find_intermediates(args.baseline)
     baseline_timer_path = find_timing(args.baseline)
     baseline_timing = load_timing(baseline_timer_path)
 
     header("Minimap2 Benchmark Data Comparison")
     print(f"  Baseline:       {args.baseline}")
-    print(f"  Intermediates:  {baseline_inter or 'not found'}")
+    print(f"  Intermediates:  {baseline_inter or 'not found'}  ({baseline_backend})")
     print(f"  Timing:         {baseline_timer_path or 'not found'}")
     for label, td in zip(test_labels, args.test_dirs):
-        ti = find_intermediates(td)
+        ti, tb = find_intermediates(td)
         tt = find_timing(td)
-        print(f"  Test [{label}]:  {td}  (inter={ti is not None}, timing={tt is not None})")
+        print(f"  Test [{label}]:  {td}  (inter={ti is not None} [{tb}], timing={tt is not None})")
     print(f"  Stages:         {', '.join(stages)}")
     if args.read_filter:
         print(f"  Filter:         {args.read_filter}")
 
     # ── Intermediate comparison ────────────────────────────────────────────
-    per_test_stats: Dict[str, Dict[str, SummaryStats]] = {}
+    per_test_stats: Dict[str, Dict[str, AnySummaryStats]] = {}
     intermediates_pass = True
 
     if not args.timing_only and baseline_inter:
         header("INTERMEDIATE COMPARISON")
         for label, td in zip(test_labels, args.test_dirs):
-            test_inter = find_intermediates(td)
+            test_inter, test_backend = find_intermediates(td)
             if not test_inter:
                 print(f"  {Colors.YELLOW}[{label}] No intermediates found, skipping{Colors.NC}")
                 continue
+            if test_backend != baseline_backend:
+                print(f"  {Colors.RED}[{label}] Backend mismatch: baseline={baseline_backend}, "
+                      f"test={test_backend}. Skipping.{Colors.NC}")
+                continue
             show_verbose = args.verbose and not args.summary_only
             stats = compare_intermediates(
-                baseline_inter, test_inter, label, stages,
+                baseline_inter, baseline_backend,
+                test_inter, test_backend,
+                label, stages,
                 args.read_filter, show_verbose,
             )
             per_test_stats[label] = stats

@@ -102,3 +102,5 @@ tmp
 # Devcontainer (local, per-user)
 # ==========================
 .devcontainer/localPostCreateCommand.sh
+minimap2/core/include/generated/
+scripts/generated/

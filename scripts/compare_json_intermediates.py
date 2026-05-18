@@ -28,7 +28,7 @@ Compare JSON intermediate files between two minimap2 runs.
 Compares per-query JSON files for seeds, chains, and alignments to
 identify mismatches between CPU and GPU runs, or between different
 configurations. Each stage directory is expected to contain one JSON
-file per query sequence (produced by minimap2 --json-dump-dir).
+file per query sequence (produced by minimap2 --extra-out-dir DIR --dump-intermediates JSON).
 
 Arguments:
   dir1                  First directory with JSON intermediates

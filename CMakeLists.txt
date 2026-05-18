@@ -229,6 +229,44 @@ if(DEBUG_MODE STREQUAL "verbose")
     set(GPU_FLAGS "${GPU_FLAGS} ${GPU_TEST_FLAGS}")
 endif()
 
+find_package(FlatBuffers REQUIRED)
+
+# Generate C++ and Python bindings from FlatBuffers schema at configure time.
+# flatc must be available (installed via flatbuffers-compiler / flatbuffers pkg).
+find_program(FLATC_EXECUTABLE flatc REQUIRED)
+
+set(FLATBUF_SCHEMA "${CMAKE_SOURCE_DIR}/schemas/query_dump.fbs")
+set(FLATBUF_CPP_OUT "${CMAKE_SOURCE_DIR}/minimap2/core/include/generated")
+set(FLATBUF_PY_OUT  "${CMAKE_SOURCE_DIR}/scripts/generated")
+
+file(MAKE_DIRECTORY ${FLATBUF_CPP_OUT})
+file(MAKE_DIRECTORY ${FLATBUF_PY_OUT})
+
+execute_process(
+    COMMAND ${FLATC_EXECUTABLE} --cpp -o ${FLATBUF_CPP_OUT} ${FLATBUF_SCHEMA}
+    RESULT_VARIABLE FLATC_CPP_RESULT
+    ERROR_VARIABLE  FLATC_CPP_ERROR
+)
+if(NOT FLATC_CPP_RESULT EQUAL 0)
+    message(FATAL_ERROR "flatc --cpp failed: ${FLATC_CPP_ERROR}")
+endif()
+
+execute_process(
+    COMMAND ${FLATC_EXECUTABLE} --python -o ${FLATBUF_PY_OUT} ${FLATBUF_SCHEMA}
+    RESULT_VARIABLE FLATC_PY_RESULT
+    ERROR_VARIABLE  FLATC_PY_ERROR
+)
+if(NOT FLATC_PY_RESULT EQUAL 0)
+    message(FATAL_ERROR "flatc --python failed: ${FLATC_PY_ERROR}")
+endif()
+
+# flatc does not create __init__.py for namespace packages; add them.
+file(WRITE "${FLATBUF_PY_OUT}/mm2/__init__.py" "")
+file(WRITE "${FLATBUF_PY_OUT}/mm2/dump/__init__.py" "")
+
+message(STATUS "FlatBuffers: generated C++ -> ${FLATBUF_CPP_OUT}/query_dump_generated.h")
+message(STATUS "FlatBuffers: generated Python -> ${FLATBUF_PY_OUT}/mm2/dump/")
+
 # ============================================================================
 # Component Libraries (Static Libraries)
 # ============================================================================
