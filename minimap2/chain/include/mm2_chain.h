@@ -76,6 +76,7 @@ extern "C" {
  * @param read_ query read structure (containing seed anchors from Stage 1)
  * @param t_chain pointer to chain timer (can be NULL to skip timing)
  * @param km memory pool for allocation (NULL uses malloc)
+ * @param ctx core context for dump dispatch (can be NULL to skip dumping)
  *
  * Algorithm selection:
  * - MM_F_RMQ flag in opt: Use RMQ-based chaining (faster for ultra-long reads)
@@ -91,7 +92,7 @@ extern "C" {
  * @note The anchors array (read_->a) is modified in-place and reordered.
  */
 MM_CHAIN_API void mm_map_chain(const mm_idx_t* mi, const mm_mapopt_t* opt,
-    chain_read_t* read_, mm_stage_timer_t* t_chain, void* km);
+    chain_read_t* read_, mm_stage_timer_t* t_chain, void* km, const mm_core_ctx_t* ctx);
 
 /* ============================================================================
  * Utility macros for chain result processing

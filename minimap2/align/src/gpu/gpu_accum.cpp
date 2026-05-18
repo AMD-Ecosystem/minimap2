@@ -29,7 +29,7 @@
 #include "index.h"
 #include "kalloc.h"
 #include "khash.h"
-#include "mm_json_dump.h"
+#include "mm_dump.h"
 #include "mm_log.h"
 #include "mm_timer.h"
 
@@ -437,7 +437,7 @@ void mm_gpu_accum_flush(gpu_align_accum_t* accum, mm_stage_timer_t* t_align, con
 		*ctx->out_n_regs = ctx->n_regs0;
 		*ctx->out_regs = ctx->regs0;
 
-		mm_json_dump_alignments(ctx->qname, 1, ctx->qlen, ctx->out_n_regs, ctx->out_regs, mi);
+		mm_dump_alignments(core_ctx, ctx->qname, 1, ctx->qlen, ctx->out_n_regs, ctx->out_regs, mi);
 
 		kfree(km, ctx->states);
 		kfree(km, ctx->qseq0[0]);

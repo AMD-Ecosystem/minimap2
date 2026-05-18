@@ -34,7 +34,7 @@
 #include "khash.h"
 #include "mm_log.h"
 #include "mm_profiler.h"
-#include "mm_json_dump.h"
+#include "mm_dump.h"
 #include "core_ctx.h"
 
 #ifdef MM_ENABLE_HIP
@@ -473,7 +473,7 @@ void mm_map_frag(const mm_idx_t* mi, int n_segs, const int* qlens, const char** 
 	// Stage 2: Chain - Link seeds into chains (if seeds were found)
 	if (read.n > 0) {
 		MM_PROFILE_CHAIN("mm_map_chain");
-		mm_map_chain(mi, opt, &read, &b->timers.chain, b->km);
+		mm_map_chain(mi, opt, &read, &b->timers.chain, b->km, NULL);
 		MM_PROFILE_RANGE_POP();
 	}
 
@@ -838,7 +838,7 @@ static void process_seeding_batch(step_t* s, chain_read_t* read_ptr, int n_reads
 static void process_chaining_batch_cpu(step_t* s, mm_batch_trbuf_t* batch, mm_stage_timer_t* timer)
 {
 	for (int iread = 0; iread < batch->count; iread++) {
-		mm_map_chain(s->p->mi, s->p->opt, &batch->reads[iread], timer, batch->km);
+		mm_map_chain(s->p->mi, s->p->opt, &batch->reads[iread], timer, batch->km, s->p->core_ctx);
 	}
 }
 
@@ -874,16 +874,14 @@ static int process_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_
 		for (; kernel_batch.count < tr->launched_batch.count; kernel_batch.count++) {
 			if (mm_core_ctx_verbose(s->p->core_ctx) >= 2)
 				mm_log_warn("Run CPU kernel for read %d", kernel_batch.count);
-			mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], NULL, tr->launched_batch.km);
+			mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], NULL, tr->launched_batch.km, s->p->core_ctx);
 		}
 		assert(kernel_batch.count == tr->launched_batch.count);
 
 		// Dump GPU chain results for comparison with CPU
-		if (mm_json_is_enabled()) {
-			for (int i = 0; i < tr->launched_batch.count; i++) {
-				mm_json_dump_chains(tr->launched_batch.reads[i].seq.name,
-				    &tr->launched_batch.reads[i], s->p->mi);
-			}
+		for (int i = 0; i < tr->launched_batch.count; i++) {
+			mm_dump_chains(s->p->core_ctx, tr->launched_batch.reads[i].seq.name,
+			    &tr->launched_batch.reads[i], s->p->mi);
 		}
 
 		// Rotate batches: launched->pending, acc->launched, pending->acc
@@ -935,16 +933,14 @@ static void finish_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_
 	for (; kernel_batch.count < tr->launched_batch.count; kernel_batch.count++) {
 		if (mm_core_ctx_verbose(s->p->core_ctx) >= 2)
 			mm_log_warn("Run CPU kernel for read %d", kernel_batch.count);
-		mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], NULL, kernel_batch.km);
+		mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], NULL, kernel_batch.km, s->p->core_ctx);
 	}
 	assert(kernel_batch.count == tr->launched_batch.count);
 
 	// Dump GPU chain results for comparison with CPU
-	if (mm_json_is_enabled()) {
-		for (int i = 0; i < tr->launched_batch.count; i++) {
-			mm_json_dump_chains(tr->launched_batch.reads[i].seq.name,
-			    &tr->launched_batch.reads[i], s->p->mi);
-		}
+	for (int i = 0; i < tr->launched_batch.count; i++) {
+		mm_dump_chains(s->p->core_ctx, tr->launched_batch.reads[i].seq.name,
+		    &tr->launched_batch.reads[i], s->p->mi);
 	}
 
 	mm_stage_timer_record_batch(timer, realtime() - t_start, n_reads);

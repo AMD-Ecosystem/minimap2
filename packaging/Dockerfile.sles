@@ -44,6 +44,7 @@ RUN set -eu; \
     && zypper --non-interactive install \
         gcc gcc-c++ make git cmake ninja rpm-build zlib-devel \
         python3-setuptools python3-wheel \
+        flatbuffers-devel flatbuffers \
         rocm-hip-sdk \
     && zypper clean --all
 

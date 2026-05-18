@@ -23,14 +23,15 @@
 # SOFTWARE.
 
 """
-Generate JSON test data files from minimap2 --json-dump-dir output.
+Generate JSON test data files from minimap2 intermediate dump output.
 
-Runs minimap2 with --json-dump-dir to dump structured JSON intermediate
-data (seeds, chains, alignments) per query sequence, then combines them
-into a single test data JSON file consumable by unit tests.
+Runs minimap2 with --extra-out-dir and --dump-intermediates FLATBUF to dump
+structured intermediate data (seeds, chains, alignments) into FlatBuffer
+binary files, then reads them and produces a single test data JSON file
+consumable by unit tests.
 
 No special build flags are required -- any standard minimap2 build
-supports the --json-dump-dir option.
+supports the --extra-out-dir and --dump-intermediates options.
 
 Arguments:
   --ref PATH          Reference FASTA file (required)
@@ -90,51 +91,28 @@ import sys
 import tempfile
 import shutil
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
-from json_dump_utils import discover_query_names, load_stage_json
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "generated"))
 
 
-def run_minimap2_json_dump(minimap2_bin: str, ref_path: str, query_path: str,
-                           preset: Optional[str] = None) -> str:
-    """Run minimap2 with --json-dump-dir and return the dump directory path.
-    
-    Creates a temporary directory, runs minimap2 with --json-dump-dir pointing
-    to it, and returns the path. The caller is responsible for cleaning up
-    the temporary directory.
-    
-    The dump directory will contain:
-      seeds/{qname}.json      - per-query seed/anchor data
-      chains/{qname}.json     - per-query chain data
-      alignments/{qname}.json - per-query alignment data
-      full/{qname}.json       - combined per-query data
-    
-    Args:
-        preset: minimap2 preset (-x), e.g. 'map-ont', 'map-pb'. None for defaults.
-    """
-    dump_dir = tempfile.mkdtemp(prefix="mm2_json_dump_")
-    
-    # Use -t 1 to ensure single-threaded execution for consistent output.
-    # Use -a (SAM output) to enable MM_F_CIGAR which triggers actual DP alignment
-    # and alignment filtering in align_regs(). Without -a, the JSON dump captures
-    # chain-derived coordinates (no DP refinement, no mm_select_sub filtering),
-    # which don't match unit tests that enable MM_F_CIGAR.
-    cmd = [minimap2_bin, "-t", "1", "-a", "--json-dump-dir", dump_dir]
+def run_minimap2_flatbuf_dump(minimap2_bin: str, ref_path: str, query_path: str,
+                              preset: Optional[str] = None) -> str:
+    """Run minimap2 with --dump-intermediates FLATBUF and return the dump directory path."""
+    dump_dir = tempfile.mkdtemp(prefix="mm2_flatbuf_dump_")
+
+    cmd = [minimap2_bin, "-t", "1", "-a", "--extra-out-dir", dump_dir,
+           "--dump-intermediates=FLATBUF"]
     if preset:
         cmd.extend(["-x", preset])
     cmd.extend([ref_path, query_path])
-    
+
     try:
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            check=True
-        )
-        # Verify that JSON files were produced
-        seeds_dir = os.path.join(dump_dir, "seeds")
-        if not os.path.isdir(seeds_dir) or not os.listdir(seeds_dir):
-            print("Warning: No JSON dump files produced. Make sure minimap2 supports --json-dump-dir.", file=sys.stderr)
+        result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+        bin_files = [f for f in os.listdir(dump_dir) if f.endswith(".bin")]
+        if not bin_files:
+            print("Warning: No .bin files produced. Make sure minimap2 supports "
+                  "--dump-intermediates FLATBUF.", file=sys.stderr)
             print(f"stderr: {result.stderr}", file=sys.stderr)
         return dump_dir
     except subprocess.CalledProcessError as e:
@@ -145,90 +123,76 @@ def run_minimap2_json_dump(minimap2_bin: str, ref_path: str, query_path: str,
         sys.exit(1)
 
 
-def parse_json_dump_dir(dump_dir: str) -> List[Dict]:
-    """Parse per-query JSON files from --json-dump-dir output.
-    
-    Reads seeds, chains, and alignments subdirectories and combines
-    per-query data into the test data format:
-    [
-        {
-            "name": "query_name",
-            "expected_anchors": [{"x": "123", "y": "456"}, ...],
-            "expected_chains": [{"score": N, "length": N, ...}, ...],
-            "expected_alignments": [{"score": N, "dp_score": N, ...}, ...]
-        },
-        ...
-    ]
-    """
-    # Collect all query names from any subdirectory
-    query_names = discover_query_names(dump_dir)
-    
-    # index_params extracted from the first seed JSON (minimap2 writes the
-    # actual mi->k and mi->w used during indexing)
+def parse_flatbuf_dump(dump_dir: str) -> Tuple[List[Dict], Optional[Dict]]:
+    """Parse FlatBuffers .bin files from --dump-intermediates FLATBUF output."""
+    from mm2.dump.QueryDump import QueryDump
+
+    bin_files = sorted(f for f in os.listdir(dump_dir) if f.endswith(".bin"))
+
     index_params = None
-    
     queries = []
-    for qname in query_names:
+
+    for fname in bin_files:
+        filepath = os.path.join(dump_dir, fname)
+        with open(filepath, "rb") as f:
+            buf = f.read()
+        q = QueryDump.GetRootAs(bytearray(buf))
+
+        qname = q.Name().decode() if q.Name() else fname[:-4]
+
+        meta = q.Meta()
+        if meta and index_params is None:
+            k = meta.K()
+            w = meta.W()
+            if k and w:
+                index_params = {"k": k, "w": w}
+
         query_data = {
             "name": qname,
             "expected_anchors": [],
             "expected_chains": [],
-            "expected_alignments": []
+            "expected_alignments": [],
         }
-        
-        # Parse seeds
-        seed_json = load_stage_json(dump_dir, "seeds", qname)
-        if seed_json is not None:
-            # Extract index_params from the first seed file we encounter
-            if index_params is None and "index_params" in seed_json:
-                index_params = seed_json["index_params"]
-            for anchor in seed_json.get("seeds", []):
-                # x is stored as full uint64 (raw mm128_t.x)
-                # y is stored as full uint64 (raw mm128_t.y), but only the
-                # lower 32 bits are the query position — extract that for
-                # compatibility with the test loader (ExpectedAnchor.y is uint32)
-                raw_y = int(anchor["y"])
-                query_pos = raw_y & 0xFFFFFFFF
-                query_data["expected_anchors"].append({
-                    "x": str(anchor["x"]),  # Keep as string for uint64 precision
-                    "y": str(query_pos)
-                })
-        
-        # Parse chains
-        chain_json = load_stage_json(dump_dir, "chains", qname)
-        if chain_json is not None:
-            for chain in chain_json.get("chains", []):
-                query_data["expected_chains"].append({
-                    "score": int(chain["score"]),
-                    "length": int(chain["length"]),
-                    "first_qpos": int(chain["first_qpos"]),
-                    "first_tpos": int(chain["first_tpos"]),
-                    "last_qpos": int(chain["last_qpos"]),
-                    "last_tpos": int(chain["last_tpos"])
-                })
-        
-        # Parse alignments
-        align_json = load_stage_json(dump_dir, "alignments", qname)
-        if align_json is not None:
-            for aln in align_json.get("alignments", []):
-                query_data["expected_alignments"].append({
-                    "score": int(aln["score"]),
-                    "dp_score": int(aln.get("dp_score", 0)),
-                    "qs": int(aln["qs"]),
-                    "qe": int(aln["qe"]),
-                    "rs": int(aln["rs"]),
-                    "re": int(aln["re"]),
-                    "mapq": int(aln["mapq"]),
-                    "rev": int(aln["rev"]),
-                    "n_cigar_ops": int(aln.get("n_cigar_ops", 0)),
-                    "blen": int(aln.get("blen", 0)),
-                    "mlen": int(aln.get("mlen", 0)),
-                    "dp_max": int(aln.get("dp_max", 0)),
-                    "n_ambi": int(aln.get("n_ambi", 0))
-                })
-        
+
+        for i in range(q.SeedsLength()):
+            s = q.Seeds(i)
+            query_pos = s.Y() & 0xFFFFFFFF
+            query_data["expected_anchors"].append({
+                "x": str(s.X()),
+                "y": str(query_pos),
+            })
+
+        for i in range(q.ChainsLength()):
+            c = q.Chains(i)
+            query_data["expected_chains"].append({
+                "score": c.Score(),
+                "length": c.Length(),
+                "first_qpos": c.FirstQpos(),
+                "first_tpos": c.FirstTpos(),
+                "last_qpos": c.LastQpos(),
+                "last_tpos": c.LastTpos(),
+            })
+
+        for i in range(q.AlignmentsLength()):
+            a = q.Alignments(i)
+            query_data["expected_alignments"].append({
+                "score": a.Score(),
+                "dp_score": a.DpScore() or 0,
+                "qs": a.Qs(),
+                "qe": a.Qe(),
+                "rs": a.Rs(),
+                "re": a.Re(),
+                "mapq": a.Mapq(),
+                "rev": a.Rev(),
+                "n_cigar_ops": a.NCigarOps() or 0,
+                "blen": a.Blen() or 0,
+                "mlen": a.Mlen() or 0,
+                "dp_max": a.DpMax() or 0,
+                "n_ambi": a.NAmbi() or 0,
+            })
+
         queries.append(query_data)
-    
+
     return queries, index_params
 
 
@@ -308,7 +272,7 @@ def find_minimap2_binary() -> Optional[str]:
     """Try to find minimap2 binary.
     
     Searches common build output locations. Any standard minimap2 build
-    supports --json-dump-dir, so no special build flags are required.
+    supports --extra-out-dir and --dump-intermediates, so no special build flags are required.
     """
     # Try common locations in order of preference
     candidates = [
@@ -342,7 +306,7 @@ def find_minimap2_binary() -> Optional[str]:
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Generate JSON test data from minimap2 --json-dump-dir output",
+        description="Generate JSON test data from minimap2 --dump-intermediates FLATBUF output",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
@@ -367,6 +331,8 @@ Examples:
     parser.add_argument("--output", required=True, help="Output JSON file")
     parser.add_argument("--minimap2", help="Path to minimap2 binary (auto-detect if not provided)")
     parser.add_argument("-x", "--preset", help="minimap2 preset (e.g. map-ont, map-pb, map-hifi, sr)")
+    parser.add_argument("--dump-format", choices=["FLATBUF"], default="FLATBUF",
+                        help="Dump format (default: FLATBUF)")
     parser.add_argument("--name", help="Test name (auto-generate if not provided)")
     parser.add_argument("--description", help="Test description")
     parser.add_argument("--dry-run", action="store_true", help="Print JSON without writing file")
@@ -391,14 +357,18 @@ Examples:
             sys.exit(1)
         print(f"Using minimap2: {minimap2_bin}", file=sys.stderr)
     
-    # Run minimap2 with --json-dump-dir
-    print(f"Running minimap2 with --json-dump-dir...", file=sys.stderr)
-    dump_dir = run_minimap2_json_dump(minimap2_bin, args.ref, args.query, args.preset)
+    # Run minimap2 with --extra-out-dir --dump-intermediates <format>
+    print(f"Running minimap2 with --dump-intermediates {args.dump_format}...", file=sys.stderr)
+    if args.dump_format == "FLATBUF":
+        dump_dir = run_minimap2_flatbuf_dump(minimap2_bin, args.ref, args.query, args.preset)
     
     try:
-        # Parse JSON dump files
-        print(f"Parsing JSON dump files from {dump_dir}...", file=sys.stderr)
-        queries, index_params = parse_json_dump_dir(dump_dir)
+        # Parse dump
+        print(f"Parsing {args.dump_format} dump from {dump_dir}...", file=sys.stderr)
+        if args.dump_format == "FLATBUF":
+            queries, index_params = parse_flatbuf_dump(dump_dir)
+        else:
+            queries, index_params = None, None
         
         # Count totals across all queries
         total_anchors = sum(len(q["expected_anchors"]) for q in queries)

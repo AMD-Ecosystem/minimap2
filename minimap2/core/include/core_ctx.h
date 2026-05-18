@@ -30,11 +30,18 @@
 extern "C" {
 #endif
 
-typedef struct mm_json_dump_cfg_s {
+typedef enum mm_dump_format_e {
+	MM_DUMP_NONE = 0,
+	MM_DUMP_JSON = 1,
+	MM_DUMP_FLATBUF = 2
+} mm_dump_format_t;
+
+typedef struct mm_dump_cfg_s {
+	mm_dump_format_t format;
 	int enabled;
 	char dir[PATH_MAX];
-	int intermediates;
-} mm_json_dump_cfg_t;
+	void* state;
+} mm_dump_cfg_t;
 
 // Per-context state for a single mapping run.  verbose and dbg_flag
 // are initialised from the application-level globals (mm_verbose,
@@ -45,7 +52,7 @@ typedef struct mm_core_ctx_s {
 	mm_logger_t* log;
 	int verbose; // context-level verbosity (seeded from mm_verbose)
 	int dbg_flag; // context-level debug flags (seeded from mm_dbg_flag)
-	mm_json_dump_cfg_t json_cfg;
+	mm_dump_cfg_t dump_cfg;
 } mm_core_ctx_t;
 
 // Read verbose/dbg_flag from context when available, falling back to the
@@ -61,10 +68,8 @@ void mm_core_ctx_set_verbose(mm_core_ctx_t* ctx, int verbose);
 void mm_core_ctx_set_dbg_flag(mm_core_ctx_t* ctx, int dbg_flag);
 void mm_core_ctx_set_log(mm_core_ctx_t* ctx, mm_logger_t* log);
 
-void mm_core_ctx_set_json_dump(mm_core_ctx_t* ctx, int enabled, const char* dir, int intermediates);
-int mm_core_ctx_json_enabled(const mm_core_ctx_t* ctx);
-const char* mm_core_ctx_json_dir(const mm_core_ctx_t* ctx);
-int mm_core_ctx_json_intermediates(const mm_core_ctx_t* ctx);
+void mm_core_ctx_set_dump(mm_core_ctx_t* ctx, mm_dump_format_t format, const char* dir);
+const mm_dump_cfg_t* mm_core_ctx_dump_cfg(const mm_core_ctx_t* ctx);
 
 #ifdef __cplusplus
 }

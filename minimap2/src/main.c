@@ -31,7 +31,8 @@
 #include "map_priv.h"
 #include "ketopt.h"
 #include "mm_log.h"
-#include "mm_json_dump.h"
+#include "mm_dump.h"
+#include "core_ctx.h"
 
 static volatile sig_atomic_t s_signal_received = 0;
 static mm_logger_t* s_signal_logger;
@@ -146,8 +147,8 @@ static ko_longopt_t long_options[] = {
     {"gpu-batch-max-align", ko_required_argument, 366},
     {"gpu-batch-max-mem", ko_required_argument, 367},
 #endif
-    {"json-dump-dir", ko_required_argument, 363}, // dump intermediate data to JSON files
-    {"json-dump-intermediates", ko_no_argument, 364}, // enable dumping of intermediate seeds/chains/alignments
+    {"extra-out-dir", ko_required_argument, 363}, // extra output directory for timer stats and intermediates
+    {"dump-intermediates", ko_optional_argument, 364}, // dump intermediate data: FLATBUF (default) or JSON
     {0, 0, 0}};
 
 static inline int64_t mm_parse_num2(const char* str, char** q)
@@ -199,6 +200,8 @@ int main(int argc, char* argv[])
 	int max_chain_skip_user_set = 0;
 	char *fnw = 0, *rg = 0, *junc_bed = 0, *s, *alt_list = 0, *debug_log_file = 0;
 	int help_to_stdout = 0;
+	const char* extra_out_dir = NULL;
+	mm_dump_format_t dump_format = MM_DUMP_NONE;
 	mm_idx_reader_t* idx_rdr;
 	mm_idx_t* mi;
 
@@ -487,17 +490,19 @@ int main(int argc, char* argv[])
 		}
 #endif
 		else if (c == 363) {
-			// --json-dump-dir: enable JSON dump and set output directory
-			mm_json_set_output_dir(o.arg);
-			mm_json_set_enabled(1);
+			extra_out_dir = o.arg;
 		} else if (c == 364) {
-			// --json-dump-intermediates: enable dumping of seeds/chains/alignments
-			mm_json_set_intermediates_enabled(1);
+			if (o.arg == 0 || strcasecmp(o.arg, "FLATBUF") == 0 || strcasecmp(o.arg, "FLATBUFFERS") == 0) {
+				dump_format = MM_DUMP_FLATBUF;
+			} else if (strcasecmp(o.arg, "JSON") == 0) {
+				dump_format = MM_DUMP_JSON;
+			} else {
+				mm_log("[ERROR] --dump-intermediates accepts 'FLATBUF' (default) or 'JSON'");
+				return 1;
+			}
 		}
 	}
-	// Initialize JSON dump system (after command-line options are parsed)
-	// This reads MM_JSON_DUMP_ENABLE and MM_JSON_DUMP_DIR env vars if not set via --json-dump-dir
-	mm_json_dump_init();
+	// Dump system is initialized after mapctx creation (see below)
 
 	// GPU operations require single-threaded mode due to lack of thread-safe state management.
 	// The GPU implementations use global state that assumes single-threaded access.
@@ -583,8 +588,8 @@ int main(int argc, char* argv[])
 		help_out("    -K NUM       minibatch size for mapping [500M]");
 		help_out("    -v INT       verbose level [%d]", mm_verbose);
 		help_out("    --debug-log FILE  redirect debug output to FILE [stderr]");
-		help_out("    --json-dump-dir DIR  enable JSON dump and set output directory");
-		help_out("    --json-dump-intermediates  dump intermediate data (seeds/chains/alignments) to JSON");
+		help_out("    --extra-out-dir DIR  output directory for timer stats and intermediate data");
+		help_out("    --dump-intermediates[=STR]  dump seeds/chains/alignments; STR is 'FLATBUF' (default) or 'JSON'");
 		help_out("    --version    show version number");
 #if defined(MM_ENABLE_HIP)
 		help_out("  GPU Acceleration:");
@@ -631,6 +636,21 @@ int main(int argc, char* argv[])
 	 * On CPU-only paths (or if MM_F_GPU_CHAIN is unset) the gpu_chain
 	 * member is NULL and all calls run the CPU chain unchanged. */
 	mm_mapctx_t* mapctx = mm_mapctx_create(logger, &opt, n_threads);
+
+	{
+		const char* env_dir = getenv("MM2_EXTRA_OUT_DIR");
+		if (!extra_out_dir && env_dir && env_dir[0] != '\0')
+			extra_out_dir = env_dir;
+		if (dump_format != MM_DUMP_NONE && !extra_out_dir) {
+			mm_log("[ERROR] --dump-intermediates requires --extra-out-dir");
+			mm_mapctx_destroy(mapctx);
+			return 1;
+		}
+		if (extra_out_dir && dump_format != MM_DUMP_NONE) {
+			mm_core_ctx_set_dump(mapctx->core_ctx, dump_format, extra_out_dir);
+			mm_dump_init(mapctx->core_ctx);
+		}
+	}
 
 	while ((mi = mm_idx_reader_read(idx_rdr, n_threads)) != 0) {
 		int ret;
@@ -698,9 +718,12 @@ int main(int argc, char* argv[])
 		exit(EXIT_FAILURE);
 	}
 
-	if (mm_json_is_enabled()) {
+	{
 		double wall_time = realtime() - mm_realtime0;
-		(void)mm_json_dump_timer_stats(ts, wall_time, cputime(), peakrss() / 1024.0 / 1024.0 / 1024.0, n_threads);
+		double cpu_t = cputime();
+		double peak_rss = peakrss() / 1024.0 / 1024.0 / 1024.0;
+		if (extra_out_dir && ts)
+			mm_dump_write_timer_json(extra_out_dir, ts, wall_time, cpu_t, peak_rss, n_threads);
 	}
 
 	if (mm_verbose >= 3) {
@@ -744,6 +767,7 @@ int main(int argc, char* argv[])
 	}
 
 	// Shutdown logging system and flush buffers
+	mm_dump_cleanup(mapctx->core_ctx);
 	mm_mapctx_destroy(mapctx);
 	s_signal_logger = NULL;
 	mm_logger_destroy(logger);
