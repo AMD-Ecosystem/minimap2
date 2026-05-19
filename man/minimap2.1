@@ -564,6 +564,12 @@ is
 .I STR
 is omitted, defaults to FLATBUF. Requires
 .BR --extra-out-dir .
+.TP
+.B --dump-chained-seeds
+Include per-chain seed indices in the FLATBUF dump. Each chain's anchors are
+stored as uint32 indices into the query's seeds array, enabling chain\(->seed
+traceability. Adds approximately 1.6% to dump size. Only affects FLATBUF format;
+ignored when using JSON.
 .SS GPU acceleration options
 .TP 10
 .B --gpu-chain

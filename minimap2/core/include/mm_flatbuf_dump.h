@@ -37,6 +37,7 @@ typedef struct mm_flatbuf_state_s mm_flatbuf_state_t;
 
 mm_flatbuf_state_t* mm_flatbuf_state_create(const char* dir);
 void mm_flatbuf_state_destroy(mm_flatbuf_state_t* st);
+void mm_flatbuf_state_set_dump_chained_seeds(mm_flatbuf_state_t* st, int enable);
 
 int mm_flatbuf_dump_init(mm_flatbuf_state_t* st);
 void mm_flatbuf_dump_cleanup(mm_flatbuf_state_t* st);
@@ -49,7 +50,7 @@ int mm_flatbuf_dump_chains(mm_flatbuf_state_t* st, const char* qname,
 
 int mm_flatbuf_dump_alignments(mm_flatbuf_state_t* st, const char* qname,
     int n_segs, int qlen_sum, const int* n_regs, mm_reg1_t** regs,
-    const mm_idx_t* mi);
+    const mm_idx_t* mi, int dump_chained_seeds);
 
 #ifdef __cplusplus
 }

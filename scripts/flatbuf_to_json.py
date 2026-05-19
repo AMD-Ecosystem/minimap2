@@ -47,10 +47,9 @@ def parse_bin(filepath):
         s = q.Seeds(i)
         seeds.append({"x": s.X(), "y": s.Y()})
 
-    chained_seeds = []
-    for i in range(q.ChainedSeedsLength()):
-        s = q.ChainedSeeds(i)
-        chained_seeds.append({"x": s.X(), "y": s.Y()})
+    chained_seed_indices = []
+    for i in range(q.ChainedSeedIndicesLength()):
+        chained_seed_indices.append(q.ChainedSeedIndices(i))
 
     chains = []
     for i in range(q.ChainsLength()):
@@ -105,7 +104,7 @@ def parse_bin(filepath):
         "name": q.Name().decode() if q.Name() else "",
         "metadata": metadata,
         "seeds": seeds,
-        "chained_seeds": chained_seeds,
+        "chained_seed_indices": chained_seed_indices,
         "chains": chains,
         "alignments": alignments,
     }

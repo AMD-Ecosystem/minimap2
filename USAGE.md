@@ -476,6 +476,7 @@ watch -n 1 rocm-smi
 | `--debug-log FILE` | Redirect debug output to FILE | For troubleshooting |
 | `--extra-out-dir DIR` | Output directory for timer stats and intermediate data | Required for `--dump-intermediates`; timer stats always written |
 | `--dump-intermediates[=STR]` | Dump per-query seeds, chains, and alignments; STR is `FLATBUF` (default) or `JSON` | Requires `--extra-out-dir`; if STR is omitted, defaults to FLATBUF |
+| `--dump-chained-seeds` | Include per-chain seed indices in FLATBUF dump | Opt-in; adds ~1.6% to dump size. Only affects FLATBUF format |
 | `--cap-kalloc NUM` | Free thread-local memory pool if total size exceeds NUM after alignment. Set 0 to disable [1g] | Reduce memory for many small reads |
 | `--cap-kalloc-largest NUM` | Free thread-local memory pool if largest allocation block exceeds NUM. Set 0 to disable [256m] | Tune pool reset frequency for large reads |
 | `--lj-min-ratio NUM` | Long join min ratio | Ultra-long read optimization |
@@ -503,6 +504,15 @@ minimap2 -ax map-ont --extra-out-dir /tmp/dump --dump-intermediates=JSON ref.fa 
 
 # Timer stats + per-query intermediates as FlatBuffers (one binary file per query)
 minimap2 -ax map-ont --extra-out-dir /tmp/dump --dump-intermediates ref.fa reads.fq > aln.sam
+```
+
+By default, FLATBUF dumps omit per-chain seed data to minimize size. To include
+chain→seed traceability (each chain's anchors stored as uint32 indices into the
+seeds array), add `--dump-chained-seeds`:
+
+```bash
+# FLATBUF with chain→seed lineage
+minimap2 -ax map-ont --extra-out-dir /tmp/dump --dump-intermediates --dump-chained-seeds ref.fa reads.fq > aln.sam
 ```
 
 **FLATBUF output directory layout:**
