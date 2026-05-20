@@ -80,6 +80,7 @@ import argparse
 import json
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -150,6 +151,11 @@ def list_queries(dump_dir: Path) -> List[str]:
 def load_query(filepath: Path) -> Dict:
     with open(filepath, "rb") as f:
         buf = f.read()
+    return parse_query(buf)
+
+
+def parse_query(buf: bytes) -> Dict:
+    """Parse a FlatBuffers query dump from raw bytes."""
     q = QueryDump.GetRootAs(bytearray(buf))
 
     meta = q.Meta()
@@ -321,6 +327,61 @@ STAGE_COMPARATORS = {
 }
 
 
+def _compare_one_query(qname, d1, d2, stages):
+    """Compare a single query across all stages. Returns list of (stage, ComparisonResult)."""
+    results = []
+    for stage in stages:
+        result = ComparisonResult(name=qname, stage=stage)
+        if d1 is None and d2 is None:
+            result.match = False
+            result.missing_in_dir1 = True
+            result.missing_in_dir2 = True
+        elif d1 is None:
+            result.match = False
+            result.missing_in_dir1 = True
+        elif d2 is None:
+            result.match = False
+            result.missing_in_dir2 = True
+        else:
+            diffs = compare_metadata(d1, d2)
+            diffs.extend(STAGE_COMPARATORS[stage](d1, d2))
+            result.differences = diffs
+            result.match = len(diffs) == 0
+        results.append((stage, result))
+    return results
+
+
+def _compare_loaded_queries(all_names, map1, map2, stages, verbose):
+    """Shared comparison logic operating on pre-loaded query dicts."""
+    stats = {stage: SummaryStats() for stage in stages}
+    results = {stage: [] for stage in stages}
+
+    with ThreadPoolExecutor() as pool:
+        futures = {}
+        for qname in all_names:
+            d1 = map1.get(qname)
+            d2 = map2.get(qname)
+            future = pool.submit(_compare_one_query, qname, d1, d2, stages)
+            futures[future] = qname
+
+        # Collect results keyed by query name to preserve sorted order
+        result_map = {}
+        for future in as_completed(futures):
+            result_map[futures[future]] = future.result()
+
+    for qname in all_names:
+        for stage, result in result_map[qname]:
+            stats[stage].add(result)
+            results[stage].append(result)
+            if verbose or not result.match:
+                print(str(result))
+                if verbose and result.differences:
+                    for diff in result.differences:
+                        print(f"    {diff}")
+
+    return stats, results
+
+
 def compare_directories(dir1: Path, dir2: Path,
                         stages: List[str],
                         read_filter: Optional[str] = None,
@@ -334,41 +395,11 @@ def compare_directories(dir1: Path, dir2: Path,
         queries2 = {q for q in queries2 if read_filter in q}
 
     all_names = sorted(queries1 | queries2)
-    stats = {stage: SummaryStats() for stage in stages}
-    results = {stage: [] for stage in stages}
 
-    for qname in all_names:
-        in1 = qname in queries1
-        in2 = qname in queries2
+    map1 = {q: load_query(dir1 / f"{q}.bin") for q in queries1 if q in all_names}
+    map2 = {q: load_query(dir2 / f"{q}.bin") for q in queries2 if q in all_names}
 
-        d1 = load_query(dir1 / f"{qname}.bin") if in1 else None
-        d2 = load_query(dir2 / f"{qname}.bin") if in2 else None
-
-        for stage in stages:
-            result = ComparisonResult(name=qname, stage=stage)
-
-            if not in1:
-                result.match = False
-                result.missing_in_dir1 = True
-            elif not in2:
-                result.match = False
-                result.missing_in_dir2 = True
-            else:
-                diffs = compare_metadata(d1, d2)
-                diffs.extend(STAGE_COMPARATORS[stage](d1, d2))
-                result.differences = diffs
-                result.match = len(diffs) == 0
-
-            stats[stage].add(result)
-            results[stage].append(result)
-
-            if verbose or not result.match:
-                print(str(result))
-                if verbose and result.differences:
-                    for diff in result.differences:
-                        print(f"    {diff}")
-
-    return stats, results
+    return _compare_loaded_queries(all_names, map1, map2, stages, verbose)
 
 
 def print_summary(stats: Dict[str, SummaryStats]):
