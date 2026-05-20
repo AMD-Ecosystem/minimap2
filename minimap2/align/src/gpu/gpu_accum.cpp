@@ -150,6 +150,7 @@ void mm_gpu_accum_add_read(gpu_align_accum_t* accum, chain_read_t* rd,
 		free(regs0);
 		kfree(batch_km, rd->a);
 		rd->a = 0;
+		mm_dump_alignments(core_ctx, qname, 1, qlen_sum, out_n_regs, out_regs, mi);
 		return;
 	}
 
