@@ -28,7 +28,6 @@
 #include <stdio.h>
 #include <assert.h>
 #include <unistd.h>
-#include <utility>
 #include "plmem.cuh"
 #include "plrange.cuh"
 #include "plscore.cuh"
@@ -219,7 +218,8 @@ void plmem_malloc_device_mem(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev_mem, 
 	size_t total = sz_ax + sz_ay + sz_sid + sz_qspan + sz_xrev + sz_range +
 	    sz_f + sz_p + sz_start + sz_rend + sz_cstart + sz_cut +
 	    sz_lsc + sz_lseg + sz_lsog + sz_msc + sz_mseg +
-	    sz_map + sz_axl + sz_ayl + sz_sidl + sz_qsl + sz_rl +
+	    sz_map +
+	    sz_axl + sz_ayl + sz_sidl + sz_qsl + sz_rl +
 	    sz_tnl + sz_fl + sz_pl + sz_lsid;
 
 	char* base;
@@ -590,6 +590,43 @@ void plmem_async_d2h_long_memcpy(gpu_worker_t* worker)
 	cudaMemcpyAsync(long_mem->total_long_segs_num, dev_mem->d_long_seg_count, sizeof(unsigned int),
 	    cudaMemcpyDeviceToHost, *stream);
 	cudaCheck();
+}
+
+#ifdef USEHIP
+/* Lightweight kernel that writes identity map values for long segments.
+ * Only threads with index < *long_seg_count write (the long kernel reads
+ * at most that many entries from d_map). */
+__global__ void long_seg_identity_map_kernel(unsigned* __restrict__ map,
+    const unsigned int* __restrict__ long_seg_count,
+    unsigned int max_segs)
+{
+	unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;
+	if (i < max_segs) {
+		unsigned int n = *long_seg_count;
+		if (i < n) map[i] = i;
+	}
+}
+#endif
+
+void plmem_async_sort_long_segs(gpu_worker_t* worker, unsigned int max_long_segs)
+{
+#ifdef USEHIP
+	if (max_long_segs == 0) return;
+
+	deviceMemPtr* dev_mem = &worker->dev_mem;
+	cudaStream_t stream = worker->cudastream;
+
+	/* With typically ~36 long segments the sort overhead outweighs its
+	 * benefit.  Use identity map and let the work-stealing long kernel
+	 * handle any load imbalance naturally. */
+	unsigned int blocks = (max_long_segs + 255) / 256;
+	long_seg_identity_map_kernel<<<blocks, 256, 0, stream>>>(
+	    dev_mem->d_map, dev_mem->d_long_seg_count, max_long_segs);
+	cudaCheck();
+#else
+	(void)worker;
+	(void)max_long_segs;
+#endif
 }
 
 void plmem_sync_d2h_memcpy(hostMemPtr* host_mem, deviceMemPtr* dev_mem)
@@ -1083,11 +1120,8 @@ void plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 		plmem_malloc_long_mem(ctx, &w->long_mem, long_seg_buffer_size);
 		plmem_malloc_device_mem(ctx, &w->dev_mem, max_anchors_stream,
 		    max_range_grid, max_num_cut);
-		// Pre-allocate scratch buffers for long-seg sorting
+		// Pre-compute max long segment count for sort buffer sizing
 		w->max_long_segs = long_seg_buffer_size / (ctx->score_config.long_seg_cutoff * ctx->score_config.cut_unit);
-		w->long_segs_scratch = (seg_t*)malloc(w->max_long_segs * sizeof(seg_t));
-		w->map_scratch = (unsigned*)malloc(w->max_long_segs * sizeof(unsigned));
-		w->sort_scratch = malloc(w->max_long_segs * sizeof(std::pair<size_t, unsigned>));
 		cudaMemset(w->dev_mem.d_long_seg_count, 0, sizeof(unsigned int));
 		cudaMemset(w->dev_mem.d_mid_seg_count, 0, sizeof(unsigned int));
 		cudaMemset(w->dev_mem.d_total_n_long, 0, sizeof(size_t));
@@ -1169,9 +1203,6 @@ void plmem_stream_cleanup(gpu_chain_ctx_t* ctx)
 		}
 		plmem_free_long_mem(&w->long_mem);
 		plmem_free_device_mem(&w->dev_mem);
-		free(w->long_segs_scratch);
-		free(w->map_scratch);
-		free(w->sort_scratch);
 	}
 	delete[] ctx->workers;
 	delete[] ctx->thread_worker_map;

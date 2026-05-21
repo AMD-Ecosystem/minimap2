@@ -150,11 +150,7 @@ typedef struct gpu_worker_t {
 	deviceMemPtr dev_mem;
 	cudaStream_t cudastream;
 	bool busy = false;
-	// Pre-allocated scratch buffers for long-seg sorting (sized to max_long_segs)
-	seg_t* long_segs_scratch; // temp copy of long_seg_og from device
-	unsigned* map_scratch; // sort-order index
-	void* sort_scratch; // temp buffer for pairsort elements
-	size_t max_long_segs; // capacity of scratch buffers
+	size_t max_long_segs; // capacity of long-seg device sort buffers
 } gpu_worker_t;
 
 typedef struct mm_gpu_chain_ctx_s {
@@ -242,5 +238,6 @@ void plmem_sync_h2d_memcpy(hostMemPtr* host_mem, deviceMemPtr* dev_mem);
 void plmem_async_d2h_memcpy(gpu_worker_t* worker);
 void plmem_async_d2h_short_memcpy(gpu_worker_t* worker, size_t uid);
 void plmem_async_d2h_long_memcpy(gpu_worker_t* worker);
+void plmem_async_sort_long_segs(gpu_worker_t* worker, unsigned int num_long_seg);
 void plmem_sync_d2h_memcpy(hostMemPtr* host_mem, deviceMemPtr* dev_mem);
 #endif // _PLMEM_CUH_

@@ -34,8 +34,6 @@
 #include "plrange.cuh"
 #include "plscore.cuh"
 #include "plchain.h"
-#include <utility>
-#include <algorithm>
 #include "mm_log.h"
 #include "mm_profiler.h"
 
@@ -52,27 +50,6 @@ static inline double gpu_chain_wtime(void)
 #endif // DEBUG_CHECK
 
 // utils functions
-struct
-{
-	bool operator()(std::pair<size_t, unsigned> a, std::pair<size_t, unsigned> b) const
-	{
-		return a.first > b.first;
-	}
-} comp;
-
-void pairsort(seg_t* sdata, unsigned* map, unsigned N, std::pair<size_t, unsigned>* elements)
-{
-	for (unsigned i = 0; i < N; ++i) {
-		elements[i].second = map[i];
-		elements[i].first = sdata[i].end_idx - sdata[i].start_idx;
-	}
-
-	std::sort(elements, elements + N, comp); // descent order
-
-	for (unsigned i = 0; i < N; ++i) {
-		map[i] = elements[i].second;
-	}
-}
 
 /**
  * translate relative predecessor index to abs index 
@@ -341,30 +318,9 @@ void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu
 		mm_log_warn("Unable to fit reads {} - {} into a microbatch. Fall back to cpu chaining", read_start, n_read - 1);
 	}
 
-	// step6: sync short kernels, get long seg count
+	// step6: sort long segments on device and launch long kernel (all on-stream, no CPU sync)
 	double t_long0 = gpu_chain_wtime();
-	cudaStreamSynchronize(w->cudastream);
-	double t_long_sync = gpu_chain_wtime();
-
-	unsigned int num_long_seg;
-	cudaMemcpyAsync(&num_long_seg, w->dev_mem.d_long_seg_count, sizeof(unsigned int),
-	    cudaMemcpyDeviceToHost, w->cudastream);
-	cudaStreamSynchronize(w->cudastream);
-
-	seg_t* long_segs_og = w->long_segs_scratch;
-	unsigned* map = w->map_scratch;
-	cudaMemcpyAsync(long_segs_og, w->dev_mem.d_long_seg_og, sizeof(seg_t) * num_long_seg,
-	    cudaMemcpyDeviceToHost, w->cudastream);
-
-	// step7: sort long segs in descent order
-	for (unsigned i = 0; i < num_long_seg; i++) {
-		map[i] = i;
-	}
-	pairsort(long_segs_og, map, num_long_seg, (std::pair<size_t, unsigned>*)w->sort_scratch);
-	double t_long_sort = gpu_chain_wtime();
-
-	// step8: copy map to device, launch long kernel, D2H
-	cudaMemcpyAsync(w->dev_mem.d_map, map, sizeof(unsigned) * num_long_seg, cudaMemcpyHostToDevice, w->cudastream);
+	plmem_async_sort_long_segs(w, w->max_long_segs);
 	plscore_async_long_forward_dp(ctx, &w->dev_mem, &w->cudastream);
 	plmem_async_d2h_long_memcpy(w);
 	double t_long_queue = gpu_chain_wtime();
@@ -373,13 +329,11 @@ void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu
 	cudaCheck();
 
 	mm_log_debug("[gpu-chain] cal_score: sync_prev={:.3f}s backtrack={:.3f}s "
-		     "reorg={:.3f}s queue_short={:.3f}s short_sync={:.3f}s "
-		     "long_sort={:.3f}s queue_long={:.3f}s | "
-		     "n_read={} anchors={} long_segs={}",
+		     "reorg={:.3f}s queue_short={:.3f}s queue_long={:.3f}s | "
+		     "n_read={} anchors={}",
 	    t_sync_prev, t_backtrack,
-	    t_reorg_sum, t_queue_sum, t_long_sync - t_long0,
-	    t_long_sort - t_long_sync, t_long_queue - t_long_sort,
-	    n_read, total_n, num_long_seg);
+	    t_reorg_sum, t_queue_sum, t_long_queue - t_long0,
+	    n_read, total_n);
 }
 
 #ifdef __cplusplus
@@ -618,15 +572,19 @@ void gpu_chain_finish(gpu_chain_ctx_t* ctx, const mm_idx_t* mi, const mm_mapopt_
 	reads = ctx->workers[wid].reads;
 	ctx->workers[wid].busy = false;
 
+	/* Release the worker now, before the CPU-heavy post_chaining_helper
+	 * loop.  'reads' points to the trbuf's launched_batch array which is
+	 * thread-local — not owned by the worker — so it remains valid after
+	 * release.  The next thread that acquires this worker only touches
+	 * host_mems / dev_mem and sets its own w->reads pointer. */
+	plmem_pool_release(ctx, t);
+
 	for (int i = 0; i < n_read; i++) {
 		post_chaining_helper(mi, opt, &reads[i], misc, km);
 	}
 
 	*reads_ = reads;
 	*n_read_ = n_read;
-
-	// Release worker back to pool
-	plmem_pool_release(ctx, t);
 }
 
 
