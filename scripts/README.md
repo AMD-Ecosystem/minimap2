@@ -26,6 +26,7 @@ preparing data for the minimap2 aligner.
 |--------|---------|
 | [generate_all_test_data.sh](#generate_all_test_datash) | Batch-build minimap2 and generate JSON test data for all test suites |
 | [generate_test_data.py](#generate_test_datapy) | Generate a single JSON test data file from minimap2 `--dump-intermediates JSON` output |
+| [compare_binary_intermediates.py](#compare_binary_intermediatespy) | Compare per-query FlatBuffers `.bin` intermediate files between two runs |
 | [compare_json_intermediates.py](#compare_json_intermediatespy) | Compare per-query JSON intermediate files (seeds, chains, alignments) between two runs |
 | [test_output_formats.py](#test_output_formatspy) | Validate SAM/PAF output across CPU and GPU modes using samtools and paftools.js |
 | [coverage.sh](#coveragesh) | Generate code coverage reports (HTML, XML, JSON, Markdown) |
@@ -124,6 +125,7 @@ python3 scripts/generate_benchmark_data.py -r <ref.fa> -q <query.fa> [OPTIONS] [
 | `--build-preset` | `amd-default` | CMake build preset |
 | `--binary` | auto-detect | Explicit path to minimap2 binary |
 | `--dump-format` | `FLATBUF` | Dump format: `FLATBUF` or `JSON` |
+| `--compress` | off | Compress intermediates into a `.zip` archive (zstd per file) |
 | `-- [args]` | — | Extra arguments passed to minimap2 |
 
 ### Output
@@ -131,17 +133,20 @@ python3 scripts/generate_benchmark_data.py -r <ref.fa> -q <query.fa> [OPTIONS] [
 ```
 <outdir>/
   intermediates/
-    intermediates.zip             FlatBuffers binary files (zip-compressed)
-    stats/timer_summary.json      Per-stage timing from intermediates run
+    *.bin                          FlatBuffers binary files (default)
+    intermediates.zip              (with --compress) zstd-compressed .bin.zst inside zip
+    stats/timer_summary.json       Per-stage timing from intermediates run
   timing_runs/
     run_1/stats/timer_summary.json
     run_2/stats/timer_summary.json
     ...
-  timer_summary_avg.json         Averaged timing across all runs
+  timer_summary_avg.json           Averaged timing across all runs
 ```
 
 When `--dump-format JSON` is used, intermediates contain per-query JSON files
-instead of FlatBuffers binary files.
+in `seeds/`, `chains/`, `alignments/` subdirectories.
+When `--compress` is used, all intermediate files are zstd-compressed and packed into
+`intermediates.zip` (originals deleted). Requires the `zstandard` Python package.
 
 ### Examples
 
@@ -161,6 +166,9 @@ python3 scripts/generate_benchmark_data.py -r ref.fa -q reads.fq --skip-intermed
 
 # JSON intermediates instead of FLATBUF
 python3 scripts/generate_benchmark_data.py -r ref.fa -q reads.fq --dump-format JSON
+
+# Compress intermediates into zip archive
+python3 scripts/generate_benchmark_data.py -r ref.fa -q reads.fq --compress
 
 # With minimap2 preset and extra flags
 python3 scripts/generate_benchmark_data.py -r ref.fa -q reads.fq \
@@ -206,6 +214,7 @@ python3 scripts/generate_all_mode_benchmark_data.py -r <ref.fa> -q <query.fa> [O
 | `--binary` | auto-detect | Explicit path to minimap2 binary |
 | `-B, --skip-build` | off | Skip the build step |
 | `--skip-intermediates` | off | Skip intermediate dump generation in each mode |
+| `--no-compress` | off | Keep raw intermediate files (default: compress into `.zip`) |
 | `--gpu-cfg` | `configs/gpu_config.json` | GPU config file path |
 | `--skip-gpu` | off | Skip all GPU modes |
 | `--modes` | all | Base modes to run: `cpu`, `gpu_chain`, `gpu_align`, `gpu_both` |
@@ -253,13 +262,15 @@ python3 scripts/generate_all_mode_benchmark_data.py -r ref.fa -q reads.fq -- --c
 Compare 1 baseline against N test directories. Checks both intermediate
 correctness and timing (wall time, per-stage breakdown, speedup).
 
-Automatically detects intermediate format — FlatBuffers binary files (`*.bin`)
-or per-query JSON files (`seeds/`, `chains/`, `alignments/` directories).
-Prefers FLATBUF when both exist.
+Automatically detects intermediate format and storage — FlatBuffers binary
+files (`*.bin`) or per-query JSON files (`seeds/`, `chains/`, `alignments/`
+directories), stored as loose files or `.zip` archives (zstd-compressed).
+Prefers FLATBUF when both exist; prefers zip > directory.
 
 ### Prerequisites
 
 - Baseline and test directories containing intermediates (FLATBUF or JSON) and/or timing data
+- Python packages: `zstandard`, `tqdm`, `flatbuffers`
 - Optional: `stats/timer_summary.json` or `timer_summary_avg.json` for timing
 
 ### Usage
@@ -666,6 +677,58 @@ python3 scripts/compare_json_intermediates.py dir1 dir2 -o mismatches.json
 
 # Summary only
 python3 scripts/compare_json_intermediates.py dir1 dir2 --summary-only
+```
+
+---
+
+## compare_binary_intermediates.py
+
+Compare per-query FlatBuffers `.bin` intermediate files (seeds, chains,
+alignments) between two minimap2 runs. Used standalone or as a library by
+`compare_benchmark_data.py`.
+
+### Prerequisites
+
+- Two directories of FlatBuffers `.bin` files produced by `minimap2 --dump-intermediates FLATBUF`
+- FlatBuffers Python bindings (under `scripts/generated/`)
+
+### Usage
+
+```bash
+python3 scripts/compare_binary_intermediates.py <dir1> <dir2> [OPTIONS]
+```
+
+### Arguments
+
+| Argument | Default | Description |
+|----------|---------|-------------|
+| `dir1` | — | First directory with `.bin` files |
+| `dir2` | — | Second directory with `.bin` files |
+| `-s, --stage` | all | Stage(s) to compare: `seeds`, `chains`, `alignments` (repeatable) |
+| `-r, --read` | — | Filter to reads whose filename contains this substring |
+| `-v, --verbose` | off | Show all comparisons including matches |
+| `-o, --output` | — | Export mismatches to JSON file |
+| `--summary-only` | off | Only show summary, skip per-query output |
+
+### Comparison Details
+
+| Stage | Fields Compared |
+|-------|----------------|
+| Seeds | `(x, y)` coordinate pairs, count |
+| Chains | score, length, first/last qpos/tpos, rev, rid, rname |
+| Alignments | seg_id, rid, rname, score, dp_score, qs, qe, rs, re, mapq, rev, mlen, blen, n_sub, sam_pri, cigar, n_cigar_ops, dp_max, n_ambi |
+
+### Examples
+
+```bash
+# Compare two FlatBuffers dump directories
+python3 scripts/compare_binary_intermediates.py /tmp/cpu_dump/ /tmp/gpu_dump/
+
+# Compare only chains with verbose output
+python3 scripts/compare_binary_intermediates.py dir1/ dir2/ --stage chains -v
+
+# Export mismatches
+python3 scripts/compare_binary_intermediates.py dir1/ dir2/ -o mismatches.json
 ```
 
 ---

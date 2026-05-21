@@ -48,24 +48,29 @@ Examples:
 """
 
 import argparse
-import atexit
-import gzip
 import json
-import shutil
+import multiprocessing
+import os
 import sys
-import tempfile
+import threading
 import zipfile
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
+import zstandard as zstd
+from tqdm import tqdm
+
 from json_dump_utils import STAGE_DIRS
 from compare_json_intermediates import (
-    compare_directories as compare_json_directories,
+    compare_query_data as _json_compare_query_data,
     SummaryStats as JsonSummaryStats,
 )
 from compare_binary_intermediates import (
-    compare_directories as compare_bin_directories,
+    _compare_one_query as _bin_compare_one_query,
+    parse_query as parse_bin_query,
     SummaryStats as BinSummaryStats,
 )
 
@@ -101,91 +106,225 @@ def subheader(msg: str):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Helpers
+# Source discovery
 # ─────────────────────────────────────────────────────────────────────────────
 
-_TEMP_DIRS: List[Path] = []
+@dataclass
+class SourceInfo:
+    """Lightweight descriptor for an intermediate data source."""
+    backend: str    # 'bin' or 'json'
+    kind: str       # 'tar', 'zip', or 'dir'
+    path: Path
 
 
-def _cleanup_temps():
-    for d in _TEMP_DIRS:
-        shutil.rmtree(d, ignore_errors=True)
+def find_intermediates(data_dir: Path) -> Optional[SourceInfo]:
+    """Detect intermediate source type and location.
 
-
-atexit.register(_cleanup_temps)
-
-
-def _extract_zip(zip_path: Path) -> Path:
-    """Extract a .zip archive to a temp dir; register cleanup at exit."""
-    tmp = Path(tempfile.mkdtemp(prefix="mm2_cmp_zip_"))
-    _TEMP_DIRS.append(tmp)
-    with zipfile.ZipFile(zip_path, "r") as zf:
-        zf.extractall(tmp)
-    return tmp
-
-
-def _find_json_dir(data_dir: Path) -> Optional[Path]:
-    """Return the root path that contains seeds/chains/alignments JSON dirs.
-
-    Also handles intermediates.zip containing seeds/chains/alignments subdirs.
+    Returns SourceInfo or None.  Prefers bin > json, zip > dir.
     """
     for candidate in [data_dir, data_dir / "intermediates"]:
-        if any((candidate / s).is_dir() for s in STAGE_DIRS):
-            return candidate
-        if candidate.is_dir():
-            zip_path = candidate / "intermediates.zip"
-            if zip_path.is_file():
-                with zipfile.ZipFile(zip_path, "r") as zf:
-                    names = zf.namelist()
-                if any(n.startswith(("seeds/", "chains/", "alignments/")) for n in names):
-                    return _extract_zip(zip_path)
-    return None
+        # Zip archive (preferred — supports fast random access)
+        zip_path = candidate / "intermediates.zip"
+        if zip_path.is_file():
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                names = zf.namelist()
+            if any(n.endswith((".bin", ".bin.zst")) for n in names):
+                return SourceInfo("bin", "zip", zip_path)
+            if any(n.startswith(("seeds/", "chains/", "alignments/")) for n in names):
+                return SourceInfo("json", "zip", zip_path)
 
-
-def _find_bin_dir(data_dir: Path) -> Optional[Path]:
-    """Return the directory path if it contains .bin FlatBuffers files or a .zip with .bin files."""
-    for candidate in [data_dir, data_dir / "intermediates"]:
+        # Flat binary directory
         if candidate.is_dir() and any(candidate.glob("*.bin")):
-            return candidate
-        if candidate.is_dir():
-            zip_path = candidate / "intermediates.zip"
-            if zip_path.is_file():
-                with zipfile.ZipFile(zip_path, "r") as zf:
-                    names = zf.namelist()
-                if any(n.endswith(".bin") for n in names):
-                    return _extract_zip(zip_path)
+            return SourceInfo("bin", "dir", candidate)
+
+        # JSON stage directories
+        if any((candidate / s).is_dir() for s in STAGE_DIRS):
+            return SourceInfo("json", "dir", candidate)
+
     return None
 
 
-def find_intermediates(data_dir: Path) -> Tuple[Optional[Path], str]:
-    """Return (path, backend) where backend is 'bin', 'json', or 'none'.
+# ─────────────────────────────────────────────────────────────────────────────
+# Source reader — unified access to tar / zip / dir
+# ─────────────────────────────────────────────────────────────────────────────
 
-    Prefers bin > JSON if multiple exist.
+class _SourceReader:
+    """Context manager that indexes and reads raw bytes from a data source.
+
+    Keys are normalised:
+      bin backend  →  query name  (str)
+      json backend →  (stage, query_name)  tuple
     """
-    bin_dir = _find_bin_dir(data_dir)
-    if bin_dir is not None:
-        return bin_dir, "bin"
-    json_dir = _find_json_dir(data_dir)
-    if json_dir is not None:
-        return json_dir, "json"
-    return None, "none"
+
+    def __init__(self, info: SourceInfo):
+        self.info = info
+        self._handle = None
+        self._index: Dict[Any, Any] = {}     # key → access token
+
+    # ── context manager ────────────────────────────────────────────────────
+
+    def __enter__(self):
+        if self.info.kind == "zip":
+            self._handle = zipfile.ZipFile(self.info.path, "r")
+            for name in self._handle.namelist():
+                key = self._normalise(name)
+                if key is not None:
+                    self._index[key] = name
+        else:  # dir
+            if self.info.backend == "bin":
+                for f in self.info.path.glob("*.bin"):
+                    self._index[f.stem] = f
+            else:
+                for stage in STAGE_DIRS:
+                    sd = self.info.path / stage
+                    if sd.is_dir():
+                        for f in sd.glob("*.json"):
+                            self._index[(stage, f.stem)] = f
+        return self
+
+    def __exit__(self, *args):
+        if self._handle is not None:
+            self._handle.close()
+
+    # ── public API ─────────────────────────────────────────────────────────
+
+    def keys(self):
+        return set(self._index.keys())
+
+    def read(self, key) -> Optional[bytes]:
+        """Read raw bytes for *key*.  May be zstd-compressed."""
+        token = self._index.get(key)
+        if token is None:
+            return None
+        if self.info.kind == "zip":
+            return self._handle.read(token)
+        return token.read_bytes()           # dir: token is a Path
+
+    # ── internal ───────────────────────────────────────────────────────────
+
+    def _normalise(self, name: str):
+        """Map an archive member name to a normalised key, or None to skip."""
+        clean = name.replace(".zst", "")
+        if self.info.backend == "bin":
+            if clean.endswith(".bin"):
+                return Path(clean).stem
+        else:
+            if clean.endswith(".json"):
+                parts = Path(clean).parts
+                if len(parts) >= 2 and parts[-2] in STAGE_DIRS:
+                    return (parts[-2], Path(parts[-1]).stem)
+        return None
 
 
-def _missing_baseline(stats: AnySummaryStats) -> int:
-    """Get missing-in-baseline count regardless of backend."""
-    return (getattr(stats, "missing_db1", 0)
-            or getattr(stats, "missing_dir1", 0)
-            or 0)
+# ─────────────────────────────────────────────────────────────────────────────
+# Worker functions — run in child processes via ProcessPoolExecutor
+# ─────────────────────────────────────────────────────────────────────────────
+
+_ZSTD_MAGIC = b'\x28\xb5\x2f\xfd'
+
+# Shared counter for per-entry progress (set via pool initializer)
+_progress_counter = None
 
 
-def _missing_test(stats: AnySummaryStats) -> int:
-    """Get missing-in-test count regardless of backend."""
-    return (getattr(stats, "missing_db2", 0)
-            or getattr(stats, "missing_dir2", 0)
-            or 0)
+def _init_worker(counter):
+    """Pool initializer — gives each worker a reference to the shared counter."""
+    global _progress_counter
+    _progress_counter = counter
 
 
-# Timer filenames in priority order.
+def _decompress(raw: bytes) -> bytes:
+    """Decompress zstd if needed, otherwise return as-is."""
+    if len(raw) >= 4 and raw[:4] == _ZSTD_MAGIC:
+        dctx = zstd.ZstdDecompressor()
+        return dctx.decompress(raw)
+    return raw
+
+
+def _process_chunk(args):
+    """Process a chunk of keys in a worker process.
+
+    Each process opens its own file handles, reads/decompresses/compares,
+    and returns aggregated counts plus any output lines.
+
+    Returns (partial_stats, output_lines) where:
+      partial_stats = {label: {stage: [matches, mismatches, missing1, missing2]}}
+      output_lines  = list of formatted strings for verbose/mismatch output
+    """
+    global _progress_counter
+    chunk, baseline_info, test_infos, stages, backend, verbose = args
+
+    partial = {}
+    for label, _ in test_infos:
+        partial[label] = {s: [0, 0, 0, 0] for s in stages}
+    output_lines = []
+
+    with _SourceReader(baseline_info) as src_baseline:
+        test_readers = []
+        try:
+            for label, ti in test_infos:
+                r = _SourceReader(ti)
+                r.__enter__()
+                test_readers.append((label, r))
+
+            for key in chunk:
+                raw_base = src_baseline.read(key)
+
+                if backend == "bin":
+                    d1 = parse_bin_query(_decompress(raw_base)) if raw_base else None
+                    for label, r in test_readers:
+                        raw_t = r.read(key)
+                        d2 = parse_bin_query(_decompress(raw_t)) if raw_t else None
+                        for stage, result in _bin_compare_one_query(key, d1, d2, stages):
+                            counts = partial[label][stage]
+                            if result.match:
+                                counts[0] += 1
+                            else:
+                                counts[1] += 1
+                                if result.missing_in_dir1:
+                                    counts[2] += 1
+                                elif result.missing_in_dir2:
+                                    counts[3] += 1
+                            if verbose or not result.match:
+                                output_lines.append(f"  [{label}] {result}")
+                                if verbose and result.differences:
+                                    for diff in result.differences:
+                                        output_lines.append(f"    {diff}")
+                else:
+                    stage, qname = key
+                    d1 = json.loads(_decompress(raw_base)) if raw_base else None
+                    for label, r in test_readers:
+                        raw_t = r.read(key)
+                        d2 = json.loads(_decompress(raw_t)) if raw_t else None
+                        result = _json_compare_query_data(qname, d1, d2, stage)
+                        counts = partial[label][stage]
+                        if result.match:
+                            counts[0] += 1
+                        else:
+                            counts[1] += 1
+                            if result.missing_in_dir1:
+                                counts[2] += 1
+                            elif result.missing_in_dir2:
+                                counts[3] += 1
+                        if verbose or not result.match:
+                            output_lines.append(f"  [{label}] {result}")
+                            if verbose and result.differences:
+                                for diff in result.differences:
+                                    output_lines.append(f"    {diff}")
+
+                if _progress_counter is not None:
+                    with _progress_counter.get_lock():
+                        _progress_counter.value += 1
+        finally:
+            for _, r in reversed(test_readers):
+                r.__exit__(None, None, None)
+
+    return partial, output_lines
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Timing helpers
+# ─────────────────────────────────────────────────────────────────────────────
+
 _TIMER_CANDIDATES = [
     "timer_summary_avg.json",
     "stats/timer_summary.json",
@@ -212,55 +351,145 @@ def load_timing(path: Optional[Path]) -> Optional[dict]:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Intermediate comparison
+# Intermediate comparison — 4-step pipeline
 # ─────────────────────────────────────────────────────────────────────────────
 
 def compare_intermediates(
-    baseline_path: Path,
-    baseline_backend: str,
-    test_path: Path,
-    test_backend: str,
-    label: str,
+    baseline_info: SourceInfo,
+    test_infos: List[Tuple[str, SourceInfo]],
     stages: List[str],
     read_filter: Optional[str],
     verbose: bool,
-) -> Dict[str, AnySummaryStats]:
-    """Compare intermediates between baseline and one test. Returns per-stage stats."""
-    subheader(label)
+) -> Dict[str, Dict[str, AnySummaryStats]]:
+    """Compare intermediates between one baseline and multiple tests.
 
-    # Both must use same backend
-    if baseline_backend != test_backend:
-        print(f"  {Colors.RED}Backend mismatch: baseline={baseline_backend}, "
-              f"test={test_backend}. Cannot compare.{Colors.NC}")
+    *test_infos* is a list of ``(label, SourceInfo)`` pairs.
+
+    Returns ``{label: {stage: stats}}`` for each test.
+
+    Pipeline:
+      1. Enumerate keys from baseline + all test sources (fast central-dir reads)
+      2. Split key list into chunks
+      3. Dispatch chunks to ProcessPoolExecutor — each process opens its own
+         file handles, reads/decompresses/compares, returns aggregated counts
+      4. Merge partial counts in main process
+    """
+    backend = baseline_info.backend
+
+    # Validate backends match
+    valid_tests: List[Tuple[str, SourceInfo]] = []
+    for label, ti in test_infos:
+        if ti.backend != backend:
+            print(f"  {Colors.RED}[{label}] Backend mismatch: baseline={backend}, "
+                  f"test={ti.backend}. Skipping.{Colors.NC}")
+        else:
+            valid_tests.append((label, ti))
+    if not valid_tests:
         return {}
 
-    print(f"  Baseline: {baseline_path}  ({baseline_backend})")
-    print(f"  Test:     {test_path}  ({test_backend})")
+    print(f"  Baseline: {baseline_info.path}  ({baseline_info.kind})")
+    for label, ti in valid_tests:
+        print(f"  Test [{label}]: {ti.path}  ({ti.kind})")
 
-    if baseline_backend == "bin":
-        stats, _results = compare_bin_directories(
-            baseline_path, test_path, stages,
-            read_filter=read_filter,
-            verbose=verbose,
-        )
-    else:
-        stats, _results = compare_json_directories(
-            baseline_path, test_path, stages,
-            read_filter=read_filter,
-            verbose=verbose,
-        )
+    # ── Step 1: enumerate keys (temporary readers, closed immediately) ─────
+    with _SourceReader(baseline_info) as src:
+        keys_base = src.keys()
+    if read_filter:
+        if backend == "bin":
+            keys_base = {k for k in keys_base if read_filter in k}
+        else:
+            keys_base = {k for k in keys_base if read_filter in k[1]}
+    if backend == "json":
+        stage_set = set(stages)
+        keys_base = {k for k in keys_base if k[0] in stage_set}
 
-    total_m = sum(s.matches for s in stats.values())
-    total_mm = sum(s.mismatches for s in stats.values())
-    total = total_m + total_mm
-    if total > 0:
-        pct = total_m / total * 100
-        color = Colors.GREEN if total_mm == 0 else Colors.RED
-        print(f"\n  {color}{total_m}/{total} queries match ({pct:.1f}%){Colors.NC}")
-    else:
-        print(f"  {Colors.YELLOW}No queries to compare{Colors.NC}")
+    all_keys = set(keys_base)
+    for label, ti in valid_tests:
+        with _SourceReader(ti) as r:
+            ks = r.keys()
+        if read_filter:
+            if backend == "bin":
+                ks = {k for k in ks if read_filter in k}
+            else:
+                ks = {k for k in ks if read_filter in k[1]}
+        if backend == "json":
+            ks = {k for k in ks if k[0] in stage_set}
+        all_keys |= ks
+    all_keys = sorted(all_keys)
 
-    return stats
+    if not all_keys:
+        print(f"  {Colors.YELLOW}No entries to compare{Colors.NC}")
+        return {}
+
+    # ── Step 2: split into chunks for ProcessPoolExecutor ──────────────────
+    n_workers = min(os.cpu_count() or 4, max(1, len(all_keys)))
+    chunk_size = -(-len(all_keys) // n_workers)
+    chunks = [all_keys[i:i + chunk_size] for i in range(0, len(all_keys), chunk_size)]
+
+    print(f"  Comparing {len(all_keys)} entries × {len(valid_tests)} tests "
+          f"across {len(chunks)} processes ...")
+
+    # ── Step 3: dispatch to worker processes ───────────────────────────────
+    _Stats = BinSummaryStats if backend == "bin" else JsonSummaryStats
+    per_test: Dict[str, Dict[str, AnySummaryStats]] = {}
+    for label, _ in valid_tests:
+        per_test[label] = {s: _Stats() for s in stages}
+
+    progress_counter = multiprocessing.Value('i', 0)
+    pbar = tqdm(total=len(all_keys), desc="  Comparing", unit="entry",
+                bar_format="  {l_bar}{bar}| {n_fmt}/{total_fmt} [{elapsed}<{remaining}, {rate_fmt}]")
+
+    # Monitor thread: polls shared counter and refreshes tqdm
+    stop_monitor = threading.Event()
+    def _monitor():
+        while not stop_monitor.wait(0.25):
+            pbar.n = progress_counter.value
+            pbar.refresh()
+    monitor = threading.Thread(target=_monitor, daemon=True)
+    monitor.start()
+
+    with ProcessPoolExecutor(max_workers=n_workers,
+                             initializer=_init_worker,
+                             initargs=(progress_counter,)) as pool:
+        futures = []
+        for chunk in chunks:
+            args = (chunk, baseline_info, valid_tests, stages, backend, verbose)
+            futures.append(pool.submit(_process_chunk, args))
+
+        # ── Step 4: merge results ──────────────────────────────────────────
+        for future in as_completed(futures):
+            partial, output_lines = future.result()
+            for line in output_lines:
+                tqdm.write(line)
+            for label in partial:
+                for stage in partial[label]:
+                    m, mm, md1, md2 = partial[label][stage]
+                    stats = per_test[label][stage]
+                    stats.matches += m
+                    stats.mismatches += mm
+                    stats.total += m + mm
+                    stats.missing_dir1 += md1
+                    stats.missing_dir2 += md2
+
+    stop_monitor.set()
+    monitor.join()
+    pbar.n = progress_counter.value
+    pbar.refresh()
+    pbar.close()
+
+    # ── Per-test totals ───────────────────────────────────────────────────
+    for label, stats_d in per_test.items():
+        total_m = sum(s.matches for s in stats_d.values())
+        total_mm = sum(s.mismatches for s in stats_d.values())
+        total = total_m + total_mm
+        if total > 0:
+            pct = total_m / total * 100
+            color = Colors.GREEN if total_mm == 0 else Colors.RED
+            print(f"\n  {color}[{label}] {total_m}/{total} queries match ({pct:.1f}%){Colors.NC}")
+        else:
+            print(f"  {Colors.YELLOW}[{label}] No queries to compare{Colors.NC}")
+
+    return per_test
 
 
 def print_intermediates_summary(
@@ -554,8 +783,8 @@ def export_results(
                 "total": s.total,
                 "matches": s.matches,
                 "mismatches": s.mismatches,
-                "missing_baseline": _missing_baseline(s),
-                "missing_test": _missing_test(s),
+                "missing_baseline": getattr(s, "missing_dir1", 0),
+                "missing_test": getattr(s, "missing_dir2", 0),
             }
 
     rw = baseline_timing.get("wall_time_sec", 0) if baseline_timing else 0
@@ -651,18 +880,24 @@ EXAMPLES:
     stages = args.stages if args.stages else list(STAGE_DIRS)
 
     # ── Discover paths ─────────────────────────────────────────────────────
-    baseline_inter, baseline_backend = find_intermediates(args.baseline)
+    baseline_info = find_intermediates(args.baseline)
     baseline_timer_path = find_timing(args.baseline)
     baseline_timing = load_timing(baseline_timer_path)
 
     header("Minimap2 Benchmark Data Comparison")
     print(f"  Baseline:       {args.baseline}")
-    print(f"  Intermediates:  {baseline_inter or 'not found'}  ({baseline_backend})")
+    if baseline_info:
+        print(f"  Intermediates:  {baseline_info.path}  ({baseline_info.backend}, {baseline_info.kind})")
+    else:
+        print(f"  Intermediates:  not found")
     print(f"  Timing:         {baseline_timer_path or 'not found'}")
     for label, td in zip(test_labels, args.test_dirs):
-        ti, tb = find_intermediates(td)
+        ti = find_intermediates(td)
         tt = find_timing(td)
-        print(f"  Test [{label}]:  {td}  (inter={ti is not None} [{tb}], timing={tt is not None})")
+        if ti:
+            print(f"  Test [{label}]:  {td}  (inter={ti.backend}/{ti.kind}, timing={tt is not None})")
+        else:
+            print(f"  Test [{label}]:  {td}  (inter=none, timing={tt is not None})")
     print(f"  Stages:         {', '.join(stages)}")
     if args.read_filter:
         print(f"  Filter:         {args.read_filter}")
@@ -671,25 +906,24 @@ EXAMPLES:
     per_test_stats: Dict[str, Dict[str, AnySummaryStats]] = {}
     intermediates_pass = True
 
-    if not args.timing_only and baseline_inter:
+    if not args.timing_only and baseline_info:
         header("INTERMEDIATE COMPARISON")
+
+        # Discover test intermediates and filter to compatible backends
+        test_infos: List[Tuple[str, SourceInfo]] = []
         for label, td in zip(test_labels, args.test_dirs):
-            test_inter, test_backend = find_intermediates(td)
-            if not test_inter:
+            test_info = find_intermediates(td)
+            if not test_info:
                 print(f"  {Colors.YELLOW}[{label}] No intermediates found, skipping{Colors.NC}")
                 continue
-            if test_backend != baseline_backend:
-                print(f"  {Colors.RED}[{label}] Backend mismatch: baseline={baseline_backend}, "
-                      f"test={test_backend}. Skipping.{Colors.NC}")
-                continue
+            test_infos.append((label, test_info))
+
+        if test_infos:
             show_verbose = args.verbose and not args.summary_only
-            stats = compare_intermediates(
-                baseline_inter, baseline_backend,
-                test_inter, test_backend,
-                label, stages,
-                args.read_filter, show_verbose,
+            per_test_stats = compare_intermediates(
+                baseline_info, test_infos,
+                stages, args.read_filter, show_verbose,
             )
-            per_test_stats[label] = stats
 
         if per_test_stats:
             intermediates_pass = print_intermediates_summary(per_test_stats, test_labels)

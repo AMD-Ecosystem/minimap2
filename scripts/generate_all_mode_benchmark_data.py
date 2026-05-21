@@ -56,12 +56,9 @@ Examples:
 import argparse
 import json
 import os
-import queue
 import re
 import subprocess
 import sys
-import threading
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -218,6 +215,7 @@ def run_mode(
     binary: Optional[str],
     skip_build: bool,
     skip_intermediates: bool,
+    compress: bool,
     gpu_cfg: Optional[str],
     extra_mm2_args: List[str],
     gpu_id: Optional[int] = None,
@@ -248,6 +246,8 @@ def run_mode(
         cmd += ["-B"]
     if skip_intermediates:
         cmd += ["--skip-intermediates"]
+    if compress:
+        cmd += ["--compress"]
     cmd += ["--build-preset", build_preset]
     if binary:
         cmd += ["--binary", binary]
@@ -278,9 +278,9 @@ def run_mode(
     avg_path = mode_dir / "timer_summary_avg.json"
     avg = load_avg_json(avg_path)
     if avg is None:
-        print(f"{Colors.RED}{gpu_label}  WARNING: {avg_path} not found{Colors.NC}")
-    else:
-        print(f"{Colors.GREEN}{gpu_label}  OK – avg wall time: {avg.get('wall_time_sec', 0):.4f}s{Colors.NC}")
+        print(f"{gpu_label}  No timing data ({avg_path.name} not found)")
+        return {}
+    print(f"{Colors.GREEN}{gpu_label}  OK – avg wall time: {avg.get('wall_time_sec', 0):.4f}s{Colors.NC}")
     return avg
 
 
@@ -455,6 +455,10 @@ EXAMPLES:
         help="Skip intermediate dump generation in each mode",
     )
     parser.add_argument(
+        "--no-compress", action="store_true",
+        help="Keep raw intermediate files (do not compress into .zip archive)",
+    )
+    parser.add_argument(
         "--gpu-cfg", default=str(workspace_dir / "configs" / "gpu_config.json"),
         help="GPU config file path (default: configs/gpu_config.json)",
     )
@@ -533,18 +537,13 @@ def prebuild(workspace_dir: Path, build_preset: str):
 def run_all_modes(selected_modes: List[Mode], args, outdir: Path,
                   gen_script: Path, gpu_count: int,
                   extra_mm2_args: List[str]) -> Dict[str, Optional[dict]]:
-    """Run all selected modes concurrently, return {mode_name: avg_json}."""
-    gpu_pool: queue.Queue[int] = queue.Queue()
-    for i in range(gpu_count):
-        gpu_pool.put(i)
-
+    """Run all selected modes sequentially, return {mode_name: avg_json}."""
     results: Dict[str, Optional[dict]] = {}
-    results_lock = threading.Lock()
 
-    def _run_one(mode: Mode) -> None:
-        gpu_id = None
-        if mode.is_gpu and gpu_count > 0:
-            gpu_id = gpu_pool.get()
+    print_mode_header(f"Running {len(selected_modes)} modes sequentially")
+
+    for mode in selected_modes:
+        gpu_id = 0 if mode.is_gpu and gpu_count > 0 else None
         try:
             avg = run_mode(
                 mode,
@@ -558,29 +557,15 @@ def run_all_modes(selected_modes: List[Mode], args, outdir: Path,
                 binary=args.binary,
                 skip_build=True,
                 skip_intermediates=args.skip_intermediates,
+                compress=not args.no_compress,
                 gpu_cfg=args.gpu_cfg,
                 extra_mm2_args=extra_mm2_args,
                 gpu_id=gpu_id,
             )
-            with results_lock:
-                results[mode.name] = avg
-        finally:
-            if gpu_id is not None:
-                gpu_pool.put(gpu_id)
-
-    max_workers = len(selected_modes)
-    print_mode_header(f"Launching {len(selected_modes)} modes concurrently (max workers: {max_workers})")
-
-    with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        futures = {executor.submit(_run_one, m): m for m in selected_modes}
-        for future in as_completed(futures):
-            mode = futures[future]
-            try:
-                future.result()
-            except Exception as e:
-                print(f"{Colors.RED}  {mode.name} raised: {e}{Colors.NC}")
-                with results_lock:
-                    results[mode.name] = None
+            results[mode.name] = avg
+        except Exception as e:
+            print(f"{Colors.RED}  {mode.name} raised: {e}{Colors.NC}")
+            results[mode.name] = None
 
     return results
 

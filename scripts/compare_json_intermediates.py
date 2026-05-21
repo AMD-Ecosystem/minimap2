@@ -202,7 +202,7 @@ def compare_meta_fields(data1: Dict, data2: Dict, fields: tuple,
     return differences
 
 
-def compare_seeds(data1: Dict, data2: Dict, tolerance: float = 0.0) -> List[str]:
+def compare_seeds(data1: Dict, data2: Dict) -> List[str]:
     """Compare seed data between two JSON objects."""
     differences = compare_meta_fields(data1, data2, SEED_META_FIELDS, stage="seeds")
     
@@ -232,7 +232,7 @@ def compare_seeds(data1: Dict, data2: Dict, tolerance: float = 0.0) -> List[str]
     return differences
 
 
-def compare_chains(data1: Dict, data2: Dict, tolerance: float = 0.0) -> List[str]:
+def compare_chains(data1: Dict, data2: Dict) -> List[str]:
     """Compare chain data between two JSON objects."""
     differences = compare_meta_fields(data1, data2, CHAIN_META_FIELDS, stage="chains")
     
@@ -288,7 +288,7 @@ def compare_chains(data1: Dict, data2: Dict, tolerance: float = 0.0) -> List[str
     return differences
 
 
-def compare_alignments(data1: Dict, data2: Dict, tolerance: float = 0.0) -> List[str]:
+def compare_alignments(data1: Dict, data2: Dict) -> List[str]:
     """Compare alignment data between two JSON objects."""
     differences = compare_meta_fields(data1, data2, ALIGNMENT_META_FIELDS, stage="alignments")
     
@@ -342,30 +342,27 @@ def compare_alignments(data1: Dict, data2: Dict, tolerance: float = 0.0) -> List
     return differences
 
 
-def compare_file(file1: Path, file2: Path, stage: str) -> ComparisonResult:
-    """Compare two JSON files for a given stage."""
-    name = file1.name
+def compare_query_data(name: str, data1: Optional[Dict], data2: Optional[Dict],
+                       stage: str) -> ComparisonResult:
+    """Compare two parsed JSON dicts for a given stage."""
     result = ComparisonResult(name=name, stage=stage)
-    
-    data1 = load_json(file1)
-    data2 = load_json(file2)
-    
+
     if data1 is None and data2 is None:
         result.match = False
         result.missing_in_dir1 = True
         result.missing_in_dir2 = True
         return result
-    
+
     if data1 is None:
         result.match = False
         result.missing_in_dir1 = True
         return result
-    
+
     if data2 is None:
         result.match = False
         result.missing_in_dir2 = True
         return result
-    
+
     # Compare based on stage
     if stage == 'seeds':
         result.differences = compare_seeds(data1, data2)
@@ -374,18 +371,23 @@ def compare_file(file1: Path, file2: Path, stage: str) -> ComparisonResult:
     elif stage == 'alignments':
         result.differences = compare_alignments(data1, data2)
     else:
-        # Generic JSON comparison
         if data1 != data2:
             result.differences = ["JSON content differs"]
-    
+
     result.match = len(result.differences) == 0
     return result
+
+
+def compare_file(file1: Path, file2: Path, stage: str) -> ComparisonResult:
+    """Compare two JSON files for a given stage."""
+    return compare_query_data(file1.name, load_json(file1), load_json(file2), stage)
 
 
 def compare_directories(dir1: Path, dir2: Path, stages: List[str], 
                        read_filter: Optional[str] = None,
                        verbose: bool = False,
-                       max_workers: Optional[int] = None) -> Dict[str, SummaryStats]:
+                       max_workers: Optional[int] = None) -> Tuple[Dict[str, SummaryStats],
+                                                                     Dict[str, List[ComparisonResult]]]:
     """Compare all JSON files between two directories using a thread pool."""
     stats = {stage: SummaryStats() for stage in stages}
     results = {stage: [] for stage in stages}

@@ -22,16 +22,18 @@ Options:
 """
 
 import argparse
-import gzip
 import json
 import os
 import shutil
 import subprocess
 import sys
-import tarfile
 import time
-from concurrent.futures import ProcessPoolExecutor
+import zipfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+
+import zstandard as zstd
+from tqdm import tqdm
 
 
 def run_cmd(cmd, check=True, capture=False):
@@ -220,20 +222,18 @@ def generate_intermediates(binary, ref, query, threads, inter_dir, preset,
     print(f"  Intermediates written to {inter_dir}")
 
 
-def _gzip_one_file(src_path):
-    """Gzip a single file in-place (src -> src.gz), return (orig_size, gz_size)."""
+def _compress_one(src_path):
+    """Read file and zstd-compress in memory.  Return (src_path, orig_size, compressed_bytes)."""
     src = Path(src_path)
-    dst = src.with_suffix(src.suffix + ".gz")
     orig_size = src.stat().st_size
-    with open(src, "rb") as f_in, gzip.open(dst, "wb", compresslevel=6) as f_out:
-        shutil.copyfileobj(f_in, f_out, length=1 << 20)
-    gz_size = dst.stat().st_size
-    src.unlink()
-    return orig_size, gz_size
+    with open(src, "rb") as f:
+        raw = f.read()
+    cctx = zstd.ZstdCompressor(level=3)
+    return src, orig_size, cctx.compress(raw)
 
 
 def _compress_intermediates(inter_dir, dump_format):
-    """Parallel gzip individual files, then pack into a single .tar archive."""
+    """Parallel compress individual files, pack into a ZIP (store mode) archive."""
     if dump_format == "FLATBUF":
         files = sorted(inter_dir.glob("*.bin"))
     elif dump_format == "JSON":
@@ -249,37 +249,45 @@ def _compress_intermediates(inter_dir, dump_format):
         return
 
     n_workers = min(os.cpu_count() or 4, len(files))
-    print(f"  Compressing {len(files)} files with {n_workers} parallel workers ...")
+    print(f"  Compressing {len(files)} files (zstd) with {n_workers} parallel workers ...")
     t0 = time.time()
 
+    zip_path = inter_dir / "intermediates.zip"
     total_orig = 0
-    total_gz = 0
-    with ProcessPoolExecutor(max_workers=n_workers) as pool:
-        results = pool.map(_gzip_one_file, [str(f) for f in files], chunksize=64)
-        for orig_size, gz_size in results:
+    total_cmp = 0
+    n_packed = 0
+    to_delete = []
+
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as zf, \
+         ThreadPoolExecutor(max_workers=n_workers) as pool:
+        futures = {
+            pool.submit(_compress_one, f): str(f.relative_to(inter_dir)) + ".zst"
+            for f in files
+        }
+
+        for future in tqdm(as_completed(futures), total=len(futures),
+                           desc="Compressing", unit="file"):
+            arcname = futures[future]
+            src, orig_size, cmp_data = future.result()
             total_orig += orig_size
-            total_gz += gz_size
+            total_cmp += len(cmp_data)
+            n_packed += 1
+            zf.writestr(arcname, cmp_data)
+            to_delete.append(src)
+
+    # Delete originals only after zip is fully written and closed
+    for src in to_delete:
+        src.unlink()
 
     elapsed = time.time() - t0
     orig_mb = total_orig / 1e6
-    gz_mb = total_gz / 1e6
-    ratio = (gz_mb / orig_mb * 100) if orig_mb > 0 else 0
-    print(f"  Compressed {orig_mb:.0f} MB -> {gz_mb:.0f} MB "
+    cmp_mb = total_cmp / 1e6
+    zip_mb = zip_path.stat().st_size / 1e6
+    ratio = (cmp_mb / orig_mb * 100) if orig_mb > 0 else 0
+    print(f"  Compressed {orig_mb:.0f} MB -> {cmp_mb:.0f} MB "
           f"({ratio:.0f}%) in {elapsed:.1f}s")
+    print(f"  Archive: {zip_mb:.0f} MB ({n_packed} files)")
 
-    # Pack all .gz files into a single tar (no additional compression)
-    tar_path = inter_dir / "intermediates.tar"
-    gz_files = sorted(inter_dir.rglob("*.gz"))
-    print(f"  Packing {len(gz_files)} .gz files into {tar_path.name} ...")
-    with tarfile.open(tar_path, "w") as tf:
-        for gf in gz_files:
-            tf.add(gf, arcname=gf.relative_to(inter_dir))
-    tar_mb = tar_path.stat().st_size / 1e6
-    print(f"  Archive: {tar_mb:.0f} MB")
-
-    # Remove individual .gz files, keep only the tar
-    for gf in gz_files:
-        gf.unlink()
     # Remove empty subdirs (JSON case)
     for subdir in ("seeds", "chains", "alignments"):
         d = inter_dir / subdir
@@ -367,7 +375,7 @@ def main():
     )
     parser.add_argument(
         "--compress", action="store_true",
-        help="Compress intermediate dumps after generation (.zip for JSON and FLATBUF)",
+        help="Compress intermediate dumps after generation (zstd + .zip archive)",
     )
     args, extra_mm2_args = parser.parse_known_args()
     # Strip leading '--' separator if present
