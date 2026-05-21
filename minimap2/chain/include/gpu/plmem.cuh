@@ -229,13 +229,9 @@ void plmem_free_device_mem(deviceMemPtr* dev_mem);
 void plmem_reorg_input_arr(const gpu_chain_ctx_t* ctx,
     chain_read_t* reads, int n_read,
     hostMemPtr* host_mem, uint64_t* staging_raw);
-void plmem_async_h2d_memcpy(gpu_worker_t* worker);
 void plmem_async_h2d_short_memcpy(gpu_worker_t* worker, size_t uid);
 void plmem_async_soa_extract(gpu_worker_t* worker, size_t uid);
-void plmem_sync_h2d_memcpy(hostMemPtr* host_mem, deviceMemPtr* dev_mem, uint64_t* staging_raw);
-void plmem_async_d2h_memcpy(gpu_worker_t* worker);
 void plmem_async_d2h_short_memcpy(gpu_worker_t* worker, size_t uid);
 void plmem_async_d2h_long_memcpy(gpu_worker_t* worker);
 void plmem_async_sort_long_segs(gpu_worker_t* worker, unsigned int num_long_seg);
-void plmem_sync_d2h_memcpy(hostMemPtr* host_mem, deviceMemPtr* dev_mem);
 #endif // _PLMEM_CUH_

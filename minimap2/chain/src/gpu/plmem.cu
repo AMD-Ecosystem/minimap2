@@ -379,43 +379,11 @@ void plmem_async_h2d_short_memcpy(gpu_worker_t* worker, size_t uid)
 	cudaMemcpyAsync(dev_mem->d_anchors_raw, worker->staging_raw,
 	    sizeof(uint64_t) * 2 * host_mem->total_n, cudaMemcpyHostToDevice,
 	    *stream);
+	// start_idx, read_end_idx, cut_start_idx are contiguous on both host
+	// and device (same ALIGN_UP layout).  One H2D covers all three.
 	cudaMemcpyAsync(dev_mem->d_start_idx, host_mem->start_idx,
-	    sizeof(size_t) * host_mem->griddim, cudaMemcpyHostToDevice,
-	    *stream);
-	cudaMemcpyAsync(dev_mem->d_read_end_idx, host_mem->read_end_idx,
-	    sizeof(size_t) * host_mem->griddim, cudaMemcpyHostToDevice,
-	    *stream);
-	cudaMemcpyAsync(dev_mem->d_cut_start_idx, host_mem->cut_start_idx,
-	    sizeof(size_t) * host_mem->griddim, cudaMemcpyHostToDevice,
-	    *stream);
-	cudaMemsetAsync(dev_mem->d_cut, 0xff,
-	    sizeof(size_t) * host_mem->cut_num, *stream);
-	// d_f and d_p memsets moved to plmem_async_soa_extract (they alias d_anchors_raw)
-	cudaCheck();
-	dev_mem->total_n = host_mem->total_n;
-	dev_mem->num_cut = host_mem->cut_num;
-	dev_mem->size = host_mem->size;
-	dev_mem->griddim = host_mem->griddim;
-}
-
-void plmem_async_h2d_memcpy(gpu_worker_t* worker)
-{
-	size_t uid = 0;
-	hostMemPtr* host_mem = &worker->host_mems[uid];
-	deviceMemPtr* dev_mem = &worker->dev_mem;
-	cudaStream_t* stream = &worker->cudastream;
-	cudaMemcpyAsync(dev_mem->d_anchors_raw, worker->staging_raw,
-	    sizeof(uint64_t) * 2 * host_mem->total_n, cudaMemcpyHostToDevice,
-	    *stream);
-	cudaMemcpyAsync(dev_mem->d_start_idx, host_mem->start_idx,
-	    sizeof(size_t) * host_mem->griddim, cudaMemcpyHostToDevice,
-	    *stream);
-	cudaMemcpyAsync(dev_mem->d_read_end_idx, host_mem->read_end_idx,
-	    sizeof(size_t) * host_mem->griddim, cudaMemcpyHostToDevice,
-	    *stream);
-	cudaMemcpyAsync(dev_mem->d_cut_start_idx, host_mem->cut_start_idx,
-	    sizeof(size_t) * host_mem->griddim, cudaMemcpyHostToDevice,
-	    *stream);
+	    (size_t)((char*)host_mem->long_segs_num - (char*)host_mem->start_idx),
+	    cudaMemcpyHostToDevice, *stream);
 	cudaMemsetAsync(dev_mem->d_cut, 0xff,
 	    sizeof(size_t) * host_mem->cut_num, *stream);
 	cudaCheck();
@@ -423,54 +391,6 @@ void plmem_async_h2d_memcpy(gpu_worker_t* worker)
 	dev_mem->num_cut = host_mem->cut_num;
 	dev_mem->size = host_mem->size;
 	dev_mem->griddim = host_mem->griddim;
-}
-
-void plmem_sync_h2d_memcpy(hostMemPtr* host_mem, deviceMemPtr* dev_mem, uint64_t* staging_raw)
-{
-	cudaMemcpy(dev_mem->d_anchors_raw, staging_raw,
-	    sizeof(uint64_t) * 2 * host_mem->total_n, cudaMemcpyHostToDevice);
-	cudaMemcpy(dev_mem->d_start_idx, host_mem->start_idx,
-	    sizeof(size_t) * host_mem->griddim, cudaMemcpyHostToDevice);
-	cudaMemcpy(dev_mem->d_read_end_idx, host_mem->read_end_idx,
-	    sizeof(size_t) * host_mem->griddim, cudaMemcpyHostToDevice);
-	cudaMemcpy(dev_mem->d_cut_start_idx, host_mem->cut_start_idx,
-	    sizeof(size_t) * host_mem->griddim, cudaMemcpyHostToDevice);
-	cudaMemset(dev_mem->d_cut, 0xff, sizeof(size_t) * host_mem->cut_num);
-	dev_mem->total_n = host_mem->total_n;
-	dev_mem->num_cut = host_mem->cut_num;
-	dev_mem->size = host_mem->size;
-	dev_mem->griddim = host_mem->griddim;
-	cudaCheck();
-}
-
-void plmem_async_d2h_memcpy(gpu_worker_t* worker)
-{
-	size_t uid = 0;
-	hostMemPtr* host_mem = &worker->host_mems[uid];
-	longMemPtr* long_mem = &worker->long_mem;
-	deviceMemPtr* dev_mem = &worker->dev_mem;
-	cudaStream_t* stream = &worker->cudastream;
-	const int long_seg_cutoff = worker->parent_ctx->score_config.long_seg_cutoff;
-	const int cut_unit = worker->parent_ctx->score_config.cut_unit;
-	cudaMemcpyAsync(host_mem->f, dev_mem->d_f,
-	    sizeof(int32_t) * host_mem->total_n, cudaMemcpyDeviceToHost,
-	    *stream);
-	cudaMemcpyAsync(host_mem->p, dev_mem->d_p,
-	    sizeof(uint16_t) * host_mem->total_n,
-	    cudaMemcpyDeviceToHost, *stream);
-	cudaMemcpyAsync(long_mem->long_segs_og_idx, dev_mem->d_long_seg_og,
-	    dev_mem->buffer_size_long / (long_seg_cutoff * cut_unit) * sizeof(seg_t),
-	    cudaMemcpyDeviceToHost, *stream);
-	cudaMemcpyAsync(long_mem->long_segs_buf_idx, dev_mem->d_long_seg,
-	    dev_mem->buffer_size_long / (long_seg_cutoff * cut_unit) * sizeof(seg_t),
-	    cudaMemcpyDeviceToHost, *stream);
-	cudaMemcpyAsync(host_mem->long_segs_num, dev_mem->d_long_seg_count,
-	    sizeof(unsigned int), cudaMemcpyDeviceToHost, *stream);
-	cudaMemcpyAsync(long_mem->f_long, dev_mem->d_f_long, sizeof(int32_t) * dev_mem->buffer_size_long,
-	    cudaMemcpyDeviceToHost, *stream);
-	cudaMemcpyAsync(long_mem->p_long, dev_mem->d_p_long, sizeof(uint16_t) * dev_mem->buffer_size_long,
-	    cudaMemcpyDeviceToHost, *stream);
-	cudaCheck();
 }
 
 void plmem_async_d2h_short_memcpy(gpu_worker_t* worker, size_t uid)
@@ -606,25 +526,15 @@ void plmem_async_soa_extract(gpu_worker_t* worker, size_t uid)
 	soa_extract_kernel<<<blocks, 256, 0, worker->cudastream>>>(
 	    dev_mem->d_anchors_raw, dev_mem->d_ax, dev_mem->d_ay,
 	    dev_mem->d_sid, dev_mem->d_qspan, dev_mem->d_xrev, total_n);
-	// d_f and d_p alias d_anchors_raw; memset after extract makes raw dead
-	cudaMemsetAsync(dev_mem->d_f, 0, sizeof(int32_t) * total_n,
-	    worker->cudastream);
-	cudaMemsetAsync(dev_mem->d_p, 0, sizeof(uint16_t) * total_n,
-	    worker->cudastream);
+	// d_f and d_p alias d_anchors_raw and are contiguous in the shared
+	// device region.  One memset zeros both after extract makes raw dead.
+	size_t fp_clear = (size_t)((char*)dev_mem->d_p - (char*)dev_mem->d_f) + sizeof(uint16_t) * total_n;
+	cudaMemsetAsync(dev_mem->d_f, 0, fp_clear, worker->cudastream);
 	cudaCheck();
 #else
 	(void)worker;
 	(void)uid;
 #endif
-}
-
-void plmem_sync_d2h_memcpy(hostMemPtr* host_mem, deviceMemPtr* dev_mem)
-{
-	cudaMemcpy(host_mem->f, dev_mem->d_f, sizeof(int32_t) * host_mem->total_n,
-	    cudaMemcpyDeviceToHost);
-	cudaMemcpy(host_mem->p, dev_mem->d_p, sizeof(uint16_t) * host_mem->total_n,
-	    cudaMemcpyDeviceToHost);
-	cudaCheck();
 }
 
 //////////////////// Initialization and Cleanup ////////////////////////
