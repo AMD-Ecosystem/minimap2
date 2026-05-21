@@ -103,10 +103,10 @@ void mm_mapopt_init(mm_mapopt_t* opt)
 	opt->pe_ori = 0; // FF
 	opt->pe_bonus = 33;
 
-	/* Default GPU config path. Stored as a non-owning pointer (see minimap.h);
-	 * the string literal has static storage so it lives forever. CLI wiring
-	 * may override this by assigning a different argv pointer. */
-	opt->gpu_config_file = "gpu_config.json";
+	/* GPU config path. NULL means auto-detect all config values from GPU
+	 * hardware properties at init time. Set via --gpu-cfg on CLI to
+	 * provide JSON overrides for specific fields. */
+	opt->gpu_config_file = NULL;
 	opt->gpu_flush_threshold = MM_GPU_FLUSH_THRESHOLD_DEFAULT;
 	opt->gpu_batch_max_align = MM_GPU_BATCH_MAX_ALIGNMENTS_DEFAULT;
 	opt->gpu_batch_max_mem = MM_GPU_BATCH_DEFAULT_MEM;

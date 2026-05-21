@@ -57,6 +57,15 @@
 #define cudaEventElapsedTime hipEventElapsedTime
 #define cudaStreamWaitEvent hipStreamWaitEvent
 #define cudaMemGetInfo hipMemGetInfo
+#define hipMemPool_t hipMemPool_t
+#define cudaMemPoolCreate hipMemPoolCreate
+#define cudaMemPoolDestroy hipMemPoolDestroy
+#define cudaMemPoolProps hipMemPoolProps
+#define cudaMallocFromPoolAsync hipMallocFromPoolAsync
+#define cudaMemPoolAttr hipMemPoolAttr
+#define cudaMemPoolSetAttribute hipMemPoolSetAttribute
+#define cudaMemPoolAttrReleaseThreshold hipMemPoolAttrReleaseThreshold
+#define cudaDeviceGetDefaultMemPool hipDeviceGetDefaultMemPool
 #define cudaCheck() \
 	{ \
 		hipError_t err = hipGetLastError(); \
@@ -76,6 +85,16 @@
 		} \
 	}
 #include <cuda.h>
+// CUDA mempool types (CUDA 11.2+)
+#define hipMemPool_t cudaMemPool_t
+#define cudaMemPoolCreate cudaMemPoolCreate
+#define cudaMemPoolDestroy cudaMemPoolDestroy
+#define cudaMemPoolProps cudaMemPoolProps
+#define cudaMallocFromPoolAsync cudaMallocFromPoolAsync
+#define cudaMemPoolAttr cudaMemPoolAttr
+#define cudaMemPoolSetAttribute cudaMemPoolSetAttribute
+#define cudaMemPoolAttrReleaseThreshold cudaMemPoolAttrReleaseThreshold
+#define cudaDeviceGetDefaultMemPool cudaDeviceGetDefaultMemPool
 
 #endif
 

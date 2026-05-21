@@ -459,8 +459,8 @@ EXAMPLES:
         help="Keep raw intermediate files (do not compress into .zip archive)",
     )
     parser.add_argument(
-        "--gpu-cfg", default=str(workspace_dir / "configs" / "gpu_config.json"),
-        help="GPU config file path (default: configs/gpu_config.json)",
+        "--gpu-cfg", default=None,
+        help="GPU config file path (default: auto-detect from hardware)",
     )
     parser.add_argument(
         "--skip-gpu", action="store_true",

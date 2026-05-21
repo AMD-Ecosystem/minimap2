@@ -37,6 +37,7 @@
 
 
 typedef struct {
+	void* pinned_base; // consolidated pinned allocation (NULL if legacy per-field)
 	int index; // read index / batch index
 	int griddim; // grid for range selection kernel.
 	int size; // number of reads in the batch
@@ -73,6 +74,7 @@ typedef struct {
 } hostMemPtr;
 
 typedef struct {
+	void* pinned_base; // consolidated pinned allocation (NULL if legacy per-field)
 	// array size: number of cuts in the batch / long_seg_cut
 	seg_t* long_segs_og_idx; // start & end idx of long segs in the original micro batch
 	seg_t* long_segs_buf_idx; // start & end idx of long segs in the long seg buffer
@@ -83,6 +85,7 @@ typedef struct {
 } longMemPtr;
 
 typedef struct {
+	void* dev_base; // consolidated device allocation (NULL if legacy per-field / mempool)
 	int size;
 	int griddim;
 	size_t total_n;
@@ -146,19 +149,12 @@ typedef struct gpu_worker_t {
 	longMemPtr long_mem;
 	deviceMemPtr dev_mem;
 	cudaStream_t cudastream;
-	cudaEvent_t stopevent, startevent, long_kernel_event;
-	cudaEvent_t short_kernel_start_event[MAX_MICRO_BATCH];
-	cudaEvent_t short_kernel_stop_event[MAX_MICRO_BATCH];
 	bool busy = false;
 	// Pre-allocated scratch buffers for long-seg sorting (sized to max_long_segs)
 	seg_t* long_segs_scratch; // temp copy of long_seg_og from device
 	unsigned* map_scratch; // sort-order index
 	void* sort_scratch; // temp buffer for pairsort elements
 	size_t max_long_segs; // capacity of scratch buffers
-#ifdef DEBUG_PRINT
-	float kernel_mem_usage[MAX_MICRO_BATCH + 1];
-	float kernel_throughput[MAX_MICRO_BATCH + 1];
-#endif
 } gpu_worker_t;
 
 typedef struct mm_gpu_chain_ctx_s {
@@ -184,7 +180,7 @@ typedef struct mm_gpu_chain_ctx_s {
 	size_t max_anchors_per_batch;
 	int max_reads_per_batch;
 	int min_n_anchors;
-	size_t target_batch_anchors;  // Auto-derived optimal batch size for accumulation
+	size_t target_batch_anchors; // Auto-derived optimal batch size for accumulation
 
 	// Device info captured once at init (formerly ~5 redundant
 	// cudaGetDeviceProperties calls in plmem.cu). hipGetDevicePropertiesR0600
@@ -195,10 +191,18 @@ typedef struct mm_gpu_chain_ctx_s {
 	// Cached gpu_stream_config_t (parsed once at init / create); avoids
 	// re-parsing the JSON config file per index part.
 	gpu_stream_config_t stream_config;
+
+	// Shared HIP memory pool for async device allocations. Created once at
+	// init; all per-worker device buffers are allocated from this pool via
+	// hipMallocFromPoolAsync, eliminating per-call hipMalloc overhead.
+	hipMemPool_t dev_mempool;
 } gpu_chain_ctx_t;
 
 /* memory management methods */
-// configuration parsing (file path -> config struct)
+// Hardware-derived default config (no JSON file needed)
+gpu_stream_config_t plmem_config_defaults(const cudaDeviceProp* prop);
+
+// configuration parsing (file path -> config struct, sparse overrides)
 gpu_stream_config_t plmem_parse_stream_config(const char* gpu_config_file);
 
 // initialization and cleanup

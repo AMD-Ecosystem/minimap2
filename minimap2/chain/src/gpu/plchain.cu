@@ -39,6 +39,13 @@
 #include "mm_log.h"
 #include "mm_profiler.h"
 
+static inline double gpu_chain_wtime(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec + ts.tv_nsec * 1e-9;
+}
+
 #ifdef DEBUG_CHECK
 #include "planalyze.cuh"
 #include "debug.h"
@@ -201,20 +208,6 @@ int plchain_post_gpu_helper(gpu_chain_ctx_t* ctx, int wid, Misc misc, void* km)
 	gpu_worker_t* w = &ctx->workers[wid];
 	int n_reads = 0; // Number of reads in the batch
 
-#if defined(DEBUG_CHECK)
-	planalyze_long_kernel(w, w->kernel_throughput);
-#endif // DEBUG_CHECK
-
-#ifdef DEBUG_PRINT
-	w->kernel_mem_usage[ctx->score_config.micro_batch] = (float)(*w->long_mem.total_long_segs_n) / ctx->long_seg_buffer_size * 100;
-
-	float kernel_runtime_ms[MAX_MICRO_BATCH + 1] = {0};
-	float kernel_throughput_anchors[MAX_MICRO_BATCH + 1] = {0};
-	cudaEventElapsedTime(&kernel_runtime_ms[ctx->score_config.micro_batch], w->long_kernel_event, w->stopevent);
-	kernel_throughput_anchors[ctx->score_config.micro_batch] = *w->long_mem.total_long_segs_n / kernel_runtime_ms[ctx->score_config.micro_batch] / (float)1000;
-#endif
-
-
 	seg_t* long_segs = w->long_mem.long_segs_og_idx;
 	seg_t* long_segs_buf = w->long_mem.long_segs_buf_idx;
 	size_t long_seg_idx = 0;
@@ -225,11 +218,6 @@ int plchain_post_gpu_helper(gpu_chain_ctx_t* ctx, int wid, Misc misc, void* km)
 		unsigned int long_segs_num = w->host_mems[uid].long_segs_num[0];
 		size_t total_n_long_segs = 0;
 		for (; long_seg_idx < long_segs_num; long_seg_idx++) {
-			// The per-segment copies of f[] (int32_t) and p[] (uint16_t) are
-			// contiguous in both source and destination, so a pair of memcpy
-			// calls is functionally equivalent to the per-element loop and
-			// lets libc apply SIMD / streaming-store optimisations on long
-			// segments (which can hold thousands of anchors).
 			const size_t seg_len = long_segs[long_seg_idx].end_idx -
 			    long_segs[long_seg_idx].start_idx;
 			const size_t dst = long_segs[long_seg_idx].start_idx;
@@ -245,57 +233,7 @@ int plchain_post_gpu_helper(gpu_chain_ctx_t* ctx, int wid, Misc misc, void* km)
 		plchain_backtracking(&w->host_mems[uid], w->reads + n_reads, misc, km);
 		// accumulate n_reads
 		n_reads += w->host_mems[uid].size;
-#ifdef DEBUG_PRINT
-		cudaEventElapsedTime(&kernel_runtime_ms[uid], w->short_kernel_start_event[uid], w->short_kernel_stop_event[uid]);
-		kernel_throughput_anchors[uid] =
-		    (w->host_mems[uid].total_n - total_n_long_segs) /
-		    kernel_runtime_ms[uid] / (float)1000;
-#ifdef DEBUG_VERBOSE
-		mm_log_debug("{} ({}:{}) MICROBATCH${} FINISHED: long seg {} - {}, {:.2f}% anchors are in long segs.",
-		    __func__, __FILE__, __LINE__, uid, long_seg_idx, long_segs_num,
-		    w->host_mems[uid].total_n > 0 ? (float)total_n_long_segs / w->host_mems[uid].total_n * 100 : 0.0f);
-#endif // DEBUG_VERBOSE
-#endif // DEBUG_PRINT
 	}
-
-#ifdef DEBUG_PRINT
-	// Only print performance table if there was actual work done (n_reads > 0)
-	if (n_reads > 0) {
-		// Build performance table as a single string to avoid interleaving with other log messages
-		char table_buf[2048];
-		int pos = 0;
-		pos += snprintf(table_buf + pos, sizeof(table_buf) - pos,
-		    "----------------------------------------------------------------------------\n                  ");
-		for (int uid = 0; uid < ctx->score_config.micro_batch; uid++)
-			pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, "Short%d     ", uid);
-		pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, "Long\n");
-		pos += snprintf(table_buf + pos, sizeof(table_buf) - pos,
-		    "----------------------------------------------------------------------------\n");
-		pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, "Mem Usage  = ");
-		for (int uid = 0; uid < ctx->score_config.micro_batch; uid++)
-			pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, " %9.2f%%", w->kernel_mem_usage[uid]);
-		pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, " %9.2f %%\n", w->kernel_mem_usage[ctx->score_config.micro_batch]);
-		pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, "Runtime(s) = ");
-		for (int uid = 0; uid < ctx->score_config.micro_batch; uid++)
-			pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, "%11.2f", kernel_runtime_ms[uid] / 1000);
-		pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, " %11.2f\n", kernel_runtime_ms[ctx->score_config.micro_batch] / 1000);
-		pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, "BW (Ma/s)  = ");
-		for (int uid = 0; uid < ctx->score_config.micro_batch; uid++)
-			pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, "%11.2f", kernel_throughput_anchors[uid]);
-		pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, " %11.2f\n", kernel_throughput_anchors[ctx->score_config.micro_batch]);
-		pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, "BW(Mpair/s)= ");
-		for (int uid = 0; uid < ctx->score_config.micro_batch; uid++)
-			pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, "%11.2f", w->kernel_throughput[uid]);
-		pos += snprintf(table_buf + pos, sizeof(table_buf) - pos, " %11.2f\n", w->kernel_throughput[ctx->score_config.micro_batch]);
-		pos += snprintf(table_buf + pos, sizeof(table_buf) - pos,
-		    "----------------------------------------------------------------------------");
-		mm_gpu_log_info("\n{}", table_buf);
-		if (w->kernel_mem_usage[ctx->score_config.micro_batch] > 99) {
-			mm_log_warn("long segment buffer is full. Consider increase "
-				    "long_seg_buffer_size to improve performance.");
-		}
-	}
-#endif
 
 	return n_reads;
 }
@@ -314,30 +252,25 @@ void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu
 	int n_read = *n_read_;
 	*n_read_ = 0;
 
+	double t_sync_prev = 0, t_backtrack = 0;
+
 	/* sync worker and process previous batch */
 	if (w->busy) {
+		double t0 = gpu_chain_wtime();
 		cudaStreamSynchronize(w->cudastream);
+		double t1 = gpu_chain_wtime();
 		*n_read_ = plchain_post_gpu_helper(ctx, wid, misc, km);
+		double t2 = gpu_chain_wtime();
 		*reads_ = w->reads;
 		w->busy = false;
+		t_sync_prev = t1 - t0;
+		t_backtrack = t2 - t1;
 	}
 
-#ifdef DEBUG_PRINT
-	for (int uid = 0; uid < ctx->score_config.micro_batch + 1; uid++) {
-		w->kernel_mem_usage[uid] = 0;
-		w->kernel_throughput[uid] = 0;
-	}
-#endif // DEBUG_PRINT
-
-
-	cudaEventRecord(w->startevent, w->cudastream);
 	size_t total_n = 0;
 	for (int i = 0; i < n_read; i++) {
 		total_n += reads[i].n;
-	} // compute total_n first
-#ifdef DEBUG_PRINT
-	mm_log_debug("{} ({}:{}) Launching Batch: n_read {}, total anchors {} (mem usage: {:.2f}%)", __func__, __FILE__, __LINE__, n_read, total_n, (float)total_n / ctx->max_anchors_per_worker * 100);
-#endif // DEBUG_PRINT
+	}
 
 	// reset long seg counters
 	cudaMemsetAsync(w->dev_mem.d_long_seg_count, 0, sizeof(unsigned int), w->cudastream);
@@ -358,6 +291,8 @@ void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu
 	w->n_read = n_read;
 	int read_start = 0;
 
+	double t_reorg_sum = 0, t_queue_sum = 0;
+
 	for (int uid = 0; uid < ctx->score_config.micro_batch; uid++) {
 		if (read_start == n_read) continue;
 		MM_PROFILE_CHAIN("microbatch");
@@ -377,61 +312,45 @@ void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu
 			griddim += block_num;
 			cut_num += (reads[read_end].n - 1) / an_p_cut + 1;
 		}
-#ifdef DEBUG_VERBOSE
-		mm_log_debug("{} ({}:{}) MICROBATCH#{} batch_n {}, read_start {}, read_end {} usage {:.2f} %", __func__, __FILE__, __LINE__, uid, batch_n, read_start, read_end, (float)batch_n / ctx->max_anchors_per_worker * 100);
-#endif // DEBUG_VERBOS
 
-#ifdef DEBUG_PRINT
-		w->kernel_mem_usage[uid] = (float)batch_n / ctx->max_anchors_per_worker * 100;
-#endif // DEBUG_PRINT
-
-		// sanity check
 		assert(ctx->max_anchors_per_worker >= batch_n);
 		assert(ctx->max_range_grid >= griddim);
 		assert(ctx->max_num_cut >= cut_num);
-		// work on micro batch
+
+		double t_r0 = gpu_chain_wtime();
 		MM_PROFILE_CHAIN("reorg");
-		// step1: reorg input
 		plmem_reorg_input_arr(ctx, reads + read_start, read_end - read_start,
 		    &w->host_mems[uid]);
-		// step2: copy to device
-		MM_PROFILE_RANGE_POP(); // reorg
+		double t_r1 = gpu_chain_wtime();
+		MM_PROFILE_RANGE_POP();
+
 		plmem_async_h2d_short_memcpy(w, uid);
-		// step3: range selection
-#ifdef DEBUG_PRINT
-		cudaEventRecord(w->short_kernel_start_event[uid], w->cudastream);
-#endif // DEBUG_PRINT
 		plrange_async_range_selection(ctx, &w->dev_mem, &w->cudastream);
-		// step4: score generation for short and mid segs
 		plscore_async_short_mid_forward_dp(ctx, &w->dev_mem, &w->cudastream);
-#ifdef DEBUG_PRINT
-		cudaEventRecord(w->short_kernel_stop_event[uid], w->cudastream);
-#endif // DEBUG_PRINT \
-    // step5: copy short and mid results back
 		plmem_async_d2h_short_memcpy(w, uid);
-		// update index
+		double t_r2 = gpu_chain_wtime();
+
+		t_reorg_sum += t_r1 - t_r0;
+		t_queue_sum += t_r2 - t_r1;
 		read_start = read_end;
 
-		MM_PROFILE_RANGE_POP(); // microbatch
-
-#ifdef DEBUG_CHECK
-		planalyze_short_kernel(w, uid, w->kernel_throughput);
-#endif // DEBUG_CHECK
+		MM_PROFILE_RANGE_POP();
 	}
 
-	// FIXME: temporary solution for microbatching
 	if (read_start < n_read) {
 		mm_log_warn("Unable to fit reads {} - {} into a microbatch. Fall back to cpu chaining", read_start, n_read - 1);
 	}
 
-	// step6: copy back long_segs_og and long_seg_count in one sync
+	// step6: sync short kernels, get long seg count
+	double t_long0 = gpu_chain_wtime();
 	cudaStreamSynchronize(w->cudastream);
+	double t_long_sync = gpu_chain_wtime();
+
 	unsigned int num_long_seg;
 	cudaMemcpyAsync(&num_long_seg, w->dev_mem.d_long_seg_count, sizeof(unsigned int),
 	    cudaMemcpyDeviceToHost, w->cudastream);
-	cudaStreamSynchronize(w->cudastream); // need count before sizing the next copy
+	cudaStreamSynchronize(w->cudastream);
 
-	// Use pre-allocated scratch buffers (sized to max_long_segs at init)
 	seg_t* long_segs_og = w->long_segs_scratch;
 	unsigned* map = w->map_scratch;
 	cudaMemcpyAsync(long_segs_og, w->dev_mem.d_long_seg_og, sizeof(seg_t) * num_long_seg,
@@ -442,27 +361,25 @@ void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu
 		map[i] = i;
 	}
 	pairsort(long_segs_og, map, num_long_seg, (std::pair<size_t, unsigned>*)w->sort_scratch);
-#ifdef DEBUG_VERBOSE
-	if (num_long_seg > 0) {
-		auto last_length = long_segs_og[map[0]].end_idx - long_segs_og[map[0]].start_idx;
-		for (unsigned i = 1; i < num_long_seg; i++) {
-			auto this_length = long_segs_og[map[i]].end_idx - long_segs_og[map[i]].start_idx;
-			if (this_length > last_length)
-				mm_log_debug("Failed sort at: {} - {}", i, map[i]);
-		}
-	}
-#endif // DEBUG_VERBOSE
+	double t_long_sort = gpu_chain_wtime();
 
-	// step8: copy map to device (d_map is pre-allocated at init)
-	// Sync once for both the long_segs_og D2H (step6) and map H2D transfers
+	// step8: copy map to device, launch long kernel, D2H
 	cudaMemcpyAsync(w->dev_mem.d_map, map, sizeof(unsigned) * num_long_seg, cudaMemcpyHostToDevice, w->cudastream);
-
-	cudaEventRecord(w->long_kernel_event, w->cudastream);
 	plscore_async_long_forward_dp(ctx, &w->dev_mem, &w->cudastream);
-	cudaEventRecord(w->stopevent, w->cudastream);
 	plmem_async_d2h_long_memcpy(w);
+	double t_long_queue = gpu_chain_wtime();
+
 	w->busy = true;
 	cudaCheck();
+
+	mm_log_debug("[gpu-chain] cal_score: sync_prev={:.3f}s backtrack={:.3f}s "
+		     "reorg={:.3f}s queue_short={:.3f}s short_sync={:.3f}s "
+		     "long_sort={:.3f}s queue_long={:.3f}s | "
+		     "n_read={} anchors={} long_segs={}",
+	    t_sync_prev, t_backtrack,
+	    t_reorg_sum, t_queue_sum, t_long_sync - t_long0,
+	    t_long_sort - t_long_sync, t_long_queue - t_long_sort,
+	    n_read, total_n, num_long_seg);
 }
 
 #ifdef __cplusplus
@@ -471,6 +388,11 @@ extern "C" {
 
 gpu_stream_config_t parse_gpu_config(const char* gpu_config_file)
 {
+	if (gpu_config_file == NULL || gpu_config_file[0] == '\0') {
+		gpu_stream_config_t empty;
+		memset(&empty, 0, sizeof(empty));
+		return empty;
+	}
 	return plmem_parse_stream_config(gpu_config_file);
 }
 
@@ -629,21 +551,15 @@ void gpu_chain_submit(gpu_chain_ctx_t* ctx, const mm_idx_t* mi, const mm_mapopt_
 	// const-mem lock. Pool acquisition can block waiting for another thread
 	// to release a worker; holding the const-mem lock during that wait would
 	// needlessly serialize unrelated ctxs on the same device.
+	double t0 = gpu_chain_wtime();
 	int wid = plmem_pool_acquire(ctx, thread_id);
+	double t1 = gpu_chain_wtime();
 
-	// Acquire the per-device __constant__-memory lock for the duration of
-	// our kernel-queueing window. apply_constants returns true with EITHER
-	// a read lock (cache hit) or a write lock (cache miss + upload) held;
-	// the read-lock fast path lets concurrent same-params submits queue
-	// kernels in parallel. The lock window must extend through
-	// plchain_cal_score_async because that function ends with the long-DP
-	// kernel launch which reads __constant__ misc; if a different-params
-	// writer raced in during the host-blocking cudaStreamSynchronize calls
-	// inside, our long kernel would observe their constants instead of
-	// ours. See plconst.cu for the full rationale.
 	const bool const_lock_held = gpu_chain_apply_constants(ctx, misc);
+	double t2 = gpu_chain_wtime();
 
 	plchain_cal_score_async(in_arr_, n_read_, misc, ctx, wid, km);
+	double t3 = gpu_chain_wtime();
 
 	if (const_lock_held) gpu_chain_release_constants(ctx);
 
@@ -654,6 +570,11 @@ void gpu_chain_submit(gpu_chain_ctx_t* ctx, const mm_idx_t* mi, const mm_mapopt_
 			post_chaining_helper(mi, opt, &out_arr[i], misc, km);
 		}
 	}
+	double t4 = gpu_chain_wtime();
+
+	mm_log_debug("[gpu-chain] submit: pool_wait={:.3f}s const={:.3f}s "
+		     "cal_score={:.3f}s post_chain={:.3f}s total={:.3f}s",
+	    t1 - t0, t2 - t1, t3 - t2, t4 - t3, t4 - t0);
 }
 
 
