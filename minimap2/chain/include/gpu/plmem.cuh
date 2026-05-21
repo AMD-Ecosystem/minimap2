@@ -44,13 +44,7 @@ typedef struct {
 	size_t total_n; // number of anchors in the batch
 	size_t cut_num; // number of cuts in the batch
 
-	// array size: number of anchors in the batch
-	int32_t* ax; // (int32_t) a[].x
-	int32_t* ay; // (int32_t) a[].y
-	int8_t* sid; // a[].y >> 40 & 0xff (segment ID)
-	uint8_t* qspan; // a[].y >> 32 & 0xff (q_span for scoring)
-	int32_t* xrev; // a[].x >> 32
-	// outputs
+	// outputs (array size: number of anchors in the batch)
 	int32_t* f; // score
 	uint16_t* p; // predecessor
 
@@ -91,10 +85,11 @@ typedef struct {
 	size_t total_n;
 	size_t num_cut;
 	// device memory ptrs
-	// data array
+	uint64_t* d_anchors_raw; // raw (x,y) pairs, 2 entries per anchor
+	// SoA arrays extracted on device from d_anchors_raw
 	int32_t* d_ax;
 	int32_t* d_ay;
-	int8_t* d_sid; // a[].y >> 40 & 0xff (segment ID)
+	int8_t* d_sid; // a[].y >> 48 & 0xff (segment ID)
 	uint8_t* d_qspan; // a[].y >> 32 & 0xff (q_span for scoring)
 	int32_t* d_xrev; // a[].x >> 32
 	int32_t* d_range;
@@ -151,6 +146,8 @@ typedef struct gpu_worker_t {
 	cudaStream_t cudastream;
 	bool busy = false;
 	size_t max_long_segs; // capacity of long-seg device sort buffers
+
+	uint64_t* staging_raw;
 } gpu_worker_t;
 
 typedef struct mm_gpu_chain_ctx_s {
@@ -220,7 +217,7 @@ void plmem_pool_release(gpu_chain_ctx_t* ctx, int tid);
 // Helpers that size buffers from score_kernel_config / range_kernel_config
 // now read those values via ctx->score_config / ctx->range_config.
 void plmem_malloc_host_mem(hostMemPtr* host_mem, size_t anchor_per_batch,
-    int range_grid_size, size_t buffer_size_long);
+    int range_grid_size);
 void plmem_malloc_long_mem(const gpu_chain_ctx_t* ctx, longMemPtr* long_mem, size_t buffer_size_long);
 void plmem_free_host_mem(hostMemPtr* host_mem);
 void plmem_free_long_mem(longMemPtr* long_mem);
@@ -231,10 +228,11 @@ void plmem_free_device_mem(deviceMemPtr* dev_mem);
 // data movement
 void plmem_reorg_input_arr(const gpu_chain_ctx_t* ctx,
     chain_read_t* reads, int n_read,
-    hostMemPtr* host_mem);
+    hostMemPtr* host_mem, uint64_t* staging_raw);
 void plmem_async_h2d_memcpy(gpu_worker_t* worker);
 void plmem_async_h2d_short_memcpy(gpu_worker_t* worker, size_t uid);
-void plmem_sync_h2d_memcpy(hostMemPtr* host_mem, deviceMemPtr* dev_mem);
+void plmem_async_soa_extract(gpu_worker_t* worker, size_t uid);
+void plmem_sync_h2d_memcpy(hostMemPtr* host_mem, deviceMemPtr* dev_mem, uint64_t* staging_raw);
 void plmem_async_d2h_memcpy(gpu_worker_t* worker);
 void plmem_async_d2h_short_memcpy(gpu_worker_t* worker, size_t uid);
 void plmem_async_d2h_long_memcpy(gpu_worker_t* worker);

@@ -297,11 +297,12 @@ void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu
 		double t_r0 = gpu_chain_wtime();
 		MM_PROFILE_CHAIN("reorg");
 		plmem_reorg_input_arr(ctx, reads + read_start, read_end - read_start,
-		    &w->host_mems[uid]);
+		    &w->host_mems[uid], w->staging_raw);
 		double t_r1 = gpu_chain_wtime();
 		MM_PROFILE_RANGE_POP();
 
 		plmem_async_h2d_short_memcpy(w, uid);
+		plmem_async_soa_extract(w, uid);
 		plrange_async_range_selection(ctx, &w->dev_mem, &w->cudastream);
 		plscore_async_short_mid_forward_dp(ctx, &w->dev_mem, &w->cudastream);
 		plmem_async_d2h_short_memcpy(w, uid);

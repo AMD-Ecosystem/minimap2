@@ -56,26 +56,20 @@ inline int ceil_div(int numerator, int denominator)
 }
 
 void plmem_malloc_host_mem(hostMemPtr* host_mem, size_t anchor_per_batch,
-    int range_grid_size, size_t buffer_size_long)
+    int range_grid_size)
 {
 	// Align each sub-buffer to 256 bytes for optimal DMA alignment.
 	const size_t ALIGN = 256;
 #define ALIGN_UP(x) (((x) + ALIGN - 1) & ~(ALIGN - 1))
 
 	size_t off = 0;
-	size_t sz_ax = ALIGN_UP(anchor_per_batch * sizeof(int32_t));
-	size_t sz_ay = ALIGN_UP(anchor_per_batch * sizeof(int32_t));
-	size_t sz_sid = ALIGN_UP(anchor_per_batch * sizeof(int8_t));
-	size_t sz_qspan = ALIGN_UP(anchor_per_batch * sizeof(uint8_t));
-	size_t sz_xrev = ALIGN_UP(anchor_per_batch * sizeof(int32_t));
 	size_t sz_f = ALIGN_UP(anchor_per_batch * sizeof(int32_t));
 	size_t sz_p = ALIGN_UP(anchor_per_batch * sizeof(uint16_t));
 	size_t sz_start = ALIGN_UP(range_grid_size * sizeof(size_t));
 	size_t sz_rend = ALIGN_UP(range_grid_size * sizeof(size_t));
 	size_t sz_cut = ALIGN_UP(range_grid_size * sizeof(size_t));
 	size_t sz_lsnum = ALIGN_UP(sizeof(unsigned int));
-	size_t total = sz_ax + sz_ay + sz_sid + sz_qspan + sz_xrev +
-	    sz_f + sz_p + sz_start + sz_rend + sz_cut + sz_lsnum;
+	size_t total = sz_f + sz_p + sz_start + sz_rend + sz_cut + sz_lsnum;
 
 #ifdef DEBUG_PRINT
 	mm_gpu_log_info("Host Malloc Pinned Memory Size {:.2f} GB (consolidated)", (float)total / OneG);
@@ -86,16 +80,6 @@ void plmem_malloc_host_mem(hostMemPtr* host_mem, size_t anchor_per_batch,
 	cudaCheck();
 	host_mem->pinned_base = base;
 
-	host_mem->ax = (int32_t*)(base + off);
-	off += sz_ax;
-	host_mem->ay = (int32_t*)(base + off);
-	off += sz_ay;
-	host_mem->sid = (int8_t*)(base + off);
-	off += sz_sid;
-	host_mem->qspan = (uint8_t*)(base + off);
-	off += sz_qspan;
-	host_mem->xrev = (int32_t*)(base + off);
-	off += sz_xrev;
 	host_mem->f = (int32_t*)(base + off);
 	off += sz_f;
 	host_mem->p = (uint16_t*)(base + off);
@@ -184,6 +168,7 @@ void plmem_malloc_device_mem(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev_mem, 
 #define ALIGN_UP(x) (((x) + ALIGN - 1) & ~(ALIGN - 1))
 
 	// Short/mid segment arrays
+	size_t sz_raw = ALIGN_UP(anchor_per_batch * 2 * sizeof(uint64_t));
 	size_t sz_ax = ALIGN_UP(anchor_per_batch * sizeof(int32_t));
 	size_t sz_ay = ALIGN_UP(anchor_per_batch * sizeof(int32_t));
 	size_t sz_sid = ALIGN_UP(anchor_per_batch * sizeof(int8_t));
@@ -215,8 +200,14 @@ void plmem_malloc_device_mem(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev_mem, 
 	size_t sz_pl = ALIGN_UP(dev_mem->buffer_size_long * sizeof(uint16_t));
 	size_t sz_lsid = ALIGN_UP(sizeof(unsigned));
 
-	size_t total = sz_ax + sz_ay + sz_sid + sz_qspan + sz_xrev + sz_range +
-	    sz_f + sz_p + sz_start + sz_rend + sz_cstart + sz_cut +
+	// d_anchors_raw aliases {d_range, d_f, d_p}: raw is only live during
+	// H2D + extract; range/f/p are written afterwards on the same stream.
+	size_t sz_shared = sz_raw > (sz_range + sz_f + sz_p)
+	    ? sz_raw
+	    : (sz_range + sz_f + sz_p);
+
+	size_t total = sz_ax + sz_ay + sz_sid + sz_qspan + sz_xrev + sz_shared +
+	    sz_start + sz_rend + sz_cstart + sz_cut +
 	    sz_lsc + sz_lseg + sz_lsog + sz_msc + sz_mseg +
 	    sz_map +
 	    sz_axl + sz_ayl + sz_sidl + sz_qsl + sz_rl +
@@ -238,12 +229,13 @@ void plmem_malloc_device_mem(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev_mem, 
 	off += sz_qspan;
 	dev_mem->d_xrev = (int32_t*)(base + off);
 	off += sz_xrev;
-	dev_mem->d_range = (int32_t*)(base + off);
-	off += sz_range;
-	dev_mem->d_f = (int32_t*)(base + off);
-	off += sz_f;
-	dev_mem->d_p = (uint16_t*)(base + off);
-	off += sz_p;
+	// Shared region: d_anchors_raw overlaps d_range + d_f + d_p
+	char* shared_base = base + off;
+	dev_mem->d_anchors_raw = (uint64_t*)shared_base;
+	dev_mem->d_range = (int32_t*)shared_base;
+	dev_mem->d_f = (int32_t*)(shared_base + sz_range);
+	dev_mem->d_p = (uint16_t*)(shared_base + sz_range + sz_f);
+	off += sz_shared;
 	dev_mem->d_start_idx = (size_t*)(base + off);
 	off += sz_start;
 	dev_mem->d_read_end_idx = (size_t*)(base + off);
@@ -312,7 +304,7 @@ void plmem_free_device_mem(deviceMemPtr* dev_mem)
 */
 void plmem_reorg_input_arr(const gpu_chain_ctx_t* ctx,
     chain_read_t* reads, int n_read,
-    hostMemPtr* host_mem)
+    hostMemPtr* host_mem, uint64_t* staging_raw)
 {
 	const range_kernel_config_t config = ctx->range_config;
 	size_t total_n = 0, cut_num = 0;
@@ -368,14 +360,8 @@ void plmem_reorg_input_arr(const gpu_chain_ctx_t* ctx,
 
 		griddim += block_num;
 
-		for (int j = 0; j < n; j++) {
-			host_mem->ax[idx] = (int32_t)reads[i].a[j].x;
-			host_mem->ay[idx] = (int32_t)reads[i].a[j].y;
-			host_mem->sid[idx] = (reads[i].a[j].y & MM_SEED_SEG_MASK) >> MM_SEED_SEG_SHIFT;
-			host_mem->qspan[idx] = (reads[i].a[j].y >> 32) & 0xff; // q_span for scoring
-			host_mem->xrev[idx] = reads[i].a[j].x >> 32;
-			++idx;
-		}
+		memcpy(&staging_raw[2 * idx], reads[i].a, n * sizeof(mm128_t));
+		idx += n;
 	}
 	host_mem->cut_num = cut_num;
 	host_mem->griddim = griddim;
@@ -390,20 +376,8 @@ void plmem_async_h2d_short_memcpy(gpu_worker_t* worker, size_t uid)
 	hostMemPtr* host_mem = &worker->host_mems[uid];
 	deviceMemPtr* dev_mem = &worker->dev_mem;
 	cudaStream_t* stream = &worker->cudastream;
-	cudaMemcpyAsync(dev_mem->d_ax, host_mem->ax,
-	    sizeof(int32_t) * host_mem->total_n, cudaMemcpyHostToDevice,
-	    *stream);
-	cudaMemcpyAsync(dev_mem->d_ay, host_mem->ay,
-	    sizeof(int32_t) * host_mem->total_n, cudaMemcpyHostToDevice,
-	    *stream);
-	cudaMemcpyAsync(dev_mem->d_sid, host_mem->sid,
-	    sizeof(int8_t) * host_mem->total_n, cudaMemcpyHostToDevice,
-	    *stream);
-	cudaMemcpyAsync(dev_mem->d_qspan, host_mem->qspan,
-	    sizeof(uint8_t) * host_mem->total_n, cudaMemcpyHostToDevice,
-	    *stream);
-	cudaMemcpyAsync(dev_mem->d_xrev, host_mem->xrev,
-	    sizeof(int32_t) * host_mem->total_n, cudaMemcpyHostToDevice,
+	cudaMemcpyAsync(dev_mem->d_anchors_raw, worker->staging_raw,
+	    sizeof(uint64_t) * 2 * host_mem->total_n, cudaMemcpyHostToDevice,
 	    *stream);
 	cudaMemcpyAsync(dev_mem->d_start_idx, host_mem->start_idx,
 	    sizeof(size_t) * host_mem->griddim, cudaMemcpyHostToDevice,
@@ -416,10 +390,7 @@ void plmem_async_h2d_short_memcpy(gpu_worker_t* worker, size_t uid)
 	    *stream);
 	cudaMemsetAsync(dev_mem->d_cut, 0xff,
 	    sizeof(size_t) * host_mem->cut_num, *stream);
-	cudaMemsetAsync(dev_mem->d_f, 0, sizeof(int32_t) * host_mem->total_n,
-	    *stream);
-	cudaMemsetAsync(dev_mem->d_p, 0, sizeof(uint16_t) * host_mem->total_n,
-	    *stream);
+	// d_f and d_p memsets moved to plmem_async_soa_extract (they alias d_anchors_raw)
 	cudaCheck();
 	dev_mem->total_n = host_mem->total_n;
 	dev_mem->num_cut = host_mem->cut_num;
@@ -433,20 +404,8 @@ void plmem_async_h2d_memcpy(gpu_worker_t* worker)
 	hostMemPtr* host_mem = &worker->host_mems[uid];
 	deviceMemPtr* dev_mem = &worker->dev_mem;
 	cudaStream_t* stream = &worker->cudastream;
-	cudaMemcpyAsync(dev_mem->d_ax, host_mem->ax,
-	    sizeof(int32_t) * host_mem->total_n, cudaMemcpyHostToDevice,
-	    *stream);
-	cudaMemcpyAsync(dev_mem->d_ay, host_mem->ay,
-	    sizeof(int32_t) * host_mem->total_n, cudaMemcpyHostToDevice,
-	    *stream);
-	cudaMemcpyAsync(dev_mem->d_sid, host_mem->sid,
-	    sizeof(int8_t) * host_mem->total_n, cudaMemcpyHostToDevice,
-	    *stream);
-	cudaMemcpyAsync(dev_mem->d_qspan, host_mem->qspan,
-	    sizeof(uint8_t) * host_mem->total_n, cudaMemcpyHostToDevice,
-	    *stream);
-	cudaMemcpyAsync(dev_mem->d_xrev, host_mem->xrev,
-	    sizeof(int32_t) * host_mem->total_n, cudaMemcpyHostToDevice,
+	cudaMemcpyAsync(dev_mem->d_anchors_raw, worker->staging_raw,
+	    sizeof(uint64_t) * 2 * host_mem->total_n, cudaMemcpyHostToDevice,
 	    *stream);
 	cudaMemcpyAsync(dev_mem->d_start_idx, host_mem->start_idx,
 	    sizeof(size_t) * host_mem->griddim, cudaMemcpyHostToDevice,
@@ -459,10 +418,6 @@ void plmem_async_h2d_memcpy(gpu_worker_t* worker)
 	    *stream);
 	cudaMemsetAsync(dev_mem->d_cut, 0xff,
 	    sizeof(size_t) * host_mem->cut_num, *stream);
-	cudaMemsetAsync(dev_mem->d_f, 0, sizeof(int32_t) * host_mem->total_n,
-	    *stream);
-	cudaMemsetAsync(dev_mem->d_p, 0, sizeof(uint16_t) * host_mem->total_n,
-	    *stream);
 	cudaCheck();
 	dev_mem->total_n = host_mem->total_n;
 	dev_mem->num_cut = host_mem->cut_num;
@@ -470,18 +425,10 @@ void plmem_async_h2d_memcpy(gpu_worker_t* worker)
 	dev_mem->griddim = host_mem->griddim;
 }
 
-void plmem_sync_h2d_memcpy(hostMemPtr* host_mem, deviceMemPtr* dev_mem)
+void plmem_sync_h2d_memcpy(hostMemPtr* host_mem, deviceMemPtr* dev_mem, uint64_t* staging_raw)
 {
-	cudaMemcpy(dev_mem->d_ax, host_mem->ax, sizeof(int32_t) * host_mem->total_n,
-	    cudaMemcpyHostToDevice);
-	cudaMemcpy(dev_mem->d_ay, host_mem->ay, sizeof(int32_t) * host_mem->total_n,
-	    cudaMemcpyHostToDevice);
-	cudaMemcpy(dev_mem->d_sid, host_mem->sid, sizeof(int8_t) * host_mem->total_n,
-	    cudaMemcpyHostToDevice);
-	cudaMemcpy(dev_mem->d_qspan, host_mem->qspan, sizeof(uint8_t) * host_mem->total_n,
-	    cudaMemcpyHostToDevice);
-	cudaMemcpy(dev_mem->d_xrev, host_mem->xrev,
-	    sizeof(int32_t) * host_mem->total_n, cudaMemcpyHostToDevice);
+	cudaMemcpy(dev_mem->d_anchors_raw, staging_raw,
+	    sizeof(uint64_t) * 2 * host_mem->total_n, cudaMemcpyHostToDevice);
 	cudaMemcpy(dev_mem->d_start_idx, host_mem->start_idx,
 	    sizeof(size_t) * host_mem->griddim, cudaMemcpyHostToDevice);
 	cudaMemcpy(dev_mem->d_read_end_idx, host_mem->read_end_idx,
@@ -606,6 +553,24 @@ __global__ void long_seg_identity_map_kernel(unsigned* __restrict__ map,
 		if (i < n) map[i] = i;
 	}
 }
+
+/* Extract SoA fields from interleaved (x,y) anchor pairs on device.
+ * mm128_t layout: x = {xrev[31:0], ax[31:0]}, y = {.., sid[55:48], .., qspan[39:32], ay[31:0]} */
+__global__ void soa_extract_kernel(const uint64_t* __restrict__ raw,
+    int32_t* __restrict__ ax, int32_t* __restrict__ ay,
+    int8_t* __restrict__ sid, uint8_t* __restrict__ qspan,
+    int32_t* __restrict__ xrev, size_t total_n)
+{
+	size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+	if (i >= total_n) return;
+	uint64_t x = raw[2 * i];
+	uint64_t y = raw[2 * i + 1];
+	ax[i] = (int32_t)x;
+	ay[i] = (int32_t)y;
+	xrev[i] = (int32_t)(x >> 32);
+	sid[i] = (int8_t)((y >> 48) & 0xff);
+	qspan[i] = (uint8_t)((y >> 32) & 0xff);
+}
 #endif
 
 void plmem_async_sort_long_segs(gpu_worker_t* worker, unsigned int max_long_segs)
@@ -626,6 +591,30 @@ void plmem_async_sort_long_segs(gpu_worker_t* worker, unsigned int max_long_segs
 #else
 	(void)worker;
 	(void)max_long_segs;
+#endif
+}
+
+void plmem_async_soa_extract(gpu_worker_t* worker, size_t uid)
+{
+#ifdef USEHIP
+	hostMemPtr* host_mem = &worker->host_mems[uid];
+	deviceMemPtr* dev_mem = &worker->dev_mem;
+	size_t total_n = host_mem->total_n;
+	if (total_n == 0) return;
+
+	unsigned int blocks = (unsigned int)((total_n + 255) / 256);
+	soa_extract_kernel<<<blocks, 256, 0, worker->cudastream>>>(
+	    dev_mem->d_anchors_raw, dev_mem->d_ax, dev_mem->d_ay,
+	    dev_mem->d_sid, dev_mem->d_qspan, dev_mem->d_xrev, total_n);
+	// d_f and d_p alias d_anchors_raw; memset after extract makes raw dead
+	cudaMemsetAsync(dev_mem->d_f, 0, sizeof(int32_t) * total_n,
+	    worker->cudastream);
+	cudaMemsetAsync(dev_mem->d_p, 0, sizeof(uint16_t) * total_n,
+	    worker->cudastream);
+	cudaCheck();
+#else
+	(void)worker;
+	(void)uid;
 #endif
 }
 
@@ -1111,10 +1100,15 @@ void plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 		cudaStreamCreate(&w->cudastream);
 		cudaCheck();
 		w->dev_mem.buffer_size_long = long_seg_buffer_size;
+
+		size_t sz_staging = ((max_anchors_stream * 2 * sizeof(uint64_t)) + 255) & ~(size_t)255;
+		cudaMallocHost((void**)&w->staging_raw, sz_staging);
+		cudaCheck();
+
 		// one worker has multiple host mems
 		for (int j = 0; j < ctx->score_config.micro_batch; j++) {
 			plmem_malloc_host_mem(&w->host_mems[j], max_anchors_stream,
-			    max_range_grid, long_seg_buffer_size);
+			    max_range_grid);
 		}
 		// one worker has one long mem and one device mem
 		plmem_malloc_long_mem(ctx, &w->long_mem, long_seg_buffer_size);
@@ -1197,6 +1191,10 @@ void plmem_stream_cleanup(gpu_chain_ctx_t* ctx)
 		cudaStreamSynchronize(w->cudastream);
 		cudaStreamDestroy(w->cudastream);
 		cudaCheck();
+		if (w->staging_raw) {
+			cudaFreeHost(w->staging_raw);
+			w->staging_raw = NULL;
+		}
 		// free multiple host mems
 		for (int j = 0; j < ctx->score_config.micro_batch; j++) {
 			plmem_free_host_mem(&w->host_mems[j]);

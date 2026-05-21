@@ -102,7 +102,7 @@ void planalyze_short_kernel(const gpu_worker_t* w, int uid, float throughput[])
 
 	// calculate short kernel throughput
 	float short_kernel_runtime_ms = 0;
-	cudaEventElapsedTime(&short_kernel_runtime_ms, w->short_kernel_start_event[uid], w->short_kernel_stop_event[uid]);
+	hipEventElapsedTime(&short_kernel_runtime_ms, w->short_kernel_start_event[uid], w->short_kernel_stop_event[uid]);
 	throughput[uid] = (total_sc_pairs - long_seg_sc_pairs) / short_kernel_runtime_ms / (float)1000;
 #ifdef DEBUG_VERBOSE
 	mm_log_debug("Short Seg kernel #{} throughput: {:.2f} Mpairs/s", uid, throughput[uid]);
@@ -197,7 +197,7 @@ void planalyze_long_kernel(const gpu_worker_t* w, float* throughput)
 
 	// calculate long kernel throughput
 	float long_kernel_runtime_ms = 0;
-	cudaEventElapsedTime(&long_kernel_runtime_ms, w->long_kernel_event, w->stopevent);
+	hipEventElapsedTime(&long_kernel_runtime_ms, w->long_kernel_event, w->stopevent);
 	float long_kernel_througput = long_seg_sc_pairs / long_kernel_runtime_ms / (float)1000;
 #ifdef DEBUG_VERBOSE
 	mm_log_debug("Long Seg kernel throughput: {:.2f} Mpairs/s", long_kernel_througput);

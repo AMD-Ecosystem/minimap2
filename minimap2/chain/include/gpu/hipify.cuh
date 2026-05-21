@@ -49,12 +49,6 @@
 #define cudaStreamDestroy hipStreamDestroy
 #define cudaMallocHost hipHostMalloc
 #define cudaFreeHost hipHostFree
-#define cudaEvent_t hipEvent_t
-#define cudaEventCreate hipEventCreate
-#define cudaEventRecord hipEventRecord
-#define cudaEventQuery hipEventQuery
-#define cudaEventDestroy hipEventDestroy
-#define cudaEventElapsedTime hipEventElapsedTime
 #define cudaStreamWaitEvent hipStreamWaitEvent
 #define cudaMemGetInfo hipMemGetInfo
 #define hipMemPool_t hipMemPool_t
