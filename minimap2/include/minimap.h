@@ -223,6 +223,7 @@ typedef struct {
 	const char* split_prefix;
 
 	const char* gpu_config_file; // GPU config JSON path; NULL = auto-detect from hardware
+	int gpu_chain_workers; // GPU chain: number of GPU workers; 0 = auto-detect
 	int gpu_flush_threshold; // GPU align: accumulated tasks before flush
 	int gpu_batch_max_align; // GPU align: max alignments per GPU batch
 	int64_t gpu_batch_max_mem; // GPU align: GPU memory limit for batching in bytes

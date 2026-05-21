@@ -229,43 +229,85 @@ if(DEBUG_MODE STREQUAL "verbose")
     set(GPU_FLAGS "${GPU_FLAGS} ${GPU_TEST_FLAGS}")
 endif()
 
-find_package(FlatBuffers REQUIRED)
+find_package(FlatBuffers QUIET)
+if(NOT FlatBuffers_FOUND)
+    message(STATUS "System FlatBuffers not found — fetching via FetchContent")
+    include(FetchContent)
+    set(FLATBUFFERS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(FLATBUFFERS_BUILD_FLATLIB ON CACHE BOOL "" FORCE)
+    set(FLATBUFFERS_BUILD_FLATC ON CACHE BOOL "" FORCE)
+    set(FLATBUFFERS_BUILD_FLATHASH OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(
+        flatbuffers
+        GIT_REPOSITORY https://github.com/google/flatbuffers.git
+        GIT_TAG        v25.12.19
+        GIT_SHALLOW    TRUE
+    )
+    FetchContent_MakeAvailable(flatbuffers)
+    if(NOT TARGET flatbuffers::flatbuffers)
+        add_library(flatbuffers::flatbuffers ALIAS flatbuffers)
+    endif()
+    set(FLATC_TARGET flatc)
+else()
+    find_program(FLATC_EXECUTABLE flatc REQUIRED)
+    set(FLATC_TARGET)
+endif()
 
-# Generate C++ and Python bindings from FlatBuffers schema at configure time.
-# flatc must be available (installed via flatbuffers-compiler / flatbuffers pkg).
-find_program(FLATC_EXECUTABLE flatc REQUIRED)
-
+# Generate C++ and Python bindings from FlatBuffers schema at build time.
 set(FLATBUF_SCHEMA "${CMAKE_SOURCE_DIR}/schemas/query_dump.fbs")
 set(FLATBUF_CPP_OUT "${CMAKE_SOURCE_DIR}/minimap2/core/include/generated")
 set(FLATBUF_PY_OUT  "${CMAKE_SOURCE_DIR}/scripts/generated")
+set(FLATBUF_CPP_HEADER "${FLATBUF_CPP_OUT}/query_dump_generated.h")
+set(FLATBUF_PY_INIT1   "${FLATBUF_PY_OUT}/mm2/__init__.py")
+set(FLATBUF_PY_INIT2   "${FLATBUF_PY_OUT}/mm2/dump/__init__.py")
 
 file(MAKE_DIRECTORY ${FLATBUF_CPP_OUT})
 file(MAKE_DIRECTORY ${FLATBUF_PY_OUT})
 
-execute_process(
-    COMMAND ${FLATC_EXECUTABLE} --cpp -o ${FLATBUF_CPP_OUT} ${FLATBUF_SCHEMA}
-    RESULT_VARIABLE FLATC_CPP_RESULT
-    ERROR_VARIABLE  FLATC_CPP_ERROR
-)
-if(NOT FLATC_CPP_RESULT EQUAL 0)
-    message(FATAL_ERROR "flatc --cpp failed: ${FLATC_CPP_ERROR}")
+if(FLATC_TARGET)
+    # FetchContent: use the built flatc target
+    add_custom_command(
+        OUTPUT  ${FLATBUF_CPP_HEADER}
+        COMMAND flatc --cpp -o ${FLATBUF_CPP_OUT} ${FLATBUF_SCHEMA}
+        DEPENDS ${FLATBUF_SCHEMA} flatc
+        COMMENT "Generating FlatBuffers C++ header"
+    )
+    add_custom_command(
+        OUTPUT  ${FLATBUF_PY_OUT}/mm2/dump/QueryDump.py
+        COMMAND flatc --python -o ${FLATBUF_PY_OUT} ${FLATBUF_SCHEMA}
+        COMMAND ${CMAKE_COMMAND} -E touch ${FLATBUF_PY_INIT1}
+        COMMAND ${CMAKE_COMMAND} -E touch ${FLATBUF_PY_INIT2}
+        DEPENDS ${FLATBUF_SCHEMA} flatc
+        COMMENT "Generating FlatBuffers Python bindings"
+    )
+else()
+    # System flatc: run at configure time (original behavior)
+    execute_process(
+        COMMAND ${FLATC_EXECUTABLE} --cpp -o ${FLATBUF_CPP_OUT} ${FLATBUF_SCHEMA}
+        RESULT_VARIABLE FLATC_CPP_RESULT
+        ERROR_VARIABLE  FLATC_CPP_ERROR
+    )
+    if(NOT FLATC_CPP_RESULT EQUAL 0)
+        message(FATAL_ERROR "flatc --cpp failed: ${FLATC_CPP_ERROR}")
+    endif()
+    execute_process(
+        COMMAND ${FLATC_EXECUTABLE} --python -o ${FLATBUF_PY_OUT} ${FLATBUF_SCHEMA}
+        RESULT_VARIABLE FLATC_PY_RESULT
+        ERROR_VARIABLE  FLATC_PY_ERROR
+    )
+    if(NOT FLATC_PY_RESULT EQUAL 0)
+        message(FATAL_ERROR "flatc --python failed: ${FLATC_PY_ERROR}")
+    endif()
+    file(WRITE "${FLATBUF_PY_INIT1}" "")
+    file(WRITE "${FLATBUF_PY_INIT2}" "")
 endif()
 
-execute_process(
-    COMMAND ${FLATC_EXECUTABLE} --python -o ${FLATBUF_PY_OUT} ${FLATBUF_SCHEMA}
-    RESULT_VARIABLE FLATC_PY_RESULT
-    ERROR_VARIABLE  FLATC_PY_ERROR
+add_custom_target(flatbuf_generated
+    DEPENDS ${FLATBUF_CPP_HEADER} ${FLATBUF_PY_OUT}/mm2/dump/QueryDump.py
 )
-if(NOT FLATC_PY_RESULT EQUAL 0)
-    message(FATAL_ERROR "flatc --python failed: ${FLATC_PY_ERROR}")
-endif()
 
-# flatc does not create __init__.py for namespace packages; add them.
-file(WRITE "${FLATBUF_PY_OUT}/mm2/__init__.py" "")
-file(WRITE "${FLATBUF_PY_OUT}/mm2/dump/__init__.py" "")
-
-message(STATUS "FlatBuffers: generated C++ -> ${FLATBUF_CPP_OUT}/query_dump_generated.h")
-message(STATUS "FlatBuffers: generated Python -> ${FLATBUF_PY_OUT}/mm2/dump/")
+message(STATUS "FlatBuffers: C++ header -> ${FLATBUF_CPP_HEADER}")
+message(STATUS "FlatBuffers: Python -> ${FLATBUF_PY_OUT}/mm2/dump/")
 
 # ============================================================================
 # Component Libraries (Static Libraries)

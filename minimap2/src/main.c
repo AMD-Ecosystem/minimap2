@@ -146,6 +146,7 @@ static ko_longopt_t long_options[] = {
     {"gpu-flush-threshold", ko_required_argument, 365},
     {"gpu-batch-max-align", ko_required_argument, 366},
     {"gpu-batch-max-mem", ko_required_argument, 367},
+    {"gpu-chain-workers", ko_required_argument, 369},
 #endif
     {"extra-out-dir", ko_required_argument, 363}, // extra output directory for timer stats and intermediates
     {"dump-intermediates", ko_optional_argument, 364}, // dump intermediate data: FLATBUF (default) or JSON
@@ -489,6 +490,8 @@ int main(int argc, char* argv[])
 			opt.gpu_batch_max_align = atoi(o.arg);
 		} else if (c == 367) {
 			opt.gpu_batch_max_mem = mm_parse_num(o.arg);
+		} else if (c == 369) {
+			opt.gpu_chain_workers = atoi(o.arg);
 		}
 #endif
 		else if (c == 363) {
@@ -603,6 +606,7 @@ int main(int argc, char* argv[])
 		help_out("    --gpu-cfg FILE     GPU configuration JSON file (optional; overrides auto-detected defaults) []");
 		help_out("    --gpu-flush-threshold INT  accumulated tasks before GPU flush [8192]");
 		help_out("    --gpu-batch-max-align INT  max alignments per GPU batch [16384]");
+		help_out("    --gpu-chain-workers INT    number of GPU chain workers; 0 = auto-detect [0]");
 		help_out("    --gpu-batch-max-mem NUM    GPU memory limit for batching [4G]");
 #endif
 		help_out("  Preset:");

@@ -91,7 +91,7 @@ mm_gpu_chain_ctx_t* mm_gpu_chain_ctx_create(const mm_mapopt_t* opt, int n_thread
 
 	/* Misc is uploaded lazily on the first gpu_chain_submit (it depends on
 	 * mi + opt and is rebuilt per-batch); init does not need it any more. */
-	gpu_chain_init(ctx, &gpu_config, n_threads, /*n_gpu_workers=*/0);
+	gpu_chain_init(ctx, &gpu_config, n_threads, opt->gpu_chain_workers);
 	return ctx;
 #else
 	(void)n_threads;
