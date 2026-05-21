@@ -604,10 +604,10 @@ int main(int argc, char* argv[])
 		help_out("    --gpu-chain        use GPU for chaining (forces -t 1)");
 		help_out("    --gpu-align        use GPU for alignment");
 		help_out("    --gpu-cfg FILE     GPU configuration JSON file (optional; overrides auto-detected defaults) []");
-		help_out("    --gpu-flush-threshold INT  accumulated tasks before GPU flush [8192]");
-		help_out("    --gpu-batch-max-align INT  max alignments per GPU batch [16384]");
+		help_out("    --gpu-flush-threshold INT  accumulated tasks before GPU flush; 0 = auto-detect [0]");
+		help_out("    --gpu-batch-max-align INT  max alignments per GPU batch; 0 = auto-detect [0]");
 		help_out("    --gpu-chain-workers INT    number of GPU chain workers; 0 = auto-detect [0]");
-		help_out("    --gpu-batch-max-mem NUM    GPU memory limit for batching [4G]");
+		help_out("    --gpu-batch-max-mem NUM    GPU memory limit per-thread for alignment batching; 0 = auto-detect [0]");
 #endif
 		help_out("  Preset:");
 		help_out("    -x STR       preset (always applied before other options; see minimap2.1 for details) []");

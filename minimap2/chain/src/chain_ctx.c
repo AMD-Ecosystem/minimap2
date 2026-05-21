@@ -45,6 +45,7 @@
 
 #include "minimap.h"
 #include "mm_log.h"
+#include "option.h"
 #include "chain_priv.h"
 #include "gpu/plchain.h"
 
@@ -85,9 +86,15 @@ mm_gpu_chain_ctx_t* mm_gpu_chain_ctx_create(const mm_mapopt_t* opt, int n_thread
 	gpu_stream_config_t gpu_config = parse_gpu_config(has_config_file ? cfg_path : NULL);
 
 	/* When GPU alignment is also enabled, reserve its VRAM budget so the
-	 * chaining auto-detect does not over-allocate device memory. */
-	if (opt->flag & MM_F_GPU_ALIGN)
-		gpu_config.dev_mem_reserve = (size_t)opt->gpu_batch_max_mem;
+	 * chaining auto-detect does not over-allocate device memory.
+	 * gpu_batch_max_mem==0 means alignment will auto-derive; use the
+	 * compile-time default as a conservative reserve estimate. */
+	if (opt->flag & MM_F_GPU_ALIGN) {
+		size_t align_budget = (size_t)opt->gpu_batch_max_mem;
+		if (align_budget == 0)
+			align_budget = MM_GPU_BATCH_DEFAULT_MEM;
+		gpu_config.dev_mem_reserve = align_budget;
+	}
 
 	/* Misc is uploaded lazily on the first gpu_chain_submit (it depends on
 	 * mi + opt and is rebuilt per-batch); init does not need it any more. */
