@@ -878,6 +878,7 @@ void plmem_stream_cleanup(gpu_chain_ctx_t* ctx)
 	if (ctx == NULL || ctx->n_workers == 0) return;
 	for (int i = 0; i < ctx->n_workers; i++) {
 		gpu_worker_t* w = &ctx->workers[i];
+		cudaStreamSynchronize(w->cudastream);
 		cudaStreamDestroy(w->cudastream);
 		cudaEventDestroy(w->stopevent);
 		cudaEventDestroy(w->startevent);
