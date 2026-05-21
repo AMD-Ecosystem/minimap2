@@ -16,8 +16,8 @@
         "//anchor_per_block": "Number of anchors each block handle. Must be int * blockdim"
     },
     "score_kernel": {
-        "micro_batch": 4,
-        "//micro_batch": "Number of micro batches to aggregate into one long kernel. Make sure your host memory size is at least micro_batch * device mem size * 2",
+        "micro_batch": 1,
+        "//micro_batch": "Number of micro batches per GPU worker call. Default 1 (batch accumulation targets one micro-batch). Increase only if dispatched batches exceed max_anchors_per_worker.",
         "mid_blockdim": 512,
         "short_griddim": 2688,
         "long_griddim": 144,

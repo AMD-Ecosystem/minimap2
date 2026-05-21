@@ -749,7 +749,10 @@ gpu_stream_config_t plmem_config_defaults(const cudaDeviceProp* prop)
 	c.range_anchor_per_block = c.range_blockdim * 64; // 32768
 
 	// -- score kernel --
-	c.score_micro_batch = 4;
+	// Batch accumulation (map.c) targets max_anchors_stream per dispatch,
+	// which fits in a single micro-batch. micro_batch=1 avoids allocating
+	// unused host buffers (saves ~1.4 GB pinned memory with 8 workers).
+	c.score_micro_batch = 1;
 	c.score_mid_blockdim = 512;
 	c.score_short_griddim = n_cu * 8;
 	c.score_long_griddim = n_cu * 2;
