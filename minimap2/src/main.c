@@ -34,6 +34,10 @@
 #include "mm_dump.h"
 #include "core_ctx.h"
 
+#if defined(MM_ENABLE_HIP)
+extern int mm_gpu_check_available(void);
+#endif
+
 static volatile sig_atomic_t s_signal_received = 0;
 static mm_logger_t* s_signal_logger;
 
@@ -644,6 +648,14 @@ int main(int argc, char* argv[])
 	 * internally calls mm_core_ctx_create and mm_gpu_chain_ctx_create.
 	 * On CPU-only paths (or if MM_F_GPU_CHAIN is unset) the gpu_chain
 	 * member is NULL and all calls run the CPU chain unchanged. */
+#if defined(MM_ENABLE_HIP)
+	if ((opt.flag & (MM_F_GPU_CHAIN | MM_F_GPU_ALIGN)) && !mm_gpu_check_available()) {
+		mm_log("[ERROR]\033[1;31m --gpu-chain/--gpu-align requested but no AMD GPU detected. "
+		       "Check that ROCm is installed and a GPU is visible (HIP_VISIBLE_DEVICES).\033[0m");
+		mm_idx_reader_close(idx_rdr);
+		return 1;
+	}
+#endif
 	mm_mapctx_t* mapctx = mm_mapctx_create(logger, &opt, n_threads);
 
 	{

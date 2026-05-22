@@ -128,6 +128,13 @@ private:
 
 extern "C" {
 
+int mm_gpu_check_available(void)
+{
+	int count = 0;
+	hipError_t err = hipGetDeviceCount(&count);
+	return (err == hipSuccess && count > 0) ? 1 : 0;
+}
+
 mm_gpu_align_ctx_t* mm_gpu_align_ctx_create(int n_threads,
     const mm_mapopt_t* opt)
 {
