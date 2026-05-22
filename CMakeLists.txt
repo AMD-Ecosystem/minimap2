@@ -30,6 +30,7 @@ project(minimap2 VERSION ${MM_CMAKE_VERSION} LANGUAGES C CXX)
 option(BUILD_EXTRA "Build extra programs (sdust, minimap2-lite)" OFF)
 option(BUILD_TESTING "Build unit tests" OFF)
 option(BUILD_CLI_TOOLS "Build CLI tools for staged mapping (mm2_seed, mm2_chain, mm2_align)" ON)
+option(BUILD_GPU_BENCH "Build GPU kernel config benchmark tool" OFF)
 option(BUILD_PYTHON "Build Python bindings (mappy module)" OFF)
 option(BUILD_PYTHON_ONLY "Build only Python module (skip shared lib and executables)" OFF)
 option(ENABLE_COVERAGE "Enable code coverage" OFF)
@@ -471,6 +472,11 @@ endif()
 # CLI tools for staged mapping (independent of testing)
 if(BUILD_CLI_TOOLS)
     add_subdirectory(cli)
+endif()
+
+# GPU kernel benchmark tool
+if(BUILD_GPU_BENCH)
+    add_subdirectory(tools)
 endif()
 
 # Python bindings

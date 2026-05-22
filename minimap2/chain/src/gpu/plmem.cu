@@ -155,7 +155,7 @@ void plmem_free_long_mem(longMemPtr* long_mem)
 	cudaCheck();
 }
 
-void plmem_malloc_device_mem(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev_mem, size_t anchor_per_batch, int range_grid_size, int num_cut)
+void plmem_malloc_device_mem(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev_mem, size_t anchor_per_batch, int range_grid_size, int num_cut, cudaStream_t stream)
 {
 	const int long_seg_cutoff = ctx->score_config.long_seg_cutoff;
 	const int cut_unit = ctx->score_config.cut_unit;
@@ -214,7 +214,11 @@ void plmem_malloc_device_mem(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev_mem, 
 	    sz_tnl + sz_fl + sz_pl + sz_lsid;
 
 	char* base;
-	cudaMalloc((void**)&base, total);
+	if (ctx->dev_mempool && stream) {
+		cudaMallocFromPoolAsync((void**)&base, total, ctx->dev_mempool, stream);
+	} else {
+		cudaMalloc((void**)&base, total);
+	}
 	cudaCheck();
 	dev_mem->dev_base = base;
 
@@ -284,10 +288,14 @@ void plmem_malloc_device_mem(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev_mem, 
 #endif
 }
 
-void plmem_free_device_mem(deviceMemPtr* dev_mem)
+void plmem_free_device_mem(deviceMemPtr* dev_mem, cudaStream_t stream)
 {
 	if (dev_mem->dev_base) {
-		cudaFree(dev_mem->dev_base);
+		if (stream) {
+			cudaFreeAsync(dev_mem->dev_base, stream);
+		} else {
+			cudaFree(dev_mem->dev_base);
+		}
 		dev_mem->dev_base = NULL;
 	}
 	cudaCheck();
@@ -1026,14 +1034,20 @@ void plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 		// one worker has one long mem and one device mem
 		plmem_malloc_long_mem(ctx, &w->long_mem, long_seg_buffer_size);
 		plmem_malloc_device_mem(ctx, &w->dev_mem, max_anchors_stream,
-		    max_range_grid, max_num_cut);
+		    max_range_grid, max_num_cut, w->cudastream);
 		// Pre-compute max long segment count for sort buffer sizing
 		w->max_long_segs = long_seg_buffer_size / (ctx->score_config.long_seg_cutoff * ctx->score_config.cut_unit);
-		cudaMemset(w->dev_mem.d_long_seg_count, 0, sizeof(unsigned int));
-		cudaMemset(w->dev_mem.d_mid_seg_count, 0, sizeof(unsigned int));
-		cudaMemset(w->dev_mem.d_total_n_long, 0, sizeof(size_t));
+		// Use async memset on the worker stream so it orders after the
+		// async pool allocation above (both on w->cudastream).
+		cudaMemsetAsync(w->dev_mem.d_long_seg_count, 0, sizeof(unsigned int), w->cudastream);
+		cudaMemsetAsync(w->dev_mem.d_mid_seg_count, 0, sizeof(unsigned int), w->cudastream);
+		cudaMemsetAsync(w->dev_mem.d_total_n_long, 0, sizeof(size_t), w->cudastream);
 		cudaCheck();
 	}
+
+	// Sync all worker streams so async allocs + memsets are complete before use.
+	for (int i = 0; i < n_workers; i++)
+		cudaStreamSynchronize(ctx->workers[i].cudastream);
 
 	cudaMemGetInfo(&gpu_free_mem, &gpu_total_mem);
 #ifdef DEBUG_PRINT
@@ -1084,11 +1098,15 @@ void plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 	if (max_read_) *max_read_ = resolved_max_read;
 	if (min_anchors_) *min_anchors_ = min_anchors_local;
 
-	// Initialize worker pool
+	// Initialize worker pool (O(1) free-stack)
 	ctx->n_threads = n_threads;
 	ctx->thread_worker_map = new int[n_threads];
 	for (int i = 0; i < n_threads; i++)
 		ctx->thread_worker_map[i] = -1;
+	ctx->free_stack = new int[n_workers];
+	ctx->free_top = n_workers;
+	for (int i = 0; i < n_workers; i++)
+		ctx->free_stack[i] = i;
 	pthread_mutex_init(&ctx->pool_mutex, NULL);
 	pthread_cond_init(&ctx->pool_cond, NULL);
 
@@ -1101,6 +1119,8 @@ void plmem_stream_cleanup(gpu_chain_ctx_t* ctx)
 	if (ctx == NULL || ctx->n_workers == 0) return;
 	for (int i = 0; i < ctx->n_workers; i++) {
 		gpu_worker_t* w = &ctx->workers[i];
+		// Enqueue async free while stream is still alive, then sync+destroy.
+		plmem_free_device_mem(&w->dev_mem, w->cudastream);
 		cudaStreamSynchronize(w->cudastream);
 		cudaStreamDestroy(w->cudastream);
 		cudaCheck();
@@ -1108,15 +1128,14 @@ void plmem_stream_cleanup(gpu_chain_ctx_t* ctx)
 			cudaFreeHost(w->staging_raw);
 			w->staging_raw = NULL;
 		}
-		// free multiple host mems
 		for (int j = 0; j < ctx->score_config.micro_batch; j++) {
 			plmem_free_host_mem(&w->host_mems[j]);
 		}
 		plmem_free_long_mem(&w->long_mem);
-		plmem_free_device_mem(&w->dev_mem);
 	}
 	delete[] ctx->workers;
 	delete[] ctx->thread_worker_map;
+	delete[] ctx->free_stack;
 	pthread_mutex_destroy(&ctx->pool_mutex);
 	pthread_cond_destroy(&ctx->pool_cond);
 
@@ -1128,7 +1147,7 @@ void plmem_stream_cleanup(gpu_chain_ctx_t* ctx)
 /**
  * Acquire a GPU worker for the given thread.
  * If the thread already holds a worker, returns it immediately.
- * Otherwise blocks until a worker becomes available.
+ * Otherwise pops from the free-stack (O(1)), blocking if empty.
  * Returns the worker index.
  */
 int plmem_pool_acquire(gpu_chain_ctx_t* ctx, int tid)
@@ -1142,35 +1161,28 @@ int plmem_pool_acquire(gpu_chain_ctx_t* ctx, int tid)
 		return wid;
 	}
 
-	// Find a free worker (not assigned to any thread)
-	while (true) {
-		for (int w = 0; w < ctx->n_workers; w++) {
-			bool taken = false;
-			for (int t = 0; t < ctx->n_threads; t++) {
-				if (ctx->thread_worker_map[t] == w) {
-					taken = true;
-					break;
-				}
-			}
-			if (!taken) {
-				ctx->thread_worker_map[tid] = w;
-				pthread_mutex_unlock(&ctx->pool_mutex);
-				return w;
-			}
-		}
-		// No free worker — wait for one to be released
+	// Pop from free-stack (block if empty)
+	while (ctx->free_top == 0)
 		pthread_cond_wait(&ctx->pool_cond, &ctx->pool_mutex);
-	}
+
+	int wid = ctx->free_stack[--ctx->free_top];
+	ctx->thread_worker_map[tid] = wid;
+	pthread_mutex_unlock(&ctx->pool_mutex);
+	return wid;
 }
 
 /**
  * Release the GPU worker held by the given thread back to the pool.
- * Signals waiting threads that a worker is available.
+ * Pushes onto the free-stack (O(1)) and signals waiting threads.
  */
 void plmem_pool_release(gpu_chain_ctx_t* ctx, int tid)
 {
 	pthread_mutex_lock(&ctx->pool_mutex);
-	ctx->thread_worker_map[tid] = -1;
-	pthread_cond_signal(&ctx->pool_cond);
+	int wid = ctx->thread_worker_map[tid];
+	if (wid >= 0) {
+		ctx->thread_worker_map[tid] = -1;
+		ctx->free_stack[ctx->free_top++] = wid;
+		pthread_cond_signal(&ctx->pool_cond);
+	}
 	pthread_mutex_unlock(&ctx->pool_mutex);
 }

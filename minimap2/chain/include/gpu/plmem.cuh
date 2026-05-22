@@ -156,9 +156,12 @@ typedef struct mm_gpu_chain_ctx_s {
 	size_t max_anchors_per_worker, max_num_cut, long_seg_buffer_size;
 	int max_range_grid;
 
-	// Worker pool: n_threads threads share n_workers GPU workers
+	// Worker pool: n_threads threads share n_workers GPU workers.
+	// Uses an O(1) free-stack instead of O(n_workers × n_threads) scan.
 	int n_threads;
 	int* thread_worker_map; // [n_threads] tid -> wid, -1 = no worker assigned
+	int* free_stack;        // [n_workers] stack of available worker indices
+	int free_top;           // index of next free slot (0 = empty)
 	pthread_mutex_t pool_mutex;
 	pthread_cond_t pool_cond;
 
@@ -222,8 +225,8 @@ void plmem_malloc_long_mem(const gpu_chain_ctx_t* ctx, longMemPtr* long_mem, siz
 void plmem_free_host_mem(hostMemPtr* host_mem);
 void plmem_free_long_mem(longMemPtr* long_mem);
 void plmem_malloc_device_mem(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev_mem, size_t anchor_per_batch,
-    int range_grid_size, int num_cut);
-void plmem_free_device_mem(deviceMemPtr* dev_mem);
+    int range_grid_size, int num_cut, cudaStream_t stream);
+void plmem_free_device_mem(deviceMemPtr* dev_mem, cudaStream_t stream);
 
 // data movement
 void plmem_reorg_input_arr(const gpu_chain_ctx_t* ctx,
