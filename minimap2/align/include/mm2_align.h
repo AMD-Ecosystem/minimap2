@@ -136,7 +136,8 @@ MM_ALIGN_API void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
  * (forward-declared above alongside mm_gpu_align_ctx_t) */
 
 MM_ALIGN_API gpu_align_accum_t* mm_gpu_accum_init(const mm_mapopt_t* opt,
-    const mm_idx_t* mi, void* mem_pool);
+    const mm_idx_t* mi, void* mem_pool,
+    int64_t batch_max_mem, int batch_max_align, int flush_threshold);
 
 MM_ALIGN_API void mm_gpu_accum_add_read(gpu_align_accum_t* accum,
     chain_read_t* rd,

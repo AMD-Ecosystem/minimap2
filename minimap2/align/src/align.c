@@ -1223,7 +1223,7 @@ mm_align_ctx_t* mm_align_ctx_create(const mm_mapopt_t* opt, int n_threads)
 	if (n_threads < 1) n_threads = 1;
 	mm_align_ctx_t* ctx = (mm_align_ctx_t*)calloc(1, sizeof(mm_align_ctx_t));
 	if (!ctx) return NULL;
-	ctx->gpu_align = mm_gpu_align_ctx_create(n_threads);
+	ctx->gpu_align = mm_gpu_align_ctx_create(n_threads, opt);
 	if (!ctx->gpu_align) {
 		free(ctx);
 		return NULL;

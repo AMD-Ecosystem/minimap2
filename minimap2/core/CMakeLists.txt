@@ -47,6 +47,7 @@ if(ENABLE_PROFILING)
 endif()
 
 add_library(mm2_core STATIC ${MM2_CORE_SOURCES})
+add_dependencies(mm2_core flatbuf_generated)
 
 target_include_directories(mm2_core
     PUBLIC

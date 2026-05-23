@@ -69,7 +69,7 @@ inline gpu_stream_config_t make_gpu_config()
 	c.range_cut_check_anchors = 10;
 	c.range_anchor_per_block = 32768;
 	// score kernel
-	c.score_micro_batch = 4;
+	c.score_micro_batch = 1;
 	c.score_mid_blockdim = 512;
 	c.score_short_griddim = 2688;
 	c.score_long_griddim = 144;

@@ -75,6 +75,9 @@ minimap2 -ax splice ref.fa rna-reads.fa > aln.sam       # spliced long reads (st
 minimap2 -cx asm5 asm1.fa asm2.fa > aln.paf             # intra-species asm-to-asm alignment
 
 # GPU-accelerated alignment (AMD GPU package only)
+minimap2 -ax map-ont --gpu-chain --gpu-align ref.fa ont.fq.gz > aln.sam
+
+# With optional JSON config for expert tuning
 minimap2 -ax map-ont --gpu-chain --gpu-cfg /usr/share/minimap2/configs/gpu_config.json --gpu-align \
   ref.fa ont.fq.gz > aln.sam
 
@@ -294,18 +297,20 @@ The AMD GPU variant of minimap2 delivers hardware-accelerated chaining and
 alignment on AMD GPUs via ROCm/HIP.
 
 ```bash
-# GPU chaining only
-minimap2 -ax map-ont --gpu-chain --gpu-cfg /usr/share/minimap2/configs/gpu_config.json \
-  ref.fa reads.fq > aln.sam
+# GPU chaining only (auto-derives config from hardware)
+minimap2 -ax map-ont --gpu-chain ref.fa reads.fq > aln.sam
 
 # GPU chaining + alignment
+minimap2 -ax map-ont --gpu-chain --gpu-align ref.fa reads.fq > aln.sam
+
+# With optional JSON config for expert tuning
 minimap2 -ax map-ont --gpu-chain --gpu-cfg /usr/share/minimap2/configs/gpu_config.json --gpu-align \
   ref.fa reads.fq > aln.sam
 ```
 
 ### <a name="gpu-config"></a>GPU Configuration
 
-**GPU chaining requires a configuration file specified via `--gpu-cfg`. GPU alignment does not require additional configuration**
+**GPU chaining auto-derives configuration from hardware properties (CU count, VRAM, host RAM) at startup. An optional JSON config file can be provided via `--gpu-cfg` for expert tuning — any fields specified in the JSON override the auto-derived defaults. GPU alignment does not require additional configuration.**
 
 Sample GPU configuration:
 
@@ -351,8 +356,7 @@ To verify the GPU results matches the CPU baseline:
 
 ```bash
 # GPU chaining
-minimap2 -t 1 --gpu-chain --gpu-cfg /usr/share/minimap2/configs/gpu_config.json \
-  ref.fa reads.fq > gpu_out.paf
+minimap2 -t 1 --gpu-chain ref.fa reads.fq > gpu_out.paf
 
 # CPU baseline (match the implicit max-chain-skip setting)
 minimap2 -t 1 --max-chain-skip=infinity ref.fa reads.fq > cpu_out.paf
@@ -451,10 +455,10 @@ watch -n 1 rocm-smi
 |--------|-------------|---------|
 | `--gpu-chain` | GPU chaining | CPU |
 | `--gpu-align` | GPU alignment | CPU |
-| `--gpu-cfg FILE` | GPU config file (required for chaining) | None |
-| `--gpu-flush-threshold INT` | Accumulated tasks before GPU flush | 8192 |
-| `--gpu-batch-max-align INT` | Max alignments per GPU batch | 16384 |
-| `--gpu-batch-max-mem NUM` | GPU memory limit for batching | 4G |
+| `--gpu-cfg FILE` | GPU config file (optional; overrides auto-derived defaults) | Auto-derived |
+| `--gpu-flush-threshold INT` | Accumulated tasks before GPU flush; 0 = auto-detect | Auto-derived |
+| `--gpu-batch-max-align INT` | Max alignments per GPU batch; 0 = auto-detect | Auto-derived |
+| `--gpu-batch-max-mem NUM` | GPU memory limit per-thread for alignment batching; 0 = auto-detect | Auto-derived |
 
 ### Splicing Options (for splice/splice:hq)
 
@@ -832,7 +836,7 @@ mm2_chain -x map-ont -g 10000 -b 1000 -n 2 -c 20 ref.fa -s seeds.json -o chains.
 - `-n` minimum anchor count per chain (default: 3)
 - `-c` minimum chain score (default: 40)
 - `--use-gpu` enable GPU acceleration
-- `--gpu-cfg` GPU configuration file
+- `--gpu-cfg` GPU configuration file (optional; overrides auto-derived defaults)
 
 **Advanced options:**
 - `--max-chain-skip` max anchors to skip (default: 25)

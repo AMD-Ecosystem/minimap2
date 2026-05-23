@@ -73,7 +73,8 @@ void mm_region_gap_fill(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
     int qlen, uint8_t* qseq0[2], mm128_t* a, align_state_t* st,
     ksw_extz_t* ez, int n_a, const mm_core_ctx_t* core_ctx);
 
-gpu_align_accum_t* mm_gpu_accum_init(const mm_mapopt_t* opt, const mm_idx_t* mi, void* mem_pool)
+gpu_align_accum_t* mm_gpu_accum_init(const mm_mapopt_t* opt, const mm_idx_t* mi, void* mem_pool,
+    int64_t batch_max_mem, int batch_max_align, int flush_threshold)
 {
 	gpu_align_accum_t* accum = (gpu_align_accum_t*)calloc(1, sizeof(*accum));
 	if (!accum) return NULL;
@@ -85,10 +86,10 @@ gpu_align_accum_t* mm_gpu_accum_init(const mm_mapopt_t* opt, const mm_idx_t* mi,
 	accum->mi = mi;
 	accum->is_sr = !!(opt->flag & MM_F_SR);
 	accum->is_splice = (opt->flag & MM_F_SPLICE) && (opt->flag & MM_F_SPLICE_FOR) && (opt->flag & MM_F_SPLICE_REV);
-	accum->flush_threshold = opt->gpu_flush_threshold;
+	accum->flush_threshold = flush_threshold;
 
 	accum->gpu_batch = ksw_extd2_gpu_batch_init(
-	    opt->gpu_batch_max_mem, opt->gpu_batch_max_align,
+	    batch_max_mem, batch_max_align,
 	    opt->q, opt->e, opt->q2, opt->e2,
 	    opt->bw, opt->zdrop, opt->a, opt->b, opt->sc_ambi, NULL, mem_pool);
 	return accum;

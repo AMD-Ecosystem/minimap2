@@ -1164,9 +1164,9 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 #ifdef MM_ENABLE_HIP
 			/* Take the GPU branch only when MM_F_GPU_CHAIN is set AND a real
 			 * GPU chain ctx is available. mm_gpu_chain_ctx_create returns
-			 * NULL on CPU-only builds, when MM_F_GPU_CHAIN is unset, when
-			 * --gpu-cfg is missing/empty/unreadable, or on GPU init failure;
-			 * library users can also pass NULL into the *_ctx() entry points.
+			 * NULL on CPU-only builds, when MM_F_GPU_CHAIN is unset, or on
+			 * GPU init failure; library users can also pass NULL into the
+			 * *_ctx() entry points.
 			 * Without this gate, an MM_F_GPU_CHAIN flag with a NULL ctx
 			 * routes through process_chaining_batch_gpu / finish_chaining_batch_gpu
 			 * which delegate to gpu_chain_submit / gpu_chain_finish; those

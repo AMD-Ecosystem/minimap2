@@ -45,6 +45,7 @@
 
 #include "minimap.h"
 #include "mm_log.h"
+#include "option.h"
 #include "chain_priv.h"
 #include "gpu/plchain.h"
 
@@ -57,33 +58,23 @@ mm_gpu_chain_ctx_t* mm_gpu_chain_ctx_create(const mm_mapopt_t* opt, int n_thread
 	 * call into it. */
 	if (n_threads < 1) n_threads = 1;
 #ifdef MM_ENABLE_HIP
-	/* opt->gpu_config_file is a non-owning const char * (see minimap.h).
-	 * NULL or empty string both mean "GPU chain not configured" -- treat
-	 * that as a clean CPU fallback rather than letting parse_gpu_config
-	 * exit(1) deeper in the stack. */
-	if (opt->gpu_config_file == NULL || opt->gpu_config_file[0] == '\0')
-		return NULL;
+	/* opt->gpu_config_file is optional. When NULL or empty, all config
+	 * values are auto-derived from GPU hardware properties at init time
+	 * (no JSON file needed). When a path is provided, the JSON fields
+	 * override the auto-derived defaults. */
+	const char* cfg_path = opt->gpu_config_file;
+	int has_config_file = (cfg_path != NULL && cfg_path[0] != '\0');
 
-	/* Pre-check that the file is openable for reading. parse_gpu_config
-	 * (via plmem_parse_gpu_config in plmem.cu) calls exit(1) on fopen
-	 * failure, which is unacceptable for a library entry point that is
-	 * documented to return NULL on failure. The fopen+fclose probe converts
-	 * the common "wrong/missing path" case into a NULL return with a clear
-	 * warning. JSON parse errors in the body of the file still reach the
-	 * legacy exit(1) path inside plmem_parse_gpu_config; fixing that
-	 * properly requires teaching the parser to return error codes and is
-	 * out of scope here, but the readability check covers the most common
-	 * library-user mistake (forgot to set the path, wrong path, no read
-	 * permission). */
-	{
-		FILE* probe = fopen(opt->gpu_config_file, "rb");
+	if (has_config_file) {
+		FILE* probe = fopen(cfg_path, "rb");
 		if (probe == NULL) {
 			mm_log_warn("mm_gpu_chain_ctx_create: cannot open --gpu-cfg "
-				    "'%s'; falling back to CPU chaining",
-			    opt->gpu_config_file);
-			return NULL;
+				    "'%s'; ignoring config file, using auto-detected defaults",
+			    cfg_path);
+			has_config_file = 0;
+		} else {
+			fclose(probe);
 		}
-		fclose(probe);
 	}
 
 	/* Heap-allocate via gpu_chain_alloc; the struct (plmem.cuh) pulls in
@@ -92,11 +83,22 @@ mm_gpu_chain_ctx_t* mm_gpu_chain_ctx_create(const mm_mapopt_t* opt, int n_thread
 	gpu_chain_ctx_t* ctx = gpu_chain_alloc();
 	if (!ctx) return NULL;
 
-	gpu_stream_config_t gpu_config = parse_gpu_config(opt->gpu_config_file);
+	gpu_stream_config_t gpu_config = parse_gpu_config(has_config_file ? cfg_path : NULL);
+
+	/* When GPU alignment is also enabled, reserve its VRAM budget so the
+	 * chaining auto-detect does not over-allocate device memory.
+	 * gpu_batch_max_mem==0 means alignment will auto-derive; use the
+	 * compile-time default as a conservative reserve estimate. */
+	if (opt->flag & MM_F_GPU_ALIGN) {
+		size_t align_budget = (size_t)opt->gpu_batch_max_mem;
+		if (align_budget == 0)
+			align_budget = MM_GPU_BATCH_DEFAULT_MEM;
+		gpu_config.dev_mem_reserve = align_budget;
+	}
 
 	/* Misc is uploaded lazily on the first gpu_chain_submit (it depends on
 	 * mi + opt and is rebuilt per-batch); init does not need it any more. */
-	gpu_chain_init(ctx, &gpu_config, n_threads, /*n_gpu_workers=*/0);
+	gpu_chain_init(ctx, &gpu_config, n_threads, opt->gpu_chain_workers);
 	return ctx;
 #else
 	(void)n_threads;

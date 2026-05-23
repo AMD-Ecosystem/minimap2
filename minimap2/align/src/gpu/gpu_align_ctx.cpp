@@ -39,13 +39,19 @@
 
 #include "gpu/gpu_align_ctx.h"
 #include "mm2_align.h"
+#include "mm_log.h"
+#include "option.h"
 
 struct mm_gpu_align_ctx_s {
 	std::vector<gpu_align_accum_t*> accums;
 	hipMemPool_t mem_pool;
 	int n_threads;
 
-	explicit mm_gpu_align_ctx_s(int n_threads)
+	int64_t resolved_batch_max_mem;
+	int resolved_batch_max_align;
+	int resolved_flush_threshold;
+
+	explicit mm_gpu_align_ctx_s(int n_threads, const mm_mapopt_t* opt)
 	    : accums(n_threads, nullptr),
 	      mem_pool(nullptr), n_threads(n_threads)
 	{
@@ -54,6 +60,7 @@ struct mm_gpu_align_ctx_s {
 			hipMemPoolSetAttribute(mem_pool,
 			    hipMemPoolAttrReleaseThreshold, &threshold);
 		}
+		derive_config(opt);
 	}
 
 	~mm_gpu_align_ctx_s()
@@ -62,14 +69,77 @@ struct mm_gpu_align_ctx_s {
 			if (accums[i]) mm_gpu_accum_destroy(accums[i]);
 		}
 	}
+
+private:
+	void derive_config(const mm_mapopt_t* opt)
+	{
+		resolved_batch_max_mem = opt->gpu_batch_max_mem;
+		resolved_batch_max_align = opt->gpu_batch_max_align;
+		resolved_flush_threshold = opt->gpu_flush_threshold;
+
+		bool need_auto = (resolved_batch_max_mem <= 0)
+		    || (resolved_batch_max_align <= 0)
+		    || (resolved_flush_threshold <= 0);
+		if (!need_auto) return;
+
+		hipDeviceProp_t prop;
+		if (hipGetDeviceProperties(&prop, 0) != hipSuccess) {
+			mm_log_warn("[GPU align] hipGetDeviceProperties failed; "
+			    "using compile-time defaults");
+			if (resolved_batch_max_mem <= 0)
+				resolved_batch_max_mem = MM_GPU_BATCH_DEFAULT_MEM;
+			if (resolved_batch_max_align <= 0)
+				resolved_batch_max_align = MM_GPU_BATCH_MAX_ALIGNMENTS_DEFAULT;
+			if (resolved_flush_threshold <= 0)
+				resolved_flush_threshold = MM_GPU_FLUSH_THRESHOLD_DEFAULT;
+			return;
+		}
+
+		int n_cus = prop.multiProcessorCount;
+		size_t total_vram = prop.totalGlobalMem;
+
+		if (resolved_batch_max_mem <= 0) {
+			int64_t per_thread = (int64_t)(total_vram * 0.85 / n_threads);
+			const int64_t cap = 8LL * 1024 * 1024 * 1024;
+			const int64_t floor = 1LL * 1024 * 1024 * 1024;
+			if (per_thread > cap) per_thread = cap;
+			if (per_thread < floor) per_thread = floor;
+			resolved_batch_max_mem = per_thread;
+		}
+
+		if (resolved_batch_max_align <= 0) {
+			int target = n_cus * 4;
+			resolved_batch_max_align = (target > 16384) ? target : 16384;
+		}
+
+		if (resolved_flush_threshold <= 0)
+			resolved_flush_threshold = resolved_batch_max_align / 2;
+
+		mm_log_info("[GPU align] auto-derived config: "
+		    "batch_max_mem={}MB, max_align={}, flush={} "
+		    "(VRAM={:.1f}GB, CUs={}, threads={})",
+		    (long long)(resolved_batch_max_mem / (1024 * 1024)),
+		    resolved_batch_max_align,
+		    resolved_flush_threshold,
+		    total_vram / (1024.0 * 1024 * 1024),
+		    n_cus, n_threads);
+	}
 };
 
 extern "C" {
 
-mm_gpu_align_ctx_t* mm_gpu_align_ctx_create(int n_threads)
+int mm_gpu_check_available(void)
+{
+	int count = 0;
+	hipError_t err = hipGetDeviceCount(&count);
+	return (err == hipSuccess && count > 0) ? 1 : 0;
+}
+
+mm_gpu_align_ctx_t* mm_gpu_align_ctx_create(int n_threads,
+    const mm_mapopt_t* opt)
 {
 	if (n_threads < 1) n_threads = 1;
-	return new (std::nothrow) mm_gpu_align_ctx_t(n_threads);
+	return new (std::nothrow) mm_gpu_align_ctx_t(n_threads, opt);
 }
 
 void mm_gpu_align_ctx_destroy(mm_gpu_align_ctx_t* ctx)
@@ -82,9 +152,18 @@ gpu_align_accum_t* mm_gpu_align_ctx_get_accum(mm_gpu_align_ctx_t* ctx,
 {
 	if (!ctx || tid < 0 || tid >= ctx->n_threads) return NULL;
 	if (!ctx->accums[tid]) {
-		ctx->accums[tid] = mm_gpu_accum_init(opt, mi, ctx->mem_pool);
+		ctx->accums[tid] = mm_gpu_accum_init(opt, mi, ctx->mem_pool,
+		    ctx->resolved_batch_max_mem,
+		    ctx->resolved_batch_max_align,
+		    ctx->resolved_flush_threshold);
 	}
 	return ctx->accums[tid];
+}
+
+int64_t mm_gpu_align_ctx_get_mem_budget(const mm_gpu_align_ctx_t* ctx)
+{
+	if (!ctx) return MM_GPU_BATCH_DEFAULT_MEM;
+	return ctx->resolved_batch_max_mem;
 }
 
 } // extern "C"

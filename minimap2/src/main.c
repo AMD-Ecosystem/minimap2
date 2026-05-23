@@ -34,6 +34,10 @@
 #include "mm_dump.h"
 #include "core_ctx.h"
 
+#if defined(MM_ENABLE_HIP)
+extern int mm_gpu_check_available(void);
+#endif
+
 static volatile sig_atomic_t s_signal_received = 0;
 static mm_logger_t* s_signal_logger;
 
@@ -146,6 +150,7 @@ static ko_longopt_t long_options[] = {
     {"gpu-flush-threshold", ko_required_argument, 365},
     {"gpu-batch-max-align", ko_required_argument, 366},
     {"gpu-batch-max-mem", ko_required_argument, 367},
+    {"gpu-chain-workers", ko_required_argument, 369},
 #endif
     {"extra-out-dir", ko_required_argument, 363}, // extra output directory for timer stats and intermediates
     {"dump-intermediates", ko_optional_argument, 364}, // dump intermediate data: FLATBUF (default) or JSON
@@ -489,6 +494,8 @@ int main(int argc, char* argv[])
 			opt.gpu_batch_max_align = atoi(o.arg);
 		} else if (c == 367) {
 			opt.gpu_batch_max_mem = mm_parse_num(o.arg);
+		} else if (c == 369) {
+			opt.gpu_chain_workers = atoi(o.arg);
 		}
 #endif
 		else if (c == 363) {
@@ -600,10 +607,11 @@ int main(int argc, char* argv[])
 		help_out("  GPU Acceleration:");
 		help_out("    --gpu-chain        use GPU for chaining (forces -t 1)");
 		help_out("    --gpu-align        use GPU for alignment");
-		help_out("    --gpu-cfg FILE     GPU configuration JSON file (required for --gpu-chain) []");
-		help_out("    --gpu-flush-threshold INT  accumulated tasks before GPU flush [8192]");
-		help_out("    --gpu-batch-max-align INT  max alignments per GPU batch [16384]");
-		help_out("    --gpu-batch-max-mem NUM    GPU memory limit for batching [4G]");
+		help_out("    --gpu-cfg FILE     GPU configuration JSON file (optional; overrides auto-detected defaults) []");
+		help_out("    --gpu-flush-threshold INT  accumulated tasks before GPU flush; 0 = auto-detect [0]");
+		help_out("    --gpu-batch-max-align INT  max alignments per GPU batch; 0 = auto-detect [0]");
+		help_out("    --gpu-chain-workers INT    number of GPU chain workers; 0 = auto-detect [0]");
+		help_out("    --gpu-batch-max-mem NUM    GPU memory limit per-thread for alignment batching; 0 = auto-detect [0]");
 #endif
 		help_out("  Preset:");
 		help_out("    -x STR       preset (always applied before other options; see minimap2.1 for details) []");
@@ -640,6 +648,14 @@ int main(int argc, char* argv[])
 	 * internally calls mm_core_ctx_create and mm_gpu_chain_ctx_create.
 	 * On CPU-only paths (or if MM_F_GPU_CHAIN is unset) the gpu_chain
 	 * member is NULL and all calls run the CPU chain unchanged. */
+#if defined(MM_ENABLE_HIP)
+	if ((opt.flag & (MM_F_GPU_CHAIN | MM_F_GPU_ALIGN)) && !mm_gpu_check_available()) {
+		mm_log("[ERROR]\033[1;31m --gpu-chain/--gpu-align requested but no AMD GPU detected. "
+		       "Check that ROCm is installed and a GPU is visible (HIP_VISIBLE_DEVICES).\033[0m");
+		mm_idx_reader_close(idx_rdr);
+		return 1;
+	}
+#endif
 	mm_mapctx_t* mapctx = mm_mapctx_create(logger, &opt, n_threads);
 
 	{
