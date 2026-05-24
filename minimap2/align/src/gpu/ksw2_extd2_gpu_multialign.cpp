@@ -178,7 +178,7 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
     const uint8_t* __restrict__ const target_d,
     // const int8_t m,
     const int8_t* const mat_d,
-    const int8_t q, const int8_t e, const int8_t q2, const int8_t e2, const int w_d, const int zdrop, const int end_bonus, const int flag,
+    const int8_t q, const int8_t e, const int8_t q2, const int8_t e2, const int* __restrict__ w_d, const int zdrop, const int end_bonus, const int flag,
     ksw_extz_t* __restrict__ const ez_d,
     const uint32_t* __restrict__ const tlen_ps_d,
     const uint32_t* __restrict__ const qlen_ps_d,
@@ -259,7 +259,7 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 		return;
 	}
 
-	int w = w_d;
+	int w = w_d[bid];
 	if (w < 0) w = tlen > qlen ? tlen : qlen; // set bandwidth in case it is negative (non-banded alignment)
 	const int tlen_ = (tlen + 15) >> 4; // / 16;										// round to multiple of 16
 	int n_col_ = qlen < tlen ? qlen : tlen;
