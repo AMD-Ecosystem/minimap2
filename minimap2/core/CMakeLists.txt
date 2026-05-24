@@ -35,6 +35,9 @@ set(MM2_CORE_SOURCES
     src/options.c
     src/mm_log.cpp
     src/mm_json_dump.cpp
+    src/mm_dump.cpp
+    src/mm_dump_util.cpp
+    src/mm_flatbuf_dump.cpp
     src/core_ctx.cpp
 )
 
@@ -44,6 +47,7 @@ if(ENABLE_PROFILING)
 endif()
 
 add_library(mm2_core STATIC ${MM2_CORE_SOURCES})
+add_dependencies(mm2_core flatbuf_generated)
 
 target_include_directories(mm2_core
     PUBLIC
@@ -61,6 +65,7 @@ target_link_libraries(mm2_core
         m
         spdlog::spdlog
         cjson
+        flatbuffers::flatbuffers
 )
 
 target_compile_features(mm2_core PRIVATE cxx_std_11)

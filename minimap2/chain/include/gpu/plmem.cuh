@@ -37,19 +37,14 @@
 
 
 typedef struct {
+	void* pinned_base; // consolidated pinned allocation (NULL if legacy per-field)
 	int index; // read index / batch index
 	int griddim; // grid for range selection kernel.
 	int size; // number of reads in the batch
 	size_t total_n; // number of anchors in the batch
 	size_t cut_num; // number of cuts in the batch
 
-	// array size: number of anchors in the batch
-	int32_t* ax; // (int32_t) a[].x
-	int32_t* ay; // (int32_t) a[].y
-	int8_t* sid; // a[].y >> 40 & 0xff (segment ID)
-	uint8_t* qspan; // a[].y >> 32 & 0xff (q_span for scoring)
-	int32_t* xrev; // a[].x >> 32
-	// outputs
+	// outputs (array size: number of anchors in the batch)
 	int32_t* f; // score
 	uint16_t* p; // predecessor
 
@@ -73,6 +68,7 @@ typedef struct {
 } hostMemPtr;
 
 typedef struct {
+	void* pinned_base; // consolidated pinned allocation (NULL if legacy per-field)
 	// array size: number of cuts in the batch / long_seg_cut
 	seg_t* long_segs_og_idx; // start & end idx of long segs in the original micro batch
 	seg_t* long_segs_buf_idx; // start & end idx of long segs in the long seg buffer
@@ -83,15 +79,17 @@ typedef struct {
 } longMemPtr;
 
 typedef struct {
+	void* dev_base; // consolidated device allocation (NULL if legacy per-field / mempool)
 	int size;
 	int griddim;
 	size_t total_n;
 	size_t num_cut;
 	// device memory ptrs
-	// data array
+	uint64_t* d_anchors_raw; // raw (x,y) pairs, 2 entries per anchor
+	// SoA arrays extracted on device from d_anchors_raw
 	int32_t* d_ax;
 	int32_t* d_ay;
-	int8_t* d_sid; // a[].y >> 40 & 0xff (segment ID)
+	int8_t* d_sid; // a[].y >> 48 & 0xff (segment ID)
 	uint8_t* d_qspan; // a[].y >> 32 & 0xff (q_span for scoring)
 	int32_t* d_xrev; // a[].x >> 32
 	int32_t* d_range;
@@ -146,19 +144,10 @@ typedef struct gpu_worker_t {
 	longMemPtr long_mem;
 	deviceMemPtr dev_mem;
 	cudaStream_t cudastream;
-	cudaEvent_t stopevent, startevent, long_kernel_event;
-	cudaEvent_t short_kernel_start_event[MAX_MICRO_BATCH];
-	cudaEvent_t short_kernel_stop_event[MAX_MICRO_BATCH];
 	bool busy = false;
-	// Pre-allocated scratch buffers for long-seg sorting (sized to max_long_segs)
-	seg_t* long_segs_scratch; // temp copy of long_seg_og from device
-	unsigned* map_scratch; // sort-order index
-	void* sort_scratch; // temp buffer for pairsort elements
-	size_t max_long_segs; // capacity of scratch buffers
-#ifdef DEBUG_PRINT
-	float kernel_mem_usage[MAX_MICRO_BATCH + 1];
-	float kernel_throughput[MAX_MICRO_BATCH + 1];
-#endif
+	size_t max_long_segs; // capacity of long-seg device sort buffers
+
+	uint64_t* staging_raw;
 } gpu_worker_t;
 
 typedef struct mm_gpu_chain_ctx_s {
@@ -167,9 +156,12 @@ typedef struct mm_gpu_chain_ctx_s {
 	size_t max_anchors_per_worker, max_num_cut, long_seg_buffer_size;
 	int max_range_grid;
 
-	// Worker pool: n_threads threads share n_workers GPU workers
+	// Worker pool: n_threads threads share n_workers GPU workers.
+	// Uses an O(1) free-stack instead of O(n_workers × n_threads) scan.
 	int n_threads;
 	int* thread_worker_map; // [n_threads] tid -> wid, -1 = no worker assigned
+	int* free_stack;        // [n_workers] stack of available worker indices
+	int free_top;           // index of next free slot (0 = empty)
 	pthread_mutex_t pool_mutex;
 	pthread_cond_t pool_cond;
 
@@ -184,7 +176,7 @@ typedef struct mm_gpu_chain_ctx_s {
 	size_t max_anchors_per_batch;
 	int max_reads_per_batch;
 	int min_n_anchors;
-	size_t target_batch_anchors;  // Auto-derived optimal batch size for accumulation
+	size_t target_batch_anchors; // Auto-derived optimal batch size for accumulation
 
 	// Device info captured once at init (formerly ~5 redundant
 	// cudaGetDeviceProperties calls in plmem.cu). hipGetDevicePropertiesR0600
@@ -195,10 +187,18 @@ typedef struct mm_gpu_chain_ctx_s {
 	// Cached gpu_stream_config_t (parsed once at init / create); avoids
 	// re-parsing the JSON config file per index part.
 	gpu_stream_config_t stream_config;
+
+	// Shared HIP memory pool for async device allocations. Created once at
+	// init; all per-worker device buffers are allocated from this pool via
+	// hipMallocFromPoolAsync, eliminating per-call hipMalloc overhead.
+	hipMemPool_t dev_mempool;
 } gpu_chain_ctx_t;
 
 /* memory management methods */
-// configuration parsing (file path -> config struct)
+// Hardware-derived default config (no JSON file needed)
+gpu_stream_config_t plmem_config_defaults(const cudaDeviceProp* prop);
+
+// configuration parsing (file path -> config struct, sparse overrides)
 gpu_stream_config_t plmem_parse_stream_config(const char* gpu_config_file);
 
 // initialization and cleanup
@@ -220,23 +220,21 @@ void plmem_pool_release(gpu_chain_ctx_t* ctx, int tid);
 // Helpers that size buffers from score_kernel_config / range_kernel_config
 // now read those values via ctx->score_config / ctx->range_config.
 void plmem_malloc_host_mem(hostMemPtr* host_mem, size_t anchor_per_batch,
-    int range_grid_size, size_t buffer_size_long);
+    int range_grid_size);
 void plmem_malloc_long_mem(const gpu_chain_ctx_t* ctx, longMemPtr* long_mem, size_t buffer_size_long);
 void plmem_free_host_mem(hostMemPtr* host_mem);
 void plmem_free_long_mem(longMemPtr* long_mem);
 void plmem_malloc_device_mem(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev_mem, size_t anchor_per_batch,
-    int range_grid_size, int num_cut);
-void plmem_free_device_mem(deviceMemPtr* dev_mem);
+    int range_grid_size, int num_cut, cudaStream_t stream);
+void plmem_free_device_mem(deviceMemPtr* dev_mem, cudaStream_t stream);
 
 // data movement
 void plmem_reorg_input_arr(const gpu_chain_ctx_t* ctx,
     chain_read_t* reads, int n_read,
-    hostMemPtr* host_mem);
-void plmem_async_h2d_memcpy(gpu_worker_t* worker);
+    hostMemPtr* host_mem, uint64_t* staging_raw);
 void plmem_async_h2d_short_memcpy(gpu_worker_t* worker, size_t uid);
-void plmem_sync_h2d_memcpy(hostMemPtr* host_mem, deviceMemPtr* dev_mem);
-void plmem_async_d2h_memcpy(gpu_worker_t* worker);
+void plmem_async_soa_extract(gpu_worker_t* worker, size_t uid);
 void plmem_async_d2h_short_memcpy(gpu_worker_t* worker, size_t uid);
 void plmem_async_d2h_long_memcpy(gpu_worker_t* worker);
-void plmem_sync_d2h_memcpy(hostMemPtr* host_mem, deviceMemPtr* dev_mem);
+void plmem_async_sort_long_segs(gpu_worker_t* worker, unsigned int num_long_seg);
 #endif // _PLMEM_CUH_

@@ -9,13 +9,15 @@ Usage:
 Options:
     -r, --ref REF           Reference FASTA (required)
     -q, --query QUERY       Query FASTA (required)
-    -n, --runs N            Number of timing runs (default: 5)
+    -n, --runs N            Number of timing runs (default: 5; 0 to skip timing)
     -t, --threads THREADS   Number of threads (default: 3)
     -o, --outdir OUTDIR     Output directory (default: ./benchmark_output)
     -p, --preset PRESET     Minimap2 preset, e.g. map-ont (default: none)
     -B, --skip-build        Skip build step
+    --skip-intermediates    Skip intermediate dump generation
     --build-preset PRESET   CMake build preset (default: amd-default)
     --binary PATH           Explicit path to minimap2 binary (overrides auto-detect)
+    --dump-format FMT       Dump format: JSON or FLATBUF (default: FLATBUF)
     -- [MINIMAP2_ARGS]      Extra arguments passed directly to minimap2
 """
 
@@ -25,7 +27,13 @@ import os
 import shutil
 import subprocess
 import sys
+import time
+import zipfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+
+import zstandard as zstd
+from tqdm import tqdm
 
 
 def run_cmd(cmd, check=True, capture=False):
@@ -84,15 +92,15 @@ def find_binary(root_dir, build_preset):
 
 
 def run_minimap2(binary, ref, query, threads, outdir, preset=None,
-                 intermediates=False, extra_args=None):
-    """Run minimap2 with JSON dump enabled."""
+                 intermediates=False, dump_format="FLATBUF", extra_args=None):
+    """Run minimap2 with --extra-out-dir and optionally --dump-intermediates."""
     cmd = [str(binary)]
     if preset:
         cmd += ["-x", preset]
     cmd += ["-t", str(threads)]
-    cmd += ["--json-dump-dir", str(outdir)]
+    cmd += ["--extra-out-dir", str(outdir)]
     if intermediates:
-        cmd += ["--json-dump-intermediates"]
+        cmd += [f"--dump-intermediates={dump_format}"]
     if extra_args:
         cmd += extra_args
     cmd += ["-a", str(ref), str(query)]
@@ -194,6 +202,134 @@ def print_summary(avg):
     print(f"  Avg overhead:   {avg['approx_non_stage_overhead_sec']:.4f} s")
 
 
+def generate_intermediates(binary, ref, query, threads, inter_dir, preset,
+                           dump_format, extra_args, compress=False):
+    """Step 2: Generate intermediate dumps (seeds/chains/alignments)."""
+    print(f"=== Generating intermediate dump ({dump_format}) ===")
+    if (inter_dir / "stats" / "timer_summary.json").exists():
+        print(f"  Intermediates already exist at {inter_dir}, skipping.")
+        return
+
+    if inter_dir.exists():
+        shutil.rmtree(inter_dir)
+    run_minimap2(
+        binary, ref, query, threads, inter_dir,
+        preset=preset, intermediates=True,
+        dump_format=dump_format, extra_args=extra_args,
+    )
+    if compress:
+        _compress_intermediates(inter_dir, dump_format)
+    print(f"  Intermediates written to {inter_dir}")
+
+
+def _compress_one(src_path):
+    """Read file and zstd-compress in memory.  Return (src_path, orig_size, compressed_bytes)."""
+    src = Path(src_path)
+    orig_size = src.stat().st_size
+    with open(src, "rb") as f:
+        raw = f.read()
+    cctx = zstd.ZstdCompressor(level=3)
+    return src, orig_size, cctx.compress(raw)
+
+
+def _compress_intermediates(inter_dir, dump_format):
+    """Parallel compress individual files, pack into a ZIP (store mode) archive."""
+    if dump_format == "FLATBUF":
+        files = sorted(inter_dir.glob("*.bin"))
+    elif dump_format == "JSON":
+        files = []
+        for subdir in ("seeds", "chains", "alignments"):
+            d = inter_dir / subdir
+            if d.is_dir():
+                files.extend(sorted(d.glob("*.json")))
+    else:
+        return
+
+    if not files:
+        return
+
+    n_workers = min(os.cpu_count() or 4, len(files))
+    print(f"  Compressing {len(files)} files (zstd) with {n_workers} parallel workers ...")
+    t0 = time.time()
+
+    zip_path = inter_dir / "intermediates.zip"
+    total_orig = 0
+    total_cmp = 0
+    n_packed = 0
+    to_delete = []
+
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as zf, \
+         ThreadPoolExecutor(max_workers=n_workers) as pool:
+        futures = {
+            pool.submit(_compress_one, f): str(f.relative_to(inter_dir)) + ".zst"
+            for f in files
+        }
+
+        for future in tqdm(as_completed(futures), total=len(futures),
+                           desc="Compressing", unit="file"):
+            arcname = futures[future]
+            src, orig_size, cmp_data = future.result()
+            total_orig += orig_size
+            total_cmp += len(cmp_data)
+            n_packed += 1
+            zf.writestr(arcname, cmp_data)
+            to_delete.append(src)
+
+    # Delete originals only after zip is fully written and closed
+    for src in to_delete:
+        src.unlink()
+
+    elapsed = time.time() - t0
+    orig_mb = total_orig / 1e6
+    cmp_mb = total_cmp / 1e6
+    zip_mb = zip_path.stat().st_size / 1e6
+    ratio = (cmp_mb / orig_mb * 100) if orig_mb > 0 else 0
+    print(f"  Compressed {orig_mb:.0f} MB -> {cmp_mb:.0f} MB "
+          f"({ratio:.0f}%) in {elapsed:.1f}s")
+    print(f"  Archive: {zip_mb:.0f} MB ({n_packed} files)")
+
+    # Remove empty subdirs (JSON case)
+    for subdir in ("seeds", "chains", "alignments"):
+        d = inter_dir / subdir
+        if d.is_dir() and not any(d.iterdir()):
+            d.rmdir()
+
+
+def run_timing(binary, ref, query, threads, outdir, n_runs, preset, extra_args):
+    """Steps 3-4: Run timing iterations and compute averaged stats."""
+    timing_dir = outdir / "timing_runs"
+    timing_dir.mkdir(parents=True, exist_ok=True)
+
+    print(f"=== Running {n_runs} timing iterations ===")
+    for i in range(1, n_runs + 1):
+        run_dir = timing_dir / f"run_{i}"
+        stat_file = run_dir / "stats" / "timer_summary.json"
+        if stat_file.exists():
+            print(f"  Run {i}/{n_runs} already has stats, skipping.")
+            continue
+        run_minimap2(
+            binary, ref, query, threads, run_dir,
+            preset=preset, intermediates=False, extra_args=extra_args,
+        )
+        print(f"  Run {i}/{n_runs} done")
+    print()
+
+    print(f"=== Computing average timing stats across {n_runs} runs ===")
+    summaries = collect_summaries(timing_dir, n_runs)
+    if not summaries:
+        print("ERROR: No timer_summary.json files found", file=sys.stderr)
+        sys.exit(1)
+
+    avg = compute_average(summaries)
+    avg_path = outdir / "timer_summary_avg.json"
+    with open(avg_path, "w") as f:
+        json.dump(avg, f, indent=2)
+    print(f"  Averaged stats written to {avg_path}")
+    print_summary(avg)
+
+    return timing_dir, avg_path
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Benchmark AMD minimap2 fork: build, generate intermediates, "
@@ -229,6 +365,18 @@ def main():
         "--binary", default=None,
         help="Explicit path to minimap2 binary (overrides auto-detect)",
     )
+    parser.add_argument(
+        "--dump-format", choices=["JSON", "FLATBUF"], default="FLATBUF",
+        help="Dump format for intermediates: JSON or FLATBUF (default: FLATBUF)",
+    )
+    parser.add_argument(
+        "--skip-intermediates", action="store_true",
+        help="Skip intermediate dump generation (Step 2)",
+    )
+    parser.add_argument(
+        "--compress", action="store_true",
+        help="Compress intermediate dumps after generation (zstd + .zip archive)",
+    )
     args, extra_mm2_args = parser.parse_known_args()
     # Strip leading '--' separator if present
     if extra_mm2_args and extra_mm2_args[0] == "--":
@@ -259,55 +407,32 @@ def main():
 
     # ── Step 2: Generate intermediates (single run) ────────────────────────
     inter_dir = outdir / "intermediates"
-    print("=== Generating intermediate JSON (seeds/chains/alignments) ===")
-    if (inter_dir / "stats" / "timer_summary.json").exists():
-        print(f"  Intermediates already exist at {inter_dir}, skipping.")
+    if args.skip_intermediates:
+        print("=== Skipping intermediate dump generation (--skip-intermediates) ===")
     else:
-        if inter_dir.exists():
-            shutil.rmtree(inter_dir)
-        run_minimap2(
+        generate_intermediates(
             binary, args.ref, args.query, args.threads, inter_dir,
-            preset=args.preset, intermediates=True, extra_args=extra_mm2_args,
+            args.preset, args.dump_format, extra_mm2_args,
+            compress=args.compress,
         )
-        print(f"  Intermediates written to {inter_dir}")
 
-    # ── Step 3: Timing runs ────────────────────────────────────────────────
-    timing_dir = outdir / "timing_runs"
-    timing_dir.mkdir(parents=True, exist_ok=True)
-
-    print(f"=== Running {args.runs} timing iterations ===")
-    for i in range(1, args.runs + 1):
-        run_dir = timing_dir / f"run_{i}"
-        stat_file = run_dir / "stats" / "timer_summary.json"
-        if stat_file.exists():
-            print(f"  Run {i}/{args.runs} already has stats, skipping.")
-            continue
-        run_minimap2(
-            binary, args.ref, args.query, args.threads, run_dir,
-            preset=args.preset, intermediates=False, extra_args=extra_mm2_args,
+    # ── Steps 3-4: Timing runs + averaging ─────────────────────────────────
+    timing_dir = None
+    avg_path = None
+    if args.runs > 0:
+        timing_dir, avg_path = run_timing(
+            binary, args.ref, args.query, args.threads, outdir,
+            args.runs, args.preset, extra_mm2_args,
         )
-        print(f"  Run {i}/{args.runs} done")
-    print()
-
-    # ── Step 4: Average timing stats ───────────────────────────────────────
-    print(f"=== Computing average timing stats across {args.runs} runs ===")
-    summaries = collect_summaries(timing_dir, args.runs)
-    if not summaries:
-        print("ERROR: No timer_summary.json files found", file=sys.stderr)
-        sys.exit(1)
-
-    avg = compute_average(summaries)
-    avg_path = outdir / "timer_summary_avg.json"
-    with open(avg_path, "w") as f:
-        json.dump(avg, f, indent=2)
-    print(f"  Averaged stats written to {avg_path}")
-    print_summary(avg)
+    else:
+        print("=== Skipping timing runs (--runs 0) ===")
 
     print()
     print("=== Benchmark complete ===")
     print(f"  Intermediates: {inter_dir}")
-    print(f"  Timing runs:   {timing_dir}")
-    print(f"  Average stats: {avg_path}")
+    if timing_dir:
+        print(f"  Timing runs:   {timing_dir}")
+        print(f"  Average stats: {avg_path}")
 
 
 if __name__ == "__main__":

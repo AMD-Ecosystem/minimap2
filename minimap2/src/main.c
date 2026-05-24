@@ -31,7 +31,12 @@
 #include "map_priv.h"
 #include "ketopt.h"
 #include "mm_log.h"
-#include "mm_json_dump.h"
+#include "mm_dump.h"
+#include "core_ctx.h"
+
+#if defined(MM_ENABLE_HIP)
+extern int mm_gpu_check_available(void);
+#endif
 
 static volatile sig_atomic_t s_signal_received = 0;
 static mm_logger_t* s_signal_logger;
@@ -145,9 +150,11 @@ static ko_longopt_t long_options[] = {
     {"gpu-flush-threshold", ko_required_argument, 365},
     {"gpu-batch-max-align", ko_required_argument, 366},
     {"gpu-batch-max-mem", ko_required_argument, 367},
+    {"gpu-chain-workers", ko_required_argument, 369},
 #endif
-    {"json-dump-dir", ko_required_argument, 363}, // dump intermediate data to JSON files
-    {"json-dump-intermediates", ko_no_argument, 364}, // enable dumping of intermediate seeds/chains/alignments
+    {"extra-out-dir", ko_required_argument, 363}, // extra output directory for timer stats and intermediates
+    {"dump-intermediates", ko_optional_argument, 364}, // dump intermediate data: FLATBUF (default) or JSON
+    {"dump-chained-seeds", ko_no_argument, 368}, // include chained seed indices in FLATBUF dump
     {0, 0, 0}};
 
 static inline int64_t mm_parse_num2(const char* str, char** q)
@@ -199,6 +206,9 @@ int main(int argc, char* argv[])
 	int max_chain_skip_user_set = 0;
 	char *fnw = 0, *rg = 0, *junc_bed = 0, *s, *alt_list = 0, *debug_log_file = 0;
 	int help_to_stdout = 0;
+	const char* extra_out_dir = NULL;
+	mm_dump_format_t dump_format = MM_DUMP_NONE;
+	int dump_chained_seeds = 0;
 	mm_idx_reader_t* idx_rdr;
 	mm_idx_t* mi;
 
@@ -484,20 +494,26 @@ int main(int argc, char* argv[])
 			opt.gpu_batch_max_align = atoi(o.arg);
 		} else if (c == 367) {
 			opt.gpu_batch_max_mem = mm_parse_num(o.arg);
+		} else if (c == 369) {
+			opt.gpu_chain_workers = atoi(o.arg);
 		}
 #endif
 		else if (c == 363) {
-			// --json-dump-dir: enable JSON dump and set output directory
-			mm_json_set_output_dir(o.arg);
-			mm_json_set_enabled(1);
+			extra_out_dir = o.arg;
 		} else if (c == 364) {
-			// --json-dump-intermediates: enable dumping of seeds/chains/alignments
-			mm_json_set_intermediates_enabled(1);
+			if (o.arg == 0 || strcasecmp(o.arg, "FLATBUF") == 0 || strcasecmp(o.arg, "FLATBUFFERS") == 0) {
+				dump_format = MM_DUMP_FLATBUF;
+			} else if (strcasecmp(o.arg, "JSON") == 0) {
+				dump_format = MM_DUMP_JSON;
+			} else {
+				mm_log("[ERROR] --dump-intermediates accepts 'FLATBUF' (default) or 'JSON'");
+				return 1;
+			}
+		} else if (c == 368) {
+			dump_chained_seeds = 1;
 		}
 	}
-	// Initialize JSON dump system (after command-line options are parsed)
-	// This reads MM_JSON_DUMP_ENABLE and MM_JSON_DUMP_DIR env vars if not set via --json-dump-dir
-	mm_json_dump_init();
+	// Dump system is initialized after mapctx creation (see below)
 
 	// GPU operations require single-threaded mode due to lack of thread-safe state management.
 	// The GPU implementations use global state that assumes single-threaded access.
@@ -583,17 +599,19 @@ int main(int argc, char* argv[])
 		help_out("    -K NUM       minibatch size for mapping [500M]");
 		help_out("    -v INT       verbose level [%d]", mm_verbose);
 		help_out("    --debug-log FILE  redirect debug output to FILE [stderr]");
-		help_out("    --json-dump-dir DIR  enable JSON dump and set output directory");
-		help_out("    --json-dump-intermediates  dump intermediate data (seeds/chains/alignments) to JSON");
+		help_out("    --extra-out-dir DIR  output directory for timer stats and intermediate data");
+		help_out("    --dump-intermediates[=STR]  dump seeds/chains/alignments; STR is 'FLATBUF' (default) or 'JSON'");
+		help_out("    --dump-chained-seeds        include per-chain seed indices in FLATBUF dump (increases size)");
 		help_out("    --version    show version number");
 #if defined(MM_ENABLE_HIP)
 		help_out("  GPU Acceleration:");
 		help_out("    --gpu-chain        use GPU for chaining (forces -t 1)");
 		help_out("    --gpu-align        use GPU for alignment");
-		help_out("    --gpu-cfg FILE     GPU configuration JSON file (required for --gpu-chain) []");
-		help_out("    --gpu-flush-threshold INT  accumulated tasks before GPU flush [8192]");
-		help_out("    --gpu-batch-max-align INT  max alignments per GPU batch [16384]");
-		help_out("    --gpu-batch-max-mem NUM    GPU memory limit for batching [4G]");
+		help_out("    --gpu-cfg FILE     GPU configuration JSON file (optional; overrides auto-detected defaults) []");
+		help_out("    --gpu-flush-threshold INT  accumulated tasks before GPU flush; 0 = auto-detect [0]");
+		help_out("    --gpu-batch-max-align INT  max alignments per GPU batch; 0 = auto-detect [0]");
+		help_out("    --gpu-chain-workers INT    number of GPU chain workers; 0 = auto-detect [0]");
+		help_out("    --gpu-batch-max-mem NUM    GPU memory limit per-thread for alignment batching; 0 = auto-detect [0]");
 #endif
 		help_out("  Preset:");
 		help_out("    -x STR       preset (always applied before other options; see minimap2.1 for details) []");
@@ -630,7 +648,31 @@ int main(int argc, char* argv[])
 	 * internally calls mm_core_ctx_create and mm_gpu_chain_ctx_create.
 	 * On CPU-only paths (or if MM_F_GPU_CHAIN is unset) the gpu_chain
 	 * member is NULL and all calls run the CPU chain unchanged. */
+#if defined(MM_ENABLE_HIP)
+	if ((opt.flag & (MM_F_GPU_CHAIN | MM_F_GPU_ALIGN)) && !mm_gpu_check_available()) {
+		mm_log("[ERROR]\033[1;31m --gpu-chain/--gpu-align requested but no AMD GPU detected. "
+		       "Check that ROCm is installed and a GPU is visible (HIP_VISIBLE_DEVICES).\033[0m");
+		mm_idx_reader_close(idx_rdr);
+		return 1;
+	}
+#endif
 	mm_mapctx_t* mapctx = mm_mapctx_create(logger, &opt, n_threads);
+
+	{
+		const char* env_dir = getenv("MM2_EXTRA_OUT_DIR");
+		if (!extra_out_dir && env_dir && env_dir[0] != '\0')
+			extra_out_dir = env_dir;
+		if (dump_format != MM_DUMP_NONE && !extra_out_dir) {
+			mm_log("[ERROR] --dump-intermediates requires --extra-out-dir");
+			mm_mapctx_destroy(mapctx);
+			return 1;
+		}
+		if (extra_out_dir && dump_format != MM_DUMP_NONE) {
+			mm_core_ctx_set_dump(mapctx->core_ctx, dump_format, extra_out_dir);
+			mapctx->core_ctx->dump_cfg.dump_chained_seeds = dump_chained_seeds;
+			mm_dump_init(mapctx->core_ctx);
+		}
+	}
 
 	while ((mi = mm_idx_reader_read(idx_rdr, n_threads)) != 0) {
 		int ret;
@@ -698,9 +740,12 @@ int main(int argc, char* argv[])
 		exit(EXIT_FAILURE);
 	}
 
-	if (mm_json_is_enabled()) {
+	{
 		double wall_time = realtime() - mm_realtime0;
-		(void)mm_json_dump_timer_stats(ts, wall_time, cputime(), peakrss() / 1024.0 / 1024.0 / 1024.0, n_threads);
+		double cpu_t = cputime();
+		double peak_rss = peakrss() / 1024.0 / 1024.0 / 1024.0;
+		if (extra_out_dir && ts)
+			mm_dump_write_timer_json(extra_out_dir, ts, wall_time, cpu_t, peak_rss, n_threads);
 	}
 
 	if (mm_verbose >= 3) {
@@ -744,6 +789,7 @@ int main(int argc, char* argv[])
 	}
 
 	// Shutdown logging system and flush buffers
+	mm_dump_cleanup(mapctx->core_ctx);
 	mm_mapctx_destroy(mapctx);
 	s_signal_logger = NULL;
 	mm_logger_destroy(logger);

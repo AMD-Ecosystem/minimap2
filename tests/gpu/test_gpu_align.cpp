@@ -277,7 +277,7 @@ TEST_F(GpuAlignBehavioralTest, GpuAlignFlagVariants)
 		mm_reg1_t* regs[1] = {nullptr};
 		int n_regs[1] = {0};
 		mm_map_seed(mi, &opt_no_cigar, &read, &tbuf->timers.seed, km, NULL);
-		mm_map_chain(mi, &opt_no_cigar, &read, &tbuf->timers.chain, km);
+		mm_map_chain(mi, &opt_no_cigar, &read, &tbuf->timers.chain, km, NULL);
 		runGpuAlign(mi, &opt_no_cigar, &read, regs, n_regs, km);
 
 		if (n_regs[0] > 0) {
@@ -436,7 +436,7 @@ class GpuAlignRegressionTest : public GpuAlignBehavioralTest
 	    mm_reg1_t** regs, int* n_regs, void* km)
 	{
 		mm_map_seed(mi, &run_opt, &read, &tbuf->timers.seed, km, NULL);
-		mm_map_chain(mi, &run_opt, &read, &tbuf->timers.chain, km);
+		mm_map_chain(mi, &run_opt, &read, &tbuf->timers.chain, km, NULL);
 		if (run_opt.flag & MM_F_GPU_ALIGN) {
 			runGpuAlign(mi, &run_opt, &read, regs, n_regs, km);
 		} else {

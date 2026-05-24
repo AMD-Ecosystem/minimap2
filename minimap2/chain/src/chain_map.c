@@ -38,7 +38,7 @@
 #include "mm_log.h"
 #include "mm_profiler.h"
 #include "mm_timer.h"
-#include "mm_json_dump.h"
+#include "mm_dump.h"
 
 /**
  * mm_map_chain: STAGE 2 - Link seed hits into chains
@@ -58,7 +58,7 @@
  * Output stored in read_->u (chain info) and chains point back into read_->a.
  */
 void mm_map_chain(const mm_idx_t* mi, const mm_mapopt_t* opt,
-    chain_read_t* read_, mm_stage_timer_t* t_chain, void* km)
+    chain_read_t* read_, mm_stage_timer_t* t_chain, void* km, const mm_core_ctx_t* ctx)
 {
 	MM_PROFILE_CHAIN("mm_map_chain");
 
@@ -208,8 +208,8 @@ void mm_map_chain(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	mm_log_debug("============================");
 #endif
 
-	/* JSON dump for test data generation */
-	mm_json_dump_chains(qname, read_, mi);
+	/* Dump chain intermediates (--dump-intermediates) */
+	mm_dump_chains(ctx, qname, read_, mi);
 
 	MM_PROFILE_RANGE_POP();
 }

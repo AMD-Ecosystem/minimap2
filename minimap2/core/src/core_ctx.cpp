@@ -67,32 +67,23 @@ void mm_core_ctx_set_log(mm_core_ctx_t* ctx, mm_logger_t* log)
 	if (ctx && log) ctx->log = log;
 }
 
-void mm_core_ctx_set_json_dump(mm_core_ctx_t* ctx, int enabled, const char* dir, int intermediates)
+void mm_core_ctx_set_dump(mm_core_ctx_t* ctx, mm_dump_format_t format, const char* dir)
 {
 	if (!ctx) return;
-	ctx->json_cfg.enabled = enabled;
-	ctx->json_cfg.intermediates = intermediates;
+	ctx->dump_cfg.format = format;
+	ctx->dump_cfg.enabled = (format != MM_DUMP_NONE && dir && dir[0] != '\0') ? 1 : 0;
+	ctx->dump_cfg.state = NULL;
 	if (dir) {
-		strncpy(ctx->json_cfg.dir, dir, PATH_MAX - 1);
-		ctx->json_cfg.dir[PATH_MAX - 1] = '\0';
+		strncpy(ctx->dump_cfg.dir, dir, PATH_MAX - 1);
+		ctx->dump_cfg.dir[PATH_MAX - 1] = '\0';
 	} else {
-		ctx->json_cfg.dir[0] = '\0';
+		ctx->dump_cfg.dir[0] = '\0';
 	}
 }
 
-int mm_core_ctx_json_enabled(const mm_core_ctx_t* ctx)
+const mm_dump_cfg_t* mm_core_ctx_dump_cfg(const mm_core_ctx_t* ctx)
 {
-	return ctx ? ctx->json_cfg.enabled : 0;
-}
-
-const char* mm_core_ctx_json_dir(const mm_core_ctx_t* ctx)
-{
-	return ctx ? ctx->json_cfg.dir : "";
-}
-
-int mm_core_ctx_json_intermediates(const mm_core_ctx_t* ctx)
-{
-	return ctx ? ctx->json_cfg.intermediates : 0;
+	return ctx ? &ctx->dump_cfg : NULL;
 }
 
 } // extern "C"

@@ -27,31 +27,27 @@ generate_all_mode_benchmark_data.py
 Run generate_benchmark_data.py across multiple minimap2 execution modes
 and collect timing + intermediate data for each.
 
-Modes:
-  cpu_t<N>       CPU multi-threaded  (-t N, default 3)
-  cpu_t1         CPU single-threaded (-t 1)
-  gpu_chain_t1   GPU chain only      (--gpu-chain --gpu-cfg <cfg>)
-  gpu_chain_t<N> GPU chain only      (-t N --gpu-chain --gpu-cfg <cfg>)
-  gpu_align_t1   GPU align only      (--gpu-align)
-  gpu_align_t<N> GPU align only      (-t N --gpu-align)
-  gpu_both_t1    GPU chain + align   (--gpu-chain --gpu-align --gpu-cfg <cfg>)
-  gpu_both_t<N>  GPU chain + align   (-t N --gpu-chain --gpu-align --gpu-cfg <cfg>)
+Base modes:
+  cpu             CPU only
+  gpu_chain       GPU chaining  (--gpu-chain --gpu-cfg <cfg>)
+  gpu_align       GPU alignment (--gpu-align)
+  gpu_both        GPU chain + align (--gpu-chain --gpu-align --gpu-cfg <cfg>)
+
+Thread counts are given as a list via -t.  Each base mode is run at every
+thread count, producing directories like cpu_t1/, cpu_t32/, gpu_chain_t8/, etc.
 
 Usage:
   python3 scripts/generate_all_mode_benchmark_data.py -r ref.fa -q reads.fq [OPTIONS]
 
 Examples:
-  # All 5 modes, 3 timing runs each
-  python3 scripts/generate_all_mode_benchmark_data.py -r ref.fa -q reads.fq -n 3
+  # All 4 modes at t=1 and t=32, 3 timing runs each
+  python3 scripts/generate_all_mode_benchmark_data.py -r ref.fa -q reads.fq -t 1 32 -n 3
 
-  # CPU-only (skip GPU)
-  python3 scripts/generate_all_mode_benchmark_data.py -r ref.fa -q reads.fq --skip-gpu
+  # CPU-only at multiple thread counts
+  python3 scripts/generate_all_mode_benchmark_data.py -r ref.fa -q reads.fq --modes cpu -t 1 4 8 32
 
-  # Custom thread count for multi-threaded / GPU modes
-  python3 scripts/generate_all_mode_benchmark_data.py -r ref.fa -q reads.fq -t 8
-
-  # Specific modes only
-  python3 scripts/generate_all_mode_benchmark_data.py -r ref.fa -q reads.fq --modes cpu_t1 gpu_both
+  # GPU chain + align at 32 threads, intermediates only (no timing)
+  python3 scripts/generate_all_mode_benchmark_data.py -r ref.fa -q reads.fq --modes gpu_both -t 32 -n 0
 
   # Pass extra minimap2 flags
   python3 scripts/generate_all_mode_benchmark_data.py -r ref.fa -q reads.fq -- --cs --MD
@@ -60,12 +56,9 @@ Examples:
 import argparse
 import json
 import os
-import queue
 import re
 import subprocess
 import sys
-import threading
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -86,29 +79,31 @@ class Mode:
     needs_gpu_cfg: bool = False
 
 
-def get_modes(threads: int) -> List[Mode]:
-    """Return mode definitions using the given thread count for multi-threaded modes."""
-    return [
-        Mode(f"cpu_t{threads}", f"CPU Multi-threaded ({threads} threads)", threads=threads),
-        Mode("cpu_t1", "CPU Single-threaded (1 thread)", threads=1),
-        Mode("gpu_chain_t1", "GPU Chain Only (1 thread)", threads=1,
-             extra_flags=["--gpu-chain"], is_gpu=True, needs_gpu_cfg=True),
-        Mode(f"gpu_chain_t{threads}", f"GPU Chain Only ({threads} threads)", threads=threads,
-             extra_flags=["--gpu-chain"], is_gpu=True, needs_gpu_cfg=True),
-        Mode("gpu_align_t1", "GPU Align Only (1 thread)", threads=1,
-             extra_flags=["--gpu-align"], is_gpu=True),
-        Mode(f"gpu_align_t{threads}", f"GPU Align Only ({threads} threads)", threads=threads,
-             extra_flags=["--gpu-align"], is_gpu=True),
-        Mode("gpu_both_t1", "GPU Chain + Align (1 thread)", threads=1,
-             extra_flags=["--gpu-chain", "--gpu-align"], is_gpu=True, needs_gpu_cfg=True),
-        Mode(f"gpu_both_t{threads}", f"GPU Chain + Align ({threads} threads)", threads=threads,
-             extra_flags=["--gpu-chain", "--gpu-align"], is_gpu=True, needs_gpu_cfg=True),
-    ]
+BASE_MODES = ["cpu", "gpu_chain", "gpu_align", "gpu_both"]
+
+BASE_MODE_DEFS = {
+    "cpu":       {"desc": "CPU",              "flags": [],                              "gpu": False, "cfg": False},
+    "gpu_chain": {"desc": "GPU Chain",         "flags": ["--gpu-chain"],                  "gpu": True,  "cfg": True},
+    "gpu_align": {"desc": "GPU Align",         "flags": ["--gpu-align"],                  "gpu": True,  "cfg": False},
+    "gpu_both":  {"desc": "GPU Chain + Align", "flags": ["--gpu-chain", "--gpu-align"],   "gpu": True,  "cfg": True},
+}
 
 
-def get_mode_names(threads: int) -> List[str]:
-    """Return the list of valid --modes choices for the given thread count."""
-    return [m.name for m in get_modes(threads)]
+def expand_modes(base_names: List[str], thread_counts: List[int]) -> List[Mode]:
+    """Expand base mode names x thread counts into concrete Mode objects."""
+    modes = []
+    for t in sorted(thread_counts):
+        for name in base_names:
+            d = BASE_MODE_DEFS[name]
+            modes.append(Mode(
+                name=f"{name}_t{t}",
+                description=f"{d['desc']} ({t} threads)",
+                threads=t,
+                extra_flags=list(d["flags"]),
+                is_gpu=d["gpu"],
+                needs_gpu_cfg=d["cfg"],
+            ))
+    return modes
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -219,6 +214,8 @@ def run_mode(
     build_preset: str,
     binary: Optional[str],
     skip_build: bool,
+    skip_intermediates: bool,
+    compress: bool,
     gpu_cfg: Optional[str],
     extra_mm2_args: List[str],
     gpu_id: Optional[int] = None,
@@ -247,6 +244,10 @@ def run_mode(
         cmd += ["-p", preset]
     if skip_build:
         cmd += ["-B"]
+    if skip_intermediates:
+        cmd += ["--skip-intermediates"]
+    if compress:
+        cmd += ["--compress"]
     cmd += ["--build-preset", build_preset]
     if binary:
         cmd += ["--binary", binary]
@@ -277,9 +278,9 @@ def run_mode(
     avg_path = mode_dir / "timer_summary_avg.json"
     avg = load_avg_json(avg_path)
     if avg is None:
-        print(f"{Colors.RED}{gpu_label}  WARNING: {avg_path} not found{Colors.NC}")
-    else:
-        print(f"{Colors.GREEN}{gpu_label}  OK – avg wall time: {avg.get('wall_time_sec', 0):.4f}s{Colors.NC}")
+        print(f"{gpu_label}  No timing data ({avg_path.name} not found)")
+        return {}
+    print(f"{Colors.GREEN}{gpu_label}  OK – avg wall time: {avg.get('wall_time_sec', 0):.4f}s{Colors.NC}")
     return avg
 
 
@@ -392,43 +393,42 @@ def export_json(results: Dict[str, Optional[dict]], modes: List[Mode], outdir: P
 # Main
 # ─────────────────────────────────────────────────────────────────────────────
 
-def main():
+def parse_args():
+    """Parse command-line arguments."""
+    script_dir = Path(__file__).resolve().parent
+    workspace_dir = script_dir.parent
+
     parser = argparse.ArgumentParser(
         description="Run generate_benchmark_data.py across multiple minimap2 modes "
                     "and collect timing + intermediate data for each.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
-MODES:
-  cpu_t<N>        CPU multi-threaded  (-t N, default 3)
-  cpu_t1          CPU single-threaded (-t 1)
-  gpu_chain_t1    GPU chain only      (1 thread)
-  gpu_chain_t<N>  GPU chain only      (-t N threads)
-  gpu_align_t1    GPU align only      (1 thread)
-  gpu_align_t<N>  GPU align only      (-t N threads)
-  gpu_both_t1     GPU chain + align   (1 thread)
-  gpu_both_t<N>   GPU chain + align   (-t N threads)
+BASE MODES:
+  cpu             CPU only
+  gpu_chain       GPU chaining  (--gpu-chain)
+  gpu_align       GPU alignment (--gpu-align)
+  gpu_both        GPU chain + align
+
+Each base mode is run at every thread count given via -t.
+Output dirs: <outdir>/<mode>_t<N>/
 
 EXAMPLES:
-  python3 scripts/generate_all_mode_benchmark_data.py -r ref.fa -q reads.fq -n 3
-  python3 scripts/generate_all_mode_benchmark_data.py -r ref.fa -q reads.fq --skip-gpu
-  python3 scripts/generate_all_mode_benchmark_data.py -r ref.fa -q reads.fq -t 8
-  python3 scripts/generate_all_mode_benchmark_data.py -r ref.fa -q reads.fq --modes cpu_t1 gpu_both
+  python3 scripts/generate_all_mode_benchmark_data.py -r ref.fa -q reads.fq -t 1 32 -n 3
+  python3 scripts/generate_all_mode_benchmark_data.py -r ref.fa -q reads.fq --modes cpu -t 1 4 8 32
+  python3 scripts/generate_all_mode_benchmark_data.py -r ref.fa -q reads.fq --modes gpu_both -t 32 -n 0
   python3 scripts/generate_all_mode_benchmark_data.py -r ref.fa -q reads.fq -- --cs --MD
 """,
     )
-
-    script_dir = Path(__file__).resolve().parent
-    workspace_dir = script_dir.parent
 
     parser.add_argument("-r", "--ref", required=True, help="Reference FASTA")
     parser.add_argument("-q", "--query", required=True, help="Query FASTA/FASTQ")
     parser.add_argument(
         "-n", "--runs", type=int, default=5,
-        help="Number of timing runs per mode (default: 5)",
+        help="Number of timing runs per mode (default: 5; 0 to skip timing)",
     )
     parser.add_argument(
-        "-t", "--threads", type=int, default=3,
-        help="Number of threads for multi-threaded / GPU modes (default: 3)",
+        "-t", "--threads", type=int, nargs="+", default=[32],
+        help="Thread count(s) to run each mode at (default: 32)",
     )
     parser.add_argument(
         "-o", "--outdir", default=None,
@@ -439,8 +439,8 @@ EXAMPLES:
         help="Minimap2 preset, e.g. map-ont",
     )
     parser.add_argument(
-        "--build-preset", default="amd-default",
-        help="CMake build preset (default: amd-default)",
+        "--build-preset", default="release",
+        help="CMake build preset (default: release)",
     )
     parser.add_argument(
         "--binary", default=None,
@@ -451,8 +451,16 @@ EXAMPLES:
         help="Skip the build step (only first mode builds by default)",
     )
     parser.add_argument(
-        "--gpu-cfg", default=str(workspace_dir / "configs" / "gpu_config.json"),
-        help="GPU config file path (default: configs/gpu_config.json)",
+        "--skip-intermediates", action="store_true",
+        help="Skip intermediate dump generation in each mode",
+    )
+    parser.add_argument(
+        "--no-compress", action="store_true",
+        help="Keep raw intermediate files (do not compress into .zip archive)",
+    )
+    parser.add_argument(
+        "--gpu-cfg", default=None,
+        help="GPU config file path (default: auto-detect from hardware)",
     )
     parser.add_argument(
         "--skip-gpu", action="store_true",
@@ -460,8 +468,9 @@ EXAMPLES:
     )
     parser.add_argument(
         "--modes", nargs="+", default=None,
-        help="Run only these modes (default: all). "
-             "Valid names depend on -t; use --list-modes to see them.",
+        choices=BASE_MODES,
+        help="Base modes to run (default: all). "
+             "Each is run at every -t thread count.",
     )
     parser.add_argument(
         "--no-color", action="store_true",
@@ -476,110 +485,65 @@ EXAMPLES:
     if extra_mm2_args and extra_mm2_args[0] == "--":
         extra_mm2_args = extra_mm2_args[1:]
 
-    if args.no_color:
-        Colors.disable()
+    return args, extra_mm2_args, script_dir, workspace_dir
 
-    outdir = Path(args.outdir) if args.outdir else workspace_dir / "all_mode_data"
-    outdir.mkdir(parents=True, exist_ok=True)
 
-    gen_script = script_dir / "generate_benchmark_data.py"
-    if not gen_script.exists():
-        print(f"ERROR: {gen_script} not found", file=sys.stderr)
-        sys.exit(1)
+def select_modes(args) -> List[Mode]:
+    """Expand base mode names x thread counts into concrete Mode list."""
+    base_names = args.modes if args.modes else list(BASE_MODES)
+    if args.skip_gpu:
+        base_names = [n for n in base_names if not BASE_MODE_DEFS[n]["gpu"]]
 
-    # Build mode list using the requested thread count
-    all_modes = get_modes(args.threads)
-    valid_names = get_mode_names(args.threads)
-
-    # Validate --modes names
-    if args.modes:
-        bad = [n for n in args.modes if n not in valid_names]
-        if bad:
-            print(f"ERROR: Unknown mode(s): {', '.join(bad)}", file=sys.stderr)
-            print(f"  Valid modes for -t {args.threads}: {', '.join(valid_names)}", file=sys.stderr)
-            sys.exit(1)
-
-    # Select modes
-    selected_modes = []
-    for m in all_modes:
-        if args.modes and m.name not in args.modes:
-            continue
-        if args.skip_gpu and m.is_gpu:
-            continue
-        selected_modes.append(m)
-
-    if not selected_modes:
+    if not base_names:
         print("ERROR: No modes selected", file=sys.stderr)
         sys.exit(1)
 
-    # ── Detect GPUs ──
-    gpu_count = detect_gpu_count()
-    gpu_modes = [m for m in selected_modes if m.is_gpu]
-    cpu_modes = [m for m in selected_modes if not m.is_gpu]
+    return expand_modes(base_names, args.threads)
 
-    if gpu_modes and gpu_count == 0:
-        print(f"{Colors.RED}WARNING: No GPUs detected but GPU modes requested.{Colors.NC}")
-        print(f"  GPU modes will still run but without HIP_VISIBLE_DEVICES assignment.")
 
-    print_header("Minimap2 Multi-Mode Data Generation")
-    print(f"  Reference:  {args.ref}")
-    print(f"  Query:      {args.query}")
-    print(f"  Threads:    {args.threads}")
-    print(f"  Runs/mode:  {args.runs}")
-    print(f"  Output:     {outdir}")
-    print(f"  GPUs:       {gpu_count}")
-    print(f"  Modes:      {', '.join(m.name for m in selected_modes)}")
-    print(f"  CPU modes:  {', '.join(m.name for m in cpu_modes) or 'none'}")
-    print(f"  GPU modes:  {', '.join(m.name for m in gpu_modes) or 'none'}")
-    if extra_mm2_args:
-        print(f"  Extra args: {' '.join(extra_mm2_args)}")
+def prebuild(workspace_dir: Path, build_preset: str):
+    """Run CMake configure + build before concurrent mode runs."""
+    print_mode_header("Pre-build step")
+    build_dir = workspace_dir / "out" / build_preset / "build"
+    build_dir.mkdir(parents=True, exist_ok=True)
+
+    rc = subprocess.run(
+        ["cmake", "--preset", build_preset],
+        cwd=str(workspace_dir),
+        capture_output=True, text=True,
+    )
+    if rc.returncode != 0:
+        lines = (rc.stdout + rc.stderr).strip().splitlines()
+        for line in lines[-5:]:
+            print(f"  {line}")
+        print(f"{Colors.RED}CMake configure failed{Colors.NC}", file=sys.stderr)
+        sys.exit(1)
+
+    rc = subprocess.run(
+        ["cmake", "--build", str(build_dir), "--target", "minimap2_tool",
+         f"-j{os.cpu_count()}"],
+        capture_output=True, text=True,
+    )
+    lines = (rc.stdout + rc.stderr).strip().splitlines()
+    for line in lines[-3:]:
+        print(f"  {line}")
+    if rc.returncode != 0:
+        print(f"{Colors.RED}Build failed{Colors.NC}", file=sys.stderr)
+        sys.exit(1)
+    print(f"{Colors.GREEN}  Build OK{Colors.NC}")
     print()
 
-    # ── Build step (sequential, before concurrent runs) ──
-    if not args.skip_build and not args.binary:
-        print_mode_header("Pre-build step")
-        build_dir = workspace_dir / "out" / args.build_preset / "build"
-        build_dir.mkdir(parents=True, exist_ok=True)
 
-        rc = subprocess.run(
-            ["cmake", "--preset", args.build_preset],
-            cwd=str(workspace_dir),
-            capture_output=True, text=True,
-        )
-        if rc.returncode != 0:
-            lines = (rc.stdout + rc.stderr).strip().splitlines()
-            for line in lines[-5:]:
-                print(f"  {line}")
-            print(f"{Colors.RED}CMake configure failed{Colors.NC}", file=sys.stderr)
-            sys.exit(1)
-
-        rc = subprocess.run(
-            ["cmake", "--build", str(build_dir), "--target", "minimap2_tool",
-             f"-j{os.cpu_count()}"],
-            capture_output=True, text=True,
-        )
-        lines = (rc.stdout + rc.stderr).strip().splitlines()
-        for line in lines[-3:]:
-            print(f"  {line}")
-        if rc.returncode != 0:
-            print(f"{Colors.RED}Build failed{Colors.NC}", file=sys.stderr)
-            sys.exit(1)
-        print(f"{Colors.GREEN}  Build OK{Colors.NC}")
-        print()
-
-    # ── GPU ID pool — one GPU per mode at a time ──
-    gpu_pool: queue.Queue[int] = queue.Queue()
-    for i in range(gpu_count):
-        gpu_pool.put(i)
-
+def run_all_modes(selected_modes: List[Mode], args, outdir: Path,
+                  gen_script: Path, gpu_count: int,
+                  extra_mm2_args: List[str]) -> Dict[str, Optional[dict]]:
+    """Run all selected modes sequentially, return {mode_name: avg_json}."""
     results: Dict[str, Optional[dict]] = {}
-    results_lock = threading.Lock()
 
-    def _run_one(mode: Mode) -> None:
-        """Run a single mode, acquiring a GPU from the pool if needed."""
-        gpu_id = None
-        if mode.is_gpu and gpu_count > 0:
-            gpu_id = gpu_pool.get()  # blocks until a GPU is free
+    print_mode_header(f"Running {len(selected_modes)} modes sequentially")
+
+    for mode in selected_modes:
+        gpu_id = 0 if mode.is_gpu and gpu_count > 0 else None
         try:
             avg = run_mode(
                 mode,
@@ -591,40 +555,70 @@ EXAMPLES:
                 preset=args.preset,
                 build_preset=args.build_preset,
                 binary=args.binary,
-                skip_build=True,  # already built above
+                skip_build=True,
+                skip_intermediates=args.skip_intermediates,
+                compress=not args.no_compress,
                 gpu_cfg=args.gpu_cfg,
                 extra_mm2_args=extra_mm2_args,
                 gpu_id=gpu_id,
             )
-            with results_lock:
-                results[mode.name] = avg
-        finally:
-            if gpu_id is not None:
-                gpu_pool.put(gpu_id)
+            results[mode.name] = avg
+        except Exception as e:
+            print(f"{Colors.RED}  {mode.name} raised: {e}{Colors.NC}")
+            results[mode.name] = None
 
-    # ── Run all modes concurrently ──
-    max_workers = len(selected_modes)
-    print_mode_header(f"Launching {len(selected_modes)} modes concurrently (max workers: {max_workers})")
+    return results
 
-    with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        futures = {executor.submit(_run_one, m): m for m in selected_modes}
-        for future in as_completed(futures):
-            mode = futures[future]
-            try:
-                future.result()
-            except Exception as e:
-                print(f"{Colors.RED}  {mode.name} raised: {e}{Colors.NC}")
-                with results_lock:
-                    results[mode.name] = None
 
-    # Summary
+def main():
+    args, extra_mm2_args, script_dir, workspace_dir = parse_args()
+
+    if args.no_color:
+        Colors.disable()
+
+    outdir = Path(args.outdir) if args.outdir else workspace_dir / "all_mode_data"
+    outdir.mkdir(parents=True, exist_ok=True)
+
+    gen_script = script_dir / "generate_benchmark_data.py"
+    if not gen_script.exists():
+        print(f"ERROR: {gen_script} not found", file=sys.stderr)
+        sys.exit(1)
+
+    selected_modes = select_modes(args)
+    gpu_count = detect_gpu_count()
+    gpu_modes = [m for m in selected_modes if m.is_gpu]
+    cpu_modes = [m for m in selected_modes if not m.is_gpu]
+
+    if gpu_modes and gpu_count == 0:
+        print(f"{Colors.RED}WARNING: No GPUs detected but GPU modes requested.{Colors.NC}")
+        print(f"  GPU modes will still run but without HIP_VISIBLE_DEVICES assignment.")
+
+    print_header("Minimap2 Multi-Mode Data Generation")
+    print(f"  Reference:  {args.ref}")
+    print(f"  Query:      {args.query}")
+    print(f"  Threads:    {', '.join(str(t) for t in sorted(args.threads))}")
+    print(f"  Runs/mode:  {args.runs}")
+    print(f"  Output:     {outdir}")
+    print(f"  GPUs:       {gpu_count}")
+    print(f"  Modes:      {', '.join(m.name for m in selected_modes)}")
+    print(f"  CPU modes:  {', '.join(m.name for m in cpu_modes) or 'none'}")
+    print(f"  GPU modes:  {', '.join(m.name for m in gpu_modes) or 'none'}")
+    if extra_mm2_args:
+        print(f"  Extra args: {' '.join(extra_mm2_args)}")
+    print()
+
+    if not args.skip_build and not args.binary:
+        prebuild(workspace_dir, args.build_preset)
+
+    results = run_all_modes(selected_modes, args, outdir, gen_script,
+                            gpu_count, extra_mm2_args)
+
     active = [m for m in selected_modes if m.name in results]
     print_summary(results, active)
 
     if args.export_json:
         export_json(results, active, outdir, args.ref, args.query)
 
-    # Overall status
     failed = [m.name for m in active if results.get(m.name) is None]
     if failed:
         print(f"{Colors.RED}FAILED modes: {', '.join(failed)}{Colors.NC}")
