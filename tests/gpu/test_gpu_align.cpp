@@ -31,7 +31,7 @@
  * when MM_F_GPU_ALIGN is set. This test suite enables the GPU align flag
  * and validates the full seed -> chain -> align pipeline with GPU alignment.
  *
- * Exact-match tests (parameterized across all datasets):
+ * Exact-match + T5 count-tolerance tests (parameterized across all datasets):
  *   VerifyAllAlignmentsVsCpuBaseline
  *
  * Behavioral tests (single representative dataset):
@@ -61,11 +61,12 @@
 // This flags any divergence between GPU alignment and the CPU baseline -
 // e.g. hg00438 datasets are known to have GPU/CPU alignment differences.
 //
-// Additionally asserts that the GPU alignment count does not exceed the CPU
-// baseline by more than 2% (T5 — guards AIOSS-5029 per-task bandwidth fix).
-// A wider-than-intended DP band inflates alignment counts; the 2% ceiling
-// catches this without rejecting the small DP divergence that is a known,
-// accepted property of the GPU kernel.
+// Additionally asserts (T5) that GPU alignment count does not exceed CPU by
+// more than 2% across ALL query sequences in the dataset, not just the
+// representative read. The per-task bandwidth bug (AIOSS-5029) affects reads
+// whose bw1 differs from the first task in the batch; checking only one read
+// would miss the case where the representative happens to use the correct bw1
+// but other reads in the batch do not.
 TEST_P(GpuAlignParamTest, VerifyAllAlignmentsVsCpuBaseline)
 {
 	const MappingTestData& tc = getTestData();
@@ -75,28 +76,71 @@ TEST_P(GpuAlignParamTest, VerifyAllAlignmentsVsCpuBaseline)
 		GTEST_SKIP() << "Test data has no expected alignments";
 	}
 
-	// Run full seed -> chain -> align pipeline with GPU alignment
-	ScopedMemPool km;
-	const mm_bseq1_t& seq = getPrimaryQuery();
-	chain_read_t read = createReadFromSeq(km, seq);
+	// --- Exact field-match on representative read ---
+	{
+		ScopedMemPool km;
+		const mm_bseq1_t& seq = getPrimaryQuery();
+		chain_read_t read = createReadFromSeq(km, seq);
 
-	mm_reg1_t* regs[1] = {nullptr};
-	int n_regs[1] = {0};
-	runAlignPipeline(read, regs, n_regs, km);
+		mm_reg1_t* regs[1] = {nullptr};
+		int n_regs[1] = {0};
+		runAlignPipeline(read, regs, n_regs, km);
 
-	verifyAlignments(regs[0], n_regs[0], tc, "GPU align vs CPU baseline");
+		verifyAlignments(regs[0], n_regs[0], tc, "GPU align vs CPU baseline");
+		freeAlignmentResults(regs[0], n_regs[0]);
+	}
 
-	// T5: count must not exceed CPU baseline by more than 2%.
-	// No lower bound: GPU DP divergence may produce slightly fewer alignments.
-	const double ratio =
-	    static_cast<double>(n_regs[0]) / static_cast<double>(tc.n_expected_alignments);
-	EXPECT_LE(ratio, 1.02)
-	    << "T5: GPU alignment count (" << n_regs[0]
-	    << ") exceeds CPU baseline (" << tc.n_expected_alignments
-	    << ") by more than 2% on dataset " << tc.name
-	    << ". Possible bandwidth mismatch (AIOSS-5029) or false-positive inflation.";
+	// --- T5: aggregate count tolerance across all query sequences ---
+	// Map every sequence with GPU and CPU, then assert GPU total ≤ CPU total
+	// + 2%. No lower bound: GPU DP divergence producing slightly fewer
+	// alignments is a known, accepted property of the kernel.
+	{
+		const int n_seqs = getNumQuerySeqs();
 
-	freeAlignmentResults(regs[0], n_regs[0]);
+		// CPU opt: identical to GPU opt but with MM_F_GPU_ALIGN cleared.
+		mm_mapopt_t cpu_opt = opt;
+		cpu_opt.flag &= ~MM_F_GPU_ALIGN;
+
+		int gpu_total = 0;
+		int cpu_total = 0;
+
+		for (int i = 0; i < n_seqs; i++) {
+			const mm_bseq1_t& seq = getQuerySeq(i);
+
+			{
+				ScopedMemPool km;
+				chain_read_t read = createReadFromSeq(km, seq);
+				mm_reg1_t* regs[1] = {nullptr};
+				int n_regs[1] = {0};
+				runAlignPipeline(read, regs, n_regs, km);
+				gpu_total += n_regs[0];
+				freeAlignmentResults(regs[0], n_regs[0]);
+			}
+			{
+				ScopedMemPool km;
+				chain_read_t read = createReadFromSeq(km, seq);
+				mm_reg1_t* regs[1] = {nullptr};
+				int n_regs[1] = {0};
+				mm_map_seed(mi, &cpu_opt, &read, &tbuf->timers.seed, km, NULL);
+				mm_map_chain(mi, &cpu_opt, &read, &tbuf->timers.chain, km, NULL);
+				mm_map_align(mi, &cpu_opt, &read, regs, n_regs,
+				    &tbuf->timers.align, km, NULL, NULL, 0);
+				cpu_total += n_regs[0];
+				freeAlignmentResults(regs[0], n_regs[0]);
+			}
+		}
+
+		if (cpu_total > 0) {
+			const double ratio =
+			    static_cast<double>(gpu_total) / static_cast<double>(cpu_total);
+			EXPECT_LE(ratio, 1.02)
+			    << "T5: GPU total alignment count (" << gpu_total
+			    << ") exceeds CPU total (" << cpu_total
+			    << ") by more than 2% across " << n_seqs
+			    << " sequences in dataset " << tc.name
+			    << ". Possible bandwidth mismatch (AIOSS-5029) or false-positive inflation.";
+		}
+	}
 }
 
 // VerifyAllAlignmentsVsCpuBaseline requires an alignment baseline to diff
