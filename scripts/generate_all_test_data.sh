@@ -24,8 +24,8 @@
 
 # Generate test data for all test/query combinations in multiple test suites.
 # Automatically builds minimap2 using specified or default preset.
-# No special build flags are required -- the script uses --json-dump-dir
-# to extract intermediate data (seeds, chains, alignments) as JSON.
+# No special build flags are required -- the script uses --extra-out-dir
+# and --dump-intermediates JSON to extract intermediate data as JSON.
 #
 # Usage:
 #   ./scripts/generate_all_test_data.sh [CMAKE_PRESET]
@@ -75,7 +75,7 @@ echo ""
 
 cd "$WORKSPACE_DIR"
 
-# Configure (no special flags needed — --json-dump-dir is always available)
+# Configure (no special flags needed — --extra-out-dir is always available)
 cmake --preset "$CMAKE_PRESET"
 
 # Build

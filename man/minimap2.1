@@ -547,10 +547,29 @@ Redirect debug output to
 .I FILE
 instead of stderr. Useful for separating debug messages from SAM/PAF output.
 .TP
-.BI --json-dump-dir \ DIR
-Dump intermediate data (seeds, chains, alignments) to JSON files in
-.IR DIR .
-Useful for debugging and algorithm analysis.
+.BI --extra-out-dir \ DIR
+Set the output directory for timer stats and intermediate data dumps.
+Timer stats are always written. Combine with
+.B --dump-intermediates
+to also write per-query data.
+.TP
+.BI --dump-intermediates \fR[= STR \fR]
+Dump per-query seeds, chains, and alignments.
+.I STR
+is
+.B FLATBUF
+(default; one FlatBuffers binary file per query) or
+.B JSON
+(one file per query per stage). If
+.I STR
+is omitted, defaults to FLATBUF. Requires
+.BR --extra-out-dir .
+.TP
+.B --dump-chained-seeds
+Include per-chain seed indices in the FLATBUF dump. Each chain's anchors are
+stored as uint32 indices into the query's seeds array, enabling chain\(->seed
+traceability. Adds approximately 1.6% to dump size. Only affects FLATBUF format;
+ignored when using JSON.
 .SS GPU acceleration options
 .TP 10
 .B --gpu-chain

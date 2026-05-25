@@ -29,7 +29,7 @@
 #include "index.h"
 #include "kalloc.h"
 #include "khash.h"
-#include "mm_json_dump.h"
+#include "mm_dump.h"
 #include "mm_log.h"
 #include "mm_timer.h"
 
@@ -73,7 +73,8 @@ void mm_region_gap_fill(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
     int qlen, uint8_t* qseq0[2], mm128_t* a, align_state_t* st,
     ksw_extz_t* ez, int n_a, const mm_core_ctx_t* core_ctx);
 
-gpu_align_accum_t* mm_gpu_accum_init(const mm_mapopt_t* opt, const mm_idx_t* mi, void* mem_pool)
+gpu_align_accum_t* mm_gpu_accum_init(const mm_mapopt_t* opt, const mm_idx_t* mi, void* mem_pool,
+    int64_t batch_max_mem, int batch_max_align, int flush_threshold)
 {
 	gpu_align_accum_t* accum = (gpu_align_accum_t*)calloc(1, sizeof(*accum));
 	if (!accum) return NULL;
@@ -85,10 +86,10 @@ gpu_align_accum_t* mm_gpu_accum_init(const mm_mapopt_t* opt, const mm_idx_t* mi,
 	accum->mi = mi;
 	accum->is_sr = !!(opt->flag & MM_F_SR);
 	accum->is_splice = (opt->flag & MM_F_SPLICE) && (opt->flag & MM_F_SPLICE_FOR) && (opt->flag & MM_F_SPLICE_REV);
-	accum->flush_threshold = opt->gpu_flush_threshold;
+	accum->flush_threshold = flush_threshold;
 
 	accum->gpu_batch = ksw_extd2_gpu_batch_init(
-	    opt->gpu_batch_max_mem, opt->gpu_batch_max_align,
+	    batch_max_mem, batch_max_align,
 	    opt->q, opt->e, opt->q2, opt->e2,
 	    opt->bw, opt->zdrop, opt->a, opt->b, opt->sc_ambi, NULL, mem_pool);
 	return accum;
@@ -150,6 +151,7 @@ void mm_gpu_accum_add_read(gpu_align_accum_t* accum, chain_read_t* rd,
 		free(regs0);
 		kfree(batch_km, rd->a);
 		rd->a = 0;
+		mm_dump_alignments(core_ctx, qname, 1, qlen_sum, out_n_regs, out_regs, mi);
 		return;
 	}
 
@@ -437,7 +439,7 @@ void mm_gpu_accum_flush(gpu_align_accum_t* accum, mm_stage_timer_t* t_align, con
 		*ctx->out_n_regs = ctx->n_regs0;
 		*ctx->out_regs = ctx->regs0;
 
-		mm_json_dump_alignments(ctx->qname, 1, ctx->qlen, ctx->out_n_regs, ctx->out_regs, mi);
+		mm_dump_alignments(core_ctx, ctx->qname, 1, ctx->qlen, ctx->out_n_regs, ctx->out_regs, mi);
 
 		kfree(km, ctx->states);
 		kfree(km, ctx->qseq0[0]);
@@ -520,7 +522,7 @@ int align_batch_execute(const mm_mapopt_t* opt, gpu_batch_t* gpu_batch, align_ba
 	for (int i = 0; i < n_tasks; i++) {
 		align_task_t* t = &batch->tasks[i];
 		ksw_extd2_gpu_batch_add(gpu_batch, t->qlen, t->qseq, t->tlen, t->tseq,
-		    t->end_bonus, t->flag, &t->ez);
+		    t->w, t->end_bonus, t->zdrop, t->flag, &t->ez);
 	}
 	ksw_extd2_gpu_batch_flush(gpu_batch);
 

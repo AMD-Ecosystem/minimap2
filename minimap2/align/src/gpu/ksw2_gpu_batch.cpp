@@ -48,7 +48,7 @@ __global__ void ksw_extd2_gpu_multialign(
     const int* qlen, const uint8_t* qseq, const int* tlen, const uint8_t* tseq,
     const int8_t* mat,
     int8_t q, int8_t e, int8_t q2, int8_t e2,
-    int w, int zdrop, int end_bonus, int flag,
+    const int* w, int zdrop, int end_bonus, int flag,
     ksw_extz_t* ez,
     const uint32_t* tlen_ps, const uint32_t* qlen_ps, const uint32_t* p_ps, const uint32_t* off_ps,
     int8_t min_sc);
@@ -63,7 +63,7 @@ __global__ void ksw_backtrack_batch_kernel(
     const ksw_extz_t* ez,
     const int* qlen,
     const int* tlen,
-    int w,
+    const int* w,
     int flag,
     int end_bonus,
     uint32_t* cigar_buf,
@@ -100,7 +100,9 @@ struct batch_task_t {
 	std::vector<uint8_t> tseq;
 	int qlen;
 	int tlen;
+	int w;
 	int end_bonus;
+	int zdrop;
 	int flag;
 	ksw_extz_t* ez;
 };
@@ -120,6 +122,7 @@ struct gpu_batch_s {
 	hip_device_buf<ksw_extz_t> ez_d;
 	hip_device_buf<int> qlen_d;
 	hip_device_buf<int> tlen_d;
+	hip_device_buf<int> w_d;
 	hip_device_buf<uint32_t> qlen_ps_d;
 	hip_device_buf<uint32_t> tlen_ps_d;
 	hip_device_buf<uint32_t> p_ps_d;
@@ -132,7 +135,7 @@ struct gpu_batch_s {
 	hip_device_buf<int> off_r_d;
 	hip_device_buf<uint32_t> off_ps_d;
 
-	hip_pinned_buf<int> h_qlen, h_tlen;
+	hip_pinned_buf<int> h_qlen, h_tlen, h_w;
 	hip_pinned_buf<uint32_t> h_qlen_ps, h_tlen_ps;
 	hip_pinned_buf<uint32_t> h_p_ps, h_off_ps;
 	hip_pinned_buf<ksw_extz_t> h_ez;
@@ -165,6 +168,7 @@ struct gpu_batch_s {
 		ez_d.bind(s, p);
 		qlen_d.bind(s, p);
 		tlen_d.bind(s, p);
+		w_d.bind(s, p);
 		qlen_ps_d.bind(s, p);
 		tlen_ps_d.bind(s, p);
 		p_ps_d.bind(s, p);
@@ -262,6 +266,7 @@ gpu_batch_t* ksw_extd2_gpu_batch_init(size_t avail_mem, int max_alignments,
 	    batch->ez_d.grow(ma) != hipSuccess ||
 	    batch->qlen_d.grow(ma) != hipSuccess ||
 	    batch->tlen_d.grow(ma) != hipSuccess ||
+	    batch->w_d.grow(ma) != hipSuccess ||
 	    batch->qlen_ps_d.grow(ma) != hipSuccess ||
 	    batch->tlen_ps_d.grow(ma) != hipSuccess ||
 	    batch->p_ps_d.grow(ma) != hipSuccess)
@@ -273,6 +278,7 @@ gpu_batch_t* ksw_extd2_gpu_batch_init(size_t avail_mem, int max_alignments,
 
 	if (batch->h_qlen.alloc(ma) != hipSuccess ||
 	    batch->h_tlen.alloc(ma) != hipSuccess ||
+	    batch->h_w.alloc(ma) != hipSuccess ||
 	    batch->h_qlen_ps.alloc(ma) != hipSuccess ||
 	    batch->h_tlen_ps.alloc(ma) != hipSuccess ||
 	    batch->h_p_ps.alloc(ma) != hipSuccess ||
@@ -289,20 +295,20 @@ gpu_batch_t* ksw_extd2_gpu_batch_init(size_t avail_mem, int max_alignments,
 int ksw_extd2_gpu_batch_add(gpu_batch_t* batch,
     int qlen, const uint8_t* qseq,
     int tlen, const uint8_t* tseq,
-    int end_bonus, int flag,
+    int w, int end_bonus, int zdrop, int flag,
     ksw_extz_t* ez)
 {
 	if (!batch || !qseq || !tseq || !ez || qlen <= 0 || tlen <= 0) {
 		return -1;
 	}
 
-	size_t task_mem = estimate_alignment_memory(qlen, tlen, batch->w, flag);
+	size_t task_mem = estimate_alignment_memory(qlen, tlen, w, flag);
 
 	int flushed = 0;
 
 	if (!batch->tasks.empty()) {
 		const batch_task_t& first = batch->tasks.front();
-		if (first.flag != flag || first.end_bonus != end_bonus) {
+		if (first.flag != flag || first.end_bonus != end_bonus || first.zdrop != zdrop) {
 			int ret = ksw_extd2_gpu_batch_flush(batch);
 			if (ret < 0) return -1;
 			flushed = 1;
@@ -320,7 +326,9 @@ int ksw_extd2_gpu_batch_add(gpu_batch_t* batch,
 	batch_task_t task;
 	task.qlen = qlen;
 	task.tlen = tlen;
+	task.w = w;
 	task.end_bonus = end_bonus;
+	task.zdrop = zdrop;
 	task.flag = flag;
 	task.ez = ez;
 	task.qseq.assign(qseq, qseq + qlen);
@@ -339,12 +347,13 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 	}
 
 	uint32_t num_align = batch->tasks.size();
-	int w = batch->w;
 	int unified_flag = batch->tasks[0].flag;
 	int unified_end_bonus = batch->tasks[0].end_bonus;
+	int unified_zdrop = batch->tasks[0].zdrop;
 
 	int* qlen_v = batch->h_qlen.get();
 	int* tlen_v = batch->h_tlen.get();
+	int* w_v = batch->h_w.get();
 
 	batch->qlen_rounded_v.resize(num_align);
 	batch->tlen_rounded_v.resize(num_align);
@@ -368,6 +377,7 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 	for (uint32_t i = 0; i < num_align; i++) {
 		qlen_v[i] = batch->tasks[i].qlen;
 		tlen_v[i] = batch->tasks[i].tlen;
+		w_v[i] = batch->tasks[i].w;
 		batch->qlen_rounded_v[i] = (uint32_t)std::floor((qlen_v[i] + 15) / 16 + 1) * 16;
 		batch->tlen_rounded_v[i] = (uint32_t)std::floor((tlen_v[i] + 15) / 16 + 1) * 16;
 	}
@@ -404,10 +414,10 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 	std::partial_sum(batch->qlen_rounded_v.begin(), batch->qlen_rounded_v.end() - 1, qlen_rounded_ps + 1);
 
 	for (uint32_t i = 0; i < num_align; i++) {
-		int w_tmp = w;
-		if (w < 0) w_tmp = (tlen_v[i] > qlen_v[i]) ? tlen_v[i] : qlen_v[i];
+		int wi = w_v[i];
+		if (wi < 0) wi = (tlen_v[i] > qlen_v[i]) ? tlen_v[i] : qlen_v[i];
 		int n_col_ = (qlen_v[i] < tlen_v[i]) ? qlen_v[i] : tlen_v[i];
-		n_col_ = ((n_col_ < w_tmp + 1 ? n_col_ : w_tmp + 1) + 15) / 16 + 1;
+		n_col_ = ((n_col_ < wi + 1 ? n_col_ : wi + 1) + 15) / 16 + 1;
 		batch->p_rounded[i] = (uint32_t)(((uint64_t)(qlen_v[i] + tlen_v[i] - 1) * n_col_ + 1) * 16);
 		batch->off_v[i] = qlen_v[i] + tlen_v[i] - 1;
 	}
@@ -433,6 +443,9 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 		batch->current_mem = 25 * sizeof(int8_t) + batch->max_alignments * sizeof(ksw_extz_t); \
 		return -1; \
 	} while (0)
+
+	if (batch->w_d.grow(num_align) != hipSuccess)
+		FAIL_FLUSH();
 
 	if (batch->qseq_d.grow(cumulative_qlen_padded) != hipSuccess ||
 	    batch->tseq_d.grow(cumulative_tlen_padded) != hipSuccess)
@@ -498,6 +511,8 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 	if (err != hipSuccess) FAIL_FLUSH();
 	err = hipMemcpyAsync(batch->tlen_d.get(), tlen_v, num_align * sizeof(int), hipMemcpyHostToDevice, stream);
 	if (err != hipSuccess) FAIL_FLUSH();
+	err = hipMemcpyAsync(batch->w_d.get(), w_v, num_align * sizeof(int), hipMemcpyHostToDevice, stream);
+	if (err != hipSuccess) FAIL_FLUSH();
 	err = hipMemcpyAsync(batch->qlen_ps_d.get(), qlen_rounded_ps, num_align * sizeof(uint32_t), hipMemcpyHostToDevice, stream);
 	if (err != hipSuccess) FAIL_FLUSH();
 	err = hipMemcpyAsync(batch->tlen_ps_d.get(), tlen_rounded_ps, num_align * sizeof(uint32_t), hipMemcpyHostToDevice, stream);
@@ -525,7 +540,7 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 		    batch->tlen_d.get(), batch->tseq_d.get(),
 		    batch->mat_d.get(),
 		    batch->q, batch->e, batch->q2, batch->e2,
-		    batch->w, batch->zdrop, unified_end_bonus, unified_flag,
+		    batch->w_d.get(), unified_zdrop, unified_end_bonus, unified_flag,
 		    batch->ez_d.get(),
 		    batch->tlen_ps_d.get(), batch->qlen_ps_d.get(),
 		    batch->p_ps_d.get(), batch->off_ps_d.get(),
@@ -572,7 +587,7 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 			    batch->p_ps_d.get(), batch->off_ps_d.get(),
 			    batch->ez_d.get(),
 			    batch->qlen_d.get(), batch->tlen_d.get(),
-			    batch->w,
+			    batch->w_d.get(),
 			    unified_flag, unified_end_bonus,
 			    cigar_buf_d.get(), cigar_off_d.get(),
 			    n_cigar_d.get(), reach_end_d.get(),

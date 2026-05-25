@@ -81,7 +81,11 @@ gpu_batch_t* ksw_extd2_gpu_batch_init(size_t avail_mem, int max_alignments,
  * @param qseq       Query sequence (will be copied; caller can free after call)
  * @param tlen       Target sequence length
  * @param tseq       Target sequence (will be copied; caller can free after call)
+ * @param w          Alignment bandwidth for this task (may differ from batch default for long-join gaps)
  * @param end_bonus  End bonus for scoring
+ * @param zdrop      Z-drop threshold for this alignment (may differ from batch default,
+ *                   e.g. zdrop_inv for inversion-boundary regions). A zdrop change
+ *                   triggers an automatic flush before the task is queued.
  * @param flag       Alignment flags (KSW_EZ_*)
  * @param ez         Output structure - results will be written here after flush
  * @return           0 on success, 1 if batch was flushed, -1 on error
@@ -89,7 +93,7 @@ gpu_batch_t* ksw_extd2_gpu_batch_init(size_t avail_mem, int max_alignments,
 int ksw_extd2_gpu_batch_add(gpu_batch_t* batch,
     int qlen, const uint8_t* qseq,
     int tlen, const uint8_t* tseq,
-    int end_bonus, int flag,
+    int w, int end_bonus, int zdrop, int flag,
     ksw_extz_t* ez);
 
 /**

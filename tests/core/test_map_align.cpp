@@ -330,7 +330,7 @@ TEST_F(MapAlignBehavioralTest, AlignFlagVariants)
 		mm_reg1_t* regs[1] = {nullptr};
 		int n_regs[1] = {0};
 		mm_map_seed(mi, &opt_no_cigar, &read, &tbuf->timers.seed, km, NULL);
-		mm_map_chain(mi, &opt_no_cigar, &read, &tbuf->timers.chain, km);
+		mm_map_chain(mi, &opt_no_cigar, &read, &tbuf->timers.chain, km, NULL);
 		mm_map_align(mi, &opt_no_cigar, &read, regs, n_regs, &tbuf->timers.align, km, NULL, NULL, 0);
 		if (n_regs[0] > 0) {
 			EXPECT_GT(regs[0][0].score, 0) << "Should have positive score";

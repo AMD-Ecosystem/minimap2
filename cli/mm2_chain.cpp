@@ -153,7 +153,7 @@ static void print_usage(const char* prog)
 #ifdef MM_ENABLE_HIP
 	mm_log("\nGPU options:");
 	mm_log("  --use-gpu           Enable GPU acceleration for chaining");
-	mm_log("  --gpu-config FILE   GPU configuration file [gpu_config.json]");
+	mm_log("  --gpu-config FILE   GPU configuration file (optional; overrides auto-detected defaults)");
 #endif
 	mm_log("\nOther options:");
 	mm_log("  -V        Show version");
@@ -322,12 +322,11 @@ int main(int argc, char* argv[])
 			mm_log_warn("GPU chaining is not compatible with RMQ algorithm. GPU will be disabled.");
 		} else {
 			opt.flag |= MM_F_GPU_CHAIN;
-			/* opt.gpu_config_file is a non-owning const char *.
-			 * gpu_config_path comes from argv (lives until process exit);
-			 * the literal default has static storage. Either is safe to
-			 * store as a pointer with no strncpy boilerplate. */
-			opt.gpu_config_file = gpu_config_path ? gpu_config_path : "gpu_config.json";
-			mm_log_info("GPU chaining enabled with config: {}", opt.gpu_config_file);
+			opt.gpu_config_file = gpu_config_path; // NULL means auto-detect
+			if (gpu_config_path)
+				mm_log_info("GPU chaining enabled with config: {}", opt.gpu_config_file);
+			else
+				mm_log_info("GPU chaining enabled with auto-detected config");
 		}
 	}
 #endif
@@ -386,11 +385,11 @@ int main(int argc, char* argv[])
 		mm_log_info("GPU initialized for chaining");
 	} else if (opt.flag & MM_F_GPU_CHAIN) {
 		/* User asked for --gpu-chain but ctx creation returned NULL. Likely
-		 * causes: empty/missing --gpu-cfg path, CPU-only build (no
-		 * MM_ENABLE_HIP), or GPU init failure inside the chain library.
-		 * Warn loudly so the user knows they're silently on the CPU path. */
+		 * causes: CPU-only build (no MM_ENABLE_HIP) or GPU init failure
+		 * inside the chain library. Warn loudly so the user knows they're
+		 * silently on the CPU path. */
 		mm_log_warn("GPU chaining requested (--gpu-chain) but ctx init returned NULL; "
-			    "falling back to CPU. Check --gpu-cfg path and that this is a GPU-enabled build.");
+			    "falling back to CPU. Check that this is a GPU-enabled build.");
 	}
 
 	/* Create output JSON */
@@ -442,7 +441,7 @@ int main(int argc, char* argv[])
 		/* Run chaining using mm_map_chain */
 		if (read.n > 0) {
 			mm_stage_timer_t t_chain = {0};
-			mm_map_chain(mi, &opt, &read, &t_chain, km.get());
+			mm_map_chain(mi, &opt, &read, &t_chain, km.get(), NULL);
 			n_chains_total += read.n_u;
 		}
 

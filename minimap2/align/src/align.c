@@ -34,7 +34,7 @@
 #include "mm_log.h"
 #include "mm_profiler.h"
 #include "mm_timer.h"
-#include "mm_json_dump.h"
+#include "mm_dump.h"
 #include "core_ctx.h"
 
 #ifdef HAVE_GPU_ALIGNMENT
@@ -1223,7 +1223,7 @@ mm_align_ctx_t* mm_align_ctx_create(const mm_mapopt_t* opt, int n_threads)
 	if (n_threads < 1) n_threads = 1;
 	mm_align_ctx_t* ctx = (mm_align_ctx_t*)calloc(1, sizeof(mm_align_ctx_t));
 	if (!ctx) return NULL;
-	ctx->gpu_align = mm_gpu_align_ctx_create(n_threads);
+	ctx->gpu_align = mm_gpu_align_ctx_create(n_threads, opt);
 	if (!ctx->gpu_align) {
 		free(ctx);
 		return NULL;
@@ -1377,8 +1377,8 @@ void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	mm_log_debug("============================");
 #endif
 
-	/* JSON dump for test data generation */
-	mm_json_dump_alignments(qname, n_segs, qlen_sum, n_regs, regs, mi);
+	/* Dump alignment intermediates (--dump-intermediates) */
+	mm_dump_alignments(ctx, qname, n_segs, qlen_sum, n_regs, regs, mi);
 
 	kfree(km, a);
 	kfree(km, u);

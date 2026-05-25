@@ -50,6 +50,10 @@ typedef struct {
 	int score_mid_griddim;
 	int score_long_seg_cutoff;
 	int score_mid_seg_cutoff;
+
+	// Device memory reserved for other GPU subsystems (e.g. GPU alignment).
+	// The auto-detect formula subtracts this from the VRAM budget.
+	size_t dev_mem_reserve;
 } gpu_stream_config_t;
 
 /* Range Kernel configuration */
@@ -91,7 +95,9 @@ void mm_gpu_chain_ctx_destroy(gpu_chain_ctx_t* ctx);
 gpu_chain_ctx_t* gpu_chain_alloc(void);
 void gpu_chain_dealloc(gpu_chain_ctx_t* ctx);
 
-/* Configuration parsing (file path -> config struct). */
+/* Configuration: parse_gpu_config parses a JSON file into sparse overrides
+ * (zero-valued fields are filled with hardware-derived defaults at init).
+ * Pass NULL or "" to get an all-zero config (pure auto-detection). */
 gpu_stream_config_t parse_gpu_config(const char* gpu_config_file);
 
 /* Lifecycle: init sets up streams/memory, free tears them down. */
@@ -111,7 +117,7 @@ void gpu_chain_finish(gpu_chain_ctx_t* ctx, const mm_idx_t* mi,
 size_t gpu_chain_ctx_max_anchors(const gpu_chain_ctx_t* ctx);
 int gpu_chain_ctx_max_reads(const gpu_chain_ctx_t* ctx);
 int gpu_chain_ctx_min_n(const gpu_chain_ctx_t* ctx);
-size_t gpu_chain_ctx_target_batch_anchors(const gpu_chain_ctx_t* ctx);  // Returns SIZE_MAX on NULL
+size_t gpu_chain_ctx_target_batch_anchors(const gpu_chain_ctx_t* ctx); // Returns SIZE_MAX on NULL
 int gpu_chain_ctx_n_workers(const gpu_chain_ctx_t* ctx);
 int gpu_chain_ctx_n_threads(const gpu_chain_ctx_t* ctx);
 

@@ -69,7 +69,7 @@ inline gpu_stream_config_t make_gpu_config()
 	c.range_cut_check_anchors = 10;
 	c.range_anchor_per_block = 32768;
 	// score kernel
-	c.score_micro_batch = 4;
+	c.score_micro_batch = 1;
 	c.score_mid_blockdim = 512;
 	c.score_short_griddim = 2688;
 	c.score_long_griddim = 144;
@@ -311,7 +311,7 @@ class GpuAlignParamTest : public MapParamTestFixture
 	void runAlignPipeline(chain_read_t& read, mm_reg1_t** regs, int* n_regs, void* km)
 	{
 		mm_map_seed(mi, &opt, &read, &tbuf->timers.seed, km, NULL);
-		mm_map_chain(mi, &opt, &read, &tbuf->timers.chain, km);
+		mm_map_chain(mi, &opt, &read, &tbuf->timers.chain, km, NULL);
 		runGpuAlign(mi, &opt, &read, regs, n_regs, km);
 	}
 };
@@ -334,7 +334,7 @@ class GpuAlignBehavioralTest : public GpuBehavioralFixture
 	void runAlignPipeline(chain_read_t& read, mm_reg1_t** regs, int* n_regs, void* km)
 	{
 		mm_map_seed(mi, &opt, &read, &tbuf->timers.seed, km, NULL);
-		mm_map_chain(mi, &opt, &read, &tbuf->timers.chain, km);
+		mm_map_chain(mi, &opt, &read, &tbuf->timers.chain, km, NULL);
 		runGpuAlign(mi, &opt, &read, regs, n_regs, km);
 	}
 
