@@ -40,11 +40,15 @@ RUN set -eu; \
     VERNUM=$((MAJOR * 10000 + MINOR * 100 + PATCH)); \
     zypper --non-interactive --no-gpg-checks install \
         "https://repo.radeon.com/amdgpu-install/${ROCM_VERSION}/sle/${SLES_VERSION}/amdgpu-install-${ROCM_VERSION}.${VERNUM}-1.noarch.rpm" \
+    && SP=$(echo "${SLES_VERSION}" | cut -d. -f2) \
+    && zypper addrepo --no-gpgcheck \
+        "https://download.opensuse.org/repositories/openSUSE:/Backports:/SLE-15-SP${SP}/standard/" \
+        openSUSE_Backports_SLE15_SP${SP} \
     && zypper --gpg-auto-import-keys refresh \
     && zypper --non-interactive install \
         gcc gcc-c++ make git cmake ninja rpm-build zlib-devel \
         python3-setuptools python3-wheel \
-        flatbuffers-devel flatbuffers \
+        flatbuffers-devel \
         rocm-hip-sdk \
     && zypper clean --all
 
