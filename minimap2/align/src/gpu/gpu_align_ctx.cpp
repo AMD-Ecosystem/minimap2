@@ -115,7 +115,7 @@ private:
 		if (resolved_flush_threshold <= 0)
 			resolved_flush_threshold = resolved_batch_max_align / 2;
 
-		mm_log_info("[GPU align] auto-derived config: "
+		mm_log_debug("[GPU align] auto-derived config: "
 		    "batch_max_mem={}MB, max_align={}, flush={} "
 		    "(VRAM={:.1f}GB, CUs={}, threads={})",
 		    (long long)(resolved_batch_max_mem / (1024 * 1024)),
