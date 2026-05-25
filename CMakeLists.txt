@@ -566,6 +566,7 @@ reference genome optionally with GPU acceleration.")
 
     # ---- RPM (.rpm) — Standard (RHEL/Fedora/Rocky) or SLES 15 (openSUSE) ----
     if(BUILD_RPM_PACKAGE OR BUILD_SLES_RPM_PACKAGE)
+
         list(APPEND CPACK_GENERATOR "RPM")
         set(CPACK_RPM_PACKAGE_VERSION "${MM_RPM_VERSION}")
 
@@ -574,6 +575,30 @@ reference genome optionally with GPU acceleration.")
         set(CPACK_RPM_PACKAGE_URL "${CPACK_PACKAGE_HOMEPAGE_URL}")
         set(CPACK_RPM_PACKAGE_DESCRIPTION "${CPACK_PACKAGE_DESCRIPTION}")
         set(CPACK_RPM_PACKAGE_AUTOREQPROV ON)
+
+        # RPM packaging workaround:
+        # By default, CPack RPM generator may add parent directories (e.g., /usr, /usr/share/man,
+        # /usr/lib64/cmake, /usr/lib64/pkgconfig) to the package file list. This causes conflicts
+        # because these directories are owned by system packages like 'filesystem',
+        # 'pkgconf-pkg-config', and 'cmake-filesystem'.
+        #
+        # Using CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION ensures:
+        #   - These system directories are NOT owned by this package
+        #   - Actual installed files are still included automatically
+        #   - RPM installs succeed without file conflicts
+        #
+        # This is required for all RPM-based distros (RHEL, Rocky, SLES, openSUSE).
+        set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION
+            /usr
+            /usr/bin
+            /usr/share
+            /usr/share/man
+            /usr/share/man/man1
+            /usr/lib
+            /usr/lib64
+            /usr/lib64/cmake
+            /usr/lib64/pkgconfig
+        )
 
         # Distro-specific: RPM group and zlib package name
         if(BUILD_SLES_RPM_PACKAGE)
