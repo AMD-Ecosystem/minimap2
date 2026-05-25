@@ -96,12 +96,12 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_MM2 = os.path.join(REPO_ROOT, "out", "amd-default", "build", "bin", "minimap2")
 DEFAULT_REF = os.path.join(REPO_ROOT, "test", "MT-human.fa")
 DEFAULT_QRY = os.path.join(REPO_ROOT, "test", "MT-orang.fa")
-GPU_CFG = os.path.join(REPO_ROOT, "configs", "gpu_config.json")
 PAFTOOLS = os.path.join(REPO_ROOT, "misc", "paftools.js")
 
 
 def build_modes(gpu_cfg):
     """Return the list of test modes with their flags."""
+    cfg_flags = ["--gpu-cfg", gpu_cfg] if gpu_cfg else []
     return [
         {
             "name": "cpu-only",
@@ -110,7 +110,7 @@ def build_modes(gpu_cfg):
         },
         {
             "name": "gpu-chain",
-            "flags": ["--gpu-chain", "--gpu-cfg", gpu_cfg],
+            "flags": ["--gpu-chain"] + cfg_flags,
             "gpu": True,
         },
         {
@@ -120,7 +120,7 @@ def build_modes(gpu_cfg):
         },
         {
             "name": "gpu-chain+align",
-            "flags": ["--gpu-chain", "--gpu-align", "--gpu-cfg", gpu_cfg],
+            "flags": ["--gpu-chain", "--gpu-align"] + cfg_flags,
             "gpu": True,
         },
     ]
@@ -506,6 +506,10 @@ def main():
         "--json", metavar="FILE", nargs="?", const="-", default=None,
         help="Write results as JSON (to FILE, or stdout if no path given)"
     )
+    parser.add_argument(
+        "--gpu-cfg", metavar="FILE", default=None,
+        help="GPU config JSON file (optional; overrides auto-derived defaults)"
+    )
     args = parser.parse_args()
 
     print("minimap2:  {}".format(args.minimap2))
@@ -524,8 +528,16 @@ def main():
             print("ERROR: {}".format(e), file=sys.stderr)
         return 1
 
+    # Resolve GPU config: only used when explicitly provided via --gpu-cfg
+    gpu_cfg = None
+    if args.gpu_cfg is not None:
+        if not os.path.isfile(args.gpu_cfg):
+            print("ERROR: GPU config not found: {}".format(args.gpu_cfg), file=sys.stderr)
+            return 1
+        gpu_cfg = args.gpu_cfg
+
     # Determine which modes to run
-    modes = build_modes(GPU_CFG)
+    modes = build_modes(gpu_cfg)
     if args.cpu_only:
         modes = [m for m in modes if not m["gpu"]]
         print("Mode: CPU-only (--cpu-only flag)\n")
@@ -535,7 +547,6 @@ def main():
             print("GPU flags not found in minimap2 --help. Running CPU-only.\n")
             modes = [m for m in modes if not m["gpu"]]
         else:
-            gpu_cfg_ok = os.path.isfile(GPU_CFG)
             skip = set()
             if not has_chain:
                 skip.add("gpu-chain")
@@ -543,10 +554,8 @@ def main():
             if not has_align:
                 skip.add("gpu-align")
                 skip.add("gpu-chain+align")
-            if not gpu_cfg_ok:
-                skip.add("gpu-chain")
-                skip.add("gpu-chain+align")
-                print("WARNING: GPU config not found: {}".format(GPU_CFG))
+            if gpu_cfg is None:
+                print("NOTE: GPU config not found, gpu-chain modes will use defaults")
             if skip:
                 modes = [m for m in modes if m["name"] not in skip]
                 print("Skipping modes: {}".format(", ".join(sorted(skip))))

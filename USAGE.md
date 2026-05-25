@@ -393,6 +393,7 @@ watch -n 1 rocm-smi
 - Seeding acceleration is pending.
 - RMQ mode in chaining runs on the CPU.
 - Spliced mRNA alignment runs on the CPU.
+- GPU chaining currently does not support early stopping (`max-chain-skip`), implicitly using `max-chain-skip=infinity`. This means GPU chaining evaluates every predecessor candidate, which provides higher precision but is slower than the default CPU configuration that skips candidates after a fixed number of consecutive misses. Support for early stopping on the GPU is in progress.
 - When enabling `--gpu-chain`, `--gpu-align`, or both, output may differ slightly from CPU-only results. A small discrepancy (<1%) has been observed in CIGAR strings when comparing CPU and GPU results on the PacBio dataset. This is expected behavior because the tie-breaking logic in the CPU and GPU implementations is not identical. While exact matching would be ideal, multiple CIGAR strings can validly represent the same alignment.
 - **Limited Testing:** This version has not undergone rigorous validation across diverse datasets and use cases.
 - **Potential Defects:** Users should expect bugs and edge cases that have not been identified or resolved.
