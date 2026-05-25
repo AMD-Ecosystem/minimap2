@@ -46,6 +46,5 @@ deb_package/
 
 # Packaging / documentation (not needed in build context)
 packaging/
-scripts/
 tex/
 docs/

@@ -81,7 +81,6 @@ ARG GPUARCH=gfx942;gfx950
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         build-essential git cmake ninja-build dpkg-dev zlib1g-dev \
-        flatbuffers-compiler libflatbuffers-dev \
         python3-setuptools python3-wheel \
         rocm-hip-sdk && \
     rm -rf /var/lib/apt/lists/*
