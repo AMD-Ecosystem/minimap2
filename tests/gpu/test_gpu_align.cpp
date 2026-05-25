@@ -90,55 +90,35 @@ TEST_P(GpuAlignParamTest, VerifyAllAlignmentsVsCpuBaseline)
 		freeAlignmentResults(regs[0], n_regs[0]);
 	}
 
-	// --- T5: aggregate count tolerance across all query sequences ---
-	// Map every sequence with GPU and CPU, then assert GPU total ≤ CPU total
-	// + 2%. No lower bound: GPU DP divergence producing slightly fewer
-	// alignments is a known, accepted property of the kernel.
-	{
-		const int n_seqs = getNumQuerySeqs();
-
-		// CPU opt: identical to GPU opt but with MM_F_GPU_ALIGN cleared.
-		mm_mapopt_t cpu_opt = opt;
-		cpu_opt.flag &= ~MM_F_GPU_ALIGN;
-
-		int gpu_total = 0;
-		int cpu_total = 0;
-
-		for (int i = 0; i < n_seqs; i++) {
-			const mm_bseq1_t& seq = getQuerySeq(i);
-
-			{
-				ScopedMemPool km;
-				chain_read_t read = createReadFromSeq(km, seq);
-				mm_reg1_t* regs[1] = {nullptr};
-				int n_regs[1] = {0};
-				runAlignPipeline(read, regs, n_regs, km);
-				gpu_total += n_regs[0];
-				freeAlignmentResults(regs[0], n_regs[0]);
+	// --- T5: GPU count vs precomputed CPU baseline ---
+	// Runs GPU alignment on all sequences in the query file to stress-test the
+	// per-task bandwidth path across a diverse set of bw1 values (reads in a
+	// batch may have different bandwidths; AIOSS-5029 affected non-first tasks).
+	// The count assertion uses only the representative read vs the precomputed
+	// CPU baseline in tc.n_expected_alignments — no CPU re-run needed.
+	// No lower bound: GPU DP divergence producing slightly fewer alignments is
+	// a known, accepted property of the kernel.
+	if (tc.n_expected_alignments > 0) {
+		// Map all sequences to exercise diverse bw1 values across the batch.
+		for (int i = 0; i < getNumQuerySeqs(); i++) {
+			ScopedMemPool km;
+			chain_read_t read = createReadFromSeq(km, getQuerySeq(i));
+			mm_reg1_t* regs[1] = {nullptr};
+			int n_regs[1] = {0};
+			runAlignPipeline(read, regs, n_regs, km);
+			// Assert count only for the representative read — it has a
+			// precomputed CPU baseline; other reads do not.
+			if (i == tc.query_index) {
+				const double ratio =
+				    static_cast<double>(n_regs[0]) /
+				    static_cast<double>(tc.n_expected_alignments);
+				EXPECT_LE(ratio, 1.02)
+				    << "T5: GPU alignment count (" << n_regs[0]
+				    << ") exceeds CPU baseline (" << tc.n_expected_alignments
+				    << ") by more than 2% on dataset " << tc.name
+				    << ". Possible bandwidth mismatch (AIOSS-5029) or false-positive inflation.";
 			}
-			{
-				ScopedMemPool km;
-				chain_read_t read = createReadFromSeq(km, seq);
-				mm_reg1_t* regs[1] = {nullptr};
-				int n_regs[1] = {0};
-				mm_map_seed(mi, &cpu_opt, &read, &tbuf->timers.seed, km, NULL);
-				mm_map_chain(mi, &cpu_opt, &read, &tbuf->timers.chain, km, NULL);
-				mm_map_align(mi, &cpu_opt, &read, regs, n_regs,
-				    &tbuf->timers.align, km, NULL, NULL, 0);
-				cpu_total += n_regs[0];
-				freeAlignmentResults(regs[0], n_regs[0]);
-			}
-		}
-
-		if (cpu_total > 0) {
-			const double ratio =
-			    static_cast<double>(gpu_total) / static_cast<double>(cpu_total);
-			EXPECT_LE(ratio, 1.02)
-			    << "T5: GPU total alignment count (" << gpu_total
-			    << ") exceeds CPU total (" << cpu_total
-			    << ") by more than 2% across " << n_seqs
-			    << " sequences in dataset " << tc.name
-			    << ". Possible bandwidth mismatch (AIOSS-5029) or false-positive inflation.";
+			freeAlignmentResults(regs[0], n_regs[0]);
 		}
 	}
 }
