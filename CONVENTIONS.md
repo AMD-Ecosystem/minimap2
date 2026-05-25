@@ -75,5 +75,19 @@ The `.clang-format` config uses tabs, Linux braces, and minimizes whitespace cha
 - **Don't make trivial (1–2 LOC) helper functions** that are only used once, unless it significantly improves readability.
 - **Prefer clear abstractions. State management should be explicit.** For example, if managing state in a Python class, there should be a clear class definition that has all of the members. Don't dynamically `setattr` a field on an object and then dynamically `getattr` the field on the object.
 - **Match existing code style and architectural patterns.** Stay close to the surrounding-file style; don't introduce a different style for new code in an existing module.
+- **`stdout` is reserved for SAM/PAF output** in `minimap2/` source files. All diagnostic messages, logging, and status output must go to `stderr`. Writing anything else to `stdout` corrupts downstream pipelines (e.g. `minimap2 ... | samtools`). Refer to the logger destination table:
+
+  | Function | Destination |
+  |----------|------------|
+  | `mm_print()` | **stdout** |
+  | `mm_log_info()` | **stdout** |
+  | `mm_log()` | stderr |
+  | `mm_log_debug()` | stderr |
+  | `mm_log_trace()` | stderr |
+  | `mm_log_warn()` | stderr |
+  | `mm_log_error()` | stderr |
+  | `mm_gpu_log_info()` | stderr |
+
+  Use `mm_log_debug`/`mm_log_warn`/`mm_log_error` for diagnostics — not `mm_log_info`. See [`docs/ARCHITECTURE_GUIDE.md`](./docs/ARCHITECTURE_GUIDE.md#logging-architecture) for full details.
 
 If uncertain, choose the simpler, more concise implementation.
