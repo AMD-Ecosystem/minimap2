@@ -601,6 +601,55 @@ TEST_F(GpuAlignRegressionTest, PBufferReuseDoesNotCorruptSubsequentAlignment)
 	}
 }
 
+// T5: --gpu-align alignment count must not exceed CPU baseline by more than 2%.
+//
+// Root cause of the false-positive risk:
+//   Per-task bandwidth (bw1) was taken from the global batch->w rather than
+//   from each task's own bandwidth field (AIOSS-5029). A wider-than-intended
+//   DP band occasionally extended alignments that CPU correctly suppressed,
+//   inflating the alignment count beyond the CPU reference.
+//
+// This test loads all query sequences from the test dataset and maps each
+// against the reference using mm_map(). It asserts that the GPU alignment
+// count does not exceed the CPU baseline by more than 2%.
+// A lower bound is intentionally absent: GPU DP divergence (known, bounded)
+// may produce slightly fewer alignments than CPU.
+TEST_F(GpuAlignRegressionTest, GpuAlignCountDoesNotExceedCpuByMoreThanTwoPercent)
+{
+	ASSERT_NE(mi, nullptr) << "Index not loaded";
+	ASSERT_GT(n_query_seqs, 0) << "No query sequences loaded";
+
+	auto countAlignments = [&](const mm_mapopt_t& run_opt) -> int {
+		int total = 0;
+		for (int i = 0; i < n_query_seqs; i++) {
+			int        n_regs = 0;
+			mm_reg1_t* regs =
+			    mm_map(mi, query_seqs[i].l_seq, query_seqs[i].seq, &n_regs,
+			        tbuf, &run_opt, query_seqs[i].name);
+			total += n_regs;
+			for (int j = 0; j < n_regs; j++) {
+				if (regs[j].p) free(regs[j].p);
+			}
+			free(regs);
+		}
+		return total;
+	};
+
+	mm_mapopt_t cpu_opt = cpuOpt();
+	const int cpu_count = countAlignments(cpu_opt);
+	ASSERT_GT(cpu_count, 0) << "CPU baseline produced no alignments";
+
+	const int gpu_count = countAlignments(opt);
+	ASSERT_GE(gpu_count, 0) << "GPU alignment returned error";
+
+	const double ratio = static_cast<double>(gpu_count) / static_cast<double>(cpu_count);
+	EXPECT_LE(ratio, 1.02)
+	    << "T5: GPU alignment count (" << gpu_count << ") exceeds CPU baseline ("
+	    << cpu_count
+	    << ") by more than 2%. "
+	       "Possible bandwidth mismatch (AIOSS-5029) or false-positive alignment inflation.";
+}
+
 // Regression test: multi-gap batch alignment (AIOSS-4683 Option A).
 // Single kernel per mm_align1 call must produce same result as CPU and be deterministic.
 TEST_F(GpuAlignRegressionTest, MultiGapBatchMatchesCpuAndIsDeterministic)
