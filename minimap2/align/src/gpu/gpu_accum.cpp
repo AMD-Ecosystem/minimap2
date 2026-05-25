@@ -522,7 +522,7 @@ int align_batch_execute(const mm_mapopt_t* opt, gpu_batch_t* gpu_batch, align_ba
 	for (int i = 0; i < n_tasks; i++) {
 		align_task_t* t = &batch->tasks[i];
 		ksw_extd2_gpu_batch_add(gpu_batch, t->qlen, t->qseq, t->tlen, t->tseq,
-		    t->w, t->end_bonus, t->flag, &t->ez);
+		    t->w, t->end_bonus, t->zdrop, t->flag, &t->ez);
 	}
 	ksw_extd2_gpu_batch_flush(gpu_batch);
 

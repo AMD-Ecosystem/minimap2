@@ -102,6 +102,7 @@ struct batch_task_t {
 	int tlen;
 	int w;
 	int end_bonus;
+	int zdrop;
 	int flag;
 	ksw_extz_t* ez;
 };
@@ -294,7 +295,7 @@ gpu_batch_t* ksw_extd2_gpu_batch_init(size_t avail_mem, int max_alignments,
 int ksw_extd2_gpu_batch_add(gpu_batch_t* batch,
     int qlen, const uint8_t* qseq,
     int tlen, const uint8_t* tseq,
-    int w, int end_bonus, int flag,
+    int w, int end_bonus, int zdrop, int flag,
     ksw_extz_t* ez)
 {
 	if (!batch || !qseq || !tseq || !ez || qlen <= 0 || tlen <= 0) {
@@ -307,7 +308,7 @@ int ksw_extd2_gpu_batch_add(gpu_batch_t* batch,
 
 	if (!batch->tasks.empty()) {
 		const batch_task_t& first = batch->tasks.front();
-		if (first.flag != flag || first.end_bonus != end_bonus) {
+		if (first.flag != flag || first.end_bonus != end_bonus || first.zdrop != zdrop) {
 			int ret = ksw_extd2_gpu_batch_flush(batch);
 			if (ret < 0) return -1;
 			flushed = 1;
@@ -327,6 +328,7 @@ int ksw_extd2_gpu_batch_add(gpu_batch_t* batch,
 	task.tlen = tlen;
 	task.w = w;
 	task.end_bonus = end_bonus;
+	task.zdrop = zdrop;
 	task.flag = flag;
 	task.ez = ez;
 	task.qseq.assign(qseq, qseq + qlen);
@@ -345,9 +347,9 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 	}
 
 	uint32_t num_align = batch->tasks.size();
-	int w = batch->w;
 	int unified_flag = batch->tasks[0].flag;
 	int unified_end_bonus = batch->tasks[0].end_bonus;
+	int unified_zdrop = batch->tasks[0].zdrop;
 
 	int* qlen_v = batch->h_qlen.get();
 	int* tlen_v = batch->h_tlen.get();
@@ -538,7 +540,7 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 		    batch->tlen_d.get(), batch->tseq_d.get(),
 		    batch->mat_d.get(),
 		    batch->q, batch->e, batch->q2, batch->e2,
-		    batch->w_d.get(), batch->zdrop, unified_end_bonus, unified_flag,
+		    batch->w_d.get(), unified_zdrop, unified_end_bonus, unified_flag,
 		    batch->ez_d.get(),
 		    batch->tlen_ps_d.get(), batch->qlen_ps_d.get(),
 		    batch->p_ps_d.get(), batch->off_ps_d.get(),
