@@ -62,11 +62,10 @@
 // e.g. hg00438 datasets are known to have GPU/CPU alignment differences.
 //
 // Additionally asserts (T5) that GPU alignment count does not exceed CPU by
-// more than 2% across ALL query sequences in the dataset, not just the
-// representative read. The per-task bandwidth bug (AIOSS-5029) affects reads
-// whose bw1 differs from the first task in the batch; checking only one read
-// would miss the case where the representative happens to use the correct bw1
-// but other reads in the batch do not.
+// more than 2% for every query sequence that has a precomputed baseline.
+// getAllQueryData() returns all MappingTestData entries for the same query
+// file (one per query in the JSON "queries" array), each with its own
+// query_index and n_expected_alignments, so no CPU re-run is needed.
 TEST_P(GpuAlignParamTest, VerifyAllAlignmentsVsCpuBaseline)
 {
 	const MappingTestData& tc = getTestData();
@@ -90,36 +89,30 @@ TEST_P(GpuAlignParamTest, VerifyAllAlignmentsVsCpuBaseline)
 		freeAlignmentResults(regs[0], n_regs[0]);
 	}
 
-	// --- T5: GPU count vs precomputed CPU baseline ---
-	// Runs GPU alignment on all sequences in the query file to stress-test the
-	// per-task bandwidth path across a diverse set of bw1 values (reads in a
-	// batch may have different bandwidths; AIOSS-5029 affected non-first tasks).
-	// The count assertion uses only the representative read vs the precomputed
-	// CPU baseline in tc.n_expected_alignments — no CPU re-run needed.
-	// No lower bound: GPU DP divergence producing slightly fewer alignments is
-	// a known, accepted property of the kernel.
-	if (tc.n_expected_alignments > 0) {
-		// Map all sequences to exercise diverse bw1 values across the batch.
-		for (int i = 0; i < getNumQuerySeqs(); i++) {
-			ScopedMemPool km;
-			chain_read_t read = createReadFromSeq(km, getQuerySeq(i));
-			mm_reg1_t* regs[1] = {nullptr};
-			int n_regs[1] = {0};
-			runAlignPipeline(read, regs, n_regs, km);
-			// Assert count only for the representative read — it has a
-			// precomputed CPU baseline; other reads do not.
-			if (i == tc.query_index) {
-				const double ratio =
-				    static_cast<double>(n_regs[0]) /
-				    static_cast<double>(tc.n_expected_alignments);
-				EXPECT_LE(ratio, 1.02)
-				    << "T5: GPU alignment count (" << n_regs[0]
-				    << ") exceeds CPU baseline (" << tc.n_expected_alignments
-				    << ") by more than 2% on dataset " << tc.name
-				    << ". Possible bandwidth mismatch (AIOSS-5029) or false-positive inflation.";
-			}
-			freeAlignmentResults(regs[0], n_regs[0]);
-		}
+	// --- T5: per-read GPU count vs precomputed baseline for all queries ---
+	// getAllQueryData() returns one MappingTestData* per query sequence in
+	// this dataset's JSON, each carrying its own precomputed n_expected_alignments.
+	// This covers every read that has a CPU baseline — no CPU re-run needed,
+	// no scaling. No lower bound: GPU DP divergence producing slightly fewer
+	// alignments is a known, accepted property of the kernel.
+	for (const MappingTestData* qd : getAllQueryData()) {
+		ScopedMemPool km;
+		chain_read_t read = createReadFromSeq(km, getQuerySeq(qd->query_index));
+		mm_reg1_t* regs[1] = {nullptr};
+		int n_regs[1] = {0};
+		runAlignPipeline(read, regs, n_regs, km);
+
+		const double ratio =
+		    static_cast<double>(n_regs[0]) /
+		    static_cast<double>(qd->n_expected_alignments);
+		EXPECT_LE(ratio, 1.02)
+		    << "T5: GPU alignment count (" << n_regs[0]
+		    << ") exceeds CPU baseline (" << qd->n_expected_alignments
+		    << ") by more than 2% on query " << qd->query_index
+		    << " of dataset " << tc.name
+		    << ". Possible bandwidth mismatch (AIOSS-5029) or false-positive inflation.";
+
+		freeAlignmentResults(regs[0], n_regs[0]);
 	}
 }
 
