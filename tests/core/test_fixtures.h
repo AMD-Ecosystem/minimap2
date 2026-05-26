@@ -382,6 +382,34 @@ class MapTestFixture : public ::testing::Test
      * Get query sequence by index.
      */
 	const mm_bseq1_t& getQuerySeq(int idx) const { return query_seqs[idx]; }
+
+	/**
+     * Get all MappingTestData entries that share the same query file as the
+     * current test case, filtered to those with a precomputed alignment
+     * baseline (n_expected_alignments > 0).
+     *
+     * The registry holds one MappingTestData per query in the JSON "queries"
+     * array, each with its own query_index and n_expected_alignments. This
+     * method returns all such entries so callers can assert per-read GPU
+     * alignment counts against their individual precomputed CPU baselines,
+     * rather than comparing against a single representative read's baseline.
+     *
+     * Empty for datasets whose JSON has only one query entry without
+     * alignment baselines (e.g. the small/sr test data).
+     */
+	std::vector<const MappingTestData*> getAllQueryData() const
+	{
+		const MappingTestData& current = getTestData();
+		std::vector<const MappingTestData*> result;
+		for (auto* td : getAllTestData()) {
+			if (td &&
+			    td->query_path == current.query_path &&
+			    td->n_expected_alignments > 0) {
+				result.push_back(td);
+			}
+		}
+		return result;
+	}
 };
 
 // ============================================================================
