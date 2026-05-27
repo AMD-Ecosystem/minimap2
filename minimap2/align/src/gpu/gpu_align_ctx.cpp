@@ -55,12 +55,14 @@ struct mm_gpu_align_ctx_s {
 	    : accums(n_threads, nullptr),
 	      mem_pool(nullptr), n_threads(n_threads)
 	{
-		if (hipDeviceGetDefaultMemPool(&mem_pool, 0) == hipSuccess) {
-			uint64_t threshold = UINT64_MAX;
-			hipMemPoolSetAttribute(mem_pool,
+		(void)hipDeviceGetDefaultMemPool(&mem_pool, 0);
+		derive_config(opt);
+
+		if (mem_pool) {
+			uint64_t threshold = (uint64_t)resolved_batch_max_mem;
+			(void)hipMemPoolSetAttribute(mem_pool,
 			    hipMemPoolAttrReleaseThreshold, &threshold);
 		}
-		derive_config(opt);
 	}
 
 	~mm_gpu_align_ctx_s()
@@ -99,7 +101,11 @@ private:
 		size_t total_vram = prop.totalGlobalMem;
 
 		if (resolved_batch_max_mem <= 0) {
-			int64_t per_thread = (int64_t)(total_vram * 0.85 / n_threads);
+			size_t free_mem = 0, total_mem = 0;
+			if (hipMemGetInfo(&free_mem, &total_mem) != hipSuccess)
+				free_mem = total_vram;
+			size_t usable = (free_mem < total_vram) ? free_mem : total_vram;
+			int64_t per_thread = (int64_t)(usable * 0.70 / n_threads);
 			const int64_t cap = 8LL * 1024 * 1024 * 1024;
 			const int64_t floor = 1LL * 1024 * 1024 * 1024;
 			if (per_thread > cap) per_thread = cap;
@@ -115,13 +121,16 @@ private:
 		if (resolved_flush_threshold <= 0)
 			resolved_flush_threshold = resolved_batch_max_align / 2;
 
+		size_t free_log = 0, total_log = 0;
+		(void)hipMemGetInfo(&free_log, &total_log);
 		mm_log_debug("[GPU align] auto-derived config: "
 		    "batch_max_mem={}MB, max_align={}, flush={} "
-		    "(VRAM={:.1f}GB, CUs={}, threads={})",
+		    "(VRAM={:.1f}GB, free={:.1f}GB, CUs={}, threads={})",
 		    (long long)(resolved_batch_max_mem / (1024 * 1024)),
 		    resolved_batch_max_align,
 		    resolved_flush_threshold,
 		    total_vram / (1024.0 * 1024 * 1024),
+		    free_log / (1024.0 * 1024 * 1024),
 		    n_cus, n_threads);
 	}
 };

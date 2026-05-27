@@ -513,18 +513,40 @@ static uint8_t* align_batch_alloc_seq(align_batch_t* batch, int len)
 	return ptr;
 }
 
+static void align_batch_cpu_fallback(const mm_mapopt_t* opt, align_batch_t* batch)
+{
+	int8_t mat[25];
+	ksw_gen_simple_mat(5, mat, opt->a, opt->b, opt->sc_ambi);
+
+	for (int i = 0; i < batch->n_tasks; i++) {
+		align_task_t* t = &batch->tasks[i];
+		memset(&t->ez, 0, sizeof(ksw_extz_t));
+		ksw_extd2_sse(NULL, t->qlen, t->qseq, t->tlen, t->tseq,
+		    5, mat, opt->q, opt->e, opt->q2, opt->e2,
+		    t->w, t->zdrop, t->end_bonus, t->flag, &t->ez);
+	}
+}
+
 int align_batch_execute(const mm_mapopt_t* opt, gpu_batch_t* gpu_batch, align_batch_t* batch)
 {
 	int n_tasks = batch->n_tasks;
-
-	(void)opt;
+	int gpu_failed = 0;
 
 	for (int i = 0; i < n_tasks; i++) {
 		align_task_t* t = &batch->tasks[i];
-		ksw_extd2_gpu_batch_add(gpu_batch, t->qlen, t->qseq, t->tlen, t->tseq,
+		int ret = ksw_extd2_gpu_batch_add(gpu_batch, t->qlen, t->qseq, t->tlen, t->tseq,
 		    t->w, t->end_bonus, t->zdrop, t->flag, &t->ez);
+		if (ret < 0) { gpu_failed = 1; break; }
 	}
-	ksw_extd2_gpu_batch_flush(gpu_batch);
+	if (!gpu_failed) {
+		int ret = ksw_extd2_gpu_batch_flush(gpu_batch);
+		if (ret < 0) gpu_failed = 1;
+	}
+
+	if (gpu_failed) {
+		mm_log_warn("[GPU align] GPU batch failed, falling back to CPU for {} tasks", n_tasks);
+		align_batch_cpu_fallback(opt, batch);
+	}
 
 	return n_tasks;
 }

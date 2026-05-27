@@ -90,10 +90,10 @@ mm_gpu_chain_ctx_t* mm_gpu_chain_ctx_create(const mm_mapopt_t* opt, int n_thread
 	 * gpu_batch_max_mem==0 means alignment will auto-derive; use the
 	 * compile-time default as a conservative reserve estimate. */
 	if (opt->flag & MM_F_GPU_ALIGN) {
-		size_t align_budget = (size_t)opt->gpu_batch_max_mem;
-		if (align_budget == 0)
-			align_budget = MM_GPU_BATCH_DEFAULT_MEM;
-		gpu_config.dev_mem_reserve = align_budget;
+		size_t align_per_thread = (size_t)opt->gpu_batch_max_mem;
+		if (align_per_thread == 0)
+			align_per_thread = MM_GPU_BATCH_DEFAULT_MEM;
+		gpu_config.dev_mem_reserve = align_per_thread * n_threads;
 	}
 
 	/* Misc is uploaded lazily on the first gpu_chain_submit (it depends on
