@@ -128,8 +128,9 @@ struct mm_gpu_align_ctx_s {
 
 			if (xnack_on)
 				mm_log_info("[GPU align] XNACK enabled — using "
-					    "reduced VRAM utilization ({:.0f}%)",
-				    util_frac * 100);
+					    "reduced VRAM utilization ({:.0f}% vs {:.0f}%)",
+				    util_frac * 100,
+				    MM_GPU_VRAM_UTIL_FRAC * 100);
 		}
 
 		if (resolved_batch_max_align <= 0) {
