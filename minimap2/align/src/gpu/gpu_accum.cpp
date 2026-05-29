@@ -541,7 +541,7 @@ static int gpu_try_range(gpu_batch_t* gpu_batch, align_batch_t* batch,
 	for (int i = start; i < end; i++) {
 		align_task_t* t = &batch->tasks[i];
 		int ret = ksw_extd2_gpu_batch_add(gpu_batch, t->qlen, t->qseq,
-		    t->tlen, t->tseq, t->w, t->end_bonus, t->zdrop,
+		    t->tlen, t->tseq, t->end_bonus,
 		    t->flag, &t->ez);
 		if (ret < 0) return batch_start;
 		if (ret == 1) batch_start = i;

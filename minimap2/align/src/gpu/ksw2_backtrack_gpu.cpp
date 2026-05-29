@@ -39,12 +39,12 @@ __global__ void ksw_backtrack_batch_kernel(
     const uint8_t* p,
     const int* off,
     const int* off_end,
-    const uint64_t* p_ps,
+    const uint32_t* p_ps,
     const uint32_t* off_ps,
     const ksw_extz_t* ez,
     const int* qlen,
     const int* tlen,
-    const int* w,
+    int w,
     int flag,
     int end_bonus,
     uint32_t* cigar_buf,
@@ -104,7 +104,7 @@ __global__ void ksw_backtrack_batch_kernel(
 
 	/* Compute n_col for this alignment (matches host computation) */
 	int ql = qlen[tid], tl = tlen[tid];
-	int w_tmp = w[tid];
+	int w_tmp = w;
 	if (w_tmp < 0) w_tmp = (tl > ql) ? tl : ql;
 	int n_col_ = (ql < tl) ? ql : tl;
 	n_col_ = ((n_col_ < w_tmp + 1 ? n_col_ : w_tmp + 1) + 15) / 16 + 1;
