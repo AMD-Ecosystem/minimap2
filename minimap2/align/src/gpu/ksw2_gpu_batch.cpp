@@ -50,7 +50,7 @@ __global__ void ksw_extd2_gpu_multialign(
     int8_t q, int8_t e, int8_t q2, int8_t e2,
     const int* w, int zdrop, int end_bonus, int flag,
     ksw_extz_t* ez,
-    const uint32_t* tlen_ps, const uint32_t* qlen_ps, const uint32_t* p_ps, const uint32_t* off_ps,
+    const uint32_t* tlen_ps, const uint32_t* qlen_ps, const uint64_t* p_ps, const uint32_t* off_ps,
     int8_t min_sc);
 
 /* External backtracking kernel declaration */
@@ -58,7 +58,7 @@ __global__ void ksw_backtrack_batch_kernel(
     const uint8_t* p,
     const int* off,
     const int* off_end,
-    const uint32_t* p_ps,
+    const uint64_t* p_ps,
     const uint32_t* off_ps,
     const ksw_extz_t* ez,
     const int* qlen,
@@ -72,25 +72,16 @@ __global__ void ksw_backtrack_batch_kernel(
     int* reach_end_out,
     int num_align);
 
-#define CHECK_HIP(x) \
-	do { \
-		hipError_t err_ = (x); \
-		if (err_ != hipSuccess) { \
-			mm_log_error("[GPU Batch] HIP error {} at {}:{}: {}", \
-			    (int)err_, __FILE__, __LINE__, hipGetErrorString(err_)); \
-			return -1; \
-		} \
-	} while (0)
+static inline bool hip_check_impl(hipError_t err, const char* file, int line, const char* function)
+{
+	if (err == hipSuccess) return true;
+	mm_logger_t* _lg = mm_tl_logger();
+	_lg->log_warn(_lg, file, line, function,
+	    mm_log_format("[GPU Batch] HIP error {}: {}", (int)err, hipGetErrorString(err)));
+	return false;
+}
 
-#define CHECK_HIP_VOID(x) \
-	do { \
-		hipError_t err_ = (x); \
-		if (err_ != hipSuccess) { \
-			mm_log_error("[GPU Batch] HIP error {} at {}:{}: {}", \
-			    (int)err_, __FILE__, __LINE__, hipGetErrorString(err_)); \
-			return; \
-		} \
-	} while (0)
+#define HIP_OK(x) hip_check_impl((x), __FILE__, __LINE__, __FUNCTION__)
 
 /**
  * Per-alignment task stored in the batch
@@ -125,7 +116,7 @@ struct gpu_batch_s {
 	hip_device_buf<int> w_d;
 	hip_device_buf<uint32_t> qlen_ps_d;
 	hip_device_buf<uint32_t> tlen_ps_d;
-	hip_device_buf<uint32_t> p_ps_d;
+	hip_device_buf<uint64_t> p_ps_d;
 	hip_device_buf<uint8_t> qseq_d;
 	hip_device_buf<uint8_t> tseq_d;
 	hip_device_buf<uint8_t> p_d;
@@ -135,9 +126,16 @@ struct gpu_batch_s {
 	hip_device_buf<int> off_r_d;
 	hip_device_buf<uint32_t> off_ps_d;
 
+	/* Persistent backtrack temporaries (reused across flushes) */
+	hip_device_buf<uint32_t> cigar_buf_d;
+	hip_device_buf<uint32_t> cigar_off_d;
+	hip_device_buf<int> n_cigar_d;
+	hip_device_buf<int> reach_end_d;
+
 	hip_pinned_buf<int> h_qlen, h_tlen, h_w;
 	hip_pinned_buf<uint32_t> h_qlen_ps, h_tlen_ps;
-	hip_pinned_buf<uint32_t> h_p_ps, h_off_ps;
+	hip_pinned_buf<uint64_t> h_p_ps;
+	hip_pinned_buf<uint32_t> h_off_ps;
 	hip_pinned_buf<ksw_extz_t> h_ez;
 	hip_pinned_buf<uint8_t> h_qseq, h_tseq;
 	hip_pinned_buf<uint8_t> h_p;
@@ -146,7 +144,7 @@ struct gpu_batch_s {
 	/* Pre-allocated per-flush vectors (reused across flushes) */
 	std::vector<uint32_t> qlen_rounded_v;
 	std::vector<uint32_t> tlen_rounded_v;
-	std::vector<uint32_t> p_rounded;
+	std::vector<uint64_t> p_rounded;
 	std::vector<uint32_t> off_v;
 	std::vector<uint32_t> cigar_max;
 	std::vector<uint32_t> cigar_offsets;
@@ -185,6 +183,10 @@ struct gpu_batch_s {
 		y2_d.bind(s, p);
 		off_r_d.bind(s, p);
 		off_ps_d.bind(s, p);
+		cigar_buf_d.bind(s, p);
+		cigar_off_d.bind(s, p);
+		n_cigar_d.bind(s, p);
+		reach_end_d.bind(s, p);
 	}
 };
 
@@ -210,6 +212,7 @@ static size_t estimate_alignment_memory(int qlen, int tlen, int w, int flag)
 	mem += 4 * sizeof(uint64_t); // prefix sums
 	if (!(flag & KSW_EZ_SCORE_ONLY)) {
 		mem += (qlen + tlen - 1) * 2 * sizeof(int); // off, off_end
+		mem += (uint64_t)(qlen + tlen) * sizeof(uint32_t); // CIGAR buffer
 	}
 
 	return mem;
@@ -242,7 +245,7 @@ gpu_batch_t* ksw_extd2_gpu_batch_init(size_t avail_mem, int max_alignments,
 	if (stream) {
 		batch->stream.adopt((hipStream_t)stream);
 	} else {
-		if (batch->stream.create() != hipSuccess)
+		if (!HIP_OK(batch->stream.create()))
 			return NULL;
 	}
 
@@ -262,31 +265,31 @@ gpu_batch_t* ksw_extd2_gpu_batch_init(size_t avail_mem, int max_alignments,
 	batch->n_cigar_host.reserve(ma);
 	batch->reach_end_host.reserve(ma);
 
-	if (batch->mat_d.grow(25) != hipSuccess ||
-	    batch->ez_d.grow(ma) != hipSuccess ||
-	    batch->qlen_d.grow(ma) != hipSuccess ||
-	    batch->tlen_d.grow(ma) != hipSuccess ||
-	    batch->w_d.grow(ma) != hipSuccess ||
-	    batch->qlen_ps_d.grow(ma) != hipSuccess ||
-	    batch->tlen_ps_d.grow(ma) != hipSuccess ||
-	    batch->p_ps_d.grow(ma) != hipSuccess)
+	if (!HIP_OK(batch->mat_d.grow(25)) ||
+	    !HIP_OK(batch->ez_d.grow(ma)) ||
+	    !HIP_OK(batch->qlen_d.grow(ma)) ||
+	    !HIP_OK(batch->tlen_d.grow(ma)) ||
+	    !HIP_OK(batch->w_d.grow(ma)) ||
+	    !HIP_OK(batch->qlen_ps_d.grow(ma)) ||
+	    !HIP_OK(batch->tlen_ps_d.grow(ma)) ||
+	    !HIP_OK(batch->p_ps_d.grow(ma)))
 		return NULL;
 
-	if (hipMemcpyAsync(batch->mat_d.get(), batch->mat, 25 * sizeof(int8_t),
-		hipMemcpyHostToDevice, batch->stream) != hipSuccess)
+	if (!HIP_OK(hipMemcpyAsync(batch->mat_d.get(), batch->mat, 25 * sizeof(int8_t),
+		hipMemcpyHostToDevice, batch->stream)))
 		return NULL;
 
-	if (batch->h_qlen.alloc(ma) != hipSuccess ||
-	    batch->h_tlen.alloc(ma) != hipSuccess ||
-	    batch->h_w.alloc(ma) != hipSuccess ||
-	    batch->h_qlen_ps.alloc(ma) != hipSuccess ||
-	    batch->h_tlen_ps.alloc(ma) != hipSuccess ||
-	    batch->h_p_ps.alloc(ma) != hipSuccess ||
-	    batch->h_off_ps.alloc(ma) != hipSuccess ||
-	    batch->h_ez.alloc(ma) != hipSuccess)
+	if (!HIP_OK(batch->h_qlen.alloc(ma)) ||
+	    !HIP_OK(batch->h_tlen.alloc(ma)) ||
+	    !HIP_OK(batch->h_w.alloc(ma)) ||
+	    !HIP_OK(batch->h_qlen_ps.alloc(ma)) ||
+	    !HIP_OK(batch->h_tlen_ps.alloc(ma)) ||
+	    !HIP_OK(batch->h_p_ps.alloc(ma)) ||
+	    !HIP_OK(batch->h_off_ps.alloc(ma)) ||
+	    !HIP_OK(batch->h_ez.alloc(ma)))
 		return NULL;
 
-	if (hipStreamSynchronize(batch->stream) != hipSuccess)
+	if (!HIP_OK(hipStreamSynchronize(batch->stream)))
 		return NULL;
 
 	return batch.release();
@@ -364,8 +367,8 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 	memset(tlen_rounded_ps, 0, num_align * sizeof(uint32_t));
 
 	batch->p_rounded.resize(num_align);
-	uint32_t* p_rounded_ps = batch->h_p_ps.get();
-	memset(p_rounded_ps, 0, num_align * sizeof(uint32_t));
+	uint64_t* p_rounded_ps = batch->h_p_ps.get();
+	memset(p_rounded_ps, 0, num_align * sizeof(uint64_t));
 
 	batch->off_v.resize(num_align);
 	uint32_t* off_ps = batch->h_off_ps.get();
@@ -389,9 +392,9 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 	uint64_t cumulative_qlen_padded = cumulative_qlen + KERNEL_PAD;
 	uint64_t cumulative_tlen_padded = cumulative_tlen + KERNEL_PAD;
 
-	if (batch->h_qseq.grow(cumulative_qlen) != hipSuccess)
+	if (!HIP_OK(batch->h_qseq.grow(cumulative_qlen)))
 		return -1;
-	if (batch->h_tseq.grow(cumulative_tlen) != hipSuccess)
+	if (!HIP_OK(batch->h_tseq.grow(cumulative_tlen)))
 		return -1;
 	uint8_t* contiguous_qseq = batch->h_qseq.get();
 	uint8_t* contiguous_tseq = batch->h_tseq.get();
@@ -418,7 +421,7 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 		if (wi < 0) wi = (tlen_v[i] > qlen_v[i]) ? tlen_v[i] : qlen_v[i];
 		int n_col_ = (qlen_v[i] < tlen_v[i]) ? qlen_v[i] : tlen_v[i];
 		n_col_ = ((n_col_ < wi + 1 ? n_col_ : wi + 1) + 15) / 16 + 1;
-		batch->p_rounded[i] = (uint32_t)(((uint64_t)(qlen_v[i] + tlen_v[i] - 1) * n_col_ + 1) * 16);
+		batch->p_rounded[i] = ((uint64_t)(qlen_v[i] + tlen_v[i] - 1) * n_col_ + 1) * 16;
 		batch->off_v[i] = qlen_v[i] + tlen_v[i] - 1;
 	}
 
@@ -435,94 +438,151 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 	}
 
 	hipStream_t stream = batch->stream.get();
-	hipError_t err;
+
+#ifdef DEBUG_PRINT
+	size_t pre_free = 0, pre_total = 0;
+	(void)hipMemGetInfo(&pre_free, &pre_total);
+	mm_log_debug("[GPU Batch] pre-flush: n_align={}, estimated_mem={:.1f}MB, "
+		     "budget={:.1f}MB, vram_free={:.1f}GB/{:.1f}GB",
+	    num_align,
+	    batch->current_mem / (1024.0 * 1024),
+	    batch->avail_mem / (1024.0 * 1024),
+	    pre_free / (1024.0 * 1024 * 1024),
+	    pre_total / (1024.0 * 1024 * 1024));
+#endif
 
 #define FAIL_FLUSH() \
 	do { \
+		(void)hipStreamSynchronize(stream); \
+		(void)hipGetLastError(); \
 		batch->tasks.clear(); \
 		batch->current_mem = 25 * sizeof(int8_t) + batch->max_alignments * sizeof(ksw_extz_t); \
 		return -1; \
 	} while (0)
 
-	if (batch->w_d.grow(num_align) != hipSuccess)
+#ifdef DEBUG_PRINT
+	{
+		static int flush_count = 0;
+		static void* oom_poison = nullptr;
+		/* Free any previous poison block so retry/next batch can succeed */
+		if (oom_poison) {
+			(void)hipFree(oom_poison);
+			oom_poison = nullptr;
+		}
+		const char* sim = getenv("MM_GPU_SIMULATE_OOM");
+		if (sim) {
+			int every_n = atoi(sim);
+			if (every_n > 0 && (++flush_count % every_n) == 0) {
+				/* Grab most free VRAM to pressure the allocator, then
+				 * force-fail.  Pool-async allocs would recycle cached pages
+				 * and survive even with 0 free VRAM, so we must also force
+				 * the FAIL_FLUSH to exercise the recovery path. */
+				size_t oom_free = 0, oom_total = 0;
+				(void)hipMemGetInfo(&oom_free, &oom_total);
+				size_t grab = oom_free > (64ULL << 20) ? oom_free - (64ULL << 20) : 0;
+				if (grab > 0)
+					(void)hipMalloc(&oom_poison, grab);
+				mm_log_warn("[GPU Batch] SIMULATED OOM on flush #{}: "
+					    "poisoned {:.1f}GB, free was {:.1f}GB, forcing FAIL_FLUSH",
+				    flush_count,
+				    grab / (1024.0 * 1024 * 1024),
+				    oom_free / (1024.0 * 1024 * 1024));
+				FAIL_FLUSH();
+			}
+		}
+	}
+#endif
+
+	if (!HIP_OK(batch->w_d.grow(num_align)))
 		FAIL_FLUSH();
 
-	if (batch->qseq_d.grow(cumulative_qlen_padded) != hipSuccess ||
-	    batch->tseq_d.grow(cumulative_tlen_padded) != hipSuccess)
+	if (!HIP_OK(batch->qseq_d.grow(cumulative_qlen_padded)) ||
+	    !HIP_OK(batch->tseq_d.grow(cumulative_tlen_padded)))
 		FAIL_FLUSH();
 
-	if (batch->u_d.grow(cumulative_tlen_padded) != hipSuccess ||
-	    batch->v_d.grow(cumulative_tlen_padded) != hipSuccess ||
-	    batch->x_d.grow(cumulative_tlen_padded) != hipSuccess ||
-	    batch->y_d.grow(cumulative_tlen_padded) != hipSuccess ||
-	    batch->x2_d.grow(cumulative_tlen_padded) != hipSuccess ||
-	    batch->y2_d.grow(cumulative_tlen_padded) != hipSuccess)
+	if (!HIP_OK(batch->u_d.grow(cumulative_tlen_padded)) ||
+	    !HIP_OK(batch->v_d.grow(cumulative_tlen_padded)) ||
+	    !HIP_OK(batch->x_d.grow(cumulative_tlen_padded)) ||
+	    !HIP_OK(batch->y_d.grow(cumulative_tlen_padded)) ||
+	    !HIP_OK(batch->x2_d.grow(cumulative_tlen_padded)) ||
+	    !HIP_OK(batch->y2_d.grow(cumulative_tlen_padded)))
 		FAIL_FLUSH();
 
-	if (batch->p_d.grow(cumulative_p) != hipSuccess ||
-	    batch->H_d.grow(cumulative_tlen_padded) != hipSuccess)
+	if (!HIP_OK(batch->p_d.grow(cumulative_p)) ||
+	    !HIP_OK(batch->H_d.grow(cumulative_tlen_padded)))
 		FAIL_FLUSH();
 
 	if (need_cigar) {
-		if (batch->off_ps_d.grow(num_align) != hipSuccess ||
-		    batch->off_d.grow(cumulative_off) != hipSuccess ||
-		    batch->off_r_d.grow(cumulative_off) != hipSuccess)
+		if (!HIP_OK(batch->off_ps_d.grow(num_align)) ||
+		    !HIP_OK(batch->off_d.grow(cumulative_off)) ||
+		    !HIP_OK(batch->off_r_d.grow(cumulative_off)))
 			FAIL_FLUSH();
 	}
 
+#ifdef DEBUG_PRINT
+	{
+		size_t alloc_free = 0, alloc_total = 0;
+		(void)hipMemGetInfo(&alloc_free, &alloc_total);
+		mm_log_debug("[GPU Batch] post-device-alloc: vram_free={:.1f}GB "
+			     "(consumed={:.1f}MB for DP buffers)",
+		    alloc_free / (1024.0 * 1024 * 1024),
+		    (pre_free - alloc_free) / (1024.0 * 1024));
+	}
+#endif
+
 	/* Zero ez_d and sequence buffers (data region + padding) */
-	err = hipMemsetAsync(batch->ez_d.get(), 0, num_align * sizeof(ksw_extz_t), stream);
-	if (err != hipSuccess) FAIL_FLUSH();
-	err = hipMemsetAsync(batch->qseq_d.get(), 0, cumulative_qlen_padded * sizeof(uint8_t), stream);
-	if (err != hipSuccess) FAIL_FLUSH();
-	err = hipMemsetAsync(batch->tseq_d.get(), 0, cumulative_tlen_padded * sizeof(uint8_t), stream);
-	if (err != hipSuccess) FAIL_FLUSH();
+	if (!HIP_OK(hipMemsetAsync(batch->ez_d.get(), 0, num_align * sizeof(ksw_extz_t), stream)))
+		FAIL_FLUSH();
+	if (!HIP_OK(hipMemsetAsync(batch->qseq_d.get(), 0, cumulative_qlen_padded * sizeof(uint8_t), stream)))
+		FAIL_FLUSH();
+	if (!HIP_OK(hipMemsetAsync(batch->tseq_d.get(), 0, cumulative_tlen_padded * sizeof(uint8_t), stream)))
+		FAIL_FLUSH();
 
 	/* Only zero the KERNEL_PAD tail for scratch buffers — kernel overwrites the data region */
-	err = hipMemsetAsync(batch->u_d.get() + cumulative_tlen, 0, KERNEL_PAD * sizeof(int8_t), stream);
-	if (err != hipSuccess) FAIL_FLUSH();
-	err = hipMemsetAsync(batch->v_d.get() + cumulative_tlen, 0, KERNEL_PAD * sizeof(int8_t), stream);
-	if (err != hipSuccess) FAIL_FLUSH();
-	err = hipMemsetAsync(batch->x_d.get() + cumulative_tlen, 0, KERNEL_PAD * sizeof(int8_t), stream);
-	if (err != hipSuccess) FAIL_FLUSH();
-	err = hipMemsetAsync(batch->y_d.get() + cumulative_tlen, 0, KERNEL_PAD * sizeof(int8_t), stream);
-	if (err != hipSuccess) FAIL_FLUSH();
-	err = hipMemsetAsync(batch->x2_d.get() + cumulative_tlen, 0, KERNEL_PAD * sizeof(int8_t), stream);
-	if (err != hipSuccess) FAIL_FLUSH();
-	err = hipMemsetAsync(batch->y2_d.get() + cumulative_tlen, 0, KERNEL_PAD * sizeof(int8_t), stream);
-	if (err != hipSuccess) FAIL_FLUSH();
-	err = hipMemsetAsync(batch->H_d.get() + cumulative_tlen, 0, KERNEL_PAD * sizeof(int32_t), stream);
-	if (err != hipSuccess) FAIL_FLUSH();
-	err = hipMemsetAsync(batch->p_d.get() + (cumulative_p - KERNEL_PAD), 0, KERNEL_PAD * sizeof(uint8_t), stream);
-	if (err != hipSuccess) FAIL_FLUSH();
+	if (!HIP_OK(hipMemsetAsync(batch->u_d.get() + cumulative_tlen, 0, KERNEL_PAD * sizeof(int8_t), stream)))
+		FAIL_FLUSH();
+	if (!HIP_OK(hipMemsetAsync(batch->v_d.get() + cumulative_tlen, 0, KERNEL_PAD * sizeof(int8_t), stream)))
+		FAIL_FLUSH();
+	if (!HIP_OK(hipMemsetAsync(batch->x_d.get() + cumulative_tlen, 0, KERNEL_PAD * sizeof(int8_t), stream)))
+		FAIL_FLUSH();
+	if (!HIP_OK(hipMemsetAsync(batch->y_d.get() + cumulative_tlen, 0, KERNEL_PAD * sizeof(int8_t), stream)))
+		FAIL_FLUSH();
+	if (!HIP_OK(hipMemsetAsync(batch->x2_d.get() + cumulative_tlen, 0, KERNEL_PAD * sizeof(int8_t), stream)))
+		FAIL_FLUSH();
+	if (!HIP_OK(hipMemsetAsync(batch->y2_d.get() + cumulative_tlen, 0, KERNEL_PAD * sizeof(int8_t), stream)))
+		FAIL_FLUSH();
+	if (!HIP_OK(hipMemsetAsync(batch->H_d.get() + cumulative_tlen, 0, KERNEL_PAD * sizeof(int32_t), stream)))
+		FAIL_FLUSH();
+	if (!HIP_OK(hipMemsetAsync(batch->p_d.get() + (cumulative_p - KERNEL_PAD), 0, KERNEL_PAD * sizeof(uint8_t), stream)))
+		FAIL_FLUSH();
 
 	if (need_cigar) {
-		err = hipMemsetAsync(batch->off_d.get(), 0, cumulative_off * sizeof(int), stream);
-		if (err != hipSuccess) FAIL_FLUSH();
-		err = hipMemsetAsync(batch->off_r_d.get(), 0, cumulative_off * sizeof(int), stream);
-		if (err != hipSuccess) FAIL_FLUSH();
+		if (!HIP_OK(hipMemsetAsync(batch->off_d.get(), 0, cumulative_off * sizeof(int), stream)))
+			FAIL_FLUSH();
+		if (!HIP_OK(hipMemsetAsync(batch->off_r_d.get(), 0, cumulative_off * sizeof(int), stream)))
+			FAIL_FLUSH();
 	}
 
-	err = hipMemcpyAsync(batch->qseq_d.get(), contiguous_qseq, cumulative_qlen * sizeof(uint8_t), hipMemcpyHostToDevice, stream);
-	if (err != hipSuccess) FAIL_FLUSH();
-	err = hipMemcpyAsync(batch->tseq_d.get(), contiguous_tseq, cumulative_tlen * sizeof(uint8_t), hipMemcpyHostToDevice, stream);
-	if (err != hipSuccess) FAIL_FLUSH();
-	err = hipMemcpyAsync(batch->qlen_d.get(), qlen_v, num_align * sizeof(int), hipMemcpyHostToDevice, stream);
-	if (err != hipSuccess) FAIL_FLUSH();
-	err = hipMemcpyAsync(batch->tlen_d.get(), tlen_v, num_align * sizeof(int), hipMemcpyHostToDevice, stream);
-	if (err != hipSuccess) FAIL_FLUSH();
-	err = hipMemcpyAsync(batch->w_d.get(), w_v, num_align * sizeof(int), hipMemcpyHostToDevice, stream);
-	if (err != hipSuccess) FAIL_FLUSH();
-	err = hipMemcpyAsync(batch->qlen_ps_d.get(), qlen_rounded_ps, num_align * sizeof(uint32_t), hipMemcpyHostToDevice, stream);
-	if (err != hipSuccess) FAIL_FLUSH();
-	err = hipMemcpyAsync(batch->tlen_ps_d.get(), tlen_rounded_ps, num_align * sizeof(uint32_t), hipMemcpyHostToDevice, stream);
-	if (err != hipSuccess) FAIL_FLUSH();
-	err = hipMemcpyAsync(batch->p_ps_d.get(), p_rounded_ps, num_align * sizeof(uint32_t), hipMemcpyHostToDevice, stream);
-	if (err != hipSuccess) FAIL_FLUSH();
+	if (!HIP_OK(hipMemcpyAsync(batch->qseq_d.get(), contiguous_qseq, cumulative_qlen * sizeof(uint8_t), hipMemcpyHostToDevice, stream)))
+		FAIL_FLUSH();
+	if (!HIP_OK(hipMemcpyAsync(batch->tseq_d.get(), contiguous_tseq, cumulative_tlen * sizeof(uint8_t), hipMemcpyHostToDevice, stream)))
+		FAIL_FLUSH();
+	if (!HIP_OK(hipMemcpyAsync(batch->qlen_d.get(), qlen_v, num_align * sizeof(int), hipMemcpyHostToDevice, stream)))
+		FAIL_FLUSH();
+	if (!HIP_OK(hipMemcpyAsync(batch->tlen_d.get(), tlen_v, num_align * sizeof(int), hipMemcpyHostToDevice, stream)))
+		FAIL_FLUSH();
+	if (!HIP_OK(hipMemcpyAsync(batch->w_d.get(), w_v, num_align * sizeof(int), hipMemcpyHostToDevice, stream)))
+		FAIL_FLUSH();
+	if (!HIP_OK(hipMemcpyAsync(batch->qlen_ps_d.get(), qlen_rounded_ps, num_align * sizeof(uint32_t), hipMemcpyHostToDevice, stream)))
+		FAIL_FLUSH();
+	if (!HIP_OK(hipMemcpyAsync(batch->tlen_ps_d.get(), tlen_rounded_ps, num_align * sizeof(uint32_t), hipMemcpyHostToDevice, stream)))
+		FAIL_FLUSH();
+	if (!HIP_OK(hipMemcpyAsync(batch->p_ps_d.get(), p_rounded_ps, num_align * sizeof(uint64_t), hipMemcpyHostToDevice, stream)))
+		FAIL_FLUSH();
 
 	if (need_cigar) {
-		err = hipMemcpyAsync(batch->off_ps_d.get(), off_ps, num_align * sizeof(uint32_t), hipMemcpyHostToDevice, stream);
-		if (err != hipSuccess) FAIL_FLUSH();
+		if (!HIP_OK(hipMemcpyAsync(batch->off_ps_d.get(), off_ps, num_align * sizeof(uint32_t), hipMemcpyHostToDevice, stream)))
+			FAIL_FLUSH();
 	}
 
 	/* Launch batched kernel */
@@ -546,11 +606,8 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 		    batch->p_ps_d.get(), batch->off_ps_d.get(),
 		    min_sc);
 
-		err = hipGetLastError();
-		if (err != hipSuccess) {
-			mm_log_error("[GPU Batch] kernel launch failed: {}", hipGetErrorString(err));
+		if (!HIP_OK(hipGetLastError()))
 			FAIL_FLUSH();
-		}
 	}
 
 	/* Copy results back */
@@ -564,20 +621,24 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 		std::partial_sum(batch->cigar_max.begin(), batch->cigar_max.end(), batch->cigar_offsets.begin() + 1);
 		uint64_t total_cigar_buf = batch->cigar_offsets[num_align];
 
-		hip_device_buf<uint32_t> cigar_buf_d, cigar_off_d;
-		hip_device_buf<int> n_cigar_d, reach_end_d;
-		cigar_buf_d.bind(stream, batch->mem_pool);
-		cigar_off_d.bind(stream, batch->mem_pool);
-		n_cigar_d.bind(stream, batch->mem_pool);
-		reach_end_d.bind(stream, batch->mem_pool);
-
-		if (cigar_buf_d.grow(total_cigar_buf) != hipSuccess ||
-		    cigar_off_d.grow(num_align + 1) != hipSuccess ||
-		    n_cigar_d.grow(num_align) != hipSuccess ||
-		    reach_end_d.grow(num_align) != hipSuccess)
+		if (!HIP_OK(batch->cigar_buf_d.grow(total_cigar_buf)) ||
+		    !HIP_OK(batch->cigar_off_d.grow(num_align + 1)) ||
+		    !HIP_OK(batch->n_cigar_d.grow(num_align)) ||
+		    !HIP_OK(batch->reach_end_d.grow(num_align)))
 			FAIL_FLUSH();
 
-		hipMemcpyAsync(cigar_off_d.get(), batch->cigar_offsets.data(), (num_align + 1) * sizeof(uint32_t), hipMemcpyHostToDevice, stream);
+#ifdef DEBUG_PRINT
+		{
+			size_t bt_free = 0, bt_total = 0;
+			(void)hipMemGetInfo(&bt_free, &bt_total);
+			mm_log_debug("[GPU Batch] post-backtrack-alloc: "
+				     "cigar_buf={}MB, vram_free={:.1f}GB",
+			    total_cigar_buf * sizeof(uint32_t) / (1024 * 1024),
+			    bt_free / (1024.0 * 1024 * 1024));
+		}
+#endif
+
+		hipMemcpyAsync(batch->cigar_off_d.get(), batch->cigar_offsets.data(), (num_align + 1) * sizeof(uint32_t), hipMemcpyHostToDevice, stream);
 
 		{
 			int bt_threads = 256;
@@ -589,15 +650,12 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 			    batch->qlen_d.get(), batch->tlen_d.get(),
 			    batch->w_d.get(),
 			    unified_flag, unified_end_bonus,
-			    cigar_buf_d.get(), cigar_off_d.get(),
-			    n_cigar_d.get(), reach_end_d.get(),
+			    batch->cigar_buf_d.get(), batch->cigar_off_d.get(),
+			    batch->n_cigar_d.get(), batch->reach_end_d.get(),
 			    num_align);
 
-			err = hipGetLastError();
-			if (err != hipSuccess) {
-				mm_log_error("[GPU Batch] backtrack kernel launch failed: {}", hipGetErrorString(err));
+			if (!HIP_OK(hipGetLastError()))
 				FAIL_FLUSH();
-			}
 		}
 
 		hipMemcpyAsync(ez_v, batch->ez_d.get(), num_align * sizeof(ksw_extz_t), hipMemcpyDeviceToHost, stream);
@@ -605,11 +663,13 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 		batch->n_cigar_host.resize(num_align);
 		batch->reach_end_host.resize(num_align);
 
-		hipMemcpyAsync(batch->n_cigar_host.data(), n_cigar_d.get(), num_align * sizeof(int), hipMemcpyDeviceToHost, stream);
-		hipMemcpyAsync(batch->reach_end_host.data(), reach_end_d.get(), num_align * sizeof(int), hipMemcpyDeviceToHost, stream);
+		hipMemcpyAsync(batch->n_cigar_host.data(), batch->n_cigar_d.get(), num_align * sizeof(int), hipMemcpyDeviceToHost, stream);
+		hipMemcpyAsync(batch->reach_end_host.data(), batch->reach_end_d.get(), num_align * sizeof(int), hipMemcpyDeviceToHost, stream);
 
 		batch->cigar_host.grow(total_cigar_buf);
-		hipMemcpyAsync(batch->cigar_host.get(), cigar_buf_d.get(), total_cigar_buf * sizeof(uint32_t), hipMemcpyDeviceToHost, stream);
+		if (!batch->cigar_host.get())
+			FAIL_FLUSH();
+		hipMemcpyAsync(batch->cigar_host.get(), batch->cigar_buf_d.get(), total_cigar_buf * sizeof(uint32_t), hipMemcpyDeviceToHost, stream);
 
 		hipStreamSynchronize(stream);
 
@@ -664,6 +724,16 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 			ez->cigar = NULL;
 		}
 	}
+
+#ifdef DEBUG_PRINT
+	{
+		size_t post_free = 0, post_total = 0;
+		(void)hipMemGetInfo(&post_free, &post_total);
+		mm_log_debug("[GPU Batch] post-flush-cleanup: vram_free={:.1f}GB "
+			     "(reclaimed after temporaries released)",
+		    post_free / (1024.0 * 1024 * 1024));
+	}
+#endif
 
 	int result = (int)num_align;
 	batch->tasks.clear();

@@ -87,12 +87,23 @@ mm_gpu_chain_ctx_t* mm_gpu_chain_ctx_create(const mm_mapopt_t* opt, int n_thread
 
 	/* When GPU alignment is also enabled, reserve its VRAM budget so the
 	 * chaining auto-detect does not over-allocate device memory.
-	 * gpu_batch_max_mem==0 means alignment will auto-derive; use the
-	 * compile-time default as a conservative reserve estimate. */
+	 * gpu_batch_max_mem==0 means alignment will auto-derive; predict its
+	 * budget using the same formula (option.h constants). */
 	if (opt->flag & MM_F_GPU_ALIGN) {
 		size_t align_per_thread = (size_t)opt->gpu_batch_max_mem;
-		if (align_per_thread == 0)
-			align_per_thread = MM_GPU_BATCH_DEFAULT_MEM;
+		if (align_per_thread == 0) {
+			size_t free_vram = gpu_query_free_vram();
+			if (free_vram > 0) {
+				int64_t budget = (int64_t)(free_vram * MM_GPU_VRAM_UTIL_FRAC / n_threads);
+				if (budget < MM_GPU_VRAM_BUDGET_FLOOR)
+					budget = MM_GPU_VRAM_BUDGET_FLOOR;
+				if (budget > MM_GPU_BATCH_MAX_MEM_CAP)
+					budget = MM_GPU_BATCH_MAX_MEM_CAP;
+				align_per_thread = (size_t)budget;
+			} else {
+				align_per_thread = (size_t)MM_GPU_VRAM_BUDGET_FLOOR;
+			}
+		}
 		gpu_config.dev_mem_reserve = align_per_thread * n_threads;
 	}
 

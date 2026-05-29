@@ -121,6 +121,9 @@ size_t gpu_chain_ctx_target_batch_anchors(const gpu_chain_ctx_t* ctx); // Return
 int gpu_chain_ctx_n_workers(const gpu_chain_ctx_t* ctx);
 int gpu_chain_ctx_n_threads(const gpu_chain_ctx_t* ctx);
 
+/* Query current free VRAM (bytes). Returns 0 on failure. */
+size_t gpu_query_free_vram(void);
+
 #ifdef __cplusplus
 }
 #endif
