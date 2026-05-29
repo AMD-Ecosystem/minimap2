@@ -658,6 +658,9 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 				FAIL_FLUSH();
 		}
 
+		/* Post-kernel D2H copies are intentionally unwrapped: if the kernel
+		 * or any prior async op failed, these enqueue calls will also fail,
+		 * and hipStreamSynchronize below will surface the first error. */
 		hipMemcpyAsync(ez_v, batch->ez_d.get(), num_align * sizeof(ksw_extz_t), hipMemcpyDeviceToHost, stream);
 
 		batch->n_cigar_host.resize(num_align);
