@@ -45,6 +45,7 @@
 struct mm_gpu_align_ctx_s {
 	std::vector<gpu_align_accum_t*> accums;
 	hipMemPool_t mem_pool;
+	bool owns_pool;
 	int n_threads;
 
 	int64_t resolved_batch_max_mem;
@@ -53,9 +54,18 @@ struct mm_gpu_align_ctx_s {
 
 	explicit mm_gpu_align_ctx_s(int n_threads, const mm_mapopt_t* opt)
 	    : accums(n_threads, nullptr),
-	      mem_pool(nullptr), n_threads(n_threads)
+	      mem_pool(nullptr), owns_pool(false), n_threads(n_threads)
 	{
-		(void)hipDeviceGetDefaultMemPool(&mem_pool, 0);
+		hipMemPoolProps props = {};
+		props.allocType = hipMemAllocationTypePinned;
+		props.location.id = 0;
+		props.location.type = hipMemLocationTypeDevice;
+		if (hipMemPoolCreate(&mem_pool, &props) == hipSuccess) {
+			owns_pool = true;
+		} else {
+			(void)hipDeviceGetDefaultMemPool(&mem_pool, 0);
+			owns_pool = false;
+		}
 		derive_config(opt);
 
 		if (mem_pool) {
@@ -70,6 +80,9 @@ struct mm_gpu_align_ctx_s {
 		for (int i = 0; i < n_threads; i++) {
 			if (accums[i]) mm_gpu_accum_destroy(accums[i]);
 		}
+		(void)hipDeviceSynchronize();
+		if (owns_pool && mem_pool)
+			(void)hipMemPoolDestroy(mem_pool);
 	}
 
       private:
