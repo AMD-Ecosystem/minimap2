@@ -42,6 +42,15 @@
 #include "mm_log.h"
 #include "option.h"
 
+static inline bool hip_ok_impl(hipError_t err, const char* file, int line, const char* func)
+{
+	if (err == hipSuccess) return true;
+	mm_log_error("[GPU align] HIP error {} ({}) at {}:{}:{}", (int)err,
+	    hipGetErrorString(err), file, line, func);
+	return false;
+}
+#define HIP_OK(x) hip_ok_impl((x), __FILE__, __LINE__, __FUNCTION__)
+
 struct mm_gpu_align_ctx_s {
 	std::vector<gpu_align_accum_t*> accums;
 	hipMemPool_t mem_pool;
@@ -60,29 +69,40 @@ struct mm_gpu_align_ctx_s {
 		props.allocType = hipMemAllocationTypePinned;
 		props.location.id = 0;
 		props.location.type = hipMemLocationTypeDevice;
-		if (hipMemPoolCreate(&mem_pool, &props) == hipSuccess) {
+		if (HIP_OK(hipMemPoolCreate(&mem_pool, &props))) {
 			owns_pool = true;
+			mm_log_info("[GPU align] created dedicated mem pool {:p}", (void*)mem_pool);
 		} else {
-			(void)hipDeviceGetDefaultMemPool(&mem_pool, 0);
+			HIP_OK(hipDeviceGetDefaultMemPool(&mem_pool, 0));
 			owns_pool = false;
+			mm_log_warn("[GPU align] fell back to default pool {:p}", (void*)mem_pool);
 		}
 		derive_config(opt);
 
 		if (mem_pool) {
 			uint64_t threshold = 0;
-			(void)hipMemPoolSetAttribute(mem_pool,
-			    hipMemPoolAttrReleaseThreshold, &threshold);
+			HIP_OK(hipMemPoolSetAttribute(mem_pool,
+			    hipMemPoolAttrReleaseThreshold, &threshold));
 		}
 	}
 
 	~mm_gpu_align_ctx_s()
 	{
+		mm_log_info("[GPU align] destroying ctx: {} accums, pool={:p} owns={}",
+		    n_threads, (void*)mem_pool, owns_pool);
 		for (int i = 0; i < n_threads; i++) {
-			if (accums[i]) mm_gpu_accum_destroy(accums[i]);
+			if (accums[i]) {
+				mm_log_debug("[GPU align] destroying accum[{}]", i);
+				mm_gpu_accum_destroy(accums[i]);
+			}
 		}
-		(void)hipDeviceSynchronize();
-		if (owns_pool && mem_pool)
-			(void)hipMemPoolDestroy(mem_pool);
+		mm_log_info("[GPU align] all accums destroyed, calling hipDeviceSynchronize");
+		HIP_OK(hipDeviceSynchronize());
+		if (owns_pool && mem_pool) {
+			mm_log_info("[GPU align] destroying dedicated pool {:p}", (void*)mem_pool);
+			HIP_OK(hipMemPoolDestroy(mem_pool));
+		}
+		mm_log_info("[GPU align] ctx destroyed");
 	}
 
       private:

@@ -291,10 +291,17 @@ void plmem_malloc_device_mem(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev_mem, 
 void plmem_free_device_mem(deviceMemPtr* dev_mem, cudaStream_t stream)
 {
 	if (dev_mem->dev_base) {
+		hipError_t err;
 		if (stream) {
-			cudaFreeAsync(dev_mem->dev_base, stream);
+			err = cudaFreeAsync(dev_mem->dev_base, stream);
+			if (err != hipSuccess)
+				mm_log_error("[gpu-chain] cudaFreeAsync({:p}, {:p}) failed: {} ({})",
+				    dev_mem->dev_base, (void*)stream, (int)err, hipGetErrorString(err));
 		} else {
-			cudaFree(dev_mem->dev_base);
+			err = cudaFree(dev_mem->dev_base);
+			if (err != hipSuccess)
+				mm_log_error("[gpu-chain] cudaFree({:p}) failed: {} ({})",
+				    dev_mem->dev_base, (int)err, hipGetErrorString(err));
 		}
 		dev_mem->dev_base = NULL;
 	}
@@ -1117,15 +1124,27 @@ void plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 void plmem_stream_cleanup(gpu_chain_ctx_t* ctx)
 {
 	if (ctx == NULL || ctx->n_workers == 0) return;
+	mm_log_debug("[gpu-chain] stream_cleanup: {} workers", ctx->n_workers);
 	for (int i = 0; i < ctx->n_workers; i++) {
 		gpu_worker_t* w = &ctx->workers[i];
-		// Enqueue async free while stream is still alive, then sync+destroy.
+		mm_log_debug("[gpu-chain] cleanup worker[{}]: stream={:p} dev_base={:p}",
+		    i, (void*)w->cudastream, w->dev_mem.dev_base);
 		plmem_free_device_mem(&w->dev_mem, w->cudastream);
-		cudaStreamSynchronize(w->cudastream);
-		cudaStreamDestroy(w->cudastream);
+		hipError_t err;
+		err = cudaStreamSynchronize(w->cudastream);
+		if (err != hipSuccess)
+			mm_log_error("[gpu-chain] cudaStreamSynchronize worker[{}] failed: {} ({})",
+			    i, (int)err, hipGetErrorString(err));
+		err = cudaStreamDestroy(w->cudastream);
+		if (err != hipSuccess)
+			mm_log_error("[gpu-chain] cudaStreamDestroy worker[{}] failed: {} ({})",
+			    i, (int)err, hipGetErrorString(err));
 		cudaCheck();
 		if (w->staging_raw) {
-			cudaFreeHost(w->staging_raw);
+			err = cudaFreeHost(w->staging_raw);
+			if (err != hipSuccess)
+				mm_log_error("[gpu-chain] cudaFreeHost worker[{}] staging failed: {} ({})",
+				    i, (int)err, hipGetErrorString(err));
 			w->staging_raw = NULL;
 		}
 		for (int j = 0; j < ctx->score_config.micro_batch; j++) {
@@ -1133,6 +1152,7 @@ void plmem_stream_cleanup(gpu_chain_ctx_t* ctx)
 		}
 		plmem_free_long_mem(&w->long_mem);
 	}
+	mm_log_debug("[gpu-chain] all workers cleaned up");
 	delete[] ctx->workers;
 	delete[] ctx->thread_worker_map;
 	delete[] ctx->free_stack;

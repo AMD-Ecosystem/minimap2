@@ -674,7 +674,8 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 			FAIL_FLUSH();
 		hipMemcpyAsync(batch->cigar_host.get(), batch->cigar_buf_d.get(), total_cigar_buf * sizeof(uint32_t), hipMemcpyDeviceToHost, stream);
 
-		hipStreamSynchronize(stream);
+		if (!HIP_OK(hipStreamSynchronize(stream)))
+			FAIL_FLUSH();
 
 		for (uint32_t i = 0; i < num_align; i++) {
 			ksw_extz_t* ez = batch->tasks[i].ez;
@@ -707,7 +708,8 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 
 	} else {
 		hipMemcpyAsync(ez_v, batch->ez_d.get(), num_align * sizeof(ksw_extz_t), hipMemcpyDeviceToHost, stream);
-		hipStreamSynchronize(stream);
+		if (!HIP_OK(hipStreamSynchronize(stream)))
+			FAIL_FLUSH();
 		for (uint32_t i = 0; i < num_align; i++) {
 			ksw_extz_t* ez = batch->tasks[i].ez;
 			ksw_extz_t* ez_gpu = &ez_v[i];
