@@ -59,7 +59,7 @@ struct mm_gpu_align_ctx_s {
 		derive_config(opt);
 
 		if (mem_pool) {
-			uint64_t threshold = UINT64_MAX;
+			uint64_t threshold = 0;
 			(void)hipMemPoolSetAttribute(mem_pool,
 			    hipMemPoolAttrReleaseThreshold, &threshold);
 		}
