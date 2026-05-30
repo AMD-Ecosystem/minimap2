@@ -265,7 +265,8 @@ def run_mode(
     env = os.environ.copy()
     gpu_label = ""
     if gpu_id is not None:
-        env["HIP_VISIBLE_DEVICES"] = str(gpu_id)
+        if "HIP_VISIBLE_DEVICES" not in os.environ:
+            env["HIP_VISIBLE_DEVICES"] = str(gpu_id)
         gpu_label = f"  [GPU {gpu_id}]"
 
     print(f"{gpu_label}  Command: {' '.join(cmd)}")
@@ -289,10 +290,10 @@ def run_mode(
 # ─────────────────────────────────────────────────────────────────────────────
 
 def print_summary(results: Dict[str, Optional[dict]], modes: List[Mode]):
-    """Print a side-by-side comparison table."""
+    """Print a transposed comparison table (modes as rows, stages as columns)."""
     print_header("DATA GENERATION SUMMARY")
 
-    # Use the first mode (multi-threaded CPU) as baseline
+    # Use the first mode as baseline
     baseline_name = modes[0].name if modes else ""
     baseline = results.get(baseline_name)
     baseline_wall = baseline.get("wall_time_sec", 0) if baseline else 0
@@ -305,60 +306,54 @@ def print_summary(results: Dict[str, Optional[dict]], modes: List[Mode]):
                 if sn not in stage_names:
                     stage_names.append(sn)
 
-    # ── Header row ──
-    name_w = 20
-    col_w = 16
-    hdr = f"{'':>{name_w}}"
+    # Column widths
+    name_w = 22
+    col_w = 12
+
+    # ── Header row: mode | stage1 | stage2 | ... | wall | speedup ──
+    cols = stage_names + ["wall_time"]
+    if baseline_wall > 0:
+        cols.append("speedup")
+    hdr = f"{'mode':<{name_w}}"
     sep = f"{'─' * name_w}"
-    for m in modes:
-        if m.name in results:
-            hdr += f" | {m.name:^{col_w}}"
-            sep += f"-+-{'─' * col_w}"
+    for c in cols:
+        hdr += f" | {c:>{col_w}}"
+        sep += f"-+-{'─' * col_w}"
     print(hdr)
     print(sep)
 
-    # ── Per-stage rows ──
-    for sn in stage_names:
-        row = f"{sn:>{name_w}}"
-        for m in modes:
-            avg = results.get(m.name)
-            if avg and sn in avg.get("stages", {}):
+    # ── One row per mode ──
+    for m in modes:
+        avg = results.get(m.name)
+        if avg is None:
+            row = f"{m.name:<{name_w}}"
+            for _ in cols:
+                row += f" | {'FAIL':>{col_w}}"
+            print(f"{Colors.RED}{row}{Colors.NC}")
+            continue
+
+        row = f"{m.name:<{name_w}}"
+        for sn in stage_names:
+            if sn in avg.get("stages", {}):
                 val = avg["stages"][sn].get("sum_sec", 0)
-                row += f" | {val:>{col_w}.4f}"
+                row += f" | {val:>{col_w}.2f}"
             else:
                 row += f" | {'N/A':>{col_w}}"
+
+        wall = avg.get("wall_time_sec", 0)
+        row += f" | {wall:>{col_w}.2f}"
+
+        if baseline_wall > 0:
+            if wall > 0:
+                speedup = baseline_wall / wall
+                color = Colors.GREEN if speedup >= 1.0 else Colors.YELLOW
+                row += f" | {color}{speedup:>{col_w}.2f}x{Colors.NC}"
+            else:
+                row += f" | {'N/A':>{col_w}}"
+
         print(row)
 
     print(sep)
-
-    # ── Wall time ──
-    row = f"{'wall_time':>{name_w}}"
-    for m in modes:
-        avg = results.get(m.name)
-        if avg:
-            val = avg.get("wall_time_sec", 0)
-            row += f" | {val:>{col_w}.4f}"
-        else:
-            row += f" | {'N/A':>{col_w}}"
-    print(row)
-
-    # ── Speedup vs baseline ──
-    if baseline_wall > 0:
-        row = f"{'speedup vs ' + baseline_name:>{name_w}}"
-        for m in modes:
-            avg = results.get(m.name)
-            if avg:
-                wall = avg.get("wall_time_sec", 0)
-                if wall > 0:
-                    speedup = baseline_wall / wall
-                    color = Colors.GREEN if speedup >= 1.0 else Colors.YELLOW
-                    row += f" | {color}{speedup:>{col_w}.2f}x{Colors.NC}"
-                else:
-                    row += f" | {'N/A':>{col_w}}"
-            else:
-                row += f" | {'FAIL':>{col_w}}"
-        print(row)
-
     print()
 
 

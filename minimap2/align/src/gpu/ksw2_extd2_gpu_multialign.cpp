@@ -182,7 +182,7 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
     ksw_extz_t* __restrict__ const ez_d,
     const uint32_t* __restrict__ const tlen_ps_d,
     const uint32_t* __restrict__ const qlen_ps_d,
-    const uint32_t* __restrict__ const p_ps_d,
+    const uint64_t* __restrict__ const p_ps_d,
     const uint32_t* __restrict__ const off_ps_d,
     const int8_t min_sc)
 {
@@ -192,7 +192,7 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 
 	const uint32_t offset_t_ps = tlen_ps_d[bid];
 	const uint32_t offset_q_ps = qlen_ps_d[bid];
-	const uint32_t offset_p_ps = p_ps_d[bid];
+	const uint64_t offset_p_ps = p_ps_d[bid];
 	const uint32_t offset_o_ps = !(flag & KSW_EZ_SCORE_ONLY) ? off_ps_d[bid] : 0;
 
 	const int qlen = qlen_d[bid];

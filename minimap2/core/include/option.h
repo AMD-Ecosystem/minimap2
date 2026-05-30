@@ -37,6 +37,14 @@
 #define MM_GPU_FLUSH_THRESHOLD_DEFAULT 8192
 #define MM_GPU_BATCH_MAX_ALIGNMENTS_DEFAULT 16384
 #define MM_GPU_BATCH_DEFAULT_MEM (4LL * 1024 * 1024 * 1024)
+#define MM_GPU_BATCH_MAX_MEM_CAP (4LL * 1024 * 1024 * 1024) /* hard cap per-thread batch mem */
+
+/* GPU VRAM budget formula constants (used by both chain and align).
+ * per_thread = free_vram * UTIL_FRAC / n_threads, clamped to BUDGET_FLOOR. */
+#define MM_GPU_VRAM_UTIL_FRAC 0.50 /* fraction of free VRAM allocatable for alignment */
+#define MM_GPU_VRAM_UTIL_FRAC_XNACK 0.45 /* reduced when XNACK is enabled (pinned = HBM) */
+#define MM_GPU_VRAM_BUDGET_FLOOR (1LL * 1024 * 1024 * 1024) /* 1 GB minimum per thread */
+#define MM_GPU_VRAM_WARN_FRAC 0.80 /* warn if floor-clamped aggregate exceeds this */
 
 #ifdef __cplusplus
 extern "C" {
