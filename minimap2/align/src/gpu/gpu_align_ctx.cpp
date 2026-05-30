@@ -71,7 +71,7 @@ struct mm_gpu_align_ctx_s {
 		props.location.type = hipMemLocationTypeDevice;
 		if (HIP_OK(hipMemPoolCreate(&mem_pool, &props))) {
 			owns_pool = true;
-			mm_log_info("[GPU align] created dedicated mem pool {:p}", (void*)mem_pool);
+			mm_log_debug("[GPU align] created dedicated mem pool {:p}", (void*)mem_pool);
 		} else {
 			HIP_OK(hipDeviceGetDefaultMemPool(&mem_pool, 0));
 			owns_pool = false;
@@ -88,7 +88,7 @@ struct mm_gpu_align_ctx_s {
 
 	~mm_gpu_align_ctx_s()
 	{
-		mm_log_info("[GPU align] destroying ctx: {} accums, pool={:p} owns={}",
+		mm_log_debug("[GPU align] destroying ctx: {} accums, pool={:p} owns={}",
 		    n_threads, (void*)mem_pool, owns_pool);
 		for (int i = 0; i < n_threads; i++) {
 			if (accums[i]) {
@@ -96,13 +96,13 @@ struct mm_gpu_align_ctx_s {
 				mm_gpu_accum_destroy(accums[i]);
 			}
 		}
-		mm_log_info("[GPU align] all accums destroyed, calling hipDeviceSynchronize");
+		mm_log_debug("[GPU align] all accums destroyed, calling hipDeviceSynchronize");
 		HIP_OK(hipDeviceSynchronize());
 		if (owns_pool && mem_pool) {
-			mm_log_info("[GPU align] destroying dedicated pool {:p}", (void*)mem_pool);
+			mm_log_debug("[GPU align] destroying dedicated pool {:p}", (void*)mem_pool);
 			HIP_OK(hipMemPoolDestroy(mem_pool));
 		}
-		mm_log_info("[GPU align] ctx destroyed");
+		mm_log_debug("[GPU align] ctx destroyed");
 	}
 
       private:
@@ -160,7 +160,7 @@ struct mm_gpu_align_ctx_s {
 				    usable / (1024.0 * 1024 * 1024));
 
 			if (xnack_on)
-				mm_log_info("[GPU align] XNACK enabled — using "
+				mm_log_debug("[GPU align] XNACK enabled — using "
 					    "reduced VRAM utilization ({:.0f}% vs {:.0f}%)",
 				    util_frac * 100,
 				    MM_GPU_VRAM_UTIL_FRAC * 100);
