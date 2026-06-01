@@ -513,18 +513,54 @@ static uint8_t* align_batch_alloc_seq(align_batch_t* batch, int len)
 	return ptr;
 }
 
+static void align_batch_cpu_fallback_range(const mm_mapopt_t* opt,
+    align_batch_t* batch, int start, int end)
+{
+	int8_t mat[25];
+	ksw_gen_simple_mat(5, mat, opt->a, opt->b, opt->sc_ambi);
+
+	for (int i = start; i < end; i++) {
+		align_task_t* t = &batch->tasks[i];
+		memset(&t->ez, 0, sizeof(ksw_extz_t));
+		ksw_extd2_sse(NULL, t->qlen, t->qseq, t->tlen, t->tseq,
+		    5, mat, opt->q, opt->e, opt->q2, opt->e2,
+		    t->w, t->zdrop, t->end_bonus, t->flag, &t->ez);
+	}
+}
+
+/**
+ * Try adding tasks [start, end) to gpu_batch and flushing.
+ * Returns: end on success, or the index of the first failed task.
+ *          On flush failure after all adds succeed, returns start
+ *          (all results are invalid).
+ */
+static int gpu_try_range(gpu_batch_t* gpu_batch, align_batch_t* batch,
+    int start, int end)
+{
+	int batch_start = start;
+	for (int i = start; i < end; i++) {
+		align_task_t* t = &batch->tasks[i];
+		int ret = ksw_extd2_gpu_batch_add(gpu_batch, t->qlen, t->qseq,
+		    t->tlen, t->tseq, t->w, t->end_bonus, t->zdrop,
+		    t->flag, &t->ez);
+		if (ret < 0) return batch_start;
+		if (ret == 1) batch_start = i;
+	}
+	int ret = ksw_extd2_gpu_batch_flush(gpu_batch);
+	return (ret < 0) ? batch_start : end;
+}
+
 int align_batch_execute(const mm_mapopt_t* opt, gpu_batch_t* gpu_batch, align_batch_t* batch)
 {
 	int n_tasks = batch->n_tasks;
 
-	(void)opt;
-
-	for (int i = 0; i < n_tasks; i++) {
-		align_task_t* t = &batch->tasks[i];
-		ksw_extd2_gpu_batch_add(gpu_batch, t->qlen, t->qseq, t->tlen, t->tseq,
-		    t->w, t->end_bonus, t->zdrop, t->flag, &t->ez);
+	int done = gpu_try_range(gpu_batch, batch, 0, n_tasks);
+	if (done < n_tasks) {
+		mm_log_warn("[GPU align] GPU batch failed at task {}, "
+			    "falling back to CPU for {} tasks",
+		    done, n_tasks - done);
+		align_batch_cpu_fallback_range(opt, batch, done, n_tasks);
 	}
-	ksw_extd2_gpu_batch_flush(gpu_batch);
 
 	return n_tasks;
 }

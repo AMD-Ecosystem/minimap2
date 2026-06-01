@@ -1496,11 +1496,15 @@ mm_mapctx_t* mm_mapctx_create(mm_logger_t* logger, const mm_mapopt_t* opt, int n
 void mm_mapctx_destroy(mm_mapctx_t* ctx)
 {
 	if (!ctx) return;
+	mm_log_debug("mm_mapctx_destroy: destroying align_ctx");
 	mm_align_ctx_destroy(ctx->align_ctx);
+	mm_log_debug("mm_mapctx_destroy: destroying chain_ctx");
 	mm_chain_ctx_destroy(ctx->chain_ctx);
+	mm_log_debug("mm_mapctx_destroy: destroying core_ctx");
 	mm_core_ctx_destroy(ctx->core_ctx);
 	free(ctx->timer_stats);
 	free(ctx);
+	mm_log_debug("mm_mapctx_destroy: done");
 }
 
 void mm_mapctx_reset(mm_mapctx_t* ctx)

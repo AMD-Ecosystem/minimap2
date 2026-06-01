@@ -39,7 +39,7 @@ __global__ void ksw_backtrack_batch_kernel(
     const uint8_t* p,
     const int* off,
     const int* off_end,
-    const uint32_t* p_ps,
+    const uint64_t* p_ps,
     const uint32_t* off_ps,
     const ksw_extz_t* ez,
     const int* qlen,

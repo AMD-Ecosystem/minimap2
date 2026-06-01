@@ -634,6 +634,14 @@ extern "C" int gpu_chain_ctx_n_threads(const gpu_chain_ctx_t* ctx)
 	return ctx ? ctx->n_threads : 0;
 }
 
+extern "C" size_t gpu_query_free_vram(void)
+{
+	size_t free_mem = 0, total_mem = 0;
+	if (hipMemGetInfo(&free_mem, &total_mem) != hipSuccess)
+		return 0;
+	return free_mem;
+}
+
 #ifdef __cplusplus
 } // extern "C"
 #endif // __cplusplus

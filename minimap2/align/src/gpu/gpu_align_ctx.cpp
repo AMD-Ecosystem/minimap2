@@ -42,9 +42,19 @@
 #include "mm_log.h"
 #include "option.h"
 
+static inline bool hip_ok_impl(hipError_t err, const char* file, int line, const char* func)
+{
+	if (err == hipSuccess) return true;
+	mm_log_error("[GPU align] HIP error {} ({}) at {}:{}:{}", (int)err,
+	    hipGetErrorString(err), file, line, func);
+	return false;
+}
+#define HIP_OK(x) hip_ok_impl((x), __FILE__, __LINE__, __FUNCTION__)
+
 struct mm_gpu_align_ctx_s {
 	std::vector<gpu_align_accum_t*> accums;
 	hipMemPool_t mem_pool;
+	bool owns_pool;
 	int n_threads;
 
 	int64_t resolved_batch_max_mem;
@@ -53,39 +63,62 @@ struct mm_gpu_align_ctx_s {
 
 	explicit mm_gpu_align_ctx_s(int n_threads, const mm_mapopt_t* opt)
 	    : accums(n_threads, nullptr),
-	      mem_pool(nullptr), n_threads(n_threads)
+	      mem_pool(nullptr), owns_pool(false), n_threads(n_threads)
 	{
-		if (hipDeviceGetDefaultMemPool(&mem_pool, 0) == hipSuccess) {
-			uint64_t threshold = UINT64_MAX;
-			hipMemPoolSetAttribute(mem_pool,
-			    hipMemPoolAttrReleaseThreshold, &threshold);
+		hipMemPoolProps props = {};
+		props.allocType = hipMemAllocationTypePinned;
+		props.location.id = 0;
+		props.location.type = hipMemLocationTypeDevice;
+		if (HIP_OK(hipMemPoolCreate(&mem_pool, &props))) {
+			owns_pool = true;
+			mm_log_debug("[GPU align] created dedicated mem pool {:p}", (void*)mem_pool);
+		} else {
+			HIP_OK(hipDeviceGetDefaultMemPool(&mem_pool, 0));
+			owns_pool = false;
+			mm_log_warn("[GPU align] fell back to default pool {:p}", (void*)mem_pool);
 		}
 		derive_config(opt);
+
+		if (mem_pool) {
+			uint64_t threshold = 0;
+			HIP_OK(hipMemPoolSetAttribute(mem_pool,
+			    hipMemPoolAttrReleaseThreshold, &threshold));
+		}
 	}
 
 	~mm_gpu_align_ctx_s()
 	{
+		mm_log_debug("[GPU align] destroying ctx: {} accums, pool={:p} owns={}",
+		    n_threads, (void*)mem_pool, owns_pool);
 		for (int i = 0; i < n_threads; i++) {
-			if (accums[i]) mm_gpu_accum_destroy(accums[i]);
+			if (accums[i]) {
+				mm_log_debug("[GPU align] destroying accum[{}]", i);
+				mm_gpu_accum_destroy(accums[i]);
+			}
 		}
+		mm_log_debug("[GPU align] all accums destroyed, calling hipDeviceSynchronize");
+		HIP_OK(hipDeviceSynchronize());
+		if (owns_pool && mem_pool) {
+			mm_log_debug("[GPU align] destroying dedicated pool {:p}", (void*)mem_pool);
+			HIP_OK(hipMemPoolDestroy(mem_pool));
+		}
+		mm_log_debug("[GPU align] ctx destroyed");
 	}
 
-private:
+      private:
 	void derive_config(const mm_mapopt_t* opt)
 	{
 		resolved_batch_max_mem = opt->gpu_batch_max_mem;
 		resolved_batch_max_align = opt->gpu_batch_max_align;
 		resolved_flush_threshold = opt->gpu_flush_threshold;
 
-		bool need_auto = (resolved_batch_max_mem <= 0)
-		    || (resolved_batch_max_align <= 0)
-		    || (resolved_flush_threshold <= 0);
+		bool need_auto = (resolved_batch_max_mem <= 0) || (resolved_batch_max_align <= 0) || (resolved_flush_threshold <= 0);
 		if (!need_auto) return;
 
 		hipDeviceProp_t prop;
 		if (hipGetDeviceProperties(&prop, 0) != hipSuccess) {
 			mm_log_warn("[GPU align] hipGetDeviceProperties failed; "
-			    "using compile-time defaults");
+				    "using compile-time defaults");
 			if (resolved_batch_max_mem <= 0)
 				resolved_batch_max_mem = MM_GPU_BATCH_DEFAULT_MEM;
 			if (resolved_batch_max_align <= 0)
@@ -99,12 +132,38 @@ private:
 		size_t total_vram = prop.totalGlobalMem;
 
 		if (resolved_batch_max_mem <= 0) {
-			int64_t per_thread = (int64_t)(total_vram * 0.85 / n_threads);
-			const int64_t cap = 8LL * 1024 * 1024 * 1024;
-			const int64_t floor = 1LL * 1024 * 1024 * 1024;
-			if (per_thread > cap) per_thread = cap;
-			if (per_thread < floor) per_thread = floor;
+			size_t free_mem = 0, total_mem = 0;
+			if (hipMemGetInfo(&free_mem, &total_mem) != hipSuccess)
+				free_mem = total_vram;
+			size_t usable = (free_mem < total_vram) ? free_mem : total_vram;
+
+			int xnack_on = 0;
+			(void)hipDeviceGetAttribute(&xnack_on,
+			    hipDeviceAttributePageableMemoryAccess, 0);
+			double util_frac = xnack_on ? MM_GPU_VRAM_UTIL_FRAC_XNACK
+						    : MM_GPU_VRAM_UTIL_FRAC;
+
+			int64_t per_thread = (int64_t)(usable * util_frac / n_threads);
+			if (per_thread < MM_GPU_VRAM_BUDGET_FLOOR)
+				per_thread = MM_GPU_VRAM_BUDGET_FLOOR;
+			if (per_thread > MM_GPU_BATCH_MAX_MEM_CAP)
+				per_thread = MM_GPU_BATCH_MAX_MEM_CAP;
 			resolved_batch_max_mem = per_thread;
+
+			int64_t aggregate = per_thread * n_threads;
+			if (per_thread == MM_GPU_VRAM_BUDGET_FLOOR && aggregate > (int64_t)(usable * MM_GPU_VRAM_WARN_FRAC))
+				mm_log_warn("[GPU align] VRAM budget tight: "
+					    "aggregate={}GB > {:.0f}% of free {:.1f}GB; "
+					    "consider fewer threads or --no-gpu-align",
+				    aggregate / (1024 * 1024 * 1024),
+				    MM_GPU_VRAM_WARN_FRAC * 100,
+				    usable / (1024.0 * 1024 * 1024));
+
+			if (xnack_on)
+				mm_log_debug("[GPU align] XNACK enabled — using "
+					    "reduced VRAM utilization ({:.0f}% vs {:.0f}%)",
+				    util_frac * 100,
+				    MM_GPU_VRAM_UTIL_FRAC * 100);
 		}
 
 		if (resolved_batch_max_align <= 0) {
@@ -115,13 +174,18 @@ private:
 		if (resolved_flush_threshold <= 0)
 			resolved_flush_threshold = resolved_batch_max_align / 2;
 
+		size_t free_log = 0, total_log = 0;
+		(void)hipMemGetInfo(&free_log, &total_log);
 		mm_log_debug("[GPU align] auto-derived config: "
-		    "batch_max_mem={}MB, max_align={}, flush={} "
-		    "(VRAM={:.1f}GB, CUs={}, threads={})",
+			     "batch_max_mem={}MB (aggregate={:.1f}GB), max_align={}, "
+			     "flush={} (VRAM={:.1f}GB, free={:.1f}GB, CUs={}, "
+			     "threads={}, pool_threshold=UINT64_MAX)",
 		    (long long)(resolved_batch_max_mem / (1024 * 1024)),
+		    (double)resolved_batch_max_mem * n_threads / (1024.0 * 1024 * 1024),
 		    resolved_batch_max_align,
 		    resolved_flush_threshold,
 		    total_vram / (1024.0 * 1024 * 1024),
+		    free_log / (1024.0 * 1024 * 1024),
 		    n_cus, n_threads);
 	}
 };

@@ -28,6 +28,17 @@
 #include <cstdio>
 #include <utility>
 
+#include "mm_log.h"
+
+static inline bool hip_raii_check(hipError_t err, const char* file, int line, const char* func)
+{
+	if (err == hipSuccess) return true;
+	mm_log_error("[hip_raii] HIP error {} ({}) at {}:{}:{}", (int)err,
+	    hipGetErrorString(err), file, line, func);
+	return false;
+}
+#define HIP_RAII_OK(x) hip_raii_check((x), __FILE__, __LINE__, __FUNCTION__)
+
 template <typename T>
 class hip_device_buf
 {
@@ -79,7 +90,7 @@ class hip_device_buf
 	void free()
 	{
 		if (ptr_) {
-			(void)hipFreeAsync(ptr_, stream_);
+			HIP_RAII_OK(hipFreeAsync(ptr_, stream_));
 			ptr_ = nullptr;
 			cap_ = 0;
 		}
@@ -144,7 +155,7 @@ class hip_pinned_buf
 	void free()
 	{
 		if (ptr_) {
-			(void)hipHostFree(ptr_);
+			HIP_RAII_OK(hipHostFree(ptr_));
 			ptr_ = nullptr;
 			cap_ = 0;
 		}
@@ -206,8 +217,8 @@ class hip_stream
 	void destroy()
 	{
 		if (stream_ && owned_) {
-			(void)hipStreamSynchronize(stream_);
-			(void)hipStreamDestroy(stream_);
+			HIP_RAII_OK(hipStreamSynchronize(stream_));
+			HIP_RAII_OK(hipStreamDestroy(stream_));
 		}
 		stream_ = nullptr;
 		owned_ = false;
