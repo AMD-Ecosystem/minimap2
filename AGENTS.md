@@ -233,34 +233,32 @@ Three single-stage executables expose intermediate JSON for debugging:
 
 ## Comparing with Upstream Baseline
 
-The upstream v2.24 baseline lives on branch `upstream/v2.24`. Benchmark generation and comparison scripts (`generate_all_mode_benchmark_data.py`, `compare_benchmark_data.py`) live in the `AMD-AIOSS/Domains_SDK_Utils` repo (`products/minimap2` branch) — see that repo's README for the comparison workflow.
+The upstream v2.24 baseline lives on branch `upstream/v2.24`. Benchmark generation and comparison scripts (`generate_all_mode_benchmark_data.py`, `compare_benchmark_data.py`) live in this repo under `scripts/`. See [`scripts/README.md`](./scripts/README.md) for usage.
 
-## GPU Performance State (as of April 2026)
+## GPU Performance State (as of May 2026, v2.24.0a4)
 
-Current measured results vs upstream v2.24 3-thread baseline (1% map-hifi, 601 reads, t=3, MI300X):
+Version 2.24.0a4 (commit `71720ef`, PR #92) restored GPU align correctness: per-task `w`/`zdrop`, `uint64_t` p_ps prefix sums, and VRAM budget tuning. Result: **significantly reduced divergence from CPU baseline** across all thread counts.
 
-| Mode | map-hifi wall | Notes |
-|------|--------------|-------|
-| cpu_t3 (upstream v2.24) | 48s (1%) / 422s (full) | baseline |
-| gpu_chain (stage speedup) | 2.20x faster chain | chain only; 3.26x for map-ont |
-| gpu_align serial (AIOSS-4672, dccf20f) | **197s** (4× slower wall) | GpuAlignWorkerPool, 56 hipStreamSynchronize/read |
-| gpu_align Option A (AIOSS-4683, 0613d24) | **170s** (3.5× slower wall) | batched first-pass; 12 launches/read; 24 serial z-drop 2nd-passes |
+Full-dataset benchmark results vs upstream v2.24 (MI300X, 3 runs per mode):
 
-**Current bottleneck — z-drop second passes (AIOSS-4684)**:
-- Option A batches first-pass gaps; 37% trigger serial z-drop second passes via GpuAlignWorkerPool
-- Each z-drop second pass: 1 kernel + 1 `hipStreamSynchronize` + ~5 `hipMalloc` — still serial
-- Fix target (AIOSS-4684): batch z-drop second passes → 24 serial syncs → 1 batched sync → GPU ≤ CPU wall
-- Branch: `AIOSS-4684-batch-zdrop-second-pass` (not yet created)
+| Preset | Threads | Baseline (s) | cpu | gpu_chain | gpu_align | gpu_both |
+|--------|---------|-------------|-----|-----------|-----------|----------|
+| map-ont | 16 | 530.29 | 334.82 (**1.58×**) | 426.66 (**1.24×**) | 348.38 (**1.52×**) | 478.67 (**1.11×**) |
+| map-ont | 32 | 391.68 | 266.53 (**1.47×**) | 394.50 (0.99×) | 284.02 (**1.38×**) | 580.59 (0.67×) |
+| map-hifi | 16 | 292.53 | 235.73 (**1.24×**) | 321.15 (0.91×) | 407.80 (0.72×) | 447.37 (0.65×) |
+| map-hifi | 32 | 158.92 | 137.92 (**1.15×**) | 282.37 (0.56×) | 433.15 (0.37×) | 497.32 (0.32×) |
+| map-pb | 16 | 72.06 | 73.73 (0.98×) | 139.10 (0.52×) | 94.17 (0.77×) | 105.84 (0.68×) |
+| map-pb | 32 | 42.56 | 43.91 (0.97×) | 56.88 (0.75×) | 107.02 (0.40×) | 114.75 (0.37×) |
 
-**rocprofv3 profile (Option A, 1 read, 65 gaps)**:
-- 12 batched `ksw_extd2_gpu_multialign<<<N,64>>>` first-pass launches (grid=64–960)
-- 24 serial z-drop second passes (was 56 serial first-passes before Option A)
-- `hipStreamSynchronize`: 36 (was 56); `hipMalloc`: 132 (was 311)
+**Key takeaways:**
+- **CPU-only mode beats baseline for all presets** at t16/t32, driven by 1.24–1.66× CPU chain improvement.
+- **map-ont: all modes beat baseline at t16** — the only preset where every GPU mode outperforms upstream.
+- **GPU align stage is slower than CPU in all configurations** (0.13–0.66×). Wall-time wins for map-ont come from the CPU chain improvement, not GPU align acceleration.
+- **GPU align serialization worsens at t32** — batching z-drop second passes (AIOSS-4684) remains critical.
 
 **GPU chaining** (`chain/src/gpu/plchain.cu`) is working but limited by:
-- Single CPU thread (no `kt_for` parallelism with GPU)
 - 0.3–7.2% DP score divergence from CPU (different chain counts/compositions)
-- ~38–41 GB pinned host memory overhead (`hipHostMalloc`)
+- GPU chain stage is slower than CPU chain at multi-thread (0.14–0.81×)
 
 **Note on `rocprofv3` usage**: use `--runtime-trace` (not `--hip-trace`) and `--` separator before the app:
 ```bash
@@ -312,7 +310,7 @@ for (int offset = 32; offset >= 1; offset >>= 1)
 Wavefront threads must access contiguous addresses. Use SoA layout (not AoS) for sequence data. Use `float4`/`int4` vectorized loads.
 
 **Profiling workflow**:
-1. `rocprofv3 --hip-trace ./mm2` → verify dispatch counts
+1. `rocprofv3 --runtime-trace -- ./mm2` → verify dispatch counts
 2. `rocprofv3 --stats ./mm2` → per-kernel time after changes
 3. `-Rpass-analyze=kernel-resource-usage` → VGPR/LDS/occupancy at compile time
 4. `rocm-compute-profiler` → roofline chart (memory-bound vs compute-bound)
@@ -357,8 +355,8 @@ uint8_t mask = (target[tid] == m1) | (query[qlen - 1 - r + tid] == m1);
 
 - **hg00438 dataset**: GPU chaining produces non-deterministic chain counts (7731/7733/7861 across runs) that diverge from the CPU baseline. This is a known open issue originating in GPU chaining, not alignment.
 - **GPU chain DP divergence**: 0.3–7.2% of queries produce different chain scores than CPU across presets, cascading into different chain counts/compositions.
-- **Fixed overhead regression**: AMD fork adds ~100s overhead vs ~45s baseline (HIP init, GPU worker pool, device alloc).
-- **`gpu_both` intermittent crash** (`amd-integration-2.24`): The combined `--gpu-chain --gpu-align` mode crashes intermittently on some reads/presets. This is a known product bug tracked separately. The nightly CI pipeline handles it gracefully: `benchmark_job.sh` treats `gpu_both` failures as non-fatal and still stages all other mode results (cpu_t1, cpu_t3, gpu_chain, gpu_align). The `gpu_both` row will simply be absent or partial in the history for affected runs.
+- **GPU align stage serialization at high thread counts**: The GPU align stage is 0.13–0.66× of CPU align across presets. Serialization worsens at t32 (align stage inflates up to 7.9× slower for map-hifi). Batching z-drop second passes (AIOSS-4684) is the primary fix target.
+- **GPU chain/align memory overhead**: GPU chain modes add ~30–38 GB RSS over baseline. `gpu_both` peaks at 55–73 GB at t16/t32. VRAM budget (`MM_GPU_VRAM_UTIL_FRAC`) was tuned to 0.50 in v2.24.0a4 to prevent `grow()` reallocation spikes exceeding 192 GB on MI300X.
 
 ## PR Requirements
 
