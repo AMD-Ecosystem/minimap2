@@ -987,15 +987,27 @@ void plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 		    : n_threads;
 		n_workers = n_from_dev < n_from_host ? n_from_dev : n_from_host;
 		if (n_workers > n_threads) n_workers = n_threads;
-		if (n_workers > 8) n_workers = 8;
+		// Cap workers by XCD/XCC topology: target ~2 workers per compute
+		// die (XCC). MI300X has 8 XCCs -> 16. Floored at 8 so single-die
+		// parts (RDNA) and the no-attribute fallback keep the historical
+		// cap. Empirically (map-ont, MI300X) 2/XCC is the knee: 16 workers
+		// beat the old flat cap of 8 by 6-13% on gpu_chain and gpu_both,
+		// while >2/XCC (24, 32) regressed from GPU-queue contention.
+		int n_xcc = 0;
+		if (hipDeviceGetAttribute(&n_xcc, hipDeviceAttributeNumberOfXccs, 0) != hipSuccess || n_xcc < 1)
+			n_xcc = 4; // fallback -> worker_cap 8 (legacy behavior)
+		int worker_cap = 2 * n_xcc;
+		if (worker_cap < 8) worker_cap = 8;
+		if (n_workers > worker_cap) n_workers = worker_cap;
 		if (n_workers < 1) n_workers = 1;
 		mm_log_debug("[gpu] auto workers: optimal_n={:.1f}M, "
 			     "per_worker_dev={:.2f} GB, per_worker_host={:.2f} GB, "
-			     "n_from_dev={}, n_from_host={} → n_workers={}",
+			     "n_from_dev={}, n_from_host={}, n_xcc={}, "
+			     "worker_cap={} → n_workers={}",
 		    (double)optimal_n / 1e6,
 		    (double)per_worker_dev / OneG,
 		    (double)per_worker_host / OneG,
-		    n_from_dev, n_from_host, n_workers);
+		    n_from_dev, n_from_host, n_xcc, worker_cap, n_workers);
 	}
 	if (n_workers > n_threads) n_workers = n_threads;
 
