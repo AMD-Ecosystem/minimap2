@@ -201,9 +201,9 @@ struct mm_gpu_align_ctx_s {
 		pool_available.resize(pool_size, true);
 
 		/* Single consolidated log */
-		mm_log_info("[GPU align] pool_size={}, per_accum={}MB, "
-			    "max_align={}, flush={}, aggregate={:.1f}GB "
-			    "(VRAM={:.1f}GB free={:.1f}GB CUs={} threads={}{})",
+		mm_log_debug("[GPU align] pool_size={}, per_accum={}MB, "
+			     "max_align={}, flush={}, aggregate={:.1f}GB "
+			     "(VRAM={:.1f}GB free={:.1f}GB CUs={} threads={}{})",
 		    pool_size,
 		    (long long)(resolved_batch_max_mem / (1024 * 1024)),
 		    resolved_batch_max_align,
@@ -306,7 +306,13 @@ void mm_gpu_align_ctx_flush_all(mm_gpu_align_ctx_t* ctx,
 		ctx->pool_available[i] = false;
 		lock.unlock();
 
-		if (ctx->pool[i] && mm_gpu_accum_should_flush(ctx->pool[i]))
+		/* Drain unconditionally: any accumulator with pending reads must be
+		 * flushed before its originating step_t is freed. Gating this on
+		 * mm_gpu_accum_should_flush() would leave sub-threshold reads pending,
+		 * whose out_regs point into a step_t that is freed at end of step,
+		 * causing a use-after-free on the next flush. mm_gpu_accum_flush() is
+		 * a no-op when there is no pending work. */
+		if (ctx->pool[i])
 			mm_gpu_accum_flush(ctx->pool[i], t_align, core_ctx);
 
 		std::lock_guard<std::mutex> rel(ctx->pool_mtx);
