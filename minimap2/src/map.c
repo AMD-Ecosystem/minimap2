@@ -986,8 +986,8 @@ static void process_alignment_batch(step_t* s, mm_batch_trbuf_t* batch, mm_stage
 	// Run alignment and coordinate conversion
 #ifdef HAVE_GPU_ALIGNMENT
 	if (s->p->opt->flag & MM_F_GPU_ALIGN) {
-		gpu_align_accum_t* gpu_accum = mm_gpu_align_ctx_get_accum(
-		    s->p->align_ctx->gpu_align, tid, s->p->opt, s->p->mi);
+		gpu_align_accum_t* gpu_accum = mm_gpu_align_ctx_acquire_accum(
+		    s->p->align_ctx->gpu_align, s->p->opt, s->p->mi);
 
 		for (iread = 0; iread < batch->count; iread++) {
 			i = batch->reads[iread].seq.i;
@@ -1000,6 +1000,8 @@ static void process_alignment_batch(step_t* s, mm_batch_trbuf_t* batch, mm_stage
 
 		if (mm_gpu_accum_should_flush(gpu_accum))
 			mm_gpu_accum_flush(gpu_accum, timer, s->p->core_ctx);
+
+		mm_gpu_align_ctx_release_accum(s->p->align_ctx->gpu_align, gpu_accum);
 	} else
 #endif
 	{
@@ -1223,10 +1225,8 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 
 #ifdef HAVE_GPU_ALIGNMENT
 	if (i_in == -1 && (s->p->opt->flag & MM_F_GPU_ALIGN)) {
-		gpu_align_accum_t* gpu_accum = mm_gpu_align_ctx_get_accum(
-		    s->p->align_ctx->gpu_align, tid, s->p->opt, s->p->mi);
-		if (gpu_accum)
-			mm_gpu_accum_flush(gpu_accum, &b->timers.align, s->p->core_ctx);
+		/* flush_all is called once from the pipeline step after kt_for;
+		 * nothing to do per-thread here. */
 	}
 #endif
 	if (i_in == -1)
@@ -1340,6 +1340,15 @@ static void* worker_pipeline(void* shared, int step, void* in)
 			merge_hits((step_t*)in);
 		else
 			kt_for(p->n_threads, worker_for, in, ((step_t*)in)->n_frag);
+
+#ifdef HAVE_GPU_ALIGNMENT
+		/* Flush all shared pool accumulators once, after all workers finish. */
+		if (p->opt->flag & MM_F_GPU_ALIGN) {
+			step_t* s = (step_t*)in;
+			mm_gpu_align_ctx_flush_all(s->p->align_ctx->gpu_align,
+			    &s->buf[0]->timers.align, s->p->core_ctx);
+		}
+#endif
 
 		// Safety net: kt_for() already flushes in parallel (worker_for -1 per thread),
 		// but re-invoke here to catch any edge case. The flushed flag in trbuf

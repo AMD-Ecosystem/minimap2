@@ -36,6 +36,8 @@
 
 #include <new>
 #include <vector>
+#include <mutex>
+#include <condition_variable>
 
 #include "gpu/gpu_align_ctx.h"
 #include "mm2_align.h"
@@ -52,7 +54,16 @@ static inline bool hip_ok_impl(hipError_t err, const char* file, int line, const
 #define HIP_OK(x) hip_ok_impl((x), __FILE__, __LINE__, __FUNCTION__)
 
 struct mm_gpu_align_ctx_s {
+	/* Legacy per-thread accumulators (used when pool_size == n_threads) */
 	std::vector<gpu_align_accum_t*> accums;
+
+	/* Shared accumulator pool */
+	std::vector<gpu_align_accum_t*> pool;
+	std::vector<bool> pool_available;
+	std::mutex pool_mtx;
+	std::condition_variable pool_cv;
+	int pool_size;
+
 	hipMemPool_t mem_pool;
 	bool owns_pool;
 	int n_threads;
@@ -63,7 +74,8 @@ struct mm_gpu_align_ctx_s {
 
 	explicit mm_gpu_align_ctx_s(int n_threads, const mm_mapopt_t* opt)
 	    : accums(n_threads, nullptr),
-	      mem_pool(nullptr), owns_pool(false), n_threads(n_threads)
+	      mem_pool(nullptr), owns_pool(false), n_threads(n_threads),
+	      pool_size(0)
 	{
 		hipMemPoolProps props = {};
 		props.allocType = hipMemAllocationTypePinned;
@@ -77,7 +89,7 @@ struct mm_gpu_align_ctx_s {
 			owns_pool = false;
 			mm_log_warn("[GPU align] fell back to default pool {:p}", (void*)mem_pool);
 		}
-		derive_config(opt);
+		derive_pool_config(opt);
 
 		if (mem_pool) {
 			uint64_t threshold = 0;
@@ -88,11 +100,17 @@ struct mm_gpu_align_ctx_s {
 
 	~mm_gpu_align_ctx_s()
 	{
-		mm_log_debug("[GPU align] destroying ctx: {} accums, pool={:p} owns={}",
-		    n_threads, (void*)mem_pool, owns_pool);
+		mm_log_debug("[GPU align] destroying ctx: pool_size={}, pool={:p} owns={}",
+		    pool_size, (void*)mem_pool, owns_pool);
+		for (int i = 0; i < pool_size; i++) {
+			if (pool[i]) {
+				mm_log_debug("[GPU align] destroying pool accum[{}]", i);
+				mm_gpu_accum_destroy(pool[i]);
+			}
+		}
 		for (int i = 0; i < n_threads; i++) {
 			if (accums[i]) {
-				mm_log_debug("[GPU align] destroying accum[{}]", i);
+				mm_log_debug("[GPU align] destroying legacy accum[{}]", i);
 				mm_gpu_accum_destroy(accums[i]);
 			}
 		}
@@ -106,70 +124,60 @@ struct mm_gpu_align_ctx_s {
 	}
 
       private:
-	void derive_config(const mm_mapopt_t* opt)
+	void derive_pool_config(const mm_mapopt_t* opt)
 	{
 		resolved_batch_max_mem = opt->gpu_batch_max_mem;
 		resolved_batch_max_align = opt->gpu_batch_max_align;
 		resolved_flush_threshold = opt->gpu_flush_threshold;
 
-		bool need_auto = (resolved_batch_max_mem <= 0) || (resolved_batch_max_align <= 0) || (resolved_flush_threshold <= 0);
-		if (!need_auto) return;
-
+		/* Query device properties */
 		hipDeviceProp_t prop;
-		if (hipGetDeviceProperties(&prop, 0) != hipSuccess) {
+		int n_cus = 48;
+		size_t total_vram = 0;
+		if (hipGetDeviceProperties(&prop, 0) == hipSuccess) {
+			n_cus = prop.multiProcessorCount;
+			total_vram = prop.totalGlobalMem;
+		} else {
 			mm_log_warn("[GPU align] hipGetDeviceProperties failed; "
 				    "using compile-time defaults");
-			if (resolved_batch_max_mem <= 0)
-				resolved_batch_max_mem = MM_GPU_BATCH_DEFAULT_MEM;
-			if (resolved_batch_max_align <= 0)
-				resolved_batch_max_align = MM_GPU_BATCH_MAX_ALIGNMENTS_DEFAULT;
-			if (resolved_flush_threshold <= 0)
-				resolved_flush_threshold = MM_GPU_FLUSH_THRESHOLD_DEFAULT;
-			return;
 		}
 
-		int n_cus = prop.multiProcessorCount;
-		size_t total_vram = prop.totalGlobalMem;
+		size_t free_mem = 0, total_mem = 0;
+		if (hipMemGetInfo(&free_mem, &total_mem) != hipSuccess)
+			free_mem = total_vram;
+		size_t usable = (free_mem > 0) ? free_mem : total_vram;
+		if (usable == 0)
+			usable = MM_GPU_BATCH_DEFAULT_MEM * n_threads;
 
+		int xnack_on = 0;
+		(void)hipDeviceGetAttribute(&xnack_on,
+		    hipDeviceAttributePageableMemoryAccess, 0);
+		double util_frac = xnack_on ? MM_GPU_VRAM_UTIL_FRAC_XNACK
+					    : MM_GPU_VRAM_UTIL_FRAC;
+		int64_t total_budget = (int64_t)(usable * util_frac);
+
+		/* --- Pool size --- */
+		pool_size = opt->gpu_accum_pool_size;
+		if (pool_size <= 0) {
+			int auto_size = (int)(total_budget / MM_GPU_VRAM_BUDGET_FLOOR);
+			if (auto_size < 2) auto_size = 2;
+			if (auto_size > n_threads) auto_size = n_threads;
+			pool_size = auto_size;
+		}
+		if (pool_size > n_threads) pool_size = n_threads;
+
+		/* --- Per-accum memory budget --- */
 		if (resolved_batch_max_mem <= 0) {
-			size_t free_mem = 0, total_mem = 0;
-			if (hipMemGetInfo(&free_mem, &total_mem) != hipSuccess)
-				free_mem = total_vram;
-			size_t usable = (free_mem < total_vram) ? free_mem : total_vram;
-
-			int xnack_on = 0;
-			(void)hipDeviceGetAttribute(&xnack_on,
-			    hipDeviceAttributePageableMemoryAccess, 0);
-			double util_frac = xnack_on ? MM_GPU_VRAM_UTIL_FRAC_XNACK
-						    : MM_GPU_VRAM_UTIL_FRAC;
-
-			int64_t budget = (int64_t)(usable * util_frac);
-			int64_t per_thread = budget / n_threads;
-			if (per_thread > MM_GPU_BATCH_MAX_MEM_CAP)
-				per_thread = MM_GPU_BATCH_MAX_MEM_CAP;
-			resolved_batch_max_mem = per_thread;
-
-			if (per_thread < MM_GPU_VRAM_BUDGET_FLOOR)
-				mm_log_warn("[GPU align] per-thread VRAM budget "
-					    "{:.0f}MB < floor {:.0f}MB; "
-					    "alignment batches will be smaller "
-					    "(total budget={:.1f}GB, threads={})",
-				    per_thread / (1024.0 * 1024),
-				    MM_GPU_VRAM_BUDGET_FLOOR / (1024.0 * 1024),
-				    budget / (1024.0 * 1024 * 1024),
-				    n_threads);
-
-			if (xnack_on)
-				mm_log_debug("[GPU align] XNACK enabled — using "
-					    "reduced VRAM utilization ({:.0f}% vs {:.0f}%)",
-				    util_frac * 100,
-				    MM_GPU_VRAM_UTIL_FRAC * 100);
+			int64_t per_accum = total_budget / pool_size;
+			if (per_accum > MM_GPU_BATCH_MAX_MEM_CAP)
+				per_accum = MM_GPU_BATCH_MAX_MEM_CAP;
+			resolved_batch_max_mem = per_accum;
 		}
 
+		/* --- Max alignments per batch --- */
 		if (resolved_batch_max_align <= 0) {
 			int target = n_cus * 4;
 			resolved_batch_max_align = (target > 16384) ? target : 16384;
-
 			if (resolved_batch_max_mem < MM_GPU_VRAM_BUDGET_FLOOR) {
 				double scale = (double)resolved_batch_max_mem / MM_GPU_VRAM_BUDGET_FLOOR;
 				resolved_batch_max_align = (int)(resolved_batch_max_align * scale);
@@ -178,6 +186,7 @@ struct mm_gpu_align_ctx_s {
 			}
 		}
 
+		/* --- Flush threshold --- */
 		if (resolved_flush_threshold <= 0) {
 			if (resolved_batch_max_mem < MM_GPU_VRAM_BUDGET_FLOOR)
 				resolved_flush_threshold = resolved_batch_max_align / 4;
@@ -187,19 +196,29 @@ struct mm_gpu_align_ctx_s {
 				resolved_flush_threshold = 512;
 		}
 
-		size_t free_log = 0, total_log = 0;
-		(void)hipMemGetInfo(&free_log, &total_log);
-		mm_log_debug("[GPU align] auto-derived config: "
-			     "batch_max_mem={}MB (aggregate={:.1f}GB), max_align={}, "
-			     "flush={} (VRAM={:.1f}GB, free={:.1f}GB, CUs={}, "
-			     "threads={}, pool_threshold=UINT64_MAX)",
+		/* Initialize pool vectors */
+		pool.resize(pool_size, nullptr);
+		pool_available.resize(pool_size, true);
+
+		/* Single consolidated log */
+		mm_log_info("[GPU align] pool_size={}, per_accum={}MB, "
+			    "max_align={}, flush={}, aggregate={:.1f}GB "
+			    "(VRAM={:.1f}GB free={:.1f}GB CUs={} threads={}{})",
+		    pool_size,
 		    (long long)(resolved_batch_max_mem / (1024 * 1024)),
-		    (double)resolved_batch_max_mem * n_threads / (1024.0 * 1024 * 1024),
 		    resolved_batch_max_align,
 		    resolved_flush_threshold,
-		    total_vram / (1024.0 * 1024 * 1024),
-		    free_log / (1024.0 * 1024 * 1024),
-		    n_cus, n_threads);
+		    (double)resolved_batch_max_mem * pool_size / (1024.0 * 1024 * 1024),
+		    total_mem / (1024.0 * 1024 * 1024),
+		    free_mem / (1024.0 * 1024 * 1024),
+		    n_cus, n_threads,
+		    xnack_on ? " XNACK" : "");
+
+		if (resolved_batch_max_mem < MM_GPU_VRAM_BUDGET_FLOOR)
+			mm_log_warn("[GPU align] per-accum budget {}MB < floor {}MB; "
+				    "batches will be smaller",
+			    (long long)(resolved_batch_max_mem / (1024 * 1024)),
+			    (long long)(MM_GPU_VRAM_BUDGET_FLOOR / (1024 * 1024)));
 	}
 };
 
@@ -235,6 +254,65 @@ gpu_align_accum_t* mm_gpu_align_ctx_get_accum(mm_gpu_align_ctx_t* ctx,
 		    ctx->resolved_flush_threshold);
 	}
 	return ctx->accums[tid];
+}
+
+gpu_align_accum_t* mm_gpu_align_ctx_acquire_accum(mm_gpu_align_ctx_t* ctx,
+    const mm_mapopt_t* opt, const mm_idx_t* mi)
+{
+	if (!ctx) return NULL;
+	std::unique_lock<std::mutex> lock(ctx->pool_mtx);
+	ctx->pool_cv.wait(lock, [&] {
+		for (int i = 0; i < ctx->pool_size; i++)
+			if (ctx->pool_available[i]) return true;
+		return false;
+	});
+	for (int i = 0; i < ctx->pool_size; i++) {
+		if (ctx->pool_available[i]) {
+			ctx->pool_available[i] = false;
+			if (!ctx->pool[i]) {
+				ctx->pool[i] = mm_gpu_accum_init(opt, mi, ctx->mem_pool,
+				    ctx->resolved_batch_max_mem,
+				    ctx->resolved_batch_max_align,
+				    ctx->resolved_flush_threshold);
+			}
+			return ctx->pool[i];
+		}
+	}
+	return NULL; /* unreachable */
+}
+
+void mm_gpu_align_ctx_release_accum(mm_gpu_align_ctx_t* ctx,
+    gpu_align_accum_t* accum)
+{
+	if (!ctx || !accum) return;
+	std::lock_guard<std::mutex> lock(ctx->pool_mtx);
+	for (int i = 0; i < ctx->pool_size; i++) {
+		if (ctx->pool[i] == accum) {
+			ctx->pool_available[i] = true;
+			ctx->pool_cv.notify_one();
+			return;
+		}
+	}
+}
+
+void mm_gpu_align_ctx_flush_all(mm_gpu_align_ctx_t* ctx,
+    mm_stage_timer_t* t_align, const mm_core_ctx_t* core_ctx)
+{
+	if (!ctx) return;
+	/* Acquire all pool accums, flush any with pending work, release */
+	for (int i = 0; i < ctx->pool_size; i++) {
+		std::unique_lock<std::mutex> lock(ctx->pool_mtx);
+		ctx->pool_cv.wait(lock, [&] { return ctx->pool_available[i]; });
+		ctx->pool_available[i] = false;
+		lock.unlock();
+
+		if (ctx->pool[i] && mm_gpu_accum_should_flush(ctx->pool[i]))
+			mm_gpu_accum_flush(ctx->pool[i], t_align, core_ctx);
+
+		std::lock_guard<std::mutex> rel(ctx->pool_mtx);
+		ctx->pool_available[i] = true;
+		ctx->pool_cv.notify_one();
+	}
 }
 
 int64_t mm_gpu_align_ctx_get_mem_budget(const mm_gpu_align_ctx_t* ctx)

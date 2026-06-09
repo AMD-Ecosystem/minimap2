@@ -45,6 +45,18 @@ void mm_gpu_align_ctx_destroy(mm_gpu_align_ctx_t* ctx);
 /** Return the resolved per-thread VRAM budget (auto-derived or user-set). */
 int64_t mm_gpu_align_ctx_get_mem_budget(const mm_gpu_align_ctx_t* ctx);
 
+/** Acquire a shared accumulator from the pool (blocks if all busy flushing). */
+gpu_align_accum_t* mm_gpu_align_ctx_acquire_accum(mm_gpu_align_ctx_t* ctx,
+    const mm_mapopt_t* opt, const mm_idx_t* mi);
+
+/** Release a shared accumulator back to the pool. */
+void mm_gpu_align_ctx_release_accum(mm_gpu_align_ctx_t* ctx,
+    gpu_align_accum_t* accum);
+
+/** Flush all pool accumulators that have pending work. */
+void mm_gpu_align_ctx_flush_all(mm_gpu_align_ctx_t* ctx,
+    mm_stage_timer_t* t_align, const mm_core_ctx_t* core_ctx);
+
 #ifdef __cplusplus
 }
 #endif

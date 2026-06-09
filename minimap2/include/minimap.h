@@ -227,6 +227,7 @@ typedef struct {
 	int gpu_flush_threshold; // GPU align: accumulated tasks before flush
 	int gpu_batch_max_align; // GPU align: max alignments per GPU batch
 	int64_t gpu_batch_max_mem; // GPU align: GPU memory limit for batching in bytes
+	int gpu_accum_pool_size; // GPU align: number of shared accumulators; 0 = auto
 } mm_mapopt_t;
 
 // index reader
