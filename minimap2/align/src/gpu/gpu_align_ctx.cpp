@@ -274,6 +274,14 @@ gpu_align_accum_t* mm_gpu_align_ctx_acquire_accum(mm_gpu_align_ctx_t* ctx,
 				    ctx->resolved_batch_max_mem,
 				    ctx->resolved_batch_max_align,
 				    ctx->resolved_flush_threshold);
+				if (!ctx->pool[i]) {
+					/* Lazy init failed (e.g. OOM). Release the
+					 * slot so it is not permanently lost, which
+					 * would eventually deadlock acquire(). */
+					ctx->pool_available[i] = true;
+					ctx->pool_cv.notify_one();
+					return NULL;
+				}
 			}
 			return ctx->pool[i];
 		}

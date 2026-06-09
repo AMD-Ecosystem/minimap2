@@ -1350,8 +1350,9 @@ static void* worker_pipeline(void* shared, int step, void* in)
 		}
 #endif
 
-		// Safety net: kt_for() already flushes in parallel (worker_for -1 per thread),
-		// but re-invoke here to catch any edge case. The flushed flag in trbuf
+		// Safety net: drain any GPU chain batches still pending per thread.
+		// GPU alignment flushing is handled above by
+		// mm_gpu_align_ctx_flush_all(), not here. The flushed flag in trbuf
 		// ensures this is a no-op if the flush already completed.
 		for (int tid = 0; tid < p->n_threads; ++tid)
 			worker_for(in, -1, tid);
