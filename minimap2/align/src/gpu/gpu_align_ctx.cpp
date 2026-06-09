@@ -143,21 +143,21 @@ struct mm_gpu_align_ctx_s {
 			double util_frac = xnack_on ? MM_GPU_VRAM_UTIL_FRAC_XNACK
 						    : MM_GPU_VRAM_UTIL_FRAC;
 
-			int64_t per_thread = (int64_t)(usable * util_frac / n_threads);
-			if (per_thread < MM_GPU_VRAM_BUDGET_FLOOR)
-				per_thread = MM_GPU_VRAM_BUDGET_FLOOR;
+			int64_t budget = (int64_t)(usable * util_frac);
+			int64_t per_thread = budget / n_threads;
 			if (per_thread > MM_GPU_BATCH_MAX_MEM_CAP)
 				per_thread = MM_GPU_BATCH_MAX_MEM_CAP;
 			resolved_batch_max_mem = per_thread;
 
-			int64_t aggregate = per_thread * n_threads;
-			if (per_thread == MM_GPU_VRAM_BUDGET_FLOOR && aggregate > (int64_t)(usable * MM_GPU_VRAM_WARN_FRAC))
-				mm_log_warn("[GPU align] VRAM budget tight: "
-					    "aggregate={}GB > {:.0f}% of free {:.1f}GB; "
-					    "consider fewer threads or --no-gpu-align",
-				    aggregate / (1024 * 1024 * 1024),
-				    MM_GPU_VRAM_WARN_FRAC * 100,
-				    usable / (1024.0 * 1024 * 1024));
+			if (per_thread < MM_GPU_VRAM_BUDGET_FLOOR)
+				mm_log_warn("[GPU align] per-thread VRAM budget "
+					    "{:.0f}MB < floor {:.0f}MB; "
+					    "alignment batches will be smaller "
+					    "(total budget={:.1f}GB, threads={})",
+				    per_thread / (1024.0 * 1024),
+				    MM_GPU_VRAM_BUDGET_FLOOR / (1024.0 * 1024),
+				    budget / (1024.0 * 1024 * 1024),
+				    n_threads);
 
 			if (xnack_on)
 				mm_log_debug("[GPU align] XNACK enabled — using "
@@ -169,10 +169,23 @@ struct mm_gpu_align_ctx_s {
 		if (resolved_batch_max_align <= 0) {
 			int target = n_cus * 4;
 			resolved_batch_max_align = (target > 16384) ? target : 16384;
+
+			if (resolved_batch_max_mem < MM_GPU_VRAM_BUDGET_FLOOR) {
+				double scale = (double)resolved_batch_max_mem / MM_GPU_VRAM_BUDGET_FLOOR;
+				resolved_batch_max_align = (int)(resolved_batch_max_align * scale);
+				if (resolved_batch_max_align < 1024)
+					resolved_batch_max_align = 1024;
+			}
 		}
 
-		if (resolved_flush_threshold <= 0)
-			resolved_flush_threshold = resolved_batch_max_align / 2;
+		if (resolved_flush_threshold <= 0) {
+			if (resolved_batch_max_mem < MM_GPU_VRAM_BUDGET_FLOOR)
+				resolved_flush_threshold = resolved_batch_max_align / 4;
+			else
+				resolved_flush_threshold = resolved_batch_max_align / 2;
+			if (resolved_flush_threshold < 512)
+				resolved_flush_threshold = 512;
+		}
 
 		size_t free_log = 0, total_log = 0;
 		(void)hipMemGetInfo(&free_log, &total_log);

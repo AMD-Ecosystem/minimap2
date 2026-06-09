@@ -27,6 +27,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -34,6 +35,281 @@ from pathlib import Path
 
 import zstandard as zstd
 from tqdm import tqdm
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Resource Monitor
+# ─────────────────────────────────────────────────────────────────────────────
+
+class ResourceMonitor:
+    """Lightweight resource monitor that samples CPU, RAM, and GPU VRAM usage
+    in a daemon thread while a subprocess runs.
+
+    Sampling uses /proc for CPU/RAM (zero subprocess overhead) and amdsmi for
+    GPU VRAM (~0.01ms per query).  Falls back to sysfs if amdsmi is unavailable.
+    """
+
+    def __init__(self, pid, interval=0.5, gpu_id=0, csv_path=None):
+        self._pid = pid
+        self._interval = interval
+        self._gpu_id = gpu_id
+        self._stop = threading.Event()
+        self._thread = None
+        self._samples = []
+        self._csv_path = csv_path
+        self._csv_file = None
+        self._csv_writer = None
+        self._gpu_handle = None
+        self._gpu_total = 0
+        self._amdsmi_available = False
+        self._sysfs_path = None
+        self._init_gpu()
+
+    def _init_gpu(self):
+        try:
+            import amdsmi
+            amdsmi.amdsmi_init()
+            handles = amdsmi.amdsmi_get_processor_handles()
+            if self._gpu_id < len(handles):
+                self._gpu_handle = handles[self._gpu_id]
+                self._gpu_total = amdsmi.amdsmi_get_gpu_memory_total(
+                    self._gpu_handle, amdsmi.AmdSmiMemoryType.VRAM)
+                self._amdsmi_available = True
+        except Exception:
+            # Fallback: try sysfs
+            for card_dir in sorted(Path("/sys/class/drm").glob("card*/device")):
+                vram_file = card_dir / "mem_info_vram_used"
+                total_file = card_dir / "mem_info_vram_total"
+                if vram_file.exists() and total_file.exists():
+                    self._sysfs_path = vram_file
+                    self._gpu_total = int(total_file.read_text().strip())
+                    break
+
+    def _read_proc_stat(self):
+        """Read CPU ticks and RSS from /proc/[pid]/stat (all threads)."""
+        try:
+            total_rss = 0
+            total_utime = 0
+            total_stime = 0
+            page_size = os.sysconf("SC_PAGE_SIZE")
+
+            # RSS from main process (threads share address space)
+            try:
+                stat = Path(f"/proc/{self._pid}/stat").read_text()
+                parts = stat[stat.rfind(')') + 2:].split()
+                rss_pages = int(parts[21])  # field 24
+                total_rss = rss_pages * page_size
+            except (FileNotFoundError, IndexError, ValueError):
+                pass
+
+            # CPU ticks from all threads (each thread has its own /proc/pid/task/tid/stat)
+            task_dir = Path(f"/proc/{self._pid}/task")
+            if task_dir.exists():
+                for tid_dir in task_dir.iterdir():
+                    try:
+                        stat = (tid_dir / "stat").read_text()
+                        parts = stat[stat.rfind(')') + 2:].split()
+                        total_utime += int(parts[11])
+                        total_stime += int(parts[12])
+                    except (FileNotFoundError, IndexError, ValueError):
+                        continue
+            else:
+                # Fallback: just the main process
+                try:
+                    stat = Path(f"/proc/{self._pid}/stat").read_text()
+                    parts = stat[stat.rfind(')') + 2:].split()
+                    total_utime = int(parts[11])
+                    total_stime = int(parts[12])
+                except (FileNotFoundError, IndexError, ValueError):
+                    pass
+
+            return total_utime + total_stime, total_rss
+        except (FileNotFoundError, PermissionError):
+            return 0, 0
+
+    def _read_gpu_vram(self):
+        """Read process-level GPU VRAM usage in bytes."""
+        if self._amdsmi_available:
+            try:
+                import amdsmi
+                procs = amdsmi.amdsmi_get_gpu_process_list(self._gpu_handle)
+                for p in procs:
+                    if p.get("pid") == self._pid:
+                        return p.get("memory_usage", {}).get("vram_mem", 0)
+                return 0
+            except Exception:
+                return 0
+        elif self._sysfs_path:
+            try:
+                return int(self._sysfs_path.read_text().strip())
+            except (IOError, ValueError):
+                return 0
+        return 0
+
+    def _read_gpu_utilization(self):
+        """Read GPU compute (GFX) utilization percentage (0-100).
+        Uses system-level gfx_activity (per-process engine_usage is unreliable
+        on many drivers, often reporting 0 even under full load)."""
+        if self._amdsmi_available:
+            try:
+                import amdsmi
+                activity = amdsmi.amdsmi_get_gpu_activity(self._gpu_handle)
+                return activity.get("gfx_activity", 0)
+            except Exception:
+                return 0
+        return 0
+
+    def _sample_loop(self):
+        """Background sampling loop. Streams CSV rows in real-time if csv_path was set."""
+        import csv as csv_mod
+        clk_tck = os.sysconf("SC_CLK_TCK")
+
+        if self._csv_path:
+            Path(self._csv_path).parent.mkdir(parents=True, exist_ok=True)
+            self._csv_file = open(self._csv_path, "w", newline="")
+            self._csv_writer = csv_mod.writer(self._csv_file)
+            self._csv_writer.writerow([
+                "elapsed_sec", "cpu_utilization_pct",
+                "rss_bytes", "vram_bytes", "gpu_utilization_pct",
+            ])
+            self._csv_file.flush()
+
+        prev_sample = None
+        t0 = None
+
+        while not self._stop.is_set():
+            ts = time.monotonic()
+            if t0 is None:
+                t0 = ts
+            cpu_ticks, rss_bytes = self._read_proc_stat()
+            vram_bytes = self._read_gpu_vram()
+            gpu_util = self._read_gpu_utilization()
+            sample = {
+                "t": ts,
+                "cpu_ticks": cpu_ticks,
+                "rss_bytes": rss_bytes,
+                "vram_bytes": vram_bytes,
+                "gpu_util_pct": gpu_util,
+            }
+            self._samples.append(sample)
+
+            # Stream to CSV
+            if self._csv_writer:
+                elapsed = ts - t0
+                cpu_pct = 0.0
+                if prev_sample is not None:
+                    dt_wall = ts - prev_sample["t"]
+                    dt_ticks = cpu_ticks - prev_sample["cpu_ticks"]
+                    if dt_wall > 0:
+                        cpu_pct = (dt_ticks / clk_tck) / dt_wall * 100.0
+                self._csv_writer.writerow([
+                    f"{elapsed:.3f}",
+                    f"{cpu_pct:.1f}",
+                    rss_bytes,
+                    vram_bytes,
+                    gpu_util,
+                ])
+                self._csv_file.flush()
+
+            prev_sample = sample
+            self._stop.wait(self._interval)
+
+    def start(self):
+        self._thread = threading.Thread(target=self._sample_loop, daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=2.0)
+        if self._csv_file:
+            self._csv_file.close()
+            self._csv_file = None
+
+    def summary(self):
+        """Compute summary statistics from samples."""
+        if not self._samples:
+            return {}
+
+        clk_tck = os.sysconf("SC_CLK_TCK")
+        n = len(self._samples)
+        rss_values = [s["rss_bytes"] for s in self._samples]
+        vram_values = [s["vram_bytes"] for s in self._samples]
+
+        # CPU utilization: delta ticks / delta wall time
+        cpu_pct = 0.0
+        if n >= 2:
+            dt_wall = self._samples[-1]["t"] - self._samples[0]["t"]
+            dt_ticks = self._samples[-1]["cpu_ticks"] - self._samples[0]["cpu_ticks"]
+            if dt_wall > 0:
+                cpu_pct = (dt_ticks / clk_tck) / dt_wall * 100.0
+
+        result = {
+            "samples": n,
+            "interval_sec": self._interval,
+            "cpu_utilization_pct": round(cpu_pct, 1),
+            "ram_peak_gb": round(max(rss_values) / (1024**3), 3),
+            "ram_avg_gb": round(sum(rss_values) / n / (1024**3), 3),
+            "gpu_vram_peak_gb": round(max(vram_values) / (1024**3), 3),
+            "gpu_vram_avg_gb": round(sum(vram_values) / n / (1024**3), 3),
+            "gpu_vram_total_gb": round(self._gpu_total / (1024**3), 3),
+            "gpu_utilization_avg_pct": round(
+                sum(s.get("gpu_util_pct", 0) for s in self._samples) / n, 1),
+            "gpu_utilization_peak_pct": max(
+                s.get("gpu_util_pct", 0) for s in self._samples),
+        }
+
+        # VRAM utilization percentage
+        if self._gpu_total > 0:
+            result["gpu_vram_peak_pct"] = round(
+                max(vram_values) / self._gpu_total * 100, 1)
+
+        return result
+
+    def write_csv(self, path):
+        """Write all samples to a CSV file with raw data (bytes, percentages)."""
+        import csv
+        if not self._samples:
+            return
+
+        clk_tck = os.sysconf("SC_CLK_TCK")
+        t0 = self._samples[0]["t"]
+
+        with open(path, "w", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow([
+                "elapsed_sec", "cpu_utilization_pct",
+                "rss_bytes", "vram_bytes", "gpu_utilization_pct",
+            ])
+            prev = self._samples[0]
+            for i, s in enumerate(self._samples):
+                elapsed = s["t"] - t0
+
+                # CPU util: instantaneous between consecutive samples
+                cpu_pct = 0.0
+                if i > 0:
+                    dt_wall = s["t"] - prev["t"]
+                    dt_ticks = s["cpu_ticks"] - prev["cpu_ticks"]
+                    if dt_wall > 0:
+                        cpu_pct = (dt_ticks / clk_tck) / dt_wall * 100.0
+
+                writer.writerow([
+                    f"{elapsed:.3f}",
+                    f"{cpu_pct:.1f}",
+                    s["rss_bytes"],
+                    s["vram_bytes"],
+                    s.get("gpu_util_pct", 0),
+                ])
+                prev = s
+
+    def shutdown_gpu(self):
+        """Clean up amdsmi."""
+        if self._amdsmi_available:
+            try:
+                import amdsmi
+                amdsmi.amdsmi_shut_down()
+            except Exception:
+                pass
 
 
 def run_cmd(cmd, check=True, capture=False):
@@ -92,8 +368,10 @@ def find_binary(root_dir, build_preset):
 
 
 def run_minimap2(binary, ref, query, threads, outdir, preset=None,
-                 intermediates=False, dump_format="FLATBUF", extra_args=None):
-    """Run minimap2 with --extra-out-dir and optionally --dump-intermediates."""
+                 intermediates=False, dump_format="FLATBUF", extra_args=None,
+                 monitor_resources=True, gpu_id=0, sample_interval=0.5):
+    """Run minimap2 with --extra-out-dir and optionally --dump-intermediates.
+    Returns resource_summary dict if monitor_resources=True, else None."""
     cmd = [str(binary)]
     if preset:
         cmd += ["-x", preset]
@@ -108,12 +386,37 @@ def run_minimap2(binary, ref, query, threads, outdir, preset=None,
     outdir_path.mkdir(parents=True, exist_ok=True)
     stdout_file = outdir_path / "minimap2.stdout"
     stderr_file = outdir_path / "minimap2.stderr"
+
+    resource_summary = None
     with open(stdout_file, "w") as fout, open(stderr_file, "w") as ferr:
-        subprocess.run(cmd, check=True, stdout=fout, stderr=ferr)
+        proc = subprocess.Popen(cmd, stdout=fout, stderr=ferr)
+        monitor = None
+        if monitor_resources:
+            stats_dir = outdir_path / "stats"
+            stats_dir.mkdir(parents=True, exist_ok=True)
+            csv_path = stats_dir / "resource_usage.csv"
+            monitor = ResourceMonitor(proc.pid, interval=sample_interval,
+                                      gpu_id=gpu_id, csv_path=str(csv_path))
+            monitor.start()
+        try:
+            retcode = proc.wait()
+        finally:
+            if monitor:
+                monitor.stop()
+                resource_summary = monitor.summary()
+                # Always write summary JSON (even on failure)
+                res_path = stats_dir / "resource_usage.json"
+                with open(res_path, "w") as f:
+                    json.dump(resource_summary, f, indent=2)
+                monitor.shutdown_gpu()
+        if retcode != 0:
+            raise subprocess.CalledProcessError(retcode, cmd)
+
+    return resource_summary
 
 
 def collect_summaries(timing_dir, n_runs):
-    """Load timer_summary.json from each run directory."""
+    """Load timer_summary.json and resource_usage.json from each run directory."""
     summaries = []
     for i in range(1, n_runs + 1):
         path = timing_dir / f"run_{i}" / "stats" / "timer_summary.json"
@@ -121,7 +424,13 @@ def collect_summaries(timing_dir, n_runs):
             print(f"  WARNING: {path} not found, skipping", file=sys.stderr)
             continue
         with open(path) as f:
-            summaries.append(json.load(f))
+            entry = json.load(f)
+        # Attach resource usage if available
+        res_path = timing_dir / f"run_{i}" / "stats" / "resource_usage.json"
+        if res_path.exists():
+            with open(res_path) as f:
+                entry["_resource_usage"] = json.load(f)
+        summaries.append(entry)
     return summaries
 
 
@@ -177,6 +486,31 @@ def compute_average(summaries):
         per_run.append(entry)
     avg["per_run"] = per_run
 
+    # Average resource usage across runs
+    res_runs = [s["_resource_usage"] for s in summaries if "_resource_usage" in s]
+    if res_runs:
+        res_keys = [
+            "cpu_utilization_pct", "ram_peak_gb", "ram_avg_gb",
+            "gpu_vram_peak_gb", "gpu_vram_avg_gb",
+            "gpu_utilization_avg_pct",
+        ]
+        avg["resource_usage"] = {}
+        for key in res_keys:
+            vals = [r[key] for r in res_runs if key in r]
+            if vals:
+                avg["resource_usage"][key] = round(sum(vals) / len(vals), 3)
+        # Peak values: take max across runs (not average)
+        for key in ["ram_peak_gb", "gpu_vram_peak_gb", "gpu_utilization_peak_pct"]:
+            vals = [r[key] for r in res_runs if key in r]
+            if vals:
+                avg["resource_usage"][f"{key}_max"] = round(max(vals), 3)
+        # Copy total VRAM from first run
+        if "gpu_vram_total_gb" in res_runs[0]:
+            avg["resource_usage"]["gpu_vram_total_gb"] = res_runs[0]["gpu_vram_total_gb"]
+        if "gpu_vram_peak_pct" in res_runs[0]:
+            peak_pcts = [r["gpu_vram_peak_pct"] for r in res_runs if "gpu_vram_peak_pct" in r]
+            avg["resource_usage"]["gpu_vram_peak_pct"] = round(max(peak_pcts), 1)
+
     return avg
 
 
@@ -200,6 +534,23 @@ def print_summary(avg):
     )
     print(f"  Avg wall time:  {avg['wall_time_sec']:.4f} s")
     print(f"  Avg overhead:   {avg['approx_non_stage_overhead_sec']:.4f} s")
+
+    # Resource usage
+    res = avg.get("resource_usage")
+    if res:
+        print(f"\n  Resource Usage (avg across runs):")
+        print(f"    CPU utilization:   {res.get('cpu_utilization_pct', 0):.1f}%")
+        print(f"    RAM peak:          {res.get('ram_peak_gb', 0):.2f} GB "
+              f"(max: {res.get('ram_peak_gb_max', 0):.2f} GB)")
+        print(f"    RAM avg:           {res.get('ram_avg_gb', 0):.2f} GB")
+        vram_total = res.get('gpu_vram_total_gb', 0)
+        if vram_total > 0:
+            print(f"    GPU VRAM peak:     {res.get('gpu_vram_peak_gb', 0):.2f} GB / "
+                  f"{vram_total:.1f} GB "
+                  f"({res.get('gpu_vram_peak_pct', 0):.1f}%)")
+            print(f"    GPU VRAM avg:      {res.get('gpu_vram_avg_gb', 0):.2f} GB")
+            print(f"    GPU compute avg:   {res.get('gpu_utilization_avg_pct', 0):.1f}%"
+                  f"  (peak: {res.get('gpu_utilization_peak_pct_max', 0):.0f}%)")
 
 
 def generate_intermediates(binary, ref, query, threads, inter_dir, preset,
@@ -295,7 +646,8 @@ def _compress_intermediates(inter_dir, dump_format):
             d.rmdir()
 
 
-def run_timing(binary, ref, query, threads, outdir, n_runs, preset, extra_args):
+def run_timing(binary, ref, query, threads, outdir, n_runs, preset, extra_args,
+               sample_interval=0.5):
     """Steps 3-4: Run timing iterations and compute averaged stats."""
     timing_dir = outdir / "timing_runs"
     timing_dir.mkdir(parents=True, exist_ok=True)
@@ -310,6 +662,7 @@ def run_timing(binary, ref, query, threads, outdir, n_runs, preset, extra_args):
         run_minimap2(
             binary, ref, query, threads, run_dir,
             preset=preset, intermediates=False, extra_args=extra_args,
+            sample_interval=sample_interval,
         )
         print(f"  Run {i}/{n_runs} done")
     print()
@@ -377,6 +730,10 @@ def main():
         "--compress", action="store_true",
         help="Compress intermediate dumps after generation (zstd + .zip archive)",
     )
+    parser.add_argument(
+        "--sample-interval", type=float, default=0.5,
+        help="Resource monitor sampling interval in seconds (default: 0.5)",
+    )
     args, extra_mm2_args = parser.parse_known_args()
     # Strip leading '--' separator if present
     if extra_mm2_args and extra_mm2_args[0] == "--":
@@ -423,6 +780,7 @@ def main():
         timing_dir, avg_path = run_timing(
             binary, args.ref, args.query, args.threads, outdir,
             args.runs, args.preset, extra_mm2_args,
+            sample_interval=args.sample_interval,
         )
     else:
         print("=== Skipping timing runs (--runs 0) ===")
