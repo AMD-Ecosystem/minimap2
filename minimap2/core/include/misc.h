@@ -36,6 +36,7 @@ extern "C" {
 
 #define MALLOC(type, len) ((type*)malloc((len) * sizeof(type)))
 #define CALLOC(type, len) ((type*)calloc((len), sizeof(type)))
+#define REALLOC(type, ptr, cnt) ((type*)realloc((ptr), (cnt) * sizeof(type)))
 
 #ifndef kroundup32
 #define kroundup32(x) (--(x), (x) |= (x) >> 1, (x) |= (x) >> 2, (x) |= (x) >> 4, (x) |= (x) >> 8, (x) |= (x) >> 16, ++(x))
@@ -48,12 +49,14 @@ extern int mm_dbg_flag;
 extern double mm_realtime0;
 
 /* Debug flags */
-#define MM_DBG_NO_KALLOC     0x1
-#define MM_DBG_PRINT_QNAME   0x2
-#define MM_DBG_PRINT_SEED    0x4
+#define MM_DBG_NO_KALLOC 0x1
+#define MM_DBG_PRINT_QNAME 0x2
+#define MM_DBG_PRINT_SEED 0x4
 #define MM_DBG_PRINT_ALN_SEQ 0x8
-#define MM_DBG_PRINT_CHAIN   0x10
-#define MM_DBG_SEED_FREQ     0x20
+#define MM_DBG_PRINT_CHAIN 0x10
+#define MM_DBG_SEED_FREQ 0x20
+
+#define KSW_SPSC_OFFSET 64
 
 /* Utility functions */
 double cputime(void);

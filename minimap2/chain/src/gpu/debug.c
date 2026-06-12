@@ -171,7 +171,7 @@ int debug_print_cut(const size_t* cut, size_t max_cut, size_t n,
 	fprintf(fout_cut, "> %s, len: %ld offset %ld ", qname == NULL ? "--" : qname, n, offset);
 	size_t cid = 0;
 	for (; cid < max_cut && (cut[cid] < n + offset || cut[cid] == SIZE_MAX);
-	     cid++) {
+	    cid++) {
 		if (cut[cid] != SIZE_MAX)
 			fprintf(fout_cut, "%zu(%zu)\t", cut[cid] - offset, cut[cid]);
 		else
@@ -538,7 +538,7 @@ int debug_check_cut(const size_t* cut, const int32_t* range, size_t max_cut,
 	static int read_idx = 0;
 	size_t cid = 0;
 	for (; cid < max_cut && (cut[cid] < n + offset || cut[cid] == SIZE_MAX);
-	     cid++) {
+	    cid++) {
 		if (cut[cid] != SIZE_MAX) {
 			if (cut[cid] != 0 && range[cut[cid] - 1] != 0)
 				mm_log_debug("Cut Error: > %d Cut at %zu %lu (%d)",

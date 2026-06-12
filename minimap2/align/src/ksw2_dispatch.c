@@ -41,12 +41,12 @@ void __cpuidex(int cpuid[4], int func_id, int subfunc_id)
 {
 #if defined(__x86_64__)
 	__asm__ volatile("cpuid"
-			 : "=a"(cpuid[0]), "=b"(cpuid[1]), "=c"(cpuid[2]), "=d"(cpuid[3])
-			 : "0"(func_id), "2"(subfunc_id));
+	    : "=a"(cpuid[0]), "=b"(cpuid[1]), "=c"(cpuid[2]), "=d"(cpuid[3])
+	    : "0"(func_id), "2"(subfunc_id));
 #else // on 32bit, ebx can NOT be used as PIC code
 	__asm__ volatile("xchgl %%ebx, %1; cpuid; xchgl %%ebx, %1"
-			 : "=a"(cpuid[0]), "=r"(cpuid[1]), "=c"(cpuid[2]), "=d"(cpuid[3])
-			 : "0"(func_id), "2"(subfunc_id));
+	    : "=a"(cpuid[0]), "=r"(cpuid[1]), "=c"(cpuid[2]), "=d"(cpuid[3])
+	    : "0"(func_id), "2"(subfunc_id));
 #endif
 }
 #endif
@@ -109,17 +109,17 @@ void ksw_extd2_sse(void* km, int qlen, const uint8_t* query, int tlen, const uin
 }
 
 void ksw_exts2_sse(void* km, int qlen, const uint8_t* query, int tlen, const uint8_t* target, int8_t m, const int8_t* mat,
-    int8_t q, int8_t e, int8_t q2, int8_t noncan, int zdrop, int8_t junc_bonus, int flag, const uint8_t* junc, ksw_extz_t* ez)
+    int8_t q, int8_t e, int8_t q2, int8_t noncan, int zdrop, int end_bonus, int8_t junc_bonus, int8_t junc_pen, int flag, const uint8_t* junc, ksw_extz_t* ez)
 {
 	extern void ksw_exts2_sse2(void* km, int qlen, const uint8_t* query, int tlen, const uint8_t* target, int8_t m, const int8_t* mat,
-	    int8_t q, int8_t e, int8_t q2, int8_t noncan, int zdrop, int8_t junc_bonus, int flag, const uint8_t* junc, ksw_extz_t* ez);
+	    int8_t q, int8_t e, int8_t q2, int8_t noncan, int zdrop, int end_bonus, int8_t junc_bonus, int8_t junc_pen, int flag, const uint8_t* junc, ksw_extz_t* ez);
 	extern void ksw_exts2_sse41(void* km, int qlen, const uint8_t* query, int tlen, const uint8_t* target, int8_t m, const int8_t* mat,
-	    int8_t q, int8_t e, int8_t q2, int8_t noncan, int zdrop, int8_t junc_bonus, int flag, const uint8_t* junc, ksw_extz_t* ez);
+	    int8_t q, int8_t e, int8_t q2, int8_t noncan, int zdrop, int end_bonus, int8_t junc_bonus, int8_t junc_pen, int flag, const uint8_t* junc, ksw_extz_t* ez);
 	if (ksw_simd < 0) ksw_simd = x86_simd();
 	if (ksw_simd & SIMD_SSE4_1)
-		ksw_exts2_sse41(km, qlen, query, tlen, target, m, mat, q, e, q2, noncan, zdrop, junc_bonus, flag, junc, ez);
+		ksw_exts2_sse41(km, qlen, query, tlen, target, m, mat, q, e, q2, noncan, zdrop, end_bonus, junc_bonus, junc_pen, flag, junc, ez);
 	else if (ksw_simd & SIMD_SSE2)
-		ksw_exts2_sse2(km, qlen, query, tlen, target, m, mat, q, e, q2, noncan, zdrop, junc_bonus, flag, junc, ez);
+		ksw_exts2_sse2(km, qlen, query, tlen, target, m, mat, q, e, q2, noncan, zdrop, end_bonus, junc_bonus, junc_pen, flag, junc, ez);
 	else
 		abort();
 }

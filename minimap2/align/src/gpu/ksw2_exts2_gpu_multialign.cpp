@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <assert.h>
 #include "ksw2.h"
+#include "misc.h"
 
 #include <hip/hip_runtime.h>
 

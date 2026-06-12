@@ -56,7 +56,7 @@ int mm_test_zdrop(void* km, const mm_mapopt_t* opt, const uint8_t* qseq, const u
 void mm_update_extra(mm_reg1_t* r, const uint8_t* qseq, const uint8_t* tseq, const int8_t* mat,
     int8_t q, int8_t e, int is_eqx, int log_gap);
 
-void mm_append_cigar(mm_reg1_t* r, uint32_t n_cigar, uint32_t* cigar);
+void mm_append_cigar(mm_reg1_t* r, uint32_t n_cigar, const uint32_t* cigar);
 
 void mm_align_pair(void* km, const mm_mapopt_t* opt, int qlen, const uint8_t* qseq, int tlen,
     const uint8_t* tseq, const uint8_t* junc, const int8_t* mat, int w, int end_bonus, int zdrop,
@@ -92,18 +92,6 @@ int mm_align1_inv(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi, int qlen
     const mm_core_ctx_t* ctx);
 
 mm_reg1_t* mm_insert_reg(const mm_reg1_t* r, int i, int* n_regs, mm_reg1_t* regs);
-
-/* ---- CPU gap-fill loop (defined in align.c) ----
- * Iterates anchors, runs paired alignment per gap, appends CIGAR, and handles
- * z-drop splits.  Updates rs / qs as it walks (used as the start-of-gap
- * cursor); writes re1 / qe1 / dropped on completion.  Called from mm_align1's
- * non-GPU branch (no GPU build, runtime flag off, short-read mode, or
- * single-affine scoring). */
-void mm_align1_cpu_gap_fill(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi, int qlen,
-    uint8_t* qseq0[2], mm_reg1_t* r, mm_reg1_t* r2, mm128_t* a, int32_t as1, int32_t cnt1,
-    int32_t* rs, int32_t* qs, int32_t* re1, int32_t* qe1, int* dropped, uint8_t* tseq,
-    uint8_t* junc, int8_t* mat, int bw_long, int extra_flag, int rev, int rid, int is_sr,
-    ksw_extz_t* ez, const mm_core_ctx_t* ctx, mm_gpu_align_ctx_t* gpu_align_ctx);
 
 #ifdef __cplusplus
 }

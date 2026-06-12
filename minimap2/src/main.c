@@ -92,12 +92,12 @@ static ko_longopt_t long_options[] = {
     {"splice", ko_no_argument, 310},
     {"cost-non-gt-ag", ko_required_argument, 'C'},
     {"no-long-join", ko_no_argument, 312},
-    {"sr", ko_no_argument, 313},
+    {"sr", ko_optional_argument, 313},
     {"frag", ko_required_argument, 314},
     {"secondary", ko_required_argument, 315},
     {"cs", ko_optional_argument, 316},
     {"end-bonus", ko_required_argument, 317},
-    {"no-pairing", ko_no_argument, 318},
+    {"no-pairing", ko_no_argument, 318}, // deprecated but reserved for backward compatibility
     {"splice-flank", ko_required_argument, 319},
     {"idx-no-seq", ko_no_argument, 320},
     {"end-seed-pen", ko_required_argument, 321},
@@ -137,6 +137,12 @@ static ko_longopt_t long_options[] = {
     {"secondary-seq", ko_no_argument, 354},
     {"ds", ko_no_argument, 355},
     {"rmq-inner", ko_required_argument, 356},
+    {"spsc", ko_required_argument, 357},
+    {"junc-pen", ko_required_argument, 358},
+    {"pairing", ko_required_argument, 359},
+    {"jump-min-match", ko_required_argument, 360},
+    {"write-junc", ko_no_argument, 361},
+    {"pass1", ko_required_argument, 362},
     {"dbg-seed-occ", ko_no_argument, 501},
     {"debug-log", ko_required_argument, 502},
     {"help", ko_no_argument, 'h'},
@@ -148,14 +154,14 @@ static ko_longopt_t long_options[] = {
     {"min-dp-score", ko_required_argument, 's'},
     {"sam", ko_no_argument, 'a'},
 #if defined(MM_ENABLE_HIP)
-    {"gpu-chain", ko_no_argument, 360}, // use gpu for chaining
-    {"gpu-cfg", ko_required_argument, 361},
-    {"gpu-align", ko_no_argument, 362}, // use gpu for alignment
-    {"gpu-flush-threshold", ko_required_argument, 365},
-    {"gpu-batch-max-align", ko_required_argument, 366},
-    {"gpu-batch-max-mem", ko_required_argument, 367},
-    {"gpu-chain-workers", ko_required_argument, 369},
-    {"gpu-accum-pool-size", ko_required_argument, 370},
+    {"gpu-chain", ko_no_argument, 600}, // use gpu for chaining
+    {"gpu-cfg", ko_required_argument, 601},
+    {"gpu-align", ko_no_argument, 602}, // use gpu for alignment
+    {"gpu-flush-threshold", ko_required_argument, 605},
+    {"gpu-batch-max-align", ko_required_argument, 606},
+    {"gpu-batch-max-mem", ko_required_argument, 607},
+    {"gpu-chain-workers", ko_required_argument, 609},
+    {"gpu-accum-pool-size", ko_required_argument, 610},
 #endif
     {"extra-out-dir", ko_required_argument, 363}, // extra output directory for timer stats and intermediates
     {"dump-intermediates", ko_optional_argument, 364}, // dump intermediate data: FLATBUF (default) or JSON
@@ -203,13 +209,14 @@ static inline void yes_or_no(mm_mapopt_t* opt, int64_t flag, int long_idx, const
 
 int main(int argc, char* argv[])
 {
-	const char* opt_str = "2aSDw:k:K:t:r:f:Vv:g:G:I:d:XT:s:x:Hcp:M:n:z:A:B:b:O:E:m:N:Qu:R:hF:LC:yYPo:e:U:J:";
+	const char* opt_str = "2aSDw:k:K:t:r:f:Vv:g:G:I:d:XT:s:x:Hcp:M:n:z:A:B:b:O:E:m:N:Qu:R:hF:LC:yYPo:e:U:J:j:";
 	ketopt_t o = KETOPT_INIT;
 	mm_mapopt_t opt;
 	mm_idxopt_t ipt;
 	int i, c, n_threads = 3, n_parts, old_best_n = -1;
 	int max_chain_skip_user_set = 0;
-	char *fnw = 0, *rg = 0, *junc_bed = 0, *s, *alt_list = 0, *debug_log_file = 0;
+	char *fnw = 0, *rg = 0, *fn_bed_junc = 0, *fn_bed_jump = 0, *fn_bed_pass1 = 0, *fn_spsc = 0, *s, *alt_list = 0;
+	char* debug_log_file = 0;
 	int help_to_stdout = 0;
 	const char* extra_out_dir = NULL;
 	mm_dump_format_t dump_format = MM_DUMP_NONE;
@@ -317,6 +324,8 @@ int main(int argc, char* argv[])
 			help_to_stdout = 1;
 		else if (c == '2')
 			opt.flag |= MM_F_2_IO_THREADS;
+		else if (c == 'j')
+			fn_bed_jump = o.arg;
 		else if (c == 'J') {
 			int t;
 			t = atoi(o.arg);
@@ -353,12 +362,10 @@ int main(int argc, char* argv[])
 			opt.flag |= MM_F_SPLICE; // --splice
 		else if (c == 312)
 			opt.flag |= MM_F_NO_LJOIN; // --no-long-join
-		else if (c == 313)
-			opt.flag |= MM_F_SR; // --sr
 		else if (c == 317)
 			opt.end_bonus = atoi(o.arg); // --end-bonus
 		else if (c == 318)
-			opt.flag |= MM_F_INDEPEND_SEG; // --no-pairing
+			opt.flag |= MM_F_INDEPEND_SEG; // --no-pairing (deprecated)
 		else if (c == 320)
 			ipt.flag |= MM_I_NO_SEQ; // --idx-no-seq
 		else if (c == 321)
@@ -390,9 +397,11 @@ int main(int argc, char* argv[])
 		else if (c == 338)
 			opt.max_qlen = mm_parse_num(o.arg); // --max-qlen
 		else if (c == 340)
-			junc_bed = o.arg; // --junc-bed
+			fn_bed_junc = o.arg; // --junc-bed
 		else if (c == 341)
 			opt.junc_bonus = atoi(o.arg); // --junc-bonus
+		else if (c == 358)
+			opt.junc_pen = atoi(o.arg); // --junc-pen
 		else if (c == 342)
 			opt.flag |= MM_F_SAM_HIT_ONLY; // --sam-hit-only
 		else if (c == 343)
@@ -423,12 +432,31 @@ int main(int argc, char* argv[])
 			opt.flag |= MM_F_OUT_DS; // --ds
 		else if (c == 356)
 			opt.rmq_inner_dist = mm_parse_num(o.arg); // --rmq-inner
+		else if (c == 357)
+			fn_spsc = o.arg; // --spsc
+		else if (c == 360)
+			opt.jump_min_match = mm_parse_num(o.arg); // --jump-min-match
+		else if (c == 361)
+			opt.flag |= MM_F_OUT_JUNC | MM_F_CIGAR; // --write-junc
+		else if (c == 362)
+			fn_bed_pass1 = o.arg; // --jump-pass1
 		else if (c == 501)
 			mm_dbg_flag |= MM_DBG_SEED_FREQ; // --dbg-seed-occ
 		else if (c == 502)
 			debug_log_file = o.arg; // --debug-log
 		else if (c == 330) {
 			mm_log("[WARNING] \033[1;31m --lj-min-ratio has been deprecated.\033[0m");
+		} else if (c == 313) { // --sr
+			if (o.arg == 0 || strcmp(o.arg, "dna") == 0) {
+				opt.flag |= MM_F_SR;
+			} else if (strcmp(o.arg, "rna") == 0) {
+				opt.flag |= MM_F_SR_RNA;
+			} else if (strcmp(o.arg, "no") == 0) {
+				opt.flag &= ~(uint64_t)(MM_F_SR | MM_F_SR_RNA);
+			} else if (mm_verbose >= 2) {
+				opt.flag |= MM_F_SR;
+				fprintf(stderr, "[WARNING]\033[1;31m --sr only takes 'dna' or 'rna'. Invalid values are assumed to be 'dna'.\033[0m\n");
+			}
 		} else if (c == 314) { // --frag
 			yes_or_no(&opt, MM_F_FRAG_MODE, o.longidx, o.arg, 1);
 		} else if (c == 315) { // --secondary
@@ -455,6 +483,16 @@ int main(int argc, char* argv[])
 				yes_or_no(&opt, MM_F_RMQ, o.longidx, o.arg, 1);
 			else
 				opt.flag |= MM_F_RMQ;
+		} else if (c == 359) { // --pairing
+			if (strcmp(o.arg, "no") == 0)
+				opt.flag |= MM_F_INDEPEND_SEG;
+			else if (strcmp(o.arg, "weak") == 0)
+				opt.flag |= MM_F_WEAK_PAIRING, opt.flag &= ~(uint64_t)MM_F_INDEPEND_SEG;
+			else {
+				if (strcmp(o.arg, "strong") != 0 && mm_verbose >= 2)
+					fprintf(stderr, "[WARNING]\033[1;31m unrecognized argument for --pairing; assuming 'strong'.\033[0m\n");
+				opt.flag &= ~(uint64_t)(MM_F_INDEPEND_SEG | MM_F_WEAK_PAIRING);
+			}
 		} else if (c == 'S') {
 			opt.flag |= MM_F_OUT_CS | MM_F_CIGAR | MM_F_OUT_CS_LONG;
 			if (mm_verbose >= 2)
@@ -502,26 +540,26 @@ int main(int argc, char* argv[])
 			if (*s == ',') opt.e2 = strtol(s + 1, &s, 10);
 		}
 #if defined(MM_ENABLE_HIP)
-		else if (c == 360) {
+		else if (c == 600) {
 			opt.flag |= MM_F_GPU_CHAIN; // use gpu for chaining
-		} else if (c == 361) {
+		} else if (c == 601) {
 			/* --gpu-cfg=<path>. Store the argv pointer directly: argv[]
 			 * lives until process exit, and opt.gpu_config_file is now a
 			 * non-owning pointer. Replaces a previous strcpy of o.arg into
 			 * a fixed 1024-byte buffer, which was a stack-buffer overflow
 			 * for any --gpu-cfg path longer than 1023 bytes. */
 			opt.gpu_config_file = o.arg;
-		} else if (c == 362) {
+		} else if (c == 602) {
 			opt.flag |= MM_F_GPU_ALIGN; // use gpu for alignment
-		} else if (c == 365) {
+		} else if (c == 605) {
 			opt.gpu_flush_threshold = atoi(o.arg);
-		} else if (c == 366) {
+		} else if (c == 606) {
 			opt.gpu_batch_max_align = atoi(o.arg);
-		} else if (c == 367) {
+		} else if (c == 607) {
 			opt.gpu_batch_max_mem = mm_parse_num(o.arg);
-		} else if (c == 369) {
+		} else if (c == 609) {
 			opt.gpu_chain_workers = atoi(o.arg);
-		} else if (c == 370) {
+		} else if (c == 610) {
 			opt.gpu_accum_pool_size = atoi(o.arg);
 		}
 #endif
@@ -551,11 +589,6 @@ int main(int argc, char* argv[])
 		opt.max_chain_skip = INT32_MAX;
 	}
 #endif
-
-	if ((opt.flag & MM_F_SPLICE) && (opt.flag & MM_F_FRAG_MODE)) {
-		mm_log("[ERROR]\033[1;31m --splice and --frag should not be specified at the same time.\033[0m");
-		return 1;
-	}
 	if (!fnw && !(opt.flag & MM_F_CIGAR))
 		ipt.flag |= MM_I_NO_SEQ;
 	if (mm_check_opt(&ipt, &opt) < 0)
@@ -613,6 +646,7 @@ int main(int argc, char* argv[])
 		help_out("    -s INT       minimal peak DP alignment score [%d]", opt.min_dp_max);
 		help_out("    -u CHAR      how to find GT-AG. f:transcript strand, b:both strands, n:don't match GT-AG [n]");
 		help_out("    -J INT       splice mode. 0: original minimap2 model; 1: miniprot model [1]");
+		help_out("    -j FILE      junctions in BED12 to extend *short* RNA-seq alignment []");
 		help_out("  Input/Output:");
 		help_out("    -a           output in the SAM format (PAF by default)");
 		help_out("    -o FILE      output alignments to FILE [stdout]");
@@ -627,6 +661,7 @@ int main(int argc, char* argv[])
 		help_out("    -t INT       number of threads [%d]", n_threads);
 		help_out("    -K NUM       minibatch size for mapping [500M]");
 		help_out("    -v INT       verbose level [%d]", mm_verbose);
+		help_out("    -y           copy FASTA/Q comments to output SAM");
 		help_out("    --debug-log FILE  redirect debug output to FILE [stderr]");
 		help_out("    --extra-out-dir DIR  output directory for timer stats and intermediate data");
 		help_out("    --dump-intermediates[=STR]  dump seeds/chains/alignments; STR is 'FLATBUF' (default) or 'JSON'");
@@ -647,6 +682,7 @@ int main(int argc, char* argv[])
 		help_out("    -x STR       preset (always applied before other options; see minimap2.1 for details) []");
 		help_out("                 - lr:hq - accurate long reads (error rate <1%%) against a reference genome");
 		help_out("                 - splice/splice:hq - spliced alignment for long reads/accurate long reads");
+		help_out("                 - splice:sr - spliced alignment for short RNA-seq reads");
 		help_out("                 - asm5/asm10/asm20 - asm-to-ref mapping, for ~0.1/1/5%% sequence divergence");
 		help_out("                 - sr - short reads against a reference");
 		help_out("                 - map-pb/map-hifi/map-ont/map-iclr - CLR/HiFi/Nanopore/ICLR vs reference mapping");
@@ -734,7 +770,26 @@ int main(int argc, char* argv[])
 			    __func__, realtime() - mm_realtime0, cputime() / (realtime() - mm_realtime0), mi->n_seq);
 		if (argc != o.ind + 1) mm_mapopt_update(&opt, mi);
 		if (mm_verbose >= 3) mm_idx_stat(mi);
-		if (junc_bed) mm_idx_bed_read(mi, junc_bed, 1);
+		if (fn_bed_junc) {
+			mm_idx_bed_read(mi, fn_bed_junc, 1);
+			if (mi->I == 0 && mm_verbose >= 2)
+				fprintf(stderr, "[WARNING] failed to load the junction BED file\n");
+		}
+		if (fn_bed_jump) {
+			mm_idx_jjump_read(mi, fn_bed_jump, MM_JUNC_ANNO, -1);
+			if (mi->J == 0 && mm_verbose >= 2)
+				fprintf(stderr, "[WARNING] failed to load the jump BED file\n");
+		}
+		if (fn_bed_pass1) {
+			mm_idx_jjump_read(mi, fn_bed_pass1, MM_JUNC_MISC, 5);
+			if (mi->J == 0 && mm_verbose >= 2)
+				fprintf(stderr, "[WARNING] failed to load the pass-1 jump BED file\n");
+		}
+		if (fn_spsc) {
+			mm_idx_spsc_read(mi, fn_spsc, mm_max_spsc_bonus(&opt));
+			if (mi->spsc == 0 && mm_verbose >= 2)
+				fprintf(stderr, "[WARNING] failed to load the splice score file\n");
+		}
 		if (alt_list) mm_idx_alt_read(mi, alt_list);
 		if (argc - (o.ind + 1) == 0) {
 			mm_idx_destroy(mi);

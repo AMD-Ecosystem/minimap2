@@ -160,8 +160,8 @@ typedef struct mm_gpu_chain_ctx_s {
 	// Uses an O(1) free-stack instead of O(n_workers × n_threads) scan.
 	int n_threads;
 	int* thread_worker_map; // [n_threads] tid -> wid, -1 = no worker assigned
-	int* free_stack;        // [n_workers] stack of available worker indices
-	int free_top;           // index of next free slot (0 = empty)
+	int* free_stack; // [n_workers] stack of available worker indices
+	int free_top; // index of next free slot (0 = empty)
 	pthread_mutex_t pool_mutex;
 	pthread_cond_t pool_cond;
 

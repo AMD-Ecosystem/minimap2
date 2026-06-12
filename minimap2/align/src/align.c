@@ -42,6 +42,8 @@
 #include "gpu/align_batch_priv.h"
 #endif
 
+#define MM_MAX_QLEN_FLANK 100
+
 void ksw_gen_simple_mat(int m, int8_t* mat, int8_t a, int8_t b, int8_t sc_ambi)
 {
 	int i, j;
@@ -314,7 +316,7 @@ void mm_update_extra(mm_reg1_t* r, const uint8_t* qseq, const uint8_t* tseq, con
 	if (p == 0) return;
 	mm_fix_cigar(r, qseq, tseq, &qshift, &tshift);
 	qseq += qshift, tseq += tshift; // qseq and tseq may be shifted due to the removal of leading I/D
-	r->blen = r->mlen = 0;
+	r->blen = r->mlen = 0, r->is_spliced = 0;
 	for (k = 0; k < p->n_cigar; ++k) {
 		uint32_t op = p->cigar[k] & 0xf, len = p->cigar[k] >> 4;
 		if (op == MM_CIGAR_MATCH) {
@@ -356,7 +358,7 @@ void mm_update_extra(mm_reg1_t* r, const uint8_t* qseq, const uint8_t* tseq, con
 			if (s < 0) s = 0;
 			toff += len;
 		} else if (op == MM_CIGAR_N_SKIP) {
-			toff += len;
+			r->is_spliced = 1, toff += len;
 		}
 	}
 	p->dp_max = p->dp_max0 = (int32_t)(max + .499);
@@ -364,9 +366,8 @@ void mm_update_extra(mm_reg1_t* r, const uint8_t* qseq, const uint8_t* tseq, con
 	if (is_eqx) mm_update_cigar_eqx(r, qseq, tseq); // NB: it has to be called here as changes to qseq and tseq are not returned
 }
 
-void mm_append_cigar(mm_reg1_t* r, uint32_t n_cigar, uint32_t* cigar) // TODO: this calls the libc realloc()
+void mm_enlarge_cigar(mm_reg1_t* r, uint32_t n_cigar) // TODO: this calls the libc realloc()
 {
-	mm_extra_t* p;
 	if (n_cigar == 0) return;
 	if (r->p == 0) {
 		uint32_t capacity = n_cigar + sizeof(mm_extra_t) / 4;
@@ -378,6 +379,13 @@ void mm_append_cigar(mm_reg1_t* r, uint32_t n_cigar, uint32_t* cigar) // TODO: t
 		kroundup32(r->p->capacity);
 		r->p = (mm_extra_t*)realloc(r->p, r->p->capacity * 4);
 	}
+}
+
+void mm_append_cigar(mm_reg1_t* r, uint32_t n_cigar, const uint32_t* cigar)
+{
+	mm_extra_t* p;
+	if (n_cigar == 0) return;
+	mm_enlarge_cigar(r, n_cigar);
 	p = r->p;
 	if (p->n_cigar > 0 && (p->cigar[p->n_cigar - 1] & 0xf) == (cigar[0] & 0xf)) { // same CIGAR op at the boundary
 		p->cigar[p->n_cigar - 1] += cigar[0] >> 4 << 4;
@@ -389,36 +397,77 @@ void mm_append_cigar(mm_reg1_t* r, uint32_t n_cigar, uint32_t* cigar) // TODO: t
 	}
 }
 
-void mm_align_pair(void* km, const mm_mapopt_t* opt, int qlen, const uint8_t* qseq, int tlen, const uint8_t* tseq, const uint8_t* junc, const int8_t* mat, int w, int end_bonus, int zdrop, int flag, ksw_extz_t* ez, const mm_core_ctx_t* ctx, mm_gpu_align_ctx_t* gpu_align_ctx)
+void mm_align_pair(void* km, const mm_mapopt_t* opt, int qlen, const uint8_t* qseq, int tlen, const uint8_t* tseq, const uint8_t* junc,
+    const int8_t* mat, int w, int end_bonus, int zdrop, int ksw_flag, ksw_extz_t* ez, const mm_core_ctx_t* ctx, mm_gpu_align_ctx_t* gpu_align_ctx)
 {
 	if (mm_core_ctx_dbg_flag(ctx) & MM_DBG_PRINT_ALN_SEQ) {
 		int i;
-		mm_log_debug("===> q=(%d,%d), e=(%d,%d), bw=%d, flag=%d, zdrop=%d <===", opt->q, opt->q2, opt->e, opt->e2, w, flag, opt->zdrop);
+		mm_log_debug("===> q=(%d,%d), e=(%d,%d), bw=%d, flag=%d, zdrop=%d <===", opt->q, opt->q2, opt->e, opt->e2, w, ksw_flag, opt->zdrop);
 		for (i = 0; i < tlen; ++i) fputc("ACGTN"[tseq[i]], stderr);
 		fputc('\n', stderr);
 		for (i = 0; i < qlen; ++i) fputc("ACGTN"[qseq[i]], stderr);
 		fputc('\n', stderr);
 	}
 	if (opt->transition != 0 && opt->b != opt->transition)
-		flag |= KSW_EZ_GENERIC_SC;
-	if (opt->max_sw_mat > 0 && (int64_t)tlen * qlen > opt->max_sw_mat) {
+		ksw_flag |= KSW_EZ_GENERIC_SC;
+	if (opt->max_sw_mat > 0 && (int64_t)tlen * qlen > opt->max_sw_mat) { // too much memory; skip alignment
 		ksw_reset_extz(ez);
 		ez->zdropped = 1;
-	} else if (opt->flag & MM_F_SPLICE) {
-		int flag_tmp = flag;
-		if (!(opt->flag & MM_F_SPLICE_OLD)) flag_tmp |= KSW_EZ_SPLICE_CMPLX;
-		ksw_exts2_sse(km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, opt->q2, opt->noncan, zdrop, opt->junc_bonus, flag_tmp, junc, ez);
-	} else if (opt->q == opt->q2 && opt->e == opt->e2)
-		ksw_extz2_sse(km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, w, zdrop, end_bonus, flag, ez);
-	else
-		ksw_extd2_sse(km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, opt->q2, opt->e2, w, zdrop, end_bonus, flag, ez);
-	// if (mm_core_ctx_dbg_flag(ctx) & MM_DBG_PRINT_ALN_SEQ) {
-	// 	int i;
-	// 	fprintf(stderr, "score=%d, cigar=", ez->score);
-	// 	for (i = 0; i < ez->n_cigar; ++i)
-	// 		fprintf(stderr, "%d%c", ez->cigar[i]>>4, MM_CIGAR_STR[ez->cigar[i]&0xf]);
-	// 	fprintf(stderr, "\n");
-	// }
+	} else if (opt->flag & MM_F_SPLICE) { // spliced alignment
+		assert((ksw_flag & KSW_EZ_SPLICE_FOR) == 0 || (ksw_flag & KSW_EZ_SPLICE_REV) == 0);
+		if (!(opt->flag & MM_F_SPLICE_OLD)) ksw_flag |= KSW_EZ_SPLICE_CMPLX;
+		ksw_exts2_sse(km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, opt->q2, opt->noncan, zdrop, end_bonus, opt->junc_bonus, opt->junc_pen, ksw_flag, junc, ez);
+	} else if (opt->q == opt->q2 && opt->e == opt->e2) { // affine gap
+		ksw_extz2_sse(km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, w, zdrop, end_bonus, ksw_flag, ez);
+	} else { // dual affine gap
+		ksw_extd2_sse(km, qlen, qseq, tlen, tseq, 5, mat, opt->q, opt->e, opt->q2, opt->e2, w, zdrop, end_bonus, ksw_flag, ez);
+	}
+	if (mm_core_ctx_dbg_flag(ctx) & MM_DBG_PRINT_ALN_SEQ) {
+		int i;
+		fprintf(stderr, "score=%d, cigar=", ez->score);
+		for (i = 0; i < ez->n_cigar; ++i)
+			fprintf(stderr, "%d%c", ez->cigar[i] >> 4, MM_CIGAR_STR[ez->cigar[i] & 0xf]);
+		fprintf(stderr, "\n");
+	}
+}
+
+static int mm_align_sr_rna(void* km, const mm_mapopt_t* opt, int qlen, const uint8_t* qseq, int tlen, const uint8_t* tseq, const uint8_t* junc, uint8_t* tseq2, uint8_t* junc2,
+    const int8_t* mat, int w, int end_bonus, int zdrop, int ksw_flag, ksw_extz_t* ez)
+{
+	int32_t ilen = opt->q2 * 2, tlen2 = qlen * 2 + ilen;
+	int32_t i, ll = 0, lr = 0, nn = 0, n_ins = 0;
+	if (!(opt->flag & MM_F_SPLICE)) return 0; // only for spliced alignment
+	if (qlen > MM_MAX_QLEN_FLANK || qlen * 2 + ilen > tlen) return 0; // the query sequence can't be too long and the target sequence must be long enough
+	for (i = 0; i < qlen; ++i) // exact match length from the left
+		if (qseq[i] == tseq[i] && qseq[i] < 4)
+			++ll;
+	for (i = 0; i < qlen; ++i) // exact match length from the right
+		if (qseq[qlen - 1 - i] == tseq[tlen - 1 - i] && qseq[qlen - 1 - i] < 4)
+			++lr;
+	if (qlen - (ll + lr) > 9) return 0; // qlen may be smaller than ll+lr
+	memcpy(tseq2, tseq, qlen);
+	memset(&tseq2[qlen], 4, ilen);
+	memcpy(&tseq2[qlen + ilen], &tseq[tlen - qlen], qlen);
+	if (junc) {
+		memcpy(junc2, junc, qlen);
+		memset(&junc2[qlen], 0, ilen);
+		memcpy(&junc2[qlen + ilen], &junc[tlen - qlen], qlen);
+	}
+	if (!(opt->flag & MM_F_SPLICE_OLD)) ksw_flag |= KSW_EZ_SPLICE_CMPLX;
+	ksw_exts2_sse(km, qlen, qseq, tlen2, tseq2, 5, mat, opt->q, opt->e, opt->q2, opt->noncan, zdrop, end_bonus, opt->junc_bonus, opt->junc_pen, ksw_flag, junc2, ez);
+	if (ez->zdropped) return 0;
+	if ((ez->cigar[0] & 0xf) != KSW_CIGAR_MATCH || (ez->cigar[ez->n_cigar - 1] & 0xf) != KSW_CIGAR_MATCH) return 0;
+	for (i = 0; i < ez->n_cigar; ++i) { // count the number of introns in the alignment
+		if ((ez->cigar[i] & 0xf) == KSW_CIGAR_N_SKIP)
+			++nn;
+		else if ((ez->cigar[i] & 0xf) == KSW_CIGAR_INS)
+			++n_ins;
+	}
+	if (nn != 1 || n_ins > 0) return 0; // the heuristic only works when there is exactly one intron
+	for (i = 0; i < ez->n_cigar; ++i)
+		if ((ez->cigar[i] & 0xf) == KSW_CIGAR_N_SKIP)
+			ez->cigar[i] += (tlen - tlen2) << 4;
+	return 1;
 }
 
 static inline int mm_get_hplen_back(const mm_idx_t* mi, uint32_t rid, uint32_t x)
@@ -654,93 +703,23 @@ void mm_fix_bad_ends_splice(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi
 	}
 }
 
-/* CPU gap-fill loop.  Called from mm_align1's non-GPU branch (no GPU build,
- * runtime flag off, short-read mode, or single-affine scoring).  Updates
- * *rs / *qs as the cursor walks and writes *re1 / *qe1 / *dropped on
- * completion. */
-void mm_align1_cpu_gap_fill(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi, int qlen,
-    uint8_t* qseq0[2], mm_reg1_t* r, mm_reg1_t* r2, mm128_t* a, int32_t as1, int32_t cnt1,
-    int32_t* rs, int32_t* qs, int32_t* re1, int32_t* qe1, int* dropped, uint8_t* tseq,
-    uint8_t* junc, int8_t* mat, int bw_long, int extra_flag, int rev, int rid, int is_sr,
-    ksw_extz_t* ez, const mm_core_ctx_t* ctx, mm_gpu_align_ctx_t* gpu_align_ctx)
+static inline void mm_get_junc(const mm_idx_t* mi, int32_t ctg, int32_t st, int32_t en, int32_t rev, uint8_t* junc)
 {
-	int32_t i, re, qe;
-	uint8_t* qseq;
-	for (i = is_sr ? cnt1 - 1 : 1; i < cnt1; ++i) {
-		if ((a[as1 + i].y & (MM_SEED_IGNORE | MM_SEED_TANDEM)) && i != cnt1 - 1) continue;
-		if (is_sr && !(mi->flag & MM_I_HPC)) {
-			re = (int32_t)a[as1 + i].x + 1;
-			qe = (int32_t)a[as1 + i].y + 1;
-		} else
-			mm_adjust_minier(mi, qseq0, &a[as1 + i], &re, &qe);
-		*re1 = re, *qe1 = qe;
-		if (i == cnt1 - 1 || (a[as1 + i].y & MM_SEED_LONG_JOIN) || (qe - *qs >= opt->min_ksw_len && re - *rs >= opt->min_ksw_len)) {
-			int j, bw1 = bw_long, zdrop_code;
-			if (a[as1 + i].y & MM_SEED_LONG_JOIN)
-				bw1 = qe - *qs > re - *rs ? qe - *qs : re - *rs;
-			if (opt->flag & MM_F_QSTRAND) {
-				qseq = &qseq0[0][*qs];
-				mm_idx_getseq2(mi, rev, rid, *rs, re, tseq);
-			} else {
-				qseq = &qseq0[rev][*qs];
-				mm_idx_getseq(mi, rid, *rs, re, tseq);
-			}
-			mm_idx_bed_junc(mi, rid, *rs, re, junc);
-			if (is_sr) {
-				assert(qe - *qs == re - *rs);
-				ksw_reset_extz(ez);
-				for (j = 0, ez->score = 0; j < qe - *qs; ++j) {
-					if (qseq[j] >= 4 || tseq[j] >= 4)
-						ez->score += opt->e2;
-					else
-						ez->score += qseq[j] == tseq[j] ? opt->a : -opt->b;
-				}
-				ez->cigar = ksw_push_cigar(km, &ez->n_cigar, &ez->m_cigar, ez->cigar,
-				    MM_CIGAR_MATCH, qe - *qs);
-			} else {
-				mm_align_pair(km, opt, qe - *qs, qseq, re - *rs, tseq, junc, mat, bw1, -1,
-				    opt->zdrop, extra_flag | KSW_EZ_APPROX_MAX, ez, ctx, gpu_align_ctx);
-			}
-			if ((zdrop_code = mm_test_zdrop(km, opt, qseq, tseq, ez->n_cigar, ez->cigar, mat)) != 0)
-				mm_align_pair(km, opt, qe - *qs, qseq, re - *rs, tseq, junc, mat, bw1, -1,
-				    zdrop_code == 2 ? opt->zdrop_inv : opt->zdrop, extra_flag, ez, ctx,
-				    gpu_align_ctx);
-			if (ez->n_cigar > 0) mm_append_cigar(r, ez->n_cigar, ez->cigar);
-			if (ez->zdropped) {
-				if (!r->p) {
-					assert(ez->n_cigar == 0);
-					uint32_t capacity = sizeof(mm_extra_t) / 4;
-					kroundup32(capacity);
-					r->p = (mm_extra_t*)calloc(capacity, 4);
-					r->p->capacity = capacity;
-				}
-				for (j = i - 1; j >= 0; --j)
-					if ((int32_t)a[as1 + j].x <= *rs + ez->max_t) break;
-				*dropped = 1;
-				if (j < 0) j = 0;
-				r->p->dp_score += ez->max;
-				*re1 = *rs + (ez->max_t + 1);
-				*qe1 = *qs + (ez->max_q + 1);
-				if (cnt1 - (j + 1) >= opt->min_cnt) {
-					mm_split_reg(
-					    r, r2, as1 + j + 1 - r->as, qlen, a, !!(opt->flag & MM_F_QSTRAND));
-					if (zdrop_code == 2) r2->split_inv = 1;
-				}
-				break;
-			} else
-				r->p->dp_score += ez->score;
-			*rs = re, *qs = qe;
-		}
-	}
+	if (mi->spsc)
+		mm_idx_spsc_get(mi, ctg, st, en, rev, junc);
+	else if (mi->I)
+		mm_idx_bed_junc(mi, ctg, st, en, junc);
+	else
+		memset(junc, 0, en - st);
 }
 
 void mm_align1(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi, int qlen, uint8_t* qseq0[2], mm_reg1_t* r, mm_reg1_t* r2, int n_a, mm128_t* a, ksw_extz_t* ez, int splice_flag, const mm_core_ctx_t* ctx, mm_gpu_align_ctx_t* gpu_align_ctx, int tid)
 {
 	MM_PROFILE_ALIGN("align1");
-	int is_sr = !!(opt->flag & MM_F_SR), is_splice = !!(opt->flag & MM_F_SPLICE);
+	int is_sr = !!(opt->flag & MM_F_SR), is_splice = !!(opt->flag & MM_F_SPLICE), is_sr_rna = (!!(opt->flag & MM_F_SR_RNA) && is_splice);
 	int32_t rid = a[r->as].x << 1 >> 33, rev = a[r->as].x >> 63, as1, cnt1;
-	uint8_t *tseq, *qseq, *junc;
-	int32_t i, l, bw, bw_long, dropped = 0, extra_flag = 0, rs0, re0, qs0, qe0;
+	uint8_t *tseq, *qseq, *junc, *tseq2 = 0, *junc2 = 0;
+	int32_t i, l, bw, bw_long, dropped = 0, ksw_flag = 0, rs0, re0, qs0, qe0;
 	int32_t rs, re, qs, qe;
 	int32_t rs1, qs1, re1, qe1;
 	int8_t mat[25];
@@ -779,9 +758,10 @@ void mm_align1(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi, int qlen, u
 	assert(cnt1 > 0);
 
 	if (is_splice) {
-		if (splice_flag & MM_F_SPLICE_FOR) extra_flag |= rev ? KSW_EZ_SPLICE_REV : KSW_EZ_SPLICE_FOR;
-		if (splice_flag & MM_F_SPLICE_REV) extra_flag |= rev ? KSW_EZ_SPLICE_FOR : KSW_EZ_SPLICE_REV;
-		if (opt->flag & MM_F_SPLICE_FLANK) extra_flag |= KSW_EZ_SPLICE_FLANK;
+		if (splice_flag & MM_F_SPLICE_FOR) ksw_flag |= rev ? KSW_EZ_SPLICE_REV : KSW_EZ_SPLICE_FOR;
+		if (splice_flag & MM_F_SPLICE_REV) ksw_flag |= rev ? KSW_EZ_SPLICE_FOR : KSW_EZ_SPLICE_REV;
+		if (opt->flag & MM_F_SPLICE_FLANK) ksw_flag |= KSW_EZ_SPLICE_FLANK;
+		if (mi->spsc) ksw_flag |= KSW_EZ_SPLICE_SCORE;
 	}
 
 	/* Look for the start and end of regions to perform DP. This sounds easy
@@ -868,6 +848,12 @@ void mm_align1(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi, int qlen, u
 	tseq = (uint8_t*)kmalloc(km, re0 - rs0);
 	junc = (uint8_t*)kmalloc(km, re0 - rs0);
 
+	if (is_sr_rna) {
+		int32_t max_tlen2 = MM_MAX_QLEN_FLANK * 2 + opt->q2 * 2;
+		tseq2 = Kmalloc(km, uint8_t, max_tlen2 * 2);
+		junc2 = tseq2 + max_tlen2;
+	}
+
 	if (qs > 0 && rs > 0) { // left extension; probably the condition can be changed to "qs > qs0 && rs > rs0"
 		if (opt->flag & MM_F_QSTRAND) {
 			qseq = &qseq0[0][qs0];
@@ -876,11 +862,11 @@ void mm_align1(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi, int qlen, u
 			qseq = &qseq0[rev][qs0];
 			mm_idx_getseq(mi, rid, rs0, rs, tseq);
 		}
-		mm_idx_bed_junc(mi, rid, rs0, rs, junc);
+		mm_get_junc(mi, rid, rs0, rs, !!(ksw_flag & KSW_EZ_SPLICE_REV), junc);
 		mm_seq_rev(qs - qs0, qseq);
 		mm_seq_rev(rs - rs0, tseq);
 		mm_seq_rev(rs - rs0, junc);
-		mm_align_pair(km, opt, qs - qs0, qseq, rs - rs0, tseq, junc, mat, bw, opt->end_bonus, r->split_inv ? opt->zdrop_inv : opt->zdrop, extra_flag | KSW_EZ_EXTZ_ONLY | KSW_EZ_RIGHT | KSW_EZ_REV_CIGAR, ez, ctx, gpu_align_ctx);
+		mm_align_pair(km, opt, qs - qs0, qseq, rs - rs0, tseq, junc, mat, bw, opt->end_bonus, r->split_inv ? opt->zdrop_inv : opt->zdrop, ksw_flag | KSW_EZ_EXTZ_ONLY | KSW_EZ_RIGHT | KSW_EZ_REV_CIGAR, ez, ctx, gpu_align_ctx);
 		if (ez->n_cigar > 0) {
 			mm_append_cigar(r, ez->n_cigar, ez->cigar);
 			r->p->dp_score += ez->max;
@@ -893,9 +879,83 @@ void mm_align1(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi, int qlen, u
 	re1 = rs, qe1 = qs;
 	assert(qs1 >= 0 && rs1 >= 0);
 
-	mm_align1_cpu_gap_fill(km, opt, mi, qlen, qseq0, r, r2, a, as1, cnt1, &rs, &qs, &re1, &qe1,
-	    &dropped, tseq, junc, mat, bw_long, extra_flag, rev, rid, is_sr, ez, ctx,
-	    gpu_align_ctx);
+	for (i = is_sr ? cnt1 - 1 : 1; i < cnt1; ++i) { // gap filling; for short genomic reads, fill from the first seed to the last
+		if ((a[as1 + i].y & (MM_SEED_IGNORE | MM_SEED_TANDEM)) && i != cnt1 - 1) continue;
+		if (is_sr && !(mi->flag & MM_I_HPC)) {
+			re = (int32_t)a[as1 + i].x + 1;
+			qe = (int32_t)a[as1 + i].y + 1;
+		} else
+			mm_adjust_minier(mi, qseq0, &a[as1 + i], &re, &qe);
+		re1 = re, qe1 = qe;
+		if (i == cnt1 - 1 || (a[as1 + i].y & MM_SEED_LONG_JOIN) || (qe - qs >= opt->min_ksw_len && re - rs >= opt->min_ksw_len)) { // gap filling
+			int j, bw1 = bw_long, zdrop_code;
+			if (a[as1 + i].y & MM_SEED_LONG_JOIN)
+				bw1 = qe - qs > re - rs ? qe - qs : re - rs;
+			// perform alignment
+			if (opt->flag & MM_F_QSTRAND) {
+				qseq = &qseq0[0][qs];
+				mm_idx_getseq2(mi, rev, rid, rs, re, tseq);
+			} else {
+				qseq = &qseq0[rev][qs];
+				mm_idx_getseq(mi, rid, rs, re, tseq);
+			}
+			mm_get_junc(mi, rid, rs, re, !!(ksw_flag & KSW_EZ_SPLICE_REV), junc);
+			if (is_sr || (is_sr_rna && qe - qs == re - rs)) { // perform ungapped alignment
+				int32_t max_gapped_score = (qe - qs - 2) * opt->a - 2 * (opt->q + opt->e);
+				assert(qe - qs == re - rs);
+				ksw_reset_extz(ez);
+				for (j = 0, ez->score = 0; j < qe - qs; ++j) {
+					if (qseq[j] >= 4 || tseq[j] >= 4)
+						ez->score += opt->sc_ambi > 0 ? -opt->sc_ambi : opt->sc_ambi;
+					else
+						ez->score += qseq[j] == tseq[j] ? opt->a : -opt->b;
+				}
+				if (ez->score > max_gapped_score)
+					ez->cigar = ksw_push_cigar(km, &ez->n_cigar, &ez->m_cigar, ez->cigar, MM_CIGAR_MATCH, qe - qs);
+				else
+					mm_align_pair(km, opt, qe - qs, qseq, re - rs, tseq, junc, mat, bw1, -1, opt->zdrop, ksw_flag | KSW_EZ_APPROX_MAX, ez, ctx,
+					    gpu_align_ctx);
+			} else { // perform normal gapped alignment
+				int32_t skip_full = 0;
+				if (is_sr_rna)
+					skip_full = mm_align_sr_rna(km, opt, qe - qs, qseq, re - rs, tseq, junc, tseq2, junc2, mat, bw1, -1, opt->zdrop, ksw_flag | KSW_EZ_APPROX_MAX, ez);
+				if (!skip_full)
+					mm_align_pair(km, opt, qe - qs, qseq, re - rs, tseq, junc, mat, bw1, -1, opt->zdrop, ksw_flag | KSW_EZ_APPROX_MAX, ez, ctx,
+					    gpu_align_ctx); // first pass: with approximate Z-drop
+			}
+			// test Z-drop and inversion Z-drop
+			if ((zdrop_code = mm_test_zdrop(km, opt, qseq, tseq, ez->n_cigar, ez->cigar, mat)) != 0)
+				mm_align_pair(km, opt, qe - qs, qseq, re - rs, tseq, junc, mat, bw1, -1, zdrop_code == 2 ? opt->zdrop_inv : opt->zdrop, ksw_flag, ez, ctx,
+				    gpu_align_ctx); // second pass: lift approximate
+			// update CIGAR
+			if (ez->n_cigar > 0)
+				mm_append_cigar(r, ez->n_cigar, ez->cigar);
+			if (ez->zdropped) { // truncated by Z-drop; TODO: sometimes Z-drop kicks in because the next seed placement is wrong. This can be fixed in principle.
+				if (!r->p) {
+					assert(ez->n_cigar == 0);
+					uint32_t capacity = sizeof(mm_extra_t) / 4;
+					kroundup32(capacity);
+					r->p = (mm_extra_t*)calloc(capacity, 4);
+					r->p->capacity = capacity;
+				}
+				for (j = i - 1; j >= 0; --j)
+					if ((int32_t)a[as1 + j].x <= rs + ez->max_t)
+						break;
+				dropped = 1;
+				if (j < 0) j = 0;
+				r->p->dp_score += ez->max;
+				re1 = rs + (ez->max_t + 1);
+				qe1 = qs + (ez->max_q + 1);
+				if (cnt1 - (j + 1) >= opt->min_cnt) {
+					mm_split_reg(r, r2, as1 + j + 1 - r->as, qlen, a, !!(opt->flag & MM_F_QSTRAND));
+					if (zdrop_code == 2) r2->split_inv = 1;
+				}
+				break;
+			} else
+				r->p->dp_score += ez->score;
+			rs = re, qs = qe;
+		}
+	}
 
 	if (!dropped && qe < qe0 && re < re0) { // right extension
 		if (opt->flag & MM_F_QSTRAND) {
@@ -905,8 +965,8 @@ void mm_align1(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi, int qlen, u
 			qseq = &qseq0[rev][qe];
 			mm_idx_getseq(mi, rid, re, re0, tseq);
 		}
-		mm_idx_bed_junc(mi, rid, re, re0, junc);
-		mm_align_pair(km, opt, qe0 - qe, qseq, re0 - re, tseq, junc, mat, bw, opt->end_bonus, opt->zdrop, extra_flag | KSW_EZ_EXTZ_ONLY, ez, ctx, gpu_align_ctx);
+		mm_get_junc(mi, rid, re, re0, !!(ksw_flag & KSW_EZ_SPLICE_REV), junc);
+		mm_align_pair(km, opt, qe0 - qe, qseq, re0 - re, tseq, junc, mat, bw, opt->end_bonus, opt->zdrop, ksw_flag | KSW_EZ_EXTZ_ONLY, ez, ctx, gpu_align_ctx);
 		if (ez->n_cigar > 0) {
 			mm_append_cigar(r, ez->n_cigar, ez->cigar);
 			r->p->dp_score += ez->max;
@@ -971,6 +1031,7 @@ void mm_align1(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi, int qlen, u
 #endif
 	}
 
+	if (tseq2) kfree(km, tseq2);
 	kfree(km, tseq);
 	kfree(km, junc);
 	MM_PROFILE_RANGE_POP();
@@ -1026,7 +1087,7 @@ int mm_align1_inv(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi, int qlen
 	}
 	r_inv->rs = r1->re + t_off;
 	r_inv->re = r_inv->rs + ez->max_t + 1;
-	mm_update_extra(r_inv, &qseq[q_off], &tseq[t_off], mat, opt->q, opt->e, opt->flag & MM_F_EQX, !(opt->flag & MM_F_SR));
+	mm_update_extra(r_inv, &qseq[q_off], &tseq[t_off], mat, opt->q, opt->e, opt->flag & MM_F_EQX, !(opt->flag & (MM_F_SR | MM_F_SR_RNA)));
 	ret = 1;
 end_align1_inv:
 	kfree(km, tseq);
@@ -1130,27 +1191,39 @@ mm_reg1_t* mm_align_skeleton(void* km, const mm_mapopt_t* opt, const mm_idx_t* m
 	n_a = mm_squeeze_a(km, n_regs, regs, a);
 	memset(&ez, 0, sizeof(ksw_extz_t));
 	for (i = 0; i < n_regs; ++i) {
-		mm_reg1_t r2;
+		mm_reg1_t r2; // only used for inversion
 		if ((opt->flag & MM_F_SPLICE) && (opt->flag & MM_F_SPLICE_FOR) && (opt->flag & MM_F_SPLICE_REV)) { // then do two rounds of alignments for both strands
-			mm_reg1_t s[2], s2[2];
-			int which, trans_strand;
+			mm_reg1_t s[2], s2[2], *r;
 			s[0] = s[1] = regs[i];
-			mm_align1(km, opt, mi, qlen, qseq0, &s[0], &s2[0], n_a, a, &ez, MM_F_SPLICE_FOR, ctx, gpu_align_ctx, tid);
-			mm_align1(km, opt, mi, qlen, qseq0, &s[1], &s2[1], n_a, a, &ez, MM_F_SPLICE_REV, ctx, gpu_align_ctx, tid);
-			if (s[0].p->dp_score > s[1].p->dp_score)
-				which = 0, trans_strand = 1;
-			else if (s[0].p->dp_score < s[1].p->dp_score)
-				which = 1, trans_strand = 2;
-			else
-				trans_strand = 3, which = (qlen + s[0].p->dp_score) & 1; // randomly choose a strand, effectively
-			if (which == 0) {
+			mm_align1(km, opt, mi, qlen, qseq0, &s[0], &s2[0], n_a, a, &ez, MM_F_SPLICE_FOR, ctx, gpu_align_ctx, tid); // assume the transcript is on the + strand of the genome
+			if ((opt->flag & MM_F_SR_RNA) && regs[i].qe - regs[i].qs == regs[i].re - regs[i].rs && s[0].qe - s[0].qs == s[0].re - s[0].rs && s[0].qs == 0 && s[0].qe == qlen) {
 				regs[i] = s[0], r2 = s2[0];
-				free(s[1].p);
+				regs[i].p->trans_strand = 0;
 			} else {
-				regs[i] = s[1], r2 = s2[1];
-				free(s[0].p);
+				int which, trans_strand;
+				mm_align1(km, opt, mi, qlen, qseq0, &s[1], &s2[1], n_a, a, &ez, MM_F_SPLICE_REV, ctx, gpu_align_ctx, tid); // assume the transcript on the - strand
+				if (s[0].p->dp_score > s[1].p->dp_score)
+					which = 0, trans_strand = 1;
+				else if (s[0].p->dp_score < s[1].p->dp_score)
+					which = 1, trans_strand = 2;
+				else
+					trans_strand = 3, which = (qlen + s[0].p->dp_score) & 1; // randomly choose a strand, effectively
+				if (which == 0) {
+					regs[i] = s[0], r2 = s2[0];
+					free(s[1].p);
+				} else {
+					regs[i] = s[1], r2 = s2[1];
+					free(s[0].p);
+				}
+				r = &regs[i];
+				r->p->trans_strand = trans_strand;
+				if (r->is_spliced) {
+					if (trans_strand == 1 || trans_strand == 2) // this is an *approximate* way to tell if there are splice signals.
+						r->p->dp_max += (opt->a + opt->b) + ((opt->a + opt->b) >> 1);
+					else if (trans_strand == 3)
+						r->p->dp_max -= opt->a + opt->b;
+				}
 			}
-			regs[i].p->trans_strand = trans_strand;
 		} else { // one round of alignment
 			mm_align1(km, opt, mi, qlen, qseq0, &regs[i], &r2, n_a, a, &ez, opt->flag, ctx, gpu_align_ctx, tid);
 			if (opt->flag & MM_F_SPLICE)
@@ -1168,7 +1241,7 @@ mm_reg1_t* mm_align_skeleton(void* km, const mm_mapopt_t* opt, const mm_idx_t* m
 	kfree(km, qseq0[0]);
 	kfree(km, ez.cigar);
 	mm_filter_regs(opt, qlen, n_regs_, regs);
-	if (!(opt->flag & MM_F_SR) && !opt->split_prefix && qlen >= opt->rank_min_len) {
+	if (!(opt->flag & (MM_F_SR | MM_F_SR_RNA | MM_F_ALL_CHAINS)) && !opt->split_prefix && qlen >= opt->rank_min_len) {
 		mm_update_dp_max(qlen, *n_regs_, regs, opt->rank_frac, opt->a, opt->b);
 		mm_filter_regs(opt, qlen, n_regs_, regs);
 	}
@@ -1299,6 +1372,7 @@ void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	uint64_t** mini_pos = &read_->mini_pos;
 	uint64_t* u = read_->u;
 	mm128_t* a = read_->a;
+	int is_splice = !!(opt->flag & MM_F_SPLICE), is_sr_rna = !!(opt->flag & MM_F_SR_RNA);
 
 #ifdef MM_DEBUG_ALIGN_VERBOSE
 	mm_log_debug("DEBUG_ALIGN_INPUT: qname=%s n_seg=%d qlen_sum=%d n_chains=%d rep_len=%d frag_gap=%d n_mini_pos=%d",
@@ -1357,7 +1431,7 @@ void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	if (n_segs == 1) { // uni-segment
 		regs0 = align_regs(opt, mi, km, qlens[0], seqs[0], n_regs0, regs0, a, ctx, gpu_align_ctx, tid);
 		regs0 = (mm_reg1_t*)realloc(regs0, sizeof(*regs0) * *n_regs0);
-		mm_set_mapq(km, *n_regs0, regs0, opt->min_chain_score, opt->a, rep_len, is_sr);
+		mm_set_mapq2(km, *n_regs0, regs0, opt->min_chain_score, opt->a, rep_len, is_sr || is_sr_rna, is_splice);
 		n_regs[0] = *n_regs0, regs[0] = regs0;
 	} else { // multi-segment
 		mm_seg_t* seg;
@@ -1366,7 +1440,7 @@ void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
 		for (i = 0; i < n_segs; ++i) {
 			mm_set_parent(km, opt->mask_level, opt->mask_len, n_regs[i], regs[i], opt->a * 2 + opt->b, opt->flag & MM_F_HARD_MLEVEL, opt->alt_drop); // update mm_reg1_t::parent
 			regs[i] = align_regs(opt, mi, km, qlens[i], seqs[i], &n_regs[i], regs[i], seg[i].a, ctx, gpu_align_ctx, tid);
-			mm_set_mapq(km, n_regs[i], regs[i], opt->min_chain_score, opt->a, rep_len, is_sr);
+			mm_set_mapq2(km, n_regs[i], regs[i], opt->min_chain_score, opt->a, rep_len, is_sr || is_sr_rna, is_splice);
 		}
 		mm_seg_free(km, n_segs, seg);
 		if (n_segs == 2 && opt->pe_ori >= 0 && (opt->flag & MM_F_CIGAR))
@@ -1399,6 +1473,17 @@ void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
 	kfree(km, a);
 	kfree(km, u);
 	kfree(km, *mini_pos);
+
+	/* Junction jumps (--jump-bed): split spliced alignments at annotated
+	 * junctions. This is the single shared call site, covering the single-read
+	 * (mm_map_frag_core), batch CLI (process_alignment_batch) and GPU-splice
+	 * fallback paths, all of which funnel through mm_map_align. Upstream v2.31
+	 * gates on (mi->J && n_segs == 1 && is_splice); the extra MM_F_EQX guard
+	 * avoids the assert in mm_jump_split for the unsupported --eqx + --jump
+	 * combination. */
+	if (mi->J && n_segs == 1 && is_splice && !(opt->flag & MM_F_EQX))
+		for (i = 0; i < *n_regs0; ++i)
+			mm_jump_split(km, mi, opt, qlens[0], (const uint8_t*)seqs[0], &regs0[i], 0);
 
 	MM_PROFILE_RANGE_POP();
 }

@@ -70,6 +70,43 @@ mm_reg1_t* mm_align_skeleton(void* km, const mm_mapopt_t* opt, const mm_idx_t* m
     mm_gpu_align_ctx_t* gpu_align_ctx, int tid);
 
 /**
+ * chain_post: Post-process chains - set parent relationships and select suboptimal chains
+ * @param opt mapping options
+ * @param max_chain_gap_ref maximum gap on reference sequence
+ * @param mi minimap2 index
+ * @param km memory pool for allocation
+ * @param qlen query length
+ * @param n_segs number of query segments
+ * @param qlens array of segment lengths
+ * @param n_regs number of chains/regions
+ * @param regs array of mapping regions
+ * @param a array of anchors
+ *
+ * Performs post-chaining filtering: identifies primary/secondary chains using
+ * mm_set_parent() and optionally selects subset of chains with mm_select_sub().
+ * This reduces output complexity and identifies conflicting mappings.
+ */
+void chain_post(const mm_mapopt_t* opt, int max_chain_gap_ref, const mm_idx_t* mi, void* km, int qlen, int n_segs, const int* qlens, int* n_regs, mm_reg1_t* regs, mm128_t* a);
+
+void mm_enlarge_cigar(mm_reg1_t* r, uint32_t n_cigar);
+
+/**
+ * @brief Split a spliced alignment at an annotated junction (jump)
+ *
+ * When the index carries splice-junction hints (mi->J), extends/splits the
+ * alignment of a region across an annotated junction.
+ *
+ * @param km        Memory pool
+ * @param mi        Minimap2 index (must carry junction hints)
+ * @param opt       Mapping options
+ * @param qlen      Query length
+ * @param qseq      Query sequence string
+ * @param r         Region to split (modified in place)
+ * @param ts_strand Transcript strand
+ */
+void mm_jump_split(void* km, const mm_idx_t* mi, const mm_mapopt_t* opt, int32_t qlen, const uint8_t* qseq, mm_reg1_t* r, int32_t ts_strand);
+
+/**
  * @brief Update DP max scores based on divergence
  *
  * Recalculates the dp_max field for each region based on estimated

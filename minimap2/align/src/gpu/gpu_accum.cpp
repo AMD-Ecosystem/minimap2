@@ -25,6 +25,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include "gpu/align_batch_priv.h"
+#include "align_internal.h"
 #include "misc.h"
 #include "index.h"
 #include "kalloc.h"
@@ -85,7 +86,11 @@ gpu_align_accum_t* mm_gpu_accum_init(const mm_mapopt_t* opt, const mm_idx_t* mi,
 	accum->opt = opt;
 	accum->mi = mi;
 	accum->is_sr = !!(opt->flag & MM_F_SR);
-	accum->is_splice = (opt->flag & MM_F_SPLICE) && (opt->flag & MM_F_SPLICE_FOR) && (opt->flag & MM_F_SPLICE_REV);
+	/* Route any splice mode to the CPU path. The GPU aligner does not implement
+	 * spliced alignment; gating on the plain MM_F_SPLICE flag (rather than the
+	 * both-strand FOR+REV combination) ensures single-strand splice modes
+	 * (e.g. --splice -u f) and spsc/jump features also fall back to CPU. */
+	accum->is_splice = !!(opt->flag & MM_F_SPLICE);
 	accum->flush_threshold = flush_threshold;
 
 	accum->gpu_batch = ksw_extd2_gpu_batch_init(
@@ -227,6 +232,10 @@ void mm_gpu_accum_flush(gpu_align_accum_t* accum, mm_stage_timer_t* t_align, con
 	const mm_mapopt_t* opt = accum->opt;
 	const mm_idx_t* mi = accum->mi;
 	int is_sr = accum->is_sr;
+	/* mm_set_mapq2() expects the plain --splice flag, matching the CPU path in
+	 * mm_map_align(). accum->is_splice has both-strand-splice semantics, which
+	 * is the wrong predicate here. */
+	int is_splice = !!(opt->flag & MM_F_SPLICE);
 	int r, i, j;
 	int n_ctxs = accum->n_ctxs;
 	read_align_ctx_t* ctxs = accum->ctxs;
@@ -418,7 +427,7 @@ void mm_gpu_accum_flush(gpu_align_accum_t* accum, mm_stage_timer_t* t_align, con
 		}
 
 		mm_filter_regs(opt, ctx->qlen, &ctx->n_regs0, ctx->regs0);
-		if (!is_sr && !opt->split_prefix && ctx->qlen >= opt->rank_min_len) {
+		if (!(opt->flag & (MM_F_SR | MM_F_SR_RNA | MM_F_ALL_CHAINS)) && !opt->split_prefix && ctx->qlen >= opt->rank_min_len) {
 			mm_update_dp_max(ctx->qlen, ctx->n_regs0, ctx->regs0, opt->rank_frac, opt->a, opt->b);
 			mm_filter_regs(opt, ctx->qlen, &ctx->n_regs0, ctx->regs0);
 		}
@@ -433,8 +442,8 @@ void mm_gpu_accum_flush(gpu_align_accum_t* accum, mm_stage_timer_t* t_align, con
 		}
 
 		ctx->regs0 = (mm_reg1_t*)realloc(ctx->regs0, sizeof(mm_reg1_t) * ctx->n_regs0);
-		mm_set_mapq(km, ctx->n_regs0, ctx->regs0, opt->min_chain_score, opt->a,
-		    ctx->rep_len, is_sr);
+		mm_set_mapq2(km, ctx->n_regs0, ctx->regs0, opt->min_chain_score, opt->a,
+		    ctx->rep_len, is_sr, is_splice);
 
 		*ctx->out_n_regs = ctx->n_regs0;
 		*ctx->out_regs = ctx->regs0;
@@ -829,14 +838,18 @@ void mm_region_gap_fill(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
 
 			if (is_sr) {
 				if (qe - qs != re - rs) continue;
+				int32_t max_gapped_score = (qe - qs - 2) * opt->a - 2 * (opt->q + opt->e);
 				ksw_reset_extz(ez);
 				for (j = 0, ez->score = 0; j < qe - qs; ++j) {
 					if (qseq[j] >= 4 || st->tseq[j] >= 4)
-						ez->score += opt->e2;
+						ez->score += opt->sc_ambi > 0 ? -opt->sc_ambi : opt->sc_ambi;
 					else
 						ez->score += qseq[j] == st->tseq[j] ? opt->a : -opt->b;
 				}
-				ez->cigar = ksw_push_cigar(km, &ez->n_cigar, &ez->m_cigar, ez->cigar, MM_CIGAR_MATCH, qe - qs);
+				if (ez->score > max_gapped_score)
+					ez->cigar = ksw_push_cigar(km, &ez->n_cigar, &ez->m_cigar, ez->cigar, MM_CIGAR_MATCH, qe - qs);
+				else
+					mm_align_pair(km, opt, qe - qs, qseq, re - rs, st->tseq, st->junc, st->mat, bw1, -1, opt->zdrop, st->extra_flag | KSW_EZ_APPROX_MAX, ez, core_ctx, NULL);
 			} else {
 				mm_align_pair(km, opt, qe - qs, qseq, re - rs, st->tseq, st->junc, st->mat, bw1, -1, opt->zdrop, st->extra_flag | KSW_EZ_APPROX_MAX, ez, core_ctx, NULL);
 			}
