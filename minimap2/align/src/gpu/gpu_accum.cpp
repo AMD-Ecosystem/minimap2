@@ -46,6 +46,7 @@ struct gpu_align_accum_s {
 	const mm_idx_t* mi;
 	int is_sr;
 	int is_splice;
+	int use_transition;
 	int flush_threshold;
 };
 
@@ -86,6 +87,9 @@ gpu_align_accum_t* mm_gpu_accum_init(const mm_mapopt_t* opt, const mm_idx_t* mi,
 	accum->mi = mi;
 	accum->is_sr = !!(opt->flag & MM_F_SR);
 	accum->is_splice = (opt->flag & MM_F_SPLICE) && (opt->flag & MM_F_SPLICE_FOR) && (opt->flag & MM_F_SPLICE_REV);
+	// Transition scoring (-b, e.g. map-iclr) needs a generic scoring matrix and
+	// KSW_EZ_GENERIC_SC, which the GPU batch kernels do not support. Fall back to CPU.
+	accum->use_transition = (opt->transition != 0 && opt->b != opt->transition);
 	accum->flush_threshold = flush_threshold;
 
 	accum->gpu_batch = ksw_extd2_gpu_batch_init(
@@ -105,7 +109,7 @@ void mm_gpu_accum_add_read(gpu_align_accum_t* accum, chain_read_t* rd,
 	void* akm = accum->km;
 	int i;
 
-	if (rd->n_seg != 1 || accum->is_splice || !(opt->flag & MM_F_CIGAR)) {
+	if (rd->n_seg != 1 || accum->is_splice || accum->use_transition || !(opt->flag & MM_F_CIGAR)) {
 		mm_map_align(mi, opt, rd, out_regs, out_n_regs, t_align, batch_km, core_ctx, NULL, 0);
 		return;
 	}
