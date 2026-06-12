@@ -46,6 +46,8 @@ extern "C" {
 
 void ksw_gen_simple_mat(int m, int8_t* mat, int8_t a, int8_t b, int8_t sc_ambi);
 
+void ksw_gen_ts_mat(int m, int8_t* mat, int8_t a, int8_t b, int8_t transition, int8_t sc_ambi);
+
 void mm_seq_rev(uint32_t len, uint8_t* seq);
 
 int mm_test_zdrop(void* km, const mm_mapopt_t* opt, const uint8_t* qseq, const uint8_t* tseq,

@@ -128,6 +128,8 @@ void chain_post(const mm_mapopt_t* opt, int max_chain_gap_ref, const mm_idx_t* m
 
 void ksw_gen_simple_mat(int m, int8_t* mat, int8_t a, int8_t b, int8_t sc_ambi);
 
+void ksw_gen_ts_mat(int m, int8_t* mat, int8_t a, int8_t b, int8_t transition, int8_t sc_ambi);
+
 void mm_filter_bad_seeds(void* km, int as1, int cnt1, mm128_t* a, int min_gap, int diff_thres, int max_ext_len, int max_ext_cnt);
 
 void mm_filter_bad_seeds_alt(void* km, int as1, int cnt1, mm128_t* a, int min_gap, int max_ext);

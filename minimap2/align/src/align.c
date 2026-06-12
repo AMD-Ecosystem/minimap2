@@ -57,7 +57,7 @@ void ksw_gen_simple_mat(int m, int8_t* mat, int8_t a, int8_t b, int8_t sc_ambi)
 		mat[(m - 1) * m + j] = sc_ambi;
 }
 
-static void ksw_gen_ts_mat(int m, int8_t* mat, int8_t a, int8_t b, int8_t transition, int8_t sc_ambi)
+void ksw_gen_ts_mat(int m, int8_t* mat, int8_t a, int8_t b, int8_t transition, int8_t sc_ambi)
 {
 	assert(m == 5);
 	ksw_gen_simple_mat(m, mat, a, b, sc_ambi);

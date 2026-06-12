@@ -46,7 +46,6 @@ struct gpu_align_accum_s {
 	const mm_idx_t* mi;
 	int is_sr;
 	int is_splice;
-	int use_transition;
 	int flush_threshold;
 };
 
@@ -87,15 +86,12 @@ gpu_align_accum_t* mm_gpu_accum_init(const mm_mapopt_t* opt, const mm_idx_t* mi,
 	accum->mi = mi;
 	accum->is_sr = !!(opt->flag & MM_F_SR);
 	accum->is_splice = (opt->flag & MM_F_SPLICE) && (opt->flag & MM_F_SPLICE_FOR) && (opt->flag & MM_F_SPLICE_REV);
-	// Transition scoring (-b, e.g. map-iclr) needs a generic scoring matrix and
-	// KSW_EZ_GENERIC_SC, which the GPU batch kernels do not support. Fall back to CPU.
-	accum->use_transition = (opt->transition != 0 && opt->b != opt->transition);
 	accum->flush_threshold = flush_threshold;
 
 	accum->gpu_batch = ksw_extd2_gpu_batch_init(
 	    batch_max_mem, batch_max_align,
 	    opt->q, opt->e, opt->q2, opt->e2,
-	    opt->bw, opt->zdrop, opt->a, opt->b, opt->sc_ambi, NULL, mem_pool);
+	    opt->bw, opt->zdrop, opt->a, opt->b, opt->transition, opt->sc_ambi, NULL, mem_pool);
 	return accum;
 }
 
@@ -109,7 +105,7 @@ void mm_gpu_accum_add_read(gpu_align_accum_t* accum, chain_read_t* rd,
 	void* akm = accum->km;
 	int i;
 
-	if (rd->n_seg != 1 || accum->is_splice || accum->use_transition || !(opt->flag & MM_F_CIGAR)) {
+	if (rd->n_seg != 1 || accum->is_splice || !(opt->flag & MM_F_CIGAR)) {
 		mm_map_align(mi, opt, rd, out_regs, out_n_regs, t_align, batch_km, core_ctx, NULL, 0);
 		return;
 	}
@@ -521,7 +517,7 @@ static void align_batch_cpu_fallback_range(const mm_mapopt_t* opt,
     align_batch_t* batch, int start, int end)
 {
 	int8_t mat[25];
-	ksw_gen_simple_mat(5, mat, opt->a, opt->b, opt->sc_ambi);
+	ksw_gen_ts_mat(5, mat, opt->a, opt->b, opt->transition, opt->sc_ambi);
 
 	for (int i = start; i < end; i++) {
 		align_task_t* t = &batch->tasks[i];
@@ -588,7 +584,7 @@ int mm_align1_prepare_state(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi
 	st->dropped = 0;
 	st->completed = 0;
 
-	ksw_gen_simple_mat(5, st->mat, opt->a, opt->b, opt->sc_ambi);
+	ksw_gen_ts_mat(5, st->mat, opt->a, opt->b, opt->transition, opt->sc_ambi);
 	st->bw = (int)(opt->bw * 1.5 + 1.);
 	st->bw_long = (int)(opt->bw_long * 1.5 + 1.);
 	if (st->bw_long < st->bw) st->bw_long = st->bw;
@@ -621,6 +617,8 @@ int mm_align1_prepare_state(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi
 		if (opt->flag & MM_F_SPLICE_FLANK) st->extra_flag |= KSW_EZ_SPLICE_FLANK;
 		if (!(opt->flag & MM_F_SPLICE_OLD)) st->extra_flag |= KSW_EZ_SPLICE_CMPLX;
 	}
+	// Transition scoring (-b, e.g. map-iclr) requires matrix-based DP; mirrors mm_align_pair in align.c.
+	if (opt->transition != 0 && opt->b != opt->transition) st->extra_flag |= KSW_EZ_GENERIC_SC;
 
 	/* Compute region boundaries */
 	if (is_sr) {

@@ -40,6 +40,7 @@
 #include "ksw2.h"
 
 extern "C" void ksw_gen_simple_mat(int m, int8_t* mat, int8_t a, int8_t b, int8_t sc_ambi);
+extern "C" void ksw_gen_ts_mat(int m, int8_t* mat, int8_t a, int8_t b, int8_t transition, int8_t sc_ambi);
 
 /* External kernel declaration (defined in ksw2_extd2_gpu_multialign.cpp) */
 __global__ void ksw_extd2_gpu_multialign(
@@ -222,7 +223,7 @@ extern "C" {
 
 gpu_batch_t* ksw_extd2_gpu_batch_init(size_t avail_mem, int max_alignments,
     int8_t q, int8_t e, int8_t q2, int8_t e2,
-    int w, int zdrop, int8_t a, int8_t b, int8_t sc_ambi,
+    int w, int zdrop, int8_t a, int8_t b, int8_t transition, int8_t sc_ambi,
     void* stream, void* mem_pool)
 {
 	auto batch = std::make_unique<gpu_batch_t>();
@@ -236,7 +237,7 @@ gpu_batch_t* ksw_extd2_gpu_batch_init(size_t avail_mem, int max_alignments,
 	batch->mem_pool = (hipMemPool_t)mem_pool;
 	batch->max_alignments = max_alignments;
 
-	ksw_gen_simple_mat(5, batch->mat, a, b, sc_ambi);
+	ksw_gen_ts_mat(5, batch->mat, a, b, transition, sc_ambi);
 
 	int ma = batch->max_alignments;
 	batch->avail_mem = avail_mem;
