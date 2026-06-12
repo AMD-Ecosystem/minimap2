@@ -189,6 +189,18 @@
       }
     },
     {
+      "name": "gfx1100",
+      "displayName": "gfx1100 Architecture",
+      "description": "Build for gfx1100 architecture (Radeon RX 7900XTX/7900XT, RDNA 3)",
+      "inherits": "default",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "BUILD_TESTING": "ON",
+        "GPU": "AMD",
+        "GPUARCH": "gfx1100"
+      }
+    },
+    {
       "name": "test-cpu",
       "displayName": "Test CPU",
       "description": "CPU build with unit tests enabled",
@@ -359,6 +371,11 @@
     {
       "name": "release-gfx950",
       "configurePreset": "release-gfx950",
+      "jobs": 0
+    },
+    {
+      "name": "gfx1100",
+      "configurePreset": "gfx1100",
       "jobs": 0
     },
     {

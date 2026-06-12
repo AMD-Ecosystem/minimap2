@@ -85,6 +85,15 @@ MM_ALIGN_API void mm_align_ctx_destroy(mm_align_ctx_t* ctx);
 MM_ALIGN_API gpu_align_accum_t* mm_gpu_align_ctx_get_accum(mm_gpu_align_ctx_t* ctx,
     int tid, const mm_mapopt_t* opt, const mm_idx_t* mi);
 
+MM_ALIGN_API gpu_align_accum_t* mm_gpu_align_ctx_acquire_accum(
+    mm_gpu_align_ctx_t* ctx, const mm_mapopt_t* opt, const mm_idx_t* mi);
+
+MM_ALIGN_API void mm_gpu_align_ctx_release_accum(mm_gpu_align_ctx_t* ctx,
+    gpu_align_accum_t* accum);
+
+MM_ALIGN_API void mm_gpu_align_ctx_flush_all(mm_gpu_align_ctx_t* ctx,
+    mm_stage_timer_t* t_align, const mm_core_ctx_t* core_ctx);
+
 /**
  * @brief Main alignment stage entry point - align chains and generate mappings
  *
