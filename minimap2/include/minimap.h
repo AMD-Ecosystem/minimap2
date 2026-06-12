@@ -207,7 +207,8 @@ typedef struct {
 	int transition; // transition mismatch score (A:G, C:T)
 	int sc_ambi; // score when one or both bases are "N"
 	int noncan; // cost of non-canonical splicing sites
-	int junc_bonus, junc_pen;
+	int junc_bonus; // bonus for a splice site in annotation
+	int junc_pen; // penalty for GT- or -AG not scored in --spsc
 	int zdrop, zdrop_inv; // break alignment if alignment score drops too fast along the diagonal
 	int end_bonus;
 	int min_dp_max; // drop an alignment if the score of the max scoring segment is below this threshold
@@ -574,6 +575,7 @@ int mm_idx_bed_junc(const mm_idx_t* mi, int32_t ctg, int32_t st, int32_t en, uin
 
 int mm_max_spsc_bonus(const mm_mapopt_t* mo);
 int32_t mm_idx_spsc_read(mm_idx_t* idx, const char* fn, int32_t max_sc);
+int32_t mm_idx_spsc_read2(mm_idx_t *idx, const char *fn, int32_t max_sc, float scale);
 int64_t mm_idx_spsc_get(const mm_idx_t* db, int32_t cid, int64_t st0, int64_t en0, int32_t rev, uint8_t* sc);
 
 // deprecated APIs for backward compatibility

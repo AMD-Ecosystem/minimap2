@@ -143,6 +143,8 @@ static ko_longopt_t long_options[] = {
     {"jump-min-match", ko_required_argument, 360},
     {"write-junc", ko_no_argument, 361},
     {"pass1", ko_required_argument, 362},
+    {"spsc-scale", ko_required_argument, 363},
+    {"spsc0", ko_required_argument, 364},
     {"dbg-seed-occ", ko_no_argument, 501},
     {"debug-log", ko_required_argument, 502},
     {"help", ko_no_argument, 'h'},
@@ -163,9 +165,9 @@ static ko_longopt_t long_options[] = {
     {"gpu-chain-workers", ko_required_argument, 609},
     {"gpu-accum-pool-size", ko_required_argument, 610},
 #endif
-    {"extra-out-dir", ko_required_argument, 363}, // extra output directory for timer stats and intermediates
-    {"dump-intermediates", ko_optional_argument, 364}, // dump intermediate data: FLATBUF (default) or JSON
-    {"dump-chained-seeds", ko_no_argument, 368}, // include chained seed indices in FLATBUF dump
+    {"extra-out-dir", ko_required_argument, 700}, // extra output directory for timer stats and intermediates
+    {"dump-intermediates", ko_optional_argument, 701}, // dump intermediate data: FLATBUF (default) or JSON
+    {"dump-chained-seeds", ko_no_argument, 702}, // include chained seed indices in FLATBUF dump
     {0, 0, 0}};
 
 static inline int64_t mm_parse_num2(const char* str, char** q)
@@ -214,6 +216,7 @@ int main(int argc, char* argv[])
 	mm_mapopt_t opt;
 	mm_idxopt_t ipt;
 	int i, c, n_threads = 3, n_parts, old_best_n = -1;
+	float spsc_scale = 0.7f;
 	int max_chain_skip_user_set = 0;
 	char *fnw = 0, *rg = 0, *fn_bed_junc = 0, *fn_bed_jump = 0, *fn_bed_pass1 = 0, *fn_spsc = 0, *s, *alt_list = 0;
 	char* debug_log_file = 0;
@@ -400,8 +403,6 @@ int main(int argc, char* argv[])
 			fn_bed_junc = o.arg; // --junc-bed
 		else if (c == 341)
 			opt.junc_bonus = atoi(o.arg); // --junc-bonus
-		else if (c == 358)
-			opt.junc_pen = atoi(o.arg); // --junc-pen
 		else if (c == 342)
 			opt.flag |= MM_F_SAM_HIT_ONLY; // --sam-hit-only
 		else if (c == 343)
@@ -442,6 +443,10 @@ int main(int argc, char* argv[])
 			fn_bed_pass1 = o.arg; // --jump-pass1
 		else if (c == 501)
 			mm_dbg_flag |= MM_DBG_SEED_FREQ; // --dbg-seed-occ
+		else if (c == 363)
+			spsc_scale = atof(o.arg); // --spsc-scale
+		else if (c == 358 || c == 364)
+			opt.junc_pen = atoi(o.arg); // --junc-pen or --spsc0
 		else if (c == 502)
 			debug_log_file = o.arg; // --debug-log
 		else if (c == 330) {
@@ -563,9 +568,9 @@ int main(int argc, char* argv[])
 			opt.gpu_accum_pool_size = atoi(o.arg);
 		}
 #endif
-		else if (c == 363) {
+		else if (c == 700) {
 			extra_out_dir = o.arg;
-		} else if (c == 364) {
+		} else if (c == 701) {
 			if (o.arg == 0 || strcasecmp(o.arg, "FLATBUF") == 0 || strcasecmp(o.arg, "FLATBUFFERS") == 0) {
 				dump_format = MM_DUMP_FLATBUF;
 			} else if (strcasecmp(o.arg, "JSON") == 0) {
@@ -574,7 +579,7 @@ int main(int argc, char* argv[])
 				mm_log("[ERROR] --dump-intermediates accepts 'FLATBUF' (default) or 'JSON'");
 				return 1;
 			}
-		} else if (c == 368) {
+		} else if (c == 702) {
 			dump_chained_seeds = 1;
 		}
 	}
@@ -786,7 +791,7 @@ int main(int argc, char* argv[])
 				fprintf(stderr, "[WARNING] failed to load the pass-1 jump BED file\n");
 		}
 		if (fn_spsc) {
-			mm_idx_spsc_read(mi, fn_spsc, mm_max_spsc_bonus(&opt));
+			mm_idx_spsc_read2(mi, fn_spsc, mm_max_spsc_bonus(&opt), spsc_scale);
 			if (mi->spsc == 0 && mm_verbose >= 2)
 				fprintf(stderr, "[WARNING] failed to load the splice score file\n");
 		}
