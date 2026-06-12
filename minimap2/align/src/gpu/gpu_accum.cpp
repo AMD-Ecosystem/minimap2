@@ -615,6 +615,7 @@ int mm_align1_prepare_state(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi
 		if (splice_flag & MM_F_SPLICE_FOR) st->extra_flag |= st->rev ? KSW_EZ_SPLICE_REV : KSW_EZ_SPLICE_FOR;
 		if (splice_flag & MM_F_SPLICE_REV) st->extra_flag |= st->rev ? KSW_EZ_SPLICE_FOR : KSW_EZ_SPLICE_REV;
 		if (opt->flag & MM_F_SPLICE_FLANK) st->extra_flag |= KSW_EZ_SPLICE_FLANK;
+		if (!(opt->flag & MM_F_SPLICE_OLD)) st->extra_flag |= KSW_EZ_SPLICE_CMPLX;
 	}
 
 	/* Compute region boundaries */
