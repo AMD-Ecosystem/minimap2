@@ -134,7 +134,8 @@ static ko_longopt_t long_options[] = {
     {"chain-skip-scale", ko_required_argument, 351},
     {"print-chains", ko_no_argument, 352},
     {"no-hash-name", ko_no_argument, 353},
-    {"debug-log", ko_required_argument, 354},
+    {"secondary-seq", ko_no_argument, 354},
+    {"debug-log", ko_required_argument, 355},
     {"help", ko_no_argument, 'h'},
     {"max-intron-len", ko_required_argument, 'G'},
     {"version", ko_no_argument, 'V'},
@@ -311,7 +312,14 @@ int main(int argc, char* argv[])
 			help_to_stdout = 1;
 		else if (c == '2')
 			opt.flag |= MM_F_2_IO_THREADS;
-		else if (c == 'o') {
+		else if (c == 'J') {
+			int t;
+			t = atoi(o.arg);
+			if (t == 0)
+				opt.flag |= MM_F_SPLICE_OLD;
+			else if (t == 1)
+				opt.flag &= ~MM_F_SPLICE_OLD;
+		} else if (c == 'o') {
 			if (strcmp(o.arg, "-") != 0) {
 				if (freopen(o.arg, "wb", stdout) == NULL) {
 					mm_log("[ERROR]\033[1;31m failed to write the output to file '%s'\033[0m: %s", o.arg, strerror(errno));
@@ -405,6 +413,8 @@ int main(int argc, char* argv[])
 		else if (c == 353)
 			opt.flag |= MM_F_NO_HASH_NAME; // --no-hash-name
 		else if (c == 354)
+			opt.flag |= MM_F_SECONDARY_SEQ; // --secondary-seq
+		else if (c == 355)
 			debug_log_file = o.arg; // --debug-log
 		else if (c == 330) {
 			mm_log("[WARNING] \033[1;31m --lj-min-ratio has been deprecated.\033[0m");
@@ -430,7 +440,8 @@ int main(int argc, char* argv[])
 		} else if (c == 326) { // --dual
 			yes_or_no(&opt, MM_F_NO_DUAL, o.longidx, o.arg, 0);
 		} else if (c == 347) { // --rmq
-			yes_or_no(&opt, MM_F_RMQ, o.longidx, o.arg, 1);
+			if (o.arg) yes_or_no(&opt, MM_F_RMQ, o.longidx, o.arg, 1);
+			else opt.flag |= MM_F_RMQ;
 		} else if (c == 'S') {
 			opt.flag |= MM_F_OUT_CS | MM_F_CIGAR | MM_F_OUT_CS_LONG;
 			if (mm_verbose >= 2)
@@ -566,7 +577,7 @@ int main(int argc, char* argv[])
 		help_out("    -H           use homopolymer-compressed k-mer (preferrable for PacBio)");
 		help_out("    -k INT       k-mer size (no larger than 28) [%d]", ipt.k);
 		help_out("    -w INT       minimizer window size [%d]", ipt.w);
-		help_out("    -I NUM       split index for every ~NUM input bases [4G]");
+		help_out("    -I NUM       split index for every ~NUM input bases [8G]");
 		help_out("    -d FILE      dump index to FILE []");
 		help_out("  Mapping:");
 		help_out("    -f FLOAT     filter out top FLOAT fraction of repetitive minimizers [%g]", opt.mid_occ_frac);
@@ -588,6 +599,7 @@ int main(int argc, char* argv[])
 		help_out("    -z INT[,INT] Z-drop score and inversion Z-drop score [%d,%d]", opt.zdrop, opt.zdrop_inv);
 		help_out("    -s INT       minimal peak DP alignment score [%d]", opt.min_dp_max);
 		help_out("    -u CHAR      how to find GT-AG. f:transcript strand, b:both strands, n:don't match GT-AG [n]");
+		help_out("    -J INT       splice mode. 0: original minimap2 model; 1: miniprot model [1]");
 		help_out("  Input/Output:");
 		help_out("    -a           output in the SAM format (PAF by default)");
 		help_out("    -o FILE      output alignments to FILE [stdout]");

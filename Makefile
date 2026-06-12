@@ -63,6 +63,10 @@ ifdef SSE2_ONLY
     CMAKE_OPTS += -DSSE2_ONLY=$(SSE2_ONLY)
 endif
 
+ifdef ARM_NEON
+    CMAKE_OPTS += -DARM_NEON=$(ARM_NEON)
+endif
+
 ifdef BUILD_EXTRA
     CMAKE_OPTS += -DBUILD_EXTRA=$(BUILD_EXTRA)
 endif
@@ -129,6 +133,8 @@ help:
 	@echo "  GPUARCH=<arch>         - GPU architecture (e.g., gfx942, gfx1030)"
 	@echo "  DEBUG=info|analyze|verbose - Debug mode"
 	@echo "  BUILD_TYPE=<type>      - CMake build type (default: RelWithDebInfo)"
+	@echo "  SSE2_ONLY=ON           - Build x86 SSE kernels for SSE2 only (no SSE4.1)"
+	@echo "  ARM_NEON=ON            - Build SSE kernels for ARM via sse2neon (auto-detected)"
 	@echo "  JOBS=<n>               - Parallel jobs (default: auto)"
 	@echo ""
 	@echo "Examples:"

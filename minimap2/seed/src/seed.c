@@ -53,7 +53,7 @@ void mm_seed_mz_flt(void* km, mm128_v* mv, int32_t q_occ_max, float q_occ_frac)
 		MM_PROFILE_RANGE_POP();
 		return;
 	}
-	KMALLOC(km, a, mv->n);
+	a = Kmalloc(km, mm128_t, mv->n);
 #ifdef MM_ENABLE_SEED_GPU
 	mm_copy_mz_gpu(a, mv->a, mv->n);
 #else

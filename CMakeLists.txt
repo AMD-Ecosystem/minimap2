@@ -51,6 +51,18 @@ set(SUFFIX "" CACHE STRING "Suffix for executable name")
 # Architecture options
 option(SSE2_ONLY "Build for SSE2 only (no SSE4.1)" OFF)
 
+# Detect ARM / aarch64 so the SSE kernels can be built through the sse2neon
+# shim (mirrors the upstream Makefile arm_neon / aarch64 targets).
+set(MM_ARM_NEON OFF)
+set(MM_AARCH64 OFF)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64|armv8|armv7|^arm")
+    set(MM_ARM_NEON ON)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64|armv8")
+        set(MM_AARCH64 ON)
+    endif()
+endif()
+option(ARM_NEON "Build the SSE kernels for ARM via sse2neon (auto-detected)" ${MM_ARM_NEON})
+
 # Set C standard
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -61,6 +73,16 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Base definitions
 add_compile_definitions(HAVE_KALLOC)
+
+# ARM NEON build flags (mirrors the upstream Makefile arm_neon / aarch64 targets).
+if(ARM_NEON)
+    add_compile_definitions(_FILE_OFFSET_BITS=64)
+    add_compile_options(-fsigned-char)
+    if(NOT MM_AARCH64)
+        add_compile_options(-mfpu=neon)
+    endif()
+    message(STATUS "ARM NEON build enabled (SSE kernels via sse2neon)")
+endif()
 
 # Debug verbose flags for split kernel functions
 if(MM_DEBUG_SEED_VERBOSE)

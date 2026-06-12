@@ -64,13 +64,6 @@
 
 #define N_ACCUM 64
 
-struct mm_tbuf_s {
-	void* km;
-	int rep_len, frag_gap; // updated per read.
-	mm_tbuf_timers_t timers;
-	uint64_t pool_reset_count;
-}; // per thread
-
 // Forward declarations
 typedef struct pipeline_s pipeline_t;
 typedef struct step_s step_t;

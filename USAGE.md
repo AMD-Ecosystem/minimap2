@@ -9,7 +9,7 @@ against a reference genome; (4) aligning Illumina single- or paired-end reads;
 (5) assembly-to-assembly alignment; (6) full-genome alignment between two
 closely related species with divergence below ~15%.
 
-This release is based on [minimap2 v2.24](https://github.com/lh3/minimap2/releases/tag/v2.24) (fe35e67) upstream with AMD GPU acceleration extensions. Tested on ROCm 7.0.2 and 7.2 on Ubuntu 24.04.
+This release is based on [minimap2 v2.25](https://github.com/lh3/minimap2/releases/tag/v2.25) (4483f89) upstream with AMD GPU acceleration extensions. Tested on ROCm 7.0.2 and 7.2 on Ubuntu 24.04.
 
 Minimap2 also supports **AMD GPU acceleration** for the chaining and alignment
 stages via ROCm/HIP, delivering significant speedups on supported AMD GPUs.
