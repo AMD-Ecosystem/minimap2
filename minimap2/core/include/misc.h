@@ -48,11 +48,12 @@ extern int mm_dbg_flag;
 extern double mm_realtime0;
 
 /* Debug flags */
-#define MM_DBG_NO_KALLOC 0x1
-#define MM_DBG_PRINT_QNAME 0x2
-#define MM_DBG_PRINT_SEED 0x4
-#define MM_DBG_PRINT_CHAIN 0x10
-#define MM_DBG_PRINT_ALN_SEQ 0x20
+#define MM_DBG_NO_KALLOC     0x1
+#define MM_DBG_PRINT_QNAME   0x2
+#define MM_DBG_PRINT_SEED    0x4
+#define MM_DBG_PRINT_ALN_SEQ 0x8
+#define MM_DBG_PRINT_CHAIN   0x10
+#define MM_DBG_SEED_FREQ     0x20
 
 /* Utility functions */
 double cputime(void);

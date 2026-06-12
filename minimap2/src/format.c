@@ -351,7 +351,7 @@ static void write_cs_ds_or_MD(void* km, kstring_t* s, const mm_idx_t* mi, const 
 			}
 		}
 	}
-	if (is_MD == 1)
+	if (is_MD)
 		write_MD_core(s, tseq, qseq, r, tmp, write_tag);
 	else
 		write_cs_ds_core(s, tseq, qseq, r, tmp, no_iden, is_ds, write_tag);
@@ -446,7 +446,7 @@ void mm_write_paf3(kstring_t* s, const mm_idx_t* mi, const mm_bseq1_t* t, const 
 			mm_sprintf_lite(s, "%d%c", r->p->cigar[k] >> 4, MM_CIGAR_STR[r->p->cigar[k] & 0xf]);
 	}
 	if (r->p && (opt_flag & (MM_F_OUT_CS | MM_F_OUT_DS | MM_F_OUT_MD)))
-		write_cs_ds_or_MD(km, s, mi, t, r, !(opt_flag & MM_F_OUT_CS_LONG), opt_flag & MM_F_OUT_MD, !!(opt_flag & MM_F_OUT_DS), 1, !!(opt_flag & MM_F_QSTRAND));
+		write_cs_ds_or_MD(km, s, mi, t, r, !(opt_flag & MM_F_OUT_CS_LONG), !!(opt_flag & MM_F_OUT_MD), !!(opt_flag & MM_F_OUT_DS), 1, !!(opt_flag & MM_F_QSTRAND));
 	if ((opt_flag & MM_F_COPY_COMMENT) && t->comment)
 		mm_sprintf_lite(s, "\t%s", t->comment);
 }
