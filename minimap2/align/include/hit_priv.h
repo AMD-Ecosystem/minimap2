@@ -249,7 +249,7 @@ void mm_hit_sort(void* km, int* n_regs, mm_reg1_t* r, float alt_diff_frac);
  * @param is_sr        Short read mode flag (uses different MAPQ formula)
  * @param is_splice    Splice mode flag (uses different MAPQ formula)
  */
-void mm_set_mapq2(void *km, int n_regs, mm_reg1_t *regs, int min_chain_sc, int match_sc, int rep_len, int is_sr, int is_splice);
+void mm_set_mapq2(void* km, int n_regs, mm_reg1_t* regs, int min_chain_sc, int match_sc, int rep_len, int is_sr, int is_splice);
 
 /* Segment/pair functions - for paired-end and segmented reads */
 mm_seg_t* mm_seg_gen(void* km, uint32_t hash, int n_segs, const int* qlens, int n_regs0, const mm_reg1_t* regs0, int* n_regs, mm_reg1_t** regs, const mm128_t* a);

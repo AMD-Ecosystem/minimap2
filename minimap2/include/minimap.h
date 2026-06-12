@@ -562,6 +562,7 @@ int mm_map_file_frag_ctx(const mm_idx_t* idx, int n_segs,
  * @return the length of cs
  */
 int mm_gen_cs(void* km, char** buf, int* max_len, const mm_idx_t* mi, const mm_reg1_t* r, const char* seq, int no_iden);
+int mm_gen_ds(void* km, char** buf, int* max_len, const mm_idx_t* mi, const mm_reg1_t* r, const char* seq, int no_iden);
 int mm_gen_MD(void* km, char** buf, int* max_len, const mm_idx_t* mi, const mm_reg1_t* r, const char* seq);
 
 // query sequence name and sequence in the minimap2 index
@@ -575,7 +576,7 @@ int mm_idx_bed_junc(const mm_idx_t* mi, int32_t ctg, int32_t st, int32_t en, uin
 
 int mm_max_spsc_bonus(const mm_mapopt_t* mo);
 int32_t mm_idx_spsc_read(mm_idx_t* idx, const char* fn, int32_t max_sc);
-int32_t mm_idx_spsc_read2(mm_idx_t *idx, const char *fn, int32_t max_sc, float scale);
+int32_t mm_idx_spsc_read2(mm_idx_t* idx, const char* fn, int32_t max_sc, float scale);
 int64_t mm_idx_spsc_get(const mm_idx_t* db, int32_t cid, int64_t st0, int64_t en0, int32_t rev, uint8_t* sc);
 
 // deprecated APIs for backward compatibility
