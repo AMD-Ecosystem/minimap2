@@ -135,7 +135,8 @@ static ko_longopt_t long_options[] = {
     {"print-chains", ko_no_argument, 352},
     {"no-hash-name", ko_no_argument, 353},
     {"secondary-seq", ko_no_argument, 354},
-    {"debug-log", ko_required_argument, 355},
+    {"ds", ko_no_argument, 355},
+    {"debug-log", ko_required_argument, 356},
     {"help", ko_no_argument, 'h'},
     {"max-intron-len", ko_required_argument, 'G'},
     {"version", ko_no_argument, 'V'},
@@ -200,7 +201,7 @@ static inline void yes_or_no(mm_mapopt_t* opt, int64_t flag, int long_idx, const
 
 int main(int argc, char* argv[])
 {
-	const char* opt_str = "2aSDw:k:K:t:r:f:Vv:g:G:I:d:XT:s:x:Hcp:M:n:z:A:B:O:E:m:N:Qu:R:hF:LC:yYPo:e:U:";
+	const char* opt_str = "2aSDw:k:K:t:r:f:Vv:g:G:I:d:XT:s:x:Hcp:M:n:z:A:B:b:O:E:m:N:Qu:R:hF:LC:yYPo:e:U:J:";
 	ketopt_t o = KETOPT_INIT;
 	mm_mapopt_t opt;
 	mm_idxopt_t ipt;
@@ -296,6 +297,8 @@ int main(int argc, char* argv[])
 			opt.a = atoi(o.arg);
 		else if (c == 'B')
 			opt.b = atoi(o.arg);
+		else if (c == 'b')
+			opt.transition = atoi(o.arg);
 		else if (c == 's')
 			opt.min_dp_max = atoi(o.arg);
 		else if (c == 'C')
@@ -415,6 +418,8 @@ int main(int argc, char* argv[])
 		else if (c == 354)
 			opt.flag |= MM_F_SECONDARY_SEQ; // --secondary-seq
 		else if (c == 355)
+			opt.flag |= MM_F_OUT_DS; // --ds
+		else if (c == 356)
 			debug_log_file = o.arg; // --debug-log
 		else if (c == 330) {
 			mm_log("[WARNING] \033[1;31m --lj-min-ratio has been deprecated.\033[0m");
@@ -440,8 +445,10 @@ int main(int argc, char* argv[])
 		} else if (c == 326) { // --dual
 			yes_or_no(&opt, MM_F_NO_DUAL, o.longidx, o.arg, 0);
 		} else if (c == 347) { // --rmq
-			if (o.arg) yes_or_no(&opt, MM_F_RMQ, o.longidx, o.arg, 1);
-			else opt.flag |= MM_F_RMQ;
+			if (o.arg)
+				yes_or_no(&opt, MM_F_RMQ, o.longidx, o.arg, 1);
+			else
+				opt.flag |= MM_F_RMQ;
 		} else if (c == 'S') {
 			opt.flag |= MM_F_OUT_CS | MM_F_CIGAR | MM_F_OUT_CS_LONG;
 			if (mm_verbose >= 2)
@@ -607,6 +614,7 @@ int main(int argc, char* argv[])
 		help_out("    -R STR       SAM read group line in a format like '@RG\\tID:foo\\tSM:bar' []");
 		help_out("    -c           output CIGAR in PAF");
 		help_out("    --cs[=STR]   output the cs tag; STR is 'short' (if absent) or 'long' [none]");
+		help_out("    --ds         output the ds tag, which is an extension to cs");
 		help_out("    --MD         output the MD tag");
 		help_out("    --eqx        write =/X CIGAR operators");
 		help_out("    -Y           use soft clipping for supplementary alignments");
@@ -631,12 +639,12 @@ int main(int argc, char* argv[])
 #endif
 		help_out("  Preset:");
 		help_out("    -x STR       preset (always applied before other options; see minimap2.1 for details) []");
-		help_out("                 - map-pb/map-ont - PacBio CLR/Nanopore vs reference mapping");
-		help_out("                 - map-hifi - PacBio HiFi reads vs reference mapping");
-		help_out("                 - ava-pb/ava-ont - PacBio/Nanopore read overlap");
+		help_out("                 - lr:hq - accurate long reads (error rate <1%%) against a reference genome");
+		help_out("                 - splice/splice:hq - spliced alignment for long reads/accurate long reads");
 		help_out("                 - asm5/asm10/asm20 - asm-to-ref mapping, for ~0.1/1/5%% sequence divergence");
-		help_out("                 - splice/splice:hq - long-read/Pacbio-CCS spliced alignment");
-		help_out("                 - sr - genomic short-read mapping");
+		help_out("                 - sr - short reads against a reference");
+		help_out("                 - map-pb/map-hifi/map-ont/map-iclr - CLR/HiFi/Nanopore/ICLR vs reference mapping");
+		help_out("                 - ava-pb/ava-ont - PacBio CLR/Nanopore read overlap");
 		help_out("\nSee `man minimap2' for detailed description of these and other advanced command-line options.");
 #undef help_out
 		return help_to_stdout ? 0 : 1;
