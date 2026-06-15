@@ -205,10 +205,11 @@ inline void runGpuAlign(const mm_idx_t* mi, const mm_mapopt_t* opt,
     chain_read_t* read, mm_reg1_t** regs, int* n_regs, void* km = NULL)
 {
 	mm_align_ctx_t* align_ctx = mm_align_ctx_create(opt, 1);
-	gpu_align_accum_t* accum = mm_gpu_align_ctx_get_accum(
-	    align_ctx->gpu_align, 0, opt, mi);
+	gpu_align_accum_t* accum = mm_gpu_align_ctx_acquire_accum(
+	    align_ctx->gpu_align, opt, mi);
 	mm_gpu_accum_add_read(accum, read, regs, n_regs, NULL, km, NULL);
 	mm_gpu_accum_flush(accum, NULL, NULL);
+	mm_gpu_align_ctx_release_accum(align_ctx->gpu_align, accum);
 	mm_align_ctx_destroy(align_ctx);
 }
 

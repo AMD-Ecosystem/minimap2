@@ -365,14 +365,18 @@ extern "C" void gpu_chain_dealloc(gpu_chain_ctx_t* ctx)
 	std::free(ctx);
 }
 
+#ifdef __cplusplus
+}
+#endif
+
 void gpu_chain_init(gpu_chain_ctx_t* ctx, const gpu_stream_config_t* config,
-    int n_threads, int n_gpu_workers)
+    int n_threads, int n_gpu_workers, gpu_device_list_t device_list)
 {
 	assert(ctx != NULL);
 	// No more writes to mm_mapopt_t::gpu_chain_*; the resolved batch sizing is
 	// captured directly on the ctx (max_anchors_per_batch / max_reads_per_batch /
 	// min_n_anchors) and read via the gpu_chain_ctx_* getters.
-	plmem_stream_initialize(ctx, NULL, NULL, NULL, config, n_threads, n_gpu_workers);
+	plmem_stream_initialize(ctx, NULL, NULL, NULL, config, n_threads, n_gpu_workers, std::move(device_list));
 #ifdef DEBUG_PRINT
 	mm_gpu_log_info("gpu initialized for chaining");
 	mm_gpu_log_info("Compile time config:");
@@ -604,6 +608,10 @@ void gpu_chain_free(gpu_chain_ctx_t* ctx, int n_threads)
 	}
 #endif
 }
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 /* Internal getters used by map.c so the chaining pipeline can size per-thread
  * batches without touching mm_mapopt_t::gpu_chain_*. NULL ctx -> 0 (CPU-only).

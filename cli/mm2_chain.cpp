@@ -41,12 +41,10 @@
 #include <getopt.h>
 #include "cli_common.h"
 
-extern "C" {
 #include "chain_read.h"
 #include "minimap.h" /* Include before mm2_chain.h for typedefs */
 #include "mm2_chain.h"
 #include "chain_priv.h"
-}
 
 // Apply preset configurations for chaining
 static int apply_preset(const char* preset, mm_mapopt_t* opt)

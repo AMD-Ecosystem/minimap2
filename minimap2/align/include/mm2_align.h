@@ -79,11 +79,7 @@ typedef struct mm_align_ctx_s {
 	mm_gpu_align_ctx_t* gpu_align;
 } mm_align_ctx_t;
 
-MM_ALIGN_API mm_align_ctx_t* mm_align_ctx_create(const mm_mapopt_t* opt, int n_threads);
 MM_ALIGN_API void mm_align_ctx_destroy(mm_align_ctx_t* ctx);
-
-MM_ALIGN_API gpu_align_accum_t* mm_gpu_align_ctx_get_accum(mm_gpu_align_ctx_t* ctx,
-    int tid, const mm_mapopt_t* opt, const mm_idx_t* mi);
 
 MM_ALIGN_API gpu_align_accum_t* mm_gpu_align_ctx_acquire_accum(
     mm_gpu_align_ctx_t* ctx, const mm_mapopt_t* opt, const mm_idx_t* mi);
@@ -176,6 +172,9 @@ MM_ALIGN_API double mm_event_identity(const mm_reg1_t* r);
 
 #ifdef __cplusplus
 }
+#include "gpu/gpu_device_list_fwd.h"
+mm_align_ctx_t* mm_align_ctx_create(const mm_mapopt_t* opt, int n_threads,
+    gpu_device_list_t device_list = {});
 #endif
 
 #endif /* MM2_ALIGN_H */

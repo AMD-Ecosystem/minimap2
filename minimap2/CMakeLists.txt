@@ -64,11 +64,48 @@ set(MM2_MAIN_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/splitidx.c
 )
 
+# map_ctx.cpp uses gpu_device_descriptor.h which requires HIP headers.
+# Compile it via hipcc on AMD builds using the same OBJECT library pattern
+# used by mm2_chain_gpu_objects and mm2_align_gpu_objects.
+if(GPU STREQUAL "AMD")
+    add_library(mm2_map_gpu_objects OBJECT
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/map_ctx.cpp
+    )
+    set_source_files_properties(
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/map_ctx.cpp
+        PROPERTIES LANGUAGE HIP
+    )
+    set_target_properties(mm2_map_gpu_objects PROPERTIES
+        HIP_STANDARD 17
+        HIP_STANDARD_REQUIRED ON
+    )
+    target_compile_options(mm2_map_gpu_objects PRIVATE ${GPU_FLAGS})
+    target_compile_definitions(mm2_map_gpu_objects PRIVATE MM_ENABLE_HIP)
+    target_include_directories(mm2_map_gpu_objects PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/core/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/seed/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/chain/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/chain/include/gpu
+        ${CMAKE_CURRENT_SOURCE_DIR}/align/include
+        ${CMAKE_SOURCE_DIR}/external/spdlog/include
+        ${CMAKE_SOURCE_DIR}/external/cJSON
+        ${ROCM_PATH}/include
+    )
+else()
+    list(APPEND MM2_MAIN_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/map_ctx.cpp)
+endif()
+
 add_library(minimap2 SHARED 
     ${MM2_MAIN_SOURCES}
     $<TARGET_OBJECTS:cjson>
     $<TARGET_OBJECTS:mm2_version>
 )
+
+if(GPU STREQUAL "AMD")
+    target_sources(minimap2 PRIVATE $<TARGET_OBJECTS:mm2_map_gpu_objects>)
+endif()
 
 # Set public header for the library
 set_target_properties(minimap2 PROPERTIES 

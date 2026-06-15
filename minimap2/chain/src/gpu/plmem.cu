@@ -917,9 +917,11 @@ void plmem_stream_initialize(gpu_chain_ctx_t* ctx,
     size_t* max_total_n_,
     int* max_read_, int* min_anchors_,
     const gpu_stream_config_t* config, int n_threads,
-    int n_gpu_workers)
+    int n_gpu_workers, gpu_device_list_t device_list)
 {
 	assert(ctx != NULL);
+
+	ctx->device_list = std::move(device_list);
 
 	// Cache device info ONCE for the lifetime of this ctx. Replaces ~5 prior
 	// cudaGetDeviceProperties calls scattered across plmem.cu (each ~106 ms

@@ -147,6 +147,8 @@ typedef struct gpu_worker_t {
 	bool busy = false;
 	size_t max_long_segs; // capacity of long-seg device sort buffers
 
+	int device_id; // HIP device id this worker is assigned to (multi-GPU support)
+
 	uint64_t* staging_raw;
 } gpu_worker_t;
 
@@ -192,6 +194,11 @@ typedef struct mm_gpu_chain_ctx_s {
 	// init; all per-worker device buffers are allocated from this pool via
 	// hipMallocFromPoolAsync, eliminating per-call hipMalloc overhead.
 	hipMemPool_t dev_mempool;
+
+	// Multi-GPU device list: vector<shared_ptr<GPU_device>>* cast to void*
+	// Passed in at init time; currently used for future multi-GPU routing.
+	// TODO(Phase 2b): route per-worker device selection from this list.
+	gpu_device_list_t device_list;
 } gpu_chain_ctx_t;
 
 /* memory management methods */
@@ -208,7 +215,7 @@ gpu_stream_config_t plmem_parse_stream_config(const char* gpu_config_file);
 // the post-derivation batch sizing without going through the ctx getters.
 // The same values are written to ctx->max_anchors_per_batch / max_reads_per_batch
 // / min_n_anchors regardless.
-void plmem_stream_initialize(gpu_chain_ctx_t* ctx, size_t* max_total_n, int* max_read, int* min_n, const gpu_stream_config_t* config, int n_threads, int n_gpu_workers);
+void plmem_stream_initialize(gpu_chain_ctx_t* ctx, size_t* max_total_n, int* max_read, int* min_n, const gpu_stream_config_t* config, int n_threads, int n_gpu_workers, gpu_device_list_t device_list);
 void plmem_stream_cleanup(gpu_chain_ctx_t* ctx);
 
 // Worker pool acquire/release

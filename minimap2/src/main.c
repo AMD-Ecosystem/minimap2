@@ -165,6 +165,7 @@ static ko_longopt_t long_options[] = {
     {"gpu-batch-max-mem-cap", ko_required_argument, 611},
     {"gpu-chain-workers", ko_required_argument, 609},
     {"gpu-accum-pool-size", ko_required_argument, 610},
+    {"gpu-devices", ko_required_argument, 612}, // comma-separated list of GPU device ids; NULL = auto-discover
 #endif
     {"extra-out-dir", ko_required_argument, 700}, // extra output directory for timer stats and intermediates
     {"dump-intermediates", ko_optional_argument, 701}, // dump intermediate data: FLATBUF (default) or JSON
@@ -569,6 +570,48 @@ int main(int argc, char* argv[])
 			opt.gpu_chain_workers = atoi(o.arg);
 		} else if (c == 610) {
 			opt.gpu_accum_pool_size = atoi(o.arg);
+		} else if (c == 612) {
+			/* Parse --gpu-devices=<id1>,<id2>,... into array of device ids.
+			 * Allocate array and parse comma-separated values. */
+			char* arg_copy = strdup(o.arg);
+			if (!arg_copy) {
+				mm_log("[ERROR]\033[1;31m memory allocation failed for --gpu-devices\033[0m");
+				return 1;
+			}
+
+			/* Count commas to estimate device count */
+			int count = 1;
+			for (const char* p = arg_copy; *p; p++)
+				if (*p == ',') count++;
+
+			/* Allocate array for device ids */
+			opt.gpu_device_ids = (int*)malloc(count * sizeof(int));
+			if (!opt.gpu_device_ids) {
+				mm_log("[ERROR]\033[1;31m memory allocation failed for device id array\033[0m");
+				free(arg_copy);
+				return 1;
+			}
+
+			/* Parse device ids from comma-separated string */
+			int idx = 0;
+			char* saveptr = NULL;
+			char* token = strtok_r(arg_copy, ",", &saveptr);
+			while (token && idx < count) {
+				char* endptr = NULL;
+				long val = strtol(token, &endptr, 10);
+				if (endptr == token || *endptr != '\0' || val < 0 || val > 255) {
+					mm_log("[ERROR]\033[1;31m invalid GPU device id in --gpu-devices: '%s'\033[0m", token);
+					free(opt.gpu_device_ids);
+					opt.gpu_device_ids = NULL;
+					opt.gpu_num_devices = 0;
+					free(arg_copy);
+					return 1;
+				}
+				opt.gpu_device_ids[idx++] = (int)val;
+				token = strtok_r(NULL, ",", &saveptr);
+			}
+			opt.gpu_num_devices = idx;
+			free(arg_copy);
 		}
 #endif
 		else if (c == 700) {
@@ -693,6 +736,7 @@ int main(int argc, char* argv[])
 		help_out("    --gpu-batch-max-mem NUM    GPU memory limit per accumulator for alignment batching; 0 = auto-detect [0]");
 		help_out("    --gpu-batch-max-mem-cap NUM  hard cap on auto-derived per-accumulator GPU budget; 0 = compile-time default (4G) [0]");
 		help_out("    --gpu-accum-pool-size INT  shared accumulator pool size; 0 = auto-detect [0]");
+		help_out("    --gpu-devices STR  comma-separated GPU device ids for multi-GPU (homogeneous only); NULL = auto-discover []");
 #endif
 		help_out("  Preset:");
 		help_out("    -x STR       preset (always applied before other options; see minimap2.1 for details) []");

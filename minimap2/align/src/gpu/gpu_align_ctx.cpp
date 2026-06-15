@@ -23,8 +23,8 @@
 /**
  * gpu_align_ctx.cpp
  *
- * GPU alignment context manager.  Owns per-thread gpu_align_accum_t objects
- * (cross-read accumulator path) and the device hipMemPool.
+ * GPU alignment context manager. Owns a shared pool of gpu_align_accum_t
+ * objects (cross-read accumulator path) and the device hipMemPool.
  *
  * The accumulator path (gpu_accum.c) handles all GPU alignment work:
  * each thread accumulates reads, then flushes them through its own
@@ -54,9 +54,6 @@ static inline bool hip_ok_impl(hipError_t err, const char* file, int line, const
 #define HIP_OK(x) hip_ok_impl((x), __FILE__, __LINE__, __FUNCTION__)
 
 struct mm_gpu_align_ctx_s {
-	/* Legacy per-thread accumulators (used when pool_size == n_threads) */
-	std::vector<gpu_align_accum_t*> accums;
-
 	/* Shared accumulator pool */
 	std::vector<gpu_align_accum_t*> pool;
 	std::vector<bool> pool_available;
@@ -72,10 +69,10 @@ struct mm_gpu_align_ctx_s {
 	int resolved_batch_max_align;
 	int resolved_flush_threshold;
 
+	gpu_device_list_t device_list; // TODO(Phase 2b): round-robin accum assignment
+
 	explicit mm_gpu_align_ctx_s(int n_threads, const mm_mapopt_t* opt)
-	    : accums(n_threads, nullptr),
-	      mem_pool(nullptr), owns_pool(false), n_threads(n_threads),
-	      pool_size(0)
+	    : mem_pool(nullptr), owns_pool(false), n_threads(n_threads), pool_size(0)
 	{
 		hipMemPoolProps props = {};
 		props.allocType = hipMemAllocationTypePinned;
@@ -108,13 +105,7 @@ struct mm_gpu_align_ctx_s {
 				mm_gpu_accum_destroy(pool[i]);
 			}
 		}
-		for (int i = 0; i < n_threads; i++) {
-			if (accums[i]) {
-				mm_log_debug("[GPU align] destroying legacy accum[{}]", i);
-				mm_gpu_accum_destroy(accums[i]);
-			}
-		}
-		mm_log_debug("[GPU align] all accums destroyed, calling hipDeviceSynchronize");
+		mm_log_debug("[GPU align] all pool accums destroyed, calling hipDeviceSynchronize");
 		HIP_OK(hipDeviceSynchronize());
 		if (owns_pool && mem_pool) {
 			mm_log_debug("[GPU align] destroying dedicated pool {:p}", (void*)mem_pool);
@@ -234,29 +225,21 @@ int mm_gpu_check_available(void)
 	return (err == hipSuccess && count > 0) ? 1 : 0;
 }
 
+}
+
 mm_gpu_align_ctx_t* mm_gpu_align_ctx_create(int n_threads,
-    const mm_mapopt_t* opt)
+    const mm_mapopt_t* opt, gpu_device_list_t device_list)
 {
 	if (n_threads < 1) n_threads = 1;
-	return new (std::nothrow) mm_gpu_align_ctx_t(n_threads, opt);
+	mm_gpu_align_ctx_t* ctx = new (std::nothrow) mm_gpu_align_ctx_t(n_threads, opt);
+	if (ctx)
+		ctx->device_list = std::move(device_list);
+	return ctx;
 }
 
-void mm_gpu_align_ctx_destroy(mm_gpu_align_ctx_t* ctx)
+extern "C" void mm_gpu_align_ctx_destroy(mm_gpu_align_ctx_t* ctx)
 {
 	delete ctx;
-}
-
-gpu_align_accum_t* mm_gpu_align_ctx_get_accum(mm_gpu_align_ctx_t* ctx,
-    int tid, const mm_mapopt_t* opt, const mm_idx_t* mi)
-{
-	if (!ctx || tid < 0 || tid >= ctx->n_threads) return NULL;
-	if (!ctx->accums[tid]) {
-		ctx->accums[tid] = mm_gpu_accum_init(opt, mi, ctx->mem_pool,
-		    ctx->resolved_batch_max_mem,
-		    ctx->resolved_batch_max_align,
-		    ctx->resolved_flush_threshold);
-	}
-	return ctx->accums[tid];
 }
 
 gpu_align_accum_t* mm_gpu_align_ctx_acquire_accum(mm_gpu_align_ctx_t* ctx,
@@ -332,10 +315,8 @@ void mm_gpu_align_ctx_flush_all(mm_gpu_align_ctx_t* ctx,
 	}
 }
 
-int64_t mm_gpu_align_ctx_get_mem_budget(const mm_gpu_align_ctx_t* ctx)
+extern "C" int64_t mm_gpu_align_ctx_get_mem_budget(const mm_gpu_align_ctx_t* ctx)
 {
 	if (!ctx) return MM_GPU_BATCH_DEFAULT_MEM;
 	return ctx->resolved_batch_max_mem;
 }
-
-} // extern "C"

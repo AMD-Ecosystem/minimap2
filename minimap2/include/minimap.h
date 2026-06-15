@@ -242,6 +242,10 @@ typedef struct {
 	int64_t gpu_batch_max_mem; // GPU align: GPU memory limit for batching in bytes
 	int gpu_accum_pool_size; // GPU align: number of shared accumulators; 0 = auto
 	int64_t gpu_batch_max_mem_cap; // GPU align: hard cap on auto-derived per-accum budget in bytes; 0 = compile-time default
+
+	/* Multi-GPU support (v1: homogeneous devices only) */
+	int* gpu_device_ids; // array of GPU device ids selected by user; NULL = auto-discover
+	int gpu_num_devices; // number of device ids in gpu_device_ids; 0 = auto-discover from HIP_VISIBLE_DEVICES
 } mm_mapopt_t;
 
 // index reader
