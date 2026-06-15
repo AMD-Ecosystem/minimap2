@@ -26,6 +26,7 @@
 
 #include <cstdlib>
 #include <utility>
+#include "mm_log.h"
 #include "mm2_align.h"
 #include "gpu/align_gpu.h"
 #ifdef HAVE_GPU_ALIGNMENT
@@ -38,6 +39,10 @@ mm_align_ctx_t* mm_align_ctx_create(const mm_mapopt_t* opt, int n_threads,
 #ifdef HAVE_GPU_ALIGNMENT
 	if (!opt || !(opt->flag & MM_F_GPU_ALIGN)) return nullptr;
 	if (n_threads < 1) n_threads = 1;
+	if (device_list.empty()) {
+		mm_log_error("[GPU] mm_align_ctx_create called with no device list");
+		return nullptr;
+	}
 	mm_align_ctx_t* ctx = (mm_align_ctx_t*)calloc(1, sizeof(mm_align_ctx_t));
 	if (!ctx) return nullptr;
 	ctx->gpu_align = mm_gpu_align_ctx_create(n_threads, opt, std::move(device_list));

@@ -40,6 +40,7 @@
 #include <condition_variable>
 
 #include "gpu/gpu_align_ctx.h"
+#include "gpu/gpu_device_descriptor.h"
 #include "mm2_align.h"
 #include "mm_log.h"
 #include "option.h"
@@ -57,6 +58,7 @@ struct mm_gpu_align_ctx_s {
 	/* Shared accumulator pool */
 	std::vector<gpu_align_accum_t*> pool;
 	std::vector<bool> pool_available;
+	std::vector<int> pool_device_ids;
 	std::mutex pool_mtx;
 	std::condition_variable pool_cv;
 	int pool_size;
@@ -70,19 +72,26 @@ struct mm_gpu_align_ctx_s {
 	int resolved_flush_threshold;
 
 	gpu_device_list_t device_list; // TODO(Phase 2b): round-robin accum assignment
+	int device_id;
 
-	explicit mm_gpu_align_ctx_s(int n_threads, const mm_mapopt_t* opt)
-	    : mem_pool(nullptr), owns_pool(false), n_threads(n_threads), pool_size(0)
+	explicit mm_gpu_align_ctx_s(int n_threads, const mm_mapopt_t* opt,
+	    gpu_device_list_t selected_devices)
+	    : mem_pool(nullptr), owns_pool(false), n_threads(n_threads), pool_size(0),
+	      device_list(std::move(selected_devices)), device_id(0)
 	{
+		if (!device_list.empty())
+			device_id = device_list[0]->device_id;
+		HIP_OK(hipSetDevice(device_id));
+
 		hipMemPoolProps props = {};
 		props.allocType = hipMemAllocationTypePinned;
-		props.location.id = 0;
+		props.location.id = device_id;
 		props.location.type = hipMemLocationTypeDevice;
 		if (HIP_OK(hipMemPoolCreate(&mem_pool, &props))) {
 			owns_pool = true;
 			mm_log_debug("[GPU align] created dedicated mem pool {:p}", (void*)mem_pool);
 		} else {
-			HIP_OK(hipDeviceGetDefaultMemPool(&mem_pool, 0));
+			HIP_OK(hipDeviceGetDefaultMemPool(&mem_pool, device_id));
 			owns_pool = false;
 			mm_log_warn("[GPU align] fell back to default pool {:p}", (void*)mem_pool);
 		}
@@ -125,7 +134,7 @@ struct mm_gpu_align_ctx_s {
 		hipDeviceProp_t prop;
 		int n_cus = 48;
 		size_t total_vram = 0;
-		if (hipGetDeviceProperties(&prop, 0) == hipSuccess) {
+		if (hipGetDeviceProperties(&prop, device_id) == hipSuccess) {
 			n_cus = prop.multiProcessorCount;
 			total_vram = prop.totalGlobalMem;
 		} else {
@@ -142,7 +151,7 @@ struct mm_gpu_align_ctx_s {
 
 		int xnack_on = 0;
 		(void)hipDeviceGetAttribute(&xnack_on,
-		    hipDeviceAttributePageableMemoryAccess, 0);
+		    hipDeviceAttributePageableMemoryAccess, device_id);
 		double util_frac = xnack_on ? MM_GPU_VRAM_UTIL_FRAC_XNACK
 					    : MM_GPU_VRAM_UTIL_FRAC;
 		int64_t total_budget = (int64_t)(usable * util_frac);
@@ -193,6 +202,11 @@ struct mm_gpu_align_ctx_s {
 		/* Initialize pool vectors */
 		pool.resize(pool_size, nullptr);
 		pool_available.resize(pool_size, true);
+		pool_device_ids.resize(pool_size, device_id);
+		if (!device_list.empty()) {
+			for (int i = 0; i < pool_size; i++)
+				pool_device_ids[i] = device_list[i % device_list.size()]->device_id;
+		}
 
 		/* Single consolidated log */
 		mm_log_debug("[GPU align] pool_size={}, per_accum={}MB, "
@@ -231,9 +245,8 @@ mm_gpu_align_ctx_t* mm_gpu_align_ctx_create(int n_threads,
     const mm_mapopt_t* opt, gpu_device_list_t device_list)
 {
 	if (n_threads < 1) n_threads = 1;
-	mm_gpu_align_ctx_t* ctx = new (std::nothrow) mm_gpu_align_ctx_t(n_threads, opt);
-	if (ctx)
-		ctx->device_list = std::move(device_list);
+	mm_gpu_align_ctx_t* ctx = new (std::nothrow) mm_gpu_align_ctx_t(
+	    n_threads, opt, std::move(device_list));
 	return ctx;
 }
 
@@ -256,10 +269,12 @@ gpu_align_accum_t* mm_gpu_align_ctx_acquire_accum(mm_gpu_align_ctx_t* ctx,
 		if (ctx->pool_available[i]) {
 			ctx->pool_available[i] = false;
 			if (!ctx->pool[i]) {
+				HIP_OK(hipSetDevice(ctx->pool_device_ids[i]));
 				ctx->pool[i] = mm_gpu_accum_init(opt, mi, ctx->mem_pool,
 				    ctx->resolved_batch_max_mem,
 				    ctx->resolved_batch_max_align,
-				    ctx->resolved_flush_threshold);
+				    ctx->resolved_flush_threshold,
+				    ctx->pool_device_ids[i]);
 				if (!ctx->pool[i]) {
 					/* Lazy init failed (e.g. OOM). Release the
 					 * slot so it is not permanently lost, which
@@ -319,4 +334,15 @@ extern "C" int64_t mm_gpu_align_ctx_get_mem_budget(const mm_gpu_align_ctx_t* ctx
 {
 	if (!ctx) return MM_GPU_BATCH_DEFAULT_MEM;
 	return ctx->resolved_batch_max_mem;
+}
+
+extern "C" int mm_gpu_align_ctx_pool_size(const mm_gpu_align_ctx_t* ctx)
+{
+	return ctx ? ctx->pool_size : 0;
+}
+
+extern "C" int mm_gpu_align_ctx_pool_device_id(const mm_gpu_align_ctx_t* ctx, int slot)
+{
+	if (!ctx || slot < 0 || slot >= ctx->pool_size) return -1;
+	return ctx->pool_device_ids[slot];
 }

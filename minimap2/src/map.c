@@ -1536,7 +1536,6 @@ int mm_map_file_frag_ctx(const mm_idx_t* idx, int n_segs, const char** fn, const
 	pl_threads = n_threads == 1 ? 1 : (opt->flag & MM_F_2_IO_THREADS) ? 3
 									  : 2;
 	kt_pipeline(pl_threads, worker_pipeline, &pl, 3);
-
 	free(pl.str.s);
 	if (pl.fp_split)
 		fclose(pl.fp_split);

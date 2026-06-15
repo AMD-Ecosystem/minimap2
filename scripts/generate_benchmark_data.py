@@ -49,41 +49,63 @@ class ResourceMonitor:
     GPU VRAM (~0.01ms per query).  Falls back to sysfs if amdsmi is unavailable.
     """
 
-    def __init__(self, pid, interval=0.5, gpu_id=0, csv_path=None):
+    def __init__(self, pid, interval=0.5, csv_path=None):
         self._pid = pid
         self._interval = interval
-        self._gpu_id = gpu_id
         self._stop = threading.Event()
         self._thread = None
         self._samples = []
         self._csv_path = csv_path
         self._csv_file = None
         self._csv_writer = None
-        self._gpu_handle = None
-        self._gpu_total = 0
-        self._amdsmi_available = False
-        self._sysfs_path = None
-        self._init_gpu()
+        self._gpu_devices = []
+        self._amdsmi = None
+        self._amdsmi_initialized = False
+        self._init_gpus()
 
-    def _init_gpu(self):
+    def _init_gpus(self):
         try:
             import amdsmi
             amdsmi.amdsmi_init()
+            self._amdsmi = amdsmi
+            self._amdsmi_initialized = True
             handles = amdsmi.amdsmi_get_processor_handles()
-            if self._gpu_id < len(handles):
-                self._gpu_handle = handles[self._gpu_id]
-                self._gpu_total = amdsmi.amdsmi_get_gpu_memory_total(
-                    self._gpu_handle, amdsmi.AmdSmiMemoryType.VRAM)
-                self._amdsmi_available = True
+            for idx, handle in enumerate(handles):
+                try:
+                    total_vram = amdsmi.amdsmi_get_gpu_memory_total(
+                        handle, amdsmi.AmdSmiMemoryType.VRAM)
+                except Exception:
+                    total_vram = 0
+                self._gpu_devices.append({
+                    "index": idx,
+                    "label": f"gpu{idx}",
+                    "handle": handle,
+                    "total_bytes": int(total_vram),
+                    "source": "amdsmi",
+                })
+            if self._gpu_devices:
+                return
         except Exception:
-            # Fallback: try sysfs
-            for card_dir in sorted(Path("/sys/class/drm").glob("card*/device")):
-                vram_file = card_dir / "mem_info_vram_used"
-                total_file = card_dir / "mem_info_vram_total"
-                if vram_file.exists() and total_file.exists():
-                    self._sysfs_path = vram_file
-                    self._gpu_total = int(total_file.read_text().strip())
-                    break
+            self._amdsmi = None
+            self._amdsmi_initialized = False
+
+        # Fallback: sysfs VRAM counters (utilization unavailable in this mode)
+        for card_dir in sorted(Path("/sys/class/drm").glob("card*/device")):
+            vram_file = card_dir / "mem_info_vram_used"
+            total_file = card_dir / "mem_info_vram_total"
+            if vram_file.exists() and total_file.exists():
+                card_name = card_dir.parent.name
+                try:
+                    total_vram = int(total_file.read_text().strip())
+                except (IOError, ValueError):
+                    total_vram = 0
+                self._gpu_devices.append({
+                    "index": len(self._gpu_devices),
+                    "label": card_name,
+                    "vram_path": vram_file,
+                    "total_bytes": total_vram,
+                    "source": "sysfs",
+                })
 
     def _read_proc_stat(self):
         """Read CPU ticks and RSS from /proc/[pid]/stat (all threads)."""
@@ -127,37 +149,46 @@ class ResourceMonitor:
         except (FileNotFoundError, PermissionError):
             return 0, 0
 
-    def _read_gpu_vram(self):
-        """Read process-level GPU VRAM usage in bytes."""
-        if self._amdsmi_available:
-            try:
-                import amdsmi
-                procs = amdsmi.amdsmi_get_gpu_process_list(self._gpu_handle)
-                for p in procs:
-                    if p.get("pid") == self._pid:
-                        return p.get("memory_usage", {}).get("vram_mem", 0)
-                return 0
-            except Exception:
-                return 0
-        elif self._sysfs_path:
-            try:
-                return int(self._sysfs_path.read_text().strip())
-            except (IOError, ValueError):
-                return 0
-        return 0
+    def _read_gpu_metrics(self):
+        """Read per-GPU process VRAM usage and device utilization.
 
-    def _read_gpu_utilization(self):
-        """Read GPU compute (GFX) utilization percentage (0-100).
-        Uses system-level gfx_activity (per-process engine_usage is unreliable
-        on many drivers, often reporting 0 even under full load)."""
-        if self._amdsmi_available:
-            try:
-                import amdsmi
-                activity = amdsmi.amdsmi_get_gpu_activity(self._gpu_handle)
-                return activity.get("gfx_activity", 0)
-            except Exception:
-                return 0
-        return 0
+        Returns a list aligned with self._gpu_devices entries:
+            [{"vram_bytes": int, "util_pct": int}, ...]
+        """
+        metrics = []
+        for gpu in self._gpu_devices:
+            vram_bytes = 0
+            util_pct = 0
+
+            if gpu.get("source") == "amdsmi" and self._amdsmi:
+                try:
+                    procs = self._amdsmi.amdsmi_get_gpu_process_list(gpu["handle"])
+                    for proc in procs:
+                        if proc.get("pid") == self._pid:
+                            vram_bytes = proc.get("memory_usage", {}).get("vram_mem", 0)
+                            break
+                except Exception:
+                    vram_bytes = 0
+
+                try:
+                    activity = self._amdsmi.amdsmi_get_gpu_activity(gpu["handle"])
+                    util_pct = activity.get("gfx_activity", 0)
+                except Exception:
+                    util_pct = 0
+            else:
+                vram_path = gpu.get("vram_path")
+                if vram_path:
+                    try:
+                        vram_bytes = int(vram_path.read_text().strip())
+                    except (IOError, ValueError):
+                        vram_bytes = 0
+
+            metrics.append({
+                "vram_bytes": vram_bytes,
+                "util_pct": util_pct,
+            })
+
+        return metrics
 
     def _sample_loop(self):
         """Background sampling loop. Streams CSV rows in real-time if csv_path was set."""
@@ -168,10 +199,15 @@ class ResourceMonitor:
             Path(self._csv_path).parent.mkdir(parents=True, exist_ok=True)
             self._csv_file = open(self._csv_path, "w", newline="")
             self._csv_writer = csv_mod.writer(self._csv_file)
-            self._csv_writer.writerow([
+            header = [
                 "elapsed_sec", "cpu_utilization_pct",
-                "rss_bytes", "vram_bytes", "gpu_utilization_pct",
-            ])
+                "rss_bytes", "vram_bytes_total", "gpu_utilization_pct_avg",
+            ]
+            for gpu in self._gpu_devices:
+                label = gpu["label"]
+                header.append(f"{label}_vram_bytes")
+                header.append(f"{label}_utilization_pct")
+            self._csv_writer.writerow(header)
             self._csv_file.flush()
 
         prev_sample = None
@@ -182,14 +218,19 @@ class ResourceMonitor:
             if t0 is None:
                 t0 = ts
             cpu_ticks, rss_bytes = self._read_proc_stat()
-            vram_bytes = self._read_gpu_vram()
-            gpu_util = self._read_gpu_utilization()
+            gpu_metrics = self._read_gpu_metrics()
+            gpu_vram_bytes = [m["vram_bytes"] for m in gpu_metrics]
+            gpu_util_pcts = [m["util_pct"] for m in gpu_metrics]
+            vram_total = sum(gpu_vram_bytes)
+            gpu_util_avg = (sum(gpu_util_pcts) / len(gpu_util_pcts)) if gpu_util_pcts else 0.0
             sample = {
                 "t": ts,
                 "cpu_ticks": cpu_ticks,
                 "rss_bytes": rss_bytes,
-                "vram_bytes": vram_bytes,
-                "gpu_util_pct": gpu_util,
+                "vram_bytes_total": vram_total,
+                "gpu_util_pct_avg": gpu_util_avg,
+                "gpu_vram_bytes": gpu_vram_bytes,
+                "gpu_util_pcts": gpu_util_pcts,
             }
             self._samples.append(sample)
 
@@ -202,13 +243,17 @@ class ResourceMonitor:
                     dt_ticks = cpu_ticks - prev_sample["cpu_ticks"]
                     if dt_wall > 0:
                         cpu_pct = (dt_ticks / clk_tck) / dt_wall * 100.0
-                self._csv_writer.writerow([
+                row = [
                     f"{elapsed:.3f}",
                     f"{cpu_pct:.1f}",
                     rss_bytes,
-                    vram_bytes,
-                    gpu_util,
-                ])
+                    vram_total,
+                    f"{gpu_util_avg:.1f}",
+                ]
+                for idx in range(len(self._gpu_devices)):
+                    row.append(gpu_vram_bytes[idx] if idx < len(gpu_vram_bytes) else 0)
+                    row.append(gpu_util_pcts[idx] if idx < len(gpu_util_pcts) else 0)
+                self._csv_writer.writerow(row)
                 self._csv_file.flush()
 
             prev_sample = sample
@@ -234,7 +279,9 @@ class ResourceMonitor:
         clk_tck = os.sysconf("SC_CLK_TCK")
         n = len(self._samples)
         rss_values = [s["rss_bytes"] for s in self._samples]
-        vram_values = [s["vram_bytes"] for s in self._samples]
+        vram_values = [s["vram_bytes_total"] for s in self._samples]
+        gpu_util_values = [s.get("gpu_util_pct_avg", 0) for s in self._samples]
+        gpu_total_bytes = sum(g.get("total_bytes", 0) for g in self._gpu_devices)
 
         # CPU utilization: delta ticks / delta wall time
         cpu_pct = 0.0
@@ -252,17 +299,42 @@ class ResourceMonitor:
             "ram_avg_gb": round(sum(rss_values) / n / (1024**3), 3),
             "gpu_vram_peak_gb": round(max(vram_values) / (1024**3), 3),
             "gpu_vram_avg_gb": round(sum(vram_values) / n / (1024**3), 3),
-            "gpu_vram_total_gb": round(self._gpu_total / (1024**3), 3),
-            "gpu_utilization_avg_pct": round(
-                sum(s.get("gpu_util_pct", 0) for s in self._samples) / n, 1),
-            "gpu_utilization_peak_pct": max(
-                s.get("gpu_util_pct", 0) for s in self._samples),
+            "gpu_vram_total_gb": round(gpu_total_bytes / (1024**3), 3),
+            "gpu_utilization_avg_pct": round(sum(gpu_util_values) / n, 1),
+            "gpu_utilization_peak_pct": max(gpu_util_values) if gpu_util_values else 0,
+            "gpu_count": len(self._gpu_devices),
         }
 
-        # VRAM utilization percentage
-        if self._gpu_total > 0:
+        if gpu_total_bytes > 0:
             result["gpu_vram_peak_pct"] = round(
-                max(vram_values) / self._gpu_total * 100, 1)
+                max(vram_values) / gpu_total_bytes * 100, 1)
+
+        result["gpus"] = []
+        for idx, gpu in enumerate(self._gpu_devices):
+            gpu_vram_values = []
+            gpu_util_pcts = []
+            for sample in self._samples:
+                if idx < len(sample.get("gpu_vram_bytes", [])):
+                    gpu_vram_values.append(sample["gpu_vram_bytes"][idx])
+                if idx < len(sample.get("gpu_util_pcts", [])):
+                    gpu_util_pcts.append(sample["gpu_util_pcts"][idx])
+
+            total_bytes = gpu.get("total_bytes", 0)
+            gpu_entry = {
+                "gpu_index": idx,
+                "label": gpu.get("label", f"gpu{idx}"),
+                "gpu_vram_total_gb": round(total_bytes / (1024**3), 3),
+                "gpu_vram_peak_gb": round(max(gpu_vram_values) / (1024**3), 3)
+                if gpu_vram_values else 0.0,
+                "gpu_vram_avg_gb": round(sum(gpu_vram_values) / len(gpu_vram_values) / (1024**3), 3)
+                if gpu_vram_values else 0.0,
+                "gpu_utilization_avg_pct": round(sum(gpu_util_pcts) / len(gpu_util_pcts), 1)
+                if gpu_util_pcts else 0.0,
+                "gpu_utilization_peak_pct": max(gpu_util_pcts) if gpu_util_pcts else 0.0,
+            }
+            if total_bytes > 0 and gpu_vram_values:
+                gpu_entry["gpu_vram_peak_pct"] = round(max(gpu_vram_values) / total_bytes * 100, 1)
+            result["gpus"].append(gpu_entry)
 
         return result
 
@@ -279,7 +351,7 @@ class ResourceMonitor:
             writer = csv.writer(f)
             writer.writerow([
                 "elapsed_sec", "cpu_utilization_pct",
-                "rss_bytes", "vram_bytes", "gpu_utilization_pct",
+                "rss_bytes", "vram_bytes_total", "gpu_utilization_pct_avg",
             ])
             prev = self._samples[0]
             for i, s in enumerate(self._samples):
@@ -297,17 +369,16 @@ class ResourceMonitor:
                     f"{elapsed:.3f}",
                     f"{cpu_pct:.1f}",
                     s["rss_bytes"],
-                    s["vram_bytes"],
-                    s.get("gpu_util_pct", 0),
+                    s.get("vram_bytes_total", 0),
+                    f"{s.get('gpu_util_pct_avg', 0):.1f}",
                 ])
                 prev = s
 
     def shutdown_gpu(self):
         """Clean up amdsmi."""
-        if self._amdsmi_available:
+        if self._amdsmi_initialized and self._amdsmi:
             try:
-                import amdsmi
-                amdsmi.amdsmi_shut_down()
+                self._amdsmi.amdsmi_shut_down()
             except Exception:
                 pass
 
@@ -369,7 +440,7 @@ def find_binary(root_dir, build_preset):
 
 def run_minimap2(binary, ref, query, threads, outdir, preset=None,
                  intermediates=False, dump_format="FLATBUF", extra_args=None,
-                 monitor_resources=True, gpu_id=0, sample_interval=0.5,
+                 monitor_resources=True, sample_interval=0.5,
                  query2=None):
     """Run minimap2 with --extra-out-dir and optionally --dump-intermediates.
     If query2 is given, runs paired-end (two mate files).
@@ -400,7 +471,7 @@ def run_minimap2(binary, ref, query, threads, outdir, preset=None,
             stats_dir.mkdir(parents=True, exist_ok=True)
             csv_path = stats_dir / "resource_usage.csv"
             monitor = ResourceMonitor(proc.pid, interval=sample_interval,
-                                      gpu_id=gpu_id, csv_path=str(csv_path))
+                                      csv_path=str(csv_path))
             monitor.start()
         try:
             retcode = proc.wait()
@@ -508,12 +579,57 @@ def compute_average(summaries):
             vals = [r[key] for r in res_runs if key in r]
             if vals:
                 avg["resource_usage"][f"{key}_max"] = round(max(vals), 3)
+        gpu_counts = [r.get("gpu_count", 0) for r in res_runs if "gpu_count" in r]
+        if gpu_counts:
+            avg["resource_usage"]["gpu_count"] = max(gpu_counts)
         # Copy total VRAM from first run
         if "gpu_vram_total_gb" in res_runs[0]:
             avg["resource_usage"]["gpu_vram_total_gb"] = res_runs[0]["gpu_vram_total_gb"]
         if "gpu_vram_peak_pct" in res_runs[0]:
             peak_pcts = [r["gpu_vram_peak_pct"] for r in res_runs if "gpu_vram_peak_pct" in r]
             avg["resource_usage"]["gpu_vram_peak_pct"] = round(max(peak_pcts), 1)
+
+        # Average per-GPU metrics by GPU index across runs.
+        per_gpu = {}
+        for run in res_runs:
+            for gpu in run.get("gpus", []):
+                idx = gpu.get("gpu_index")
+                if idx is None:
+                    continue
+                if idx not in per_gpu:
+                    per_gpu[idx] = {
+                        "label": gpu.get("label", f"gpu{idx}"),
+                        "gpu_vram_total_gb": gpu.get("gpu_vram_total_gb", 0),
+                        "gpu_vram_peak_gb": [],
+                        "gpu_vram_avg_gb": [],
+                        "gpu_utilization_avg_pct": [],
+                        "gpu_utilization_peak_pct": [],
+                        "gpu_vram_peak_pct": [],
+                    }
+                per_gpu[idx]["gpu_vram_peak_gb"].append(gpu.get("gpu_vram_peak_gb", 0))
+                per_gpu[idx]["gpu_vram_avg_gb"].append(gpu.get("gpu_vram_avg_gb", 0))
+                per_gpu[idx]["gpu_utilization_avg_pct"].append(gpu.get("gpu_utilization_avg_pct", 0))
+                per_gpu[idx]["gpu_utilization_peak_pct"].append(gpu.get("gpu_utilization_peak_pct", 0))
+                if "gpu_vram_peak_pct" in gpu:
+                    per_gpu[idx]["gpu_vram_peak_pct"].append(gpu["gpu_vram_peak_pct"])
+
+        if per_gpu:
+            avg["resource_usage"]["gpus"] = []
+            for idx in sorted(per_gpu):
+                item = per_gpu[idx]
+                out_item = {
+                    "gpu_index": idx,
+                    "label": item["label"],
+                    "gpu_vram_total_gb": item["gpu_vram_total_gb"],
+                    "gpu_vram_peak_gb": round(max(item["gpu_vram_peak_gb"]), 3),
+                    "gpu_vram_avg_gb": round(sum(item["gpu_vram_avg_gb"]) / len(item["gpu_vram_avg_gb"]), 3),
+                    "gpu_utilization_avg_pct": round(
+                        sum(item["gpu_utilization_avg_pct"]) / len(item["gpu_utilization_avg_pct"]), 1),
+                    "gpu_utilization_peak_pct": round(max(item["gpu_utilization_peak_pct"]), 1),
+                }
+                if item["gpu_vram_peak_pct"]:
+                    out_item["gpu_vram_peak_pct"] = round(max(item["gpu_vram_peak_pct"]), 1)
+                avg["resource_usage"]["gpus"].append(out_item)
 
     return avg
 
@@ -543,6 +659,7 @@ def print_summary(avg):
     res = avg.get("resource_usage")
     if res:
         print(f"\n  Resource Usage (avg across runs):")
+        print(f"    GPU count:         {res.get('gpu_count', 0)}")
         print(f"    CPU utilization:   {res.get('cpu_utilization_pct', 0):.1f}%")
         print(f"    RAM peak:          {res.get('ram_peak_gb', 0):.2f} GB "
               f"(max: {res.get('ram_peak_gb_max', 0):.2f} GB)")
@@ -555,6 +672,16 @@ def print_summary(avg):
             print(f"    GPU VRAM avg:      {res.get('gpu_vram_avg_gb', 0):.2f} GB")
             print(f"    GPU compute avg:   {res.get('gpu_utilization_avg_pct', 0):.1f}%"
                   f"  (peak: {res.get('gpu_utilization_peak_pct_max', 0):.0f}%)")
+        for gpu in res.get("gpus", []):
+            line = (f"    {gpu.get('label', 'gpu')} (idx {gpu.get('gpu_index', -1)}): "
+                    f"VRAM peak {gpu.get('gpu_vram_peak_gb', 0):.2f} GB")
+            if gpu.get("gpu_vram_total_gb", 0) > 0:
+                line += f"/{gpu.get('gpu_vram_total_gb', 0):.1f} GB"
+            if "gpu_vram_peak_pct" in gpu:
+                line += f" ({gpu.get('gpu_vram_peak_pct', 0):.1f}%)"
+            line += (f", compute avg {gpu.get('gpu_utilization_avg_pct', 0):.1f}%"
+                     f" (peak {gpu.get('gpu_utilization_peak_pct', 0):.0f}%)")
+            print(line)
 
 
 def generate_intermediates(binary, ref, query, threads, inter_dir, preset,

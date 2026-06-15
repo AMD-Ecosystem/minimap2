@@ -122,8 +122,13 @@ gpu_device_list_t mm_gpu_create_device_list(const int* device_ids, int num_devic
 			mm_log_error("[GPU] Failed to auto-discover visible GPU devices");
 			return {};
 		}
+		mm_log_debug("[GPU] Auto-discovered {} devices (no explicit --gpu-devices)", actual_count);
 	} else {
 		devices_to_use = (int*)device_ids;
+		mm_log_debug("[GPU] Using {} explicit device(s)", num_devices);
+		for (int i = 0; i < num_devices; i++) {
+			mm_log_debug("[GPU]   Device[{}] = {}", i, device_ids[i]);
+		}
 	}
 
 	gpu_device_list_t list;
@@ -158,6 +163,7 @@ gpu_device_list_t mm_gpu_create_device_list(const int* device_ids, int num_devic
 
 		char dev_name[256];
 		gpu_get_device_name(dev_id, dev_name, sizeof(dev_name));
+		mm_log_debug("[GPU] Device {}: initialized HIP device_id={}, product={}, compute_cap={}.{}", i, dev_id, dev_name, prop.major, prop.minor);
 
 		if (i > 0 && !gpu_devices_homogeneous(&baseline_prop, baseline_name, &prop, dev_name)) {
 			mm_log_error("[GPU] Heterogeneous GPU list not supported. "
@@ -187,8 +193,16 @@ gpu_device_list_t mm_gpu_create_device_list(const int* device_ids, int num_devic
 		list.push_back(std::move(device));
 	}
 
-	mm_log_debug("[GPU] Created device list with %d %s devices", actual_count, baseline_name);
+	mm_log_debug("[GPU] Created device list with {} {} devices", actual_count, baseline_name);
 
 	if (should_free_devices) free(devices_to_use);
 	return list;
+}
+
+int mm_gpu_visible_device_count(void)
+{
+	int device_count = 0;
+	if (hipGetDeviceCount(&device_count) != hipSuccess || device_count <= 0)
+		return 0;
+	return device_count;
 }

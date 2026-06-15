@@ -90,6 +90,9 @@ MM_ALIGN_API void mm_gpu_align_ctx_release_accum(mm_gpu_align_ctx_t* ctx,
 MM_ALIGN_API void mm_gpu_align_ctx_flush_all(mm_gpu_align_ctx_t* ctx,
     mm_stage_timer_t* t_align, const mm_core_ctx_t* core_ctx);
 
+MM_ALIGN_API int mm_gpu_align_ctx_pool_size(const mm_gpu_align_ctx_t* ctx);
+MM_ALIGN_API int mm_gpu_align_ctx_pool_device_id(const mm_gpu_align_ctx_t* ctx, int slot);
+
 /**
  * @brief Main alignment stage entry point - align chains and generate mappings
  *
@@ -142,7 +145,8 @@ MM_ALIGN_API void mm_map_align(const mm_idx_t* mi, const mm_mapopt_t* opt,
 
 MM_ALIGN_API gpu_align_accum_t* mm_gpu_accum_init(const mm_mapopt_t* opt,
     const mm_idx_t* mi, void* mem_pool,
-    int64_t batch_max_mem, int batch_max_align, int flush_threshold);
+    int64_t batch_max_mem, int batch_max_align, int flush_threshold,
+    int device_id);
 
 MM_ALIGN_API void mm_gpu_accum_add_read(gpu_align_accum_t* accum,
     chain_read_t* rd,

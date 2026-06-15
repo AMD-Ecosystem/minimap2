@@ -34,9 +34,6 @@ Parallel chaining helper functions with CUDA
 
 */
 
-__constant__ Misc misc;
-__constant__ int long_seg_cutoff;
-__constant__ int mid_seg_cutoff;
 // The former __device__ curr_long_segid global has been retired. The work-
 // stealing counter is now per-worker (deviceMemPtr::d_long_segid), zeroed
 // via cudaMemsetAsync before each long-kernel launch. score_generation_long_map
@@ -108,9 +105,8 @@ inline __device__ int32_t comput_sc(const int32_t ai_x, const int32_t ai_y, cons
 
 inline __device__ void compute_sc_seg_one_wf(const int32_t* anchors_x, const int32_t* anchors_y, const int8_t* sid, const uint8_t* qspan, const int32_t* range,
     const size_t start_idx, const size_t end_idx,
-    int32_t* f, uint16_t* p)
+    int32_t* f, uint16_t* p, Misc blk_misc)
 {
-	const Misc blk_misc = misc;
 	int tid = threadIdx.x;
 	// init f and p using actual q_span values from anchors
 	for (size_t i = start_idx + tid; i < end_idx; i += blockDim.x) {
@@ -160,9 +156,8 @@ inline __device__ void compute_sc_seg_one_wf(const int32_t* anchors_x, const int
 
 inline __device__ void compute_sc_seg_multi_wf(const int32_t* anchors_x, const int32_t* anchors_y, const int8_t* sid, const uint8_t* qspan, const int32_t* range,
     const size_t start_idx, const size_t end_idx,
-    int32_t* f, uint16_t* p)
+    int32_t* f, uint16_t* p, Misc blk_misc)
 {
-	const Misc blk_misc = misc;
 	int tid = threadIdx.x;
 	// init f and p using actual q_span values from anchors
 	for (size_t i = start_idx + tid; i < end_idx; i += blockDim.x) {
@@ -319,7 +314,8 @@ __launch_bounds__(short_block_size)
 	size_t total_n, size_t seg_count,
 	/* Output: Long segs */
 	int32_t* a_x_long, int32_t* a_y_long, int8_t* sid_long, uint8_t* qspan_long, int32_t* range_long, /* aggregated memory space for long seg */
-	size_t* total_n_long, size_t buffer_size_long, seg_t* long_seg, seg_t* long_seg_og, unsigned int* long_seg_count, seg_t* mid_seg, unsigned int* mid_seg_count)
+	size_t* total_n_long, size_t buffer_size_long, seg_t* long_seg, seg_t* long_seg_og, unsigned int* long_seg_count, seg_t* mid_seg, unsigned int* mid_seg_count,
+	Misc misc, int long_seg_cutoff, int mid_seg_cutoff)
 {
 	int tid = threadIdx.x;
 	int bid = blockIdx.x;
@@ -402,7 +398,7 @@ __launch_bounds__(short_block_size)
 			}
 			continue;
 		}
-		compute_sc_seg_one_wf(anchors_x, anchors_y, sid, qspan, range, start_idx, end_idx, f, p);
+		compute_sc_seg_one_wf(anchors_x, anchors_y, sid, qspan, range, start_idx, end_idx, f, p, misc);
 	}
 }
 
@@ -411,14 +407,14 @@ template <size_t mid_block_size>
 __launch_bounds__(mid_block_size)
     __global__ void score_generation_mid(int32_t* anchors_x, int32_t* anchors_y, int8_t* sid, uint8_t* qspan, int32_t* range,
 	seg_t* long_seg, unsigned int* long_seg_count,
-	int32_t* f, uint16_t* p)
+	int32_t* f, uint16_t* p, Misc misc)
 {
 	int tid = threadIdx.x;
 	int bid = blockIdx.x;
 
 	for (int segid = bid; segid < *long_seg_count; segid += gridDim.x) {
 		seg_t seg = long_seg[segid];
-		compute_sc_seg_multi_wf(anchors_x, anchors_y, sid, qspan, range, seg.start_idx, seg.end_idx, f, p);
+		compute_sc_seg_multi_wf(anchors_x, anchors_y, sid, qspan, range, seg.start_idx, seg.end_idx, f, p, misc);
 	}
 }
 
@@ -426,14 +422,14 @@ template <size_t long_block_size>
 __launch_bounds__(long_block_size)
     __global__ void score_generation_long(int32_t* anchors_x, int32_t* anchors_y, int8_t* sid, uint8_t* qspan, int32_t* range,
 	seg_t* long_seg, unsigned int* long_seg_count,
-	int32_t* f, uint16_t* p)
+	int32_t* f, uint16_t* p, Misc misc)
 {
 	int tid = threadIdx.x;
 	int bid = blockIdx.x;
 
 	for (int segid = bid; segid < *long_seg_count; segid += gridDim.x) {
 		seg_t seg = long_seg[segid];
-		compute_sc_seg_multi_wf(anchors_x, anchors_y, sid, qspan, range, seg.start_idx, seg.end_idx, f, p);
+		compute_sc_seg_multi_wf(anchors_x, anchors_y, sid, qspan, range, seg.start_idx, seg.end_idx, f, p, misc);
 	}
 }
 
@@ -443,7 +439,7 @@ __launch_bounds__(long_block_size)
     __global__ void score_generation_long_map(int32_t* anchors_x, int32_t* anchors_y, int8_t* sid, uint8_t* qspan, int32_t* range,
 	seg_t* long_seg, unsigned int* long_seg_count,
 	int32_t* f, uint16_t* p, unsigned int* map,
-	unsigned int* d_long_segid)
+	unsigned int* d_long_segid, Misc misc)
 {
 	int tid = threadIdx.x;
 	int bid = blockIdx.x;
@@ -467,7 +463,7 @@ __launch_bounds__(long_block_size)
 	while (segid < *long_seg_count) {
 		seg_t seg = long_seg[map[segid]]; // sorted
 		// seg_t seg = long_seg[segid]; // unsorted
-		compute_sc_seg_multi_wf(anchors_x, anchors_y, sid, qspan, range, seg.start_idx, seg.end_idx, f, p);
+		compute_sc_seg_multi_wf(anchors_x, anchors_y, sid, qspan, range, seg.start_idx, seg.end_idx, f, p, misc);
 		seg_count++;
 		if (tid == 0) segid = atomicAdd(d_long_segid, 1) + gridDim.x;
 		__syncthreads();
@@ -476,7 +472,7 @@ __launch_bounds__(long_block_size)
 
 __global__ void score_generation_naive(int32_t* anchors_x, int32_t* anchors_y, int8_t* sid, uint8_t* qspan, int32_t* range,
     size_t* seg_start_arr,
-    int32_t* f, uint16_t* p, size_t total_n, size_t seg_count)
+    int32_t* f, uint16_t* p, size_t total_n, size_t seg_count, Misc misc)
 {
 
 	// NOTE: each block deal with one batch
@@ -504,7 +500,7 @@ __global__ void score_generation_naive(int32_t* anchors_x, int32_t* anchors_y, i
 			++end_segid;
 		}
 		// assert(end_idx <= total_n);
-		compute_sc_seg_one_wf(anchors_x, anchors_y, sid, qspan, range, start_idx, end_idx, f, p);
+		compute_sc_seg_one_wf(anchors_x, anchors_y, sid, qspan, range, start_idx, end_idx, f, p, misc);
 	}
 }
 
@@ -514,21 +510,7 @@ __global__ void score_generation_naive(int32_t* anchors_x, int32_t* anchors_y, i
 // score_kernel_config global has been retired; configs now live on each
 // gpu_chain_ctx_t (ctx->score_config).
 
-void plscore_upload_misc(const gpu_chain_ctx_t* ctx, Misc input_misc)
-{
-#ifdef USEHIP
-	hipMemcpyToSymbol(HIP_SYMBOL(misc), &input_misc, sizeof(Misc));
-	hipMemcpyToSymbol(HIP_SYMBOL(long_seg_cutoff), &ctx->score_config.long_seg_cutoff, sizeof(int));
-	hipMemcpyToSymbol(HIP_SYMBOL(mid_seg_cutoff), &ctx->score_config.mid_seg_cutoff, sizeof(int));
-#else
-	cudaMemcpyToSymbol(misc, &input_misc, sizeof(Misc));
-	cudaMemcpyToSymbol(long_seg_cutoff, &ctx->score_config.long_seg_cutoff, sizeof(int));
-	cudaMemcpyToSymbol(mid_seg_cutoff, &ctx->score_config.mid_seg_cutoff, sizeof(int));
-#endif
-	cudaCheck();
-}
-
-void plscore_async_short_mid_forward_dp(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev_mem, cudaStream_t* stream)
+void plscore_async_short_mid_forward_dp(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev_mem, cudaStream_t* stream, Misc misc)
 {
 	size_t total_n = dev_mem->total_n;
 	size_t cut_num = dev_mem->num_cut;
@@ -559,7 +541,8 @@ void plscore_async_short_mid_forward_dp(const gpu_chain_ctx_t* ctx, deviceMemPtr
 		    dev_mem->d_ax_long, dev_mem->d_ay_long, dev_mem->d_sid_long, dev_mem->d_qspan_long, dev_mem->d_range_long,
 		    dev_mem->d_total_n_long, buffer_size_long,
 		    dev_mem->d_long_seg, dev_mem->d_long_seg_og, dev_mem->d_long_seg_count,
-		    dev_mem->d_mid_seg, dev_mem->d_mid_seg_count);
+		    dev_mem->d_mid_seg, dev_mem->d_mid_seg_count,
+		    misc, ctx->score_config.long_seg_cutoff, ctx->score_config.mid_seg_cutoff);
 	} else if (ctx->score_config.short_blockdim == 64) {
 		score_generation_short<64><<<shortDimGrid, dim3(64, 1, 1), 0, *stream>>>(
 		    dev_mem->d_ax, dev_mem->d_ay, dev_mem->d_sid, dev_mem->d_qspan, dev_mem->d_range,
@@ -567,7 +550,8 @@ void plscore_async_short_mid_forward_dp(const gpu_chain_ctx_t* ctx, deviceMemPtr
 		    dev_mem->d_ax_long, dev_mem->d_ay_long, dev_mem->d_sid_long, dev_mem->d_qspan_long, dev_mem->d_range_long,
 		    dev_mem->d_total_n_long, buffer_size_long,
 		    dev_mem->d_long_seg, dev_mem->d_long_seg_og, dev_mem->d_long_seg_count,
-		    dev_mem->d_mid_seg, dev_mem->d_mid_seg_count);
+		    dev_mem->d_mid_seg, dev_mem->d_mid_seg_count,
+		    misc, ctx->score_config.long_seg_cutoff, ctx->score_config.mid_seg_cutoff);
 	} else {
 		mm_log_error("Unsupported warpsize: {}. mm2-gb only supports device "
 			     "with a warpsize of 32 / 64. ",
@@ -580,19 +564,19 @@ void plscore_async_short_mid_forward_dp(const gpu_chain_ctx_t* ctx, deviceMemPtr
 	if (ctx->score_config.mid_blockdim == 128) {
 		score_generation_mid<128><<<midDimGrid, dim3(128, 1, 1), 0, *stream>>>(
 		    dev_mem->d_ax, dev_mem->d_ay, dev_mem->d_sid, dev_mem->d_qspan, dev_mem->d_range, dev_mem->d_mid_seg,
-		    dev_mem->d_mid_seg_count, dev_mem->d_f, dev_mem->d_p);
+		    dev_mem->d_mid_seg_count, dev_mem->d_f, dev_mem->d_p, misc);
 	} else if (ctx->score_config.mid_blockdim == 256) {
 		score_generation_mid<256><<<midDimGrid, dim3(256, 1, 1), 0, *stream>>>(
 		    dev_mem->d_ax, dev_mem->d_ay, dev_mem->d_sid, dev_mem->d_qspan, dev_mem->d_range, dev_mem->d_mid_seg,
-		    dev_mem->d_mid_seg_count, dev_mem->d_f, dev_mem->d_p);
+		    dev_mem->d_mid_seg_count, dev_mem->d_f, dev_mem->d_p, misc);
 	} else if (ctx->score_config.mid_blockdim == 512) {
 		score_generation_mid<512><<<midDimGrid, dim3(512, 1, 1), 0, *stream>>>(
 		    dev_mem->d_ax, dev_mem->d_ay, dev_mem->d_sid, dev_mem->d_qspan, dev_mem->d_range, dev_mem->d_mid_seg,
-		    dev_mem->d_mid_seg_count, dev_mem->d_f, dev_mem->d_p);
+		    dev_mem->d_mid_seg_count, dev_mem->d_f, dev_mem->d_p, misc);
 	} else if (ctx->score_config.mid_blockdim == 1024) {
 		score_generation_mid<1024><<<midDimGrid, dim3(1024, 1, 1), 0, *stream>>>(
 		    dev_mem->d_ax, dev_mem->d_ay, dev_mem->d_sid, dev_mem->d_qspan, dev_mem->d_range, dev_mem->d_mid_seg,
-		    dev_mem->d_mid_seg_count, dev_mem->d_f, dev_mem->d_p);
+		    dev_mem->d_mid_seg_count, dev_mem->d_f, dev_mem->d_p, misc);
 	} else {
 		mm_log_error("Unsupported mid_blockdim: {}. mm2-gb only supports a "
 			     "blockdim of 128/256/512/1024 for mid kernel \n\n"
@@ -609,7 +593,7 @@ void plscore_async_short_mid_forward_dp(const gpu_chain_ctx_t* ctx, deviceMemPtr
 	cudaCheck();
 }
 
-void plscore_async_long_forward_dp(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev_mem, cudaStream_t* stream)
+void plscore_async_long_forward_dp(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev_mem, cudaStream_t* stream, Misc misc)
 {
 	size_t total_n = dev_mem->total_n;
 	size_t cut_num = dev_mem->num_cut;
@@ -630,7 +614,7 @@ void plscore_async_long_forward_dp(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev
 	if (ctx->score_config.long_blockdim == 1024) {
 		score_generation_long_map<1024><<<longDimGrid, dim3(1024, 1, 1), 0, *stream>>>(
 		    dev_mem->d_ax_long, dev_mem->d_ay_long, dev_mem->d_sid_long, dev_mem->d_qspan_long, dev_mem->d_range_long, dev_mem->d_long_seg,
-		    dev_mem->d_long_seg_count, dev_mem->d_f_long, dev_mem->d_p_long, dev_mem->d_map, dev_mem->d_long_segid);
+		    dev_mem->d_long_seg_count, dev_mem->d_f_long, dev_mem->d_p_long, dev_mem->d_map, dev_mem->d_long_segid, misc);
 	} else {
 		mm_log_error("Unsupported MaxThreadsPerBlock: {}. mm2-gb only supports a blockdim of 1024 for long kernel ",
 		    ctx->score_config.long_blockdim);
@@ -651,7 +635,7 @@ void plscore_async_long_forward_dp(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev
 
 void plscore_async_naive_forward_dp(const gpu_chain_ctx_t* ctx,
     deviceMemPtr* dev_mem,
-    cudaStream_t* stream)
+    cudaStream_t* stream, Misc misc)
 {
 	size_t total_n = dev_mem->total_n;
 	size_t cut_num = dev_mem->num_cut;
@@ -663,7 +647,7 @@ void plscore_async_naive_forward_dp(const gpu_chain_ctx_t* ctx,
 	// printf("Grid Dim, %d\n", DimGrid.x);
 	score_generation_naive<<<shortDimGrid, DimBlock, 0, *stream>>>(
 	    dev_mem->d_ax, dev_mem->d_ay, dev_mem->d_sid, dev_mem->d_qspan, dev_mem->d_range, dev_mem->d_cut,
-	    dev_mem->d_f, dev_mem->d_p, total_n, cut_num);
+	    dev_mem->d_f, dev_mem->d_p, total_n, cut_num, misc);
 	cudaCheck();
 #ifdef DEBUG_VERBOSE
 	mm_log_debug("[M::{}] score generation kernel launch success", __func__);

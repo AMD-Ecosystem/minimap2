@@ -53,7 +53,7 @@
 #endif
 
 mm_gpu_chain_ctx_t* mm_gpu_chain_ctx_create(const mm_mapopt_t* opt, int n_threads,
-	gpu_device_list_t device_list)
+    gpu_device_list_t device_list)
 {
 	if (opt == NULL) return NULL;
 	if (!(opt->flag & MM_F_GPU_CHAIN)) return NULL;
@@ -62,6 +62,11 @@ mm_gpu_chain_ctx_t* mm_gpu_chain_ctx_create(const mm_mapopt_t* opt, int n_thread
 	 * call into it. */
 	if (n_threads < 1) n_threads = 1;
 #ifdef MM_ENABLE_HIP
+	if (device_list.empty()) {
+		mm_log_error("[GPU] mm_gpu_chain_ctx_create called with no device list");
+		return NULL;
+	}
+
 	/* opt->gpu_config_file is optional. When NULL or empty, all config
 	 * values are auto-derived from GPU hardware properties at init time
 	 * (no JSON file needed). When a path is provided, the JSON fields

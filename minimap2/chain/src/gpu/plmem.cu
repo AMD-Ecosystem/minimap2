@@ -34,6 +34,7 @@
 #include <time.h>
 #include <limits.h>
 #include "mm_log.h"
+#include "gpu_device_descriptor.h"
 
 // Helper function for integer ceiling division with overflow checking
 // Uses formula: ceil(a/b) = 1 + (a-1)/b to avoid overflow
@@ -155,7 +156,7 @@ void plmem_free_long_mem(longMemPtr* long_mem)
 	cudaCheck();
 }
 
-void plmem_malloc_device_mem(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev_mem, size_t anchor_per_batch, int range_grid_size, int num_cut, cudaStream_t stream)
+void plmem_malloc_device_mem(const gpu_chain_ctx_t* ctx, hipMemPool_t mempool, deviceMemPtr* dev_mem, size_t anchor_per_batch, int range_grid_size, int num_cut, cudaStream_t stream)
 {
 	const int long_seg_cutoff = ctx->score_config.long_seg_cutoff;
 	const int cut_unit = ctx->score_config.cut_unit;
@@ -214,8 +215,8 @@ void plmem_malloc_device_mem(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev_mem, 
 	    sz_tnl + sz_fl + sz_pl + sz_lsid;
 
 	char* base;
-	if (ctx->dev_mempool && stream) {
-		cudaMallocFromPoolAsync((void**)&base, total, ctx->dev_mempool, stream);
+	if (mempool && stream) {
+		cudaMallocFromPoolAsync((void**)&base, total, mempool, stream);
 	} else {
 		cudaMalloc((void**)&base, total);
 	}
@@ -449,7 +450,6 @@ void plmem_async_d2h_short_memcpy(gpu_worker_t* worker, size_t uid)
 
 void plmem_async_d2h_long_memcpy(gpu_worker_t* worker)
 {
-	size_t uid = 0;
 	longMemPtr* long_mem = &worker->long_mem;
 	deviceMemPtr* dev_mem = &worker->dev_mem;
 	cudaStream_t* stream = &worker->cudastream;
@@ -461,8 +461,6 @@ void plmem_async_d2h_long_memcpy(gpu_worker_t* worker)
 	cudaMemcpyAsync(long_mem->long_segs_buf_idx, dev_mem->d_long_seg,
 	    dev_mem->buffer_size_long / (long_seg_cutoff * cut_unit) * sizeof(seg_t),
 	    cudaMemcpyDeviceToHost, *stream);
-	// cudaMemcpyAsync(&long_mem->total_long_segs_num, dev_mem->d_long_seg_count,
-	//                 sizeof(unsigned int), cudaMemcpyDeviceToHost, *stream);
 	cudaMemcpyAsync(long_mem->f_long, dev_mem->d_f_long, sizeof(int32_t) * dev_mem->buffer_size_long,
 	    cudaMemcpyDeviceToHost, *stream);
 	cudaMemcpyAsync(long_mem->p_long, dev_mem->d_p_long, sizeof(uint16_t) * dev_mem->buffer_size_long,
@@ -625,7 +623,7 @@ void plmem_config_stream(const gpu_chain_ctx_t* ctx,
 	*max_range_grid_ = max_range_grid;
 	*max_num_cut_ = max_num_cut;
 
-	if (*max_range_grid_ > (size_t)ctx->device_prop.maxGridSize[0]) {
+	if (*max_range_grid_ > (size_t)ctx->device_list[0]->prop.maxGridSize[0]) {
 		mm_log_error("Invalid memory config");
 		exit(1);
 	}
@@ -742,8 +740,7 @@ gpu_stream_config_t plmem_parse_stream_config(const char* gpu_config_file)
 }
 
 // Apply a gpu_stream_config_t to the per-ctx kernel config fields.
-// Reads device properties from ctx->device_prop (cached once at init).
-static void plmem_apply_stream_config(gpu_chain_ctx_t* ctx, const gpu_stream_config_t* config)
+static void plmem_apply_stream_config(gpu_chain_ctx_t* ctx, const cudaDeviceProp* prop, const gpu_stream_config_t* config)
 {
 	// range kernel
 	ctx->range_config.blockdim = config->range_blockdim;
@@ -767,9 +764,9 @@ static void plmem_apply_stream_config(gpu_chain_ctx_t* ctx, const gpu_stream_con
 		    ctx->range_config.anchor_per_block, ctx->range_config.blockdim);
 	}
 
-	// score kernel: use cached device_prop instead of querying again
-	ctx->score_config.short_blockdim = ctx->device_prop.warpSize;
-	ctx->score_config.long_blockdim = ctx->device_prop.maxThreadsPerBlock;
+	// score kernel: use the reference device properties instead of a ctx cache.
+	ctx->score_config.short_blockdim = prop->warpSize;
+	ctx->score_config.long_blockdim = prop->maxThreadsPerBlock;
 	ctx->score_config.mid_blockdim = config->score_mid_blockdim;
 	ctx->score_config.short_griddim = config->score_short_griddim;
 	ctx->score_config.long_griddim = config->score_long_griddim;
@@ -842,15 +839,16 @@ static void plmem_derive_batch_from_config(const gpu_chain_ctx_t* ctx,
 	}
 
 	// --- Primary: GPU compute capacity ---
+	const hipDeviceProp_t& ref_prop = ctx->device_list[0]->prop;
 	size_t compute_optimal = plmem_compute_optimal_anchors(
-	    ctx->device_prop.multiProcessorCount,
+	    ref_prop.multiProcessorCount,
 	    ctx->range_config.anchor_per_block);
 
 	// --- Memory caps (upper bounds — should rarely limit) ---
 	float dev_cost = plmem_dev_cost_per_anchor(ctx);
 	float host_cost = plmem_host_cost_per_anchor(ctx);
 
-	size_t dev_total = ctx->device_prop.totalGlobalMem;
+	size_t dev_total = ref_prop.totalGlobalMem;
 	size_t dev_reserve = config->dev_mem_reserve;
 	if (dev_reserve >= dev_total) dev_reserve = dev_total / 2;
 	size_t dev_budget = (size_t)((double)(dev_total - dev_reserve) / n_workers * 0.9);
@@ -880,7 +878,7 @@ static void plmem_derive_batch_from_config(const gpu_chain_ctx_t* ctx,
 		     " × {} apb × 1.5), dev_cap={:.1f}M, host_cap={:.1f}M, "
 		     "max_total_n={}, max_read={}, n_workers={}, long_seg_buf={}",
 	    (double)compute_optimal / 1e6,
-	    ctx->device_prop.multiProcessorCount,
+	    ref_prop.multiProcessorCount,
 	    ctx->range_config.anchor_per_block,
 	    (double)max_n_dev / 1e6, (double)max_n_host / 1e6,
 	    *max_total_n_, *max_read_, n_workers, *long_seg_buffer_size_);
@@ -922,36 +920,25 @@ void plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 	assert(ctx != NULL);
 
 	ctx->device_list = std::move(device_list);
-
-	// Cache device info ONCE for the lifetime of this ctx. Replaces ~5 prior
-	// cudaGetDeviceProperties calls scattered across plmem.cu (each ~106 ms
-	// on AMD via hipGetDevicePropertiesR0600).
-	cudaGetDevice(&ctx->device_id);
-	cudaGetDeviceProperties(&ctx->device_prop, ctx->device_id);
-	cudaCheck();
-
-	// Create a shared device memory pool. All per-worker device buffers are
-	// allocated from this pool via a single consolidated hipMalloc each,
-	// and the pool manages the underlying GPU VA space.
-	if (ctx->device_prop.memoryPoolsSupported) {
-		cudaDeviceGetDefaultMemPool(&ctx->dev_mempool, ctx->device_id);
-		// Keep all freed memory in the pool for reuse (do not return to OS).
-		uint64_t threshold = UINT64_MAX;
-		cudaMemPoolSetAttribute(ctx->dev_mempool,
-		    cudaMemPoolAttrReleaseThreshold, &threshold);
-		cudaCheck();
-	} else {
-		ctx->dev_mempool = NULL;
+	if (ctx->device_list.empty()) {
+		mm_log_error("[gpu] No GPU devices available for chaining");
+		exit(1);
 	}
+
+	const int selected_device_id = ctx->device_list[0]->device_id;
+	hipSetDevice(selected_device_id);
+
+	// Use the first device descriptor as the sizing reference.
+	const cudaDeviceProp& reference_prop = ctx->device_list[0]->prop;
 
 	// Compute hardware-derived defaults, then merge with caller-provided
 	// config (non-zero fields in config override the defaults).
-	gpu_stream_config_t defaults = plmem_config_defaults(&ctx->device_prop);
+	gpu_stream_config_t defaults = plmem_config_defaults(&reference_prop);
 	gpu_stream_config_t merged = plmem_merge_config(&defaults, config);
 	ctx->stream_config = merged;
 
 	// Apply kernel configs before deriving batch sizes (range_config needed).
-	plmem_apply_stream_config(ctx, &merged);
+	plmem_apply_stream_config(ctx, &reference_prop, &merged);
 
 	// --- Determine worker count ---
 	int n_workers;
@@ -962,14 +949,14 @@ void plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 	} else {
 		// Size from compute-optimal batch and memory budgets.
 		size_t optimal_n = plmem_compute_optimal_anchors(
-		    ctx->device_prop.multiProcessorCount,
+		    reference_prop.multiProcessorCount,
 		    ctx->range_config.anchor_per_block);
 		float dev_cost = plmem_dev_cost_per_anchor(ctx);
 		float host_cost = plmem_host_cost_per_anchor(ctx);
 		size_t per_worker_dev = (size_t)(optimal_n * dev_cost);
 		size_t per_worker_host = (size_t)(optimal_n * host_cost);
 
-		size_t dev_total = ctx->device_prop.totalGlobalMem;
+		size_t dev_total = reference_prop.totalGlobalMem;
 		size_t dev_reserve = merged.dev_mem_reserve;
 		if (dev_reserve >= dev_total) dev_reserve = dev_total / 2;
 		size_t dev_avail = (size_t)((dev_total - dev_reserve) * 0.9);
@@ -1039,7 +1026,7 @@ void plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 	// this is what each worker would allocate if unconstrained by VRAM.
 	if (n_gpu_workers > 0) {
 		size_t optimal_n_1w = plmem_compute_optimal_anchors(
-		    ctx->device_prop.multiProcessorCount,
+		    ctx->device_list[0]->prop.multiProcessorCount,
 		    ctx->range_config.anchor_per_block);
 		float dev_cost = plmem_dev_cost_per_anchor(ctx);
 		size_t per_worker_ceil = (size_t)(optimal_n_1w * dev_cost);
@@ -1071,6 +1058,11 @@ void plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 		gpu_worker_t* w = &ctx->workers[i];
 		w->parent_ctx = ctx; // back-pointer used by worker-taking helpers
 		w->busy = false;
+		const auto& device = ctx->device_list[i % ctx->device_list.size()];
+		w->device_id = device ? device->device_id : 0;
+		w->device_prop = device ? device->prop : hipDeviceProp_t{};
+		w->device_mempool = device ? device->mempool : NULL;
+		hipSetDevice(w->device_id);
 		cudaStreamCreate(&w->cudastream);
 		cudaCheck();
 		w->dev_mem.buffer_size_long = long_seg_buffer_size;
@@ -1079,15 +1071,14 @@ void plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 		cudaMallocHost((void**)&w->staging_raw, sz_staging);
 		cudaCheck();
 
-		// one worker has multiple host mems
 		for (int j = 0; j < ctx->score_config.micro_batch; j++) {
 			plmem_malloc_host_mem(&w->host_mems[j], max_anchors_stream,
 			    max_range_grid);
 		}
-		// one worker has one long mem and one device mem
 		plmem_malloc_long_mem(ctx, &w->long_mem, long_seg_buffer_size);
-		plmem_malloc_device_mem(ctx, &w->dev_mem, max_anchors_stream,
+		plmem_malloc_device_mem(ctx, w->device_mempool, &w->dev_mem, max_anchors_stream,
 		    max_range_grid, max_num_cut, w->cudastream);
+		mm_log_debug("[gpu] Worker {}: device={}, stream+memory initialized", i, w->device_id);
 		// Pre-compute max long segment count for sort buffer sizing
 		w->max_long_segs = long_seg_buffer_size / (ctx->score_config.long_seg_cutoff * ctx->score_config.cut_unit);
 		// Use async memset on the worker stream so it orders after the
@@ -1173,6 +1164,7 @@ void plmem_stream_cleanup(gpu_chain_ctx_t* ctx)
 	mm_log_debug("[gpu-chain] stream_cleanup: {} workers", ctx->n_workers);
 	for (int i = 0; i < ctx->n_workers; i++) {
 		gpu_worker_t* w = &ctx->workers[i];
+		hipSetDevice(w->device_id);
 		mm_log_debug("[gpu-chain] cleanup worker[{}]: stream={:p} dev_base={:p}",
 		    i, (void*)w->cudastream, w->dev_mem.dev_base);
 		plmem_free_device_mem(&w->dev_mem, w->cudastream);
@@ -1251,4 +1243,10 @@ void plmem_pool_release(gpu_chain_ctx_t* ctx, int tid)
 		pthread_cond_signal(&ctx->pool_cond);
 	}
 	pthread_mutex_unlock(&ctx->pool_mutex);
+}
+
+extern "C" int gpu_chain_ctx_worker_device_id(const gpu_chain_ctx_t* ctx, int worker_id)
+{
+	if (ctx == NULL || worker_id < 0 || worker_id >= ctx->n_workers) return -1;
+	return ctx->workers[worker_id].device_id;
 }

@@ -53,4 +53,7 @@ struct GPU_device {
 // Returns an empty vector on error (logged internally).
 gpu_device_list_t mm_gpu_create_device_list(const int* device_ids, int num_devices);
 
+// Returns the number of visible HIP devices, or 0 on failure.
+int mm_gpu_visible_device_count(void);
+
 #endif // GPU_DEVICE_DESCRIPTOR_H

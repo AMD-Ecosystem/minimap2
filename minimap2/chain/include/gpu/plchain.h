@@ -64,6 +64,8 @@ typedef struct range_kernel_config_t {
 	int blockdim;
 	int cut_check_anchors;
 	int anchor_per_block;
+	int max_dist_x;
+	int max_iter;
 } range_kernel_config_t;
 
 /* Score Generation Kernel configuration */
@@ -117,6 +119,7 @@ int gpu_chain_ctx_min_n(const gpu_chain_ctx_t* ctx);
 size_t gpu_chain_ctx_target_batch_anchors(const gpu_chain_ctx_t* ctx); // Returns SIZE_MAX on NULL
 int gpu_chain_ctx_n_workers(const gpu_chain_ctx_t* ctx);
 int gpu_chain_ctx_n_threads(const gpu_chain_ctx_t* ctx);
+int gpu_chain_ctx_worker_device_id(const gpu_chain_ctx_t* ctx, int worker_id);
 
 /* Query current free VRAM (bytes). Returns 0 on failure. */
 size_t gpu_query_free_vram(void);
