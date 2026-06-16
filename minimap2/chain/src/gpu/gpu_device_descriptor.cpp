@@ -127,7 +127,7 @@ gpu_device_list_t mm_gpu_create_device_list(const int* device_ids, int num_devic
 		devices_to_use = (int*)device_ids;
 		mm_log_debug("[GPU] Using {} explicit device(s)", num_devices);
 		for (int i = 0; i < num_devices; i++) {
-			mm_log_debug("[GPU]   Device[{}] = {}", i, device_ids[i]);
+			mm_log_debug("[GPU]   Device[{}] = {}", i, devices_to_use[i]);
 		}
 	}
 
@@ -180,7 +180,9 @@ gpu_device_list_t mm_gpu_create_device_list(const int* device_ids, int num_devic
 				return {};
 			}
 			uint64_t threshold = UINT64_MAX;
-			hipMemPoolSetAttribute(mempool, hipMemPoolAttrReleaseThreshold, &threshold);
+			if (hipMemPoolSetAttribute(mempool, hipMemPoolAttrReleaseThreshold, &threshold) != hipSuccess) {
+				mm_log_warn("[GPU] Failed to set mempool threshold for device %d (non-critical)", dev_id);
+			}
 		}
 
 		auto device = std::make_shared<GPU_device>();

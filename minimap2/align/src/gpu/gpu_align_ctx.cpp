@@ -55,76 +55,52 @@ static inline bool hip_ok_impl(hipError_t err, const char* file, int line, const
 #define HIP_OK(x) hip_ok_impl((x), __FILE__, __LINE__, __FUNCTION__)
 
 struct mm_gpu_align_ctx_s {
+	struct accum_slot_t {
+		gpu_align_accum_t* accum;
+		std::shared_ptr<GPU_device> device;
+		bool available;
+
+		accum_slot_t() : accum(nullptr), device(), available(true) {}
+	};
+
 	/* Shared accumulator pool */
-	std::vector<gpu_align_accum_t*> pool;
-	std::vector<bool> pool_available;
-	std::vector<int> pool_device_ids;
+	std::vector<accum_slot_t> pool;
 	std::mutex pool_mtx;
 	std::condition_variable pool_cv;
-	int pool_size;
-
-	hipMemPool_t mem_pool;
-	bool owns_pool;
-	int n_threads;
 
 	int64_t resolved_batch_max_mem;
 	int resolved_batch_max_align;
 	int resolved_flush_threshold;
 
-	gpu_device_list_t device_list; // TODO(Phase 2b): round-robin accum assignment
-	int device_id;
+	gpu_device_list_t device_list;
 
 	explicit mm_gpu_align_ctx_s(int n_threads, const mm_mapopt_t* opt,
 	    gpu_device_list_t selected_devices)
-	    : mem_pool(nullptr), owns_pool(false), n_threads(n_threads), pool_size(0),
-	      device_list(std::move(selected_devices)), device_id(0)
+	    : device_list(std::move(selected_devices))
 	{
+		int device_id = 0;
 		if (!device_list.empty())
 			device_id = device_list[0]->device_id;
 		HIP_OK(hipSetDevice(device_id));
-
-		hipMemPoolProps props = {};
-		props.allocType = hipMemAllocationTypePinned;
-		props.location.id = device_id;
-		props.location.type = hipMemLocationTypeDevice;
-		if (HIP_OK(hipMemPoolCreate(&mem_pool, &props))) {
-			owns_pool = true;
-			mm_log_debug("[GPU align] created dedicated mem pool {:p}", (void*)mem_pool);
-		} else {
-			HIP_OK(hipDeviceGetDefaultMemPool(&mem_pool, device_id));
-			owns_pool = false;
-			mm_log_warn("[GPU align] fell back to default pool {:p}", (void*)mem_pool);
-		}
-		derive_pool_config(opt);
-
-		if (mem_pool) {
-			uint64_t threshold = 0;
-			HIP_OK(hipMemPoolSetAttribute(mem_pool,
-			    hipMemPoolAttrReleaseThreshold, &threshold));
-		}
+		derive_pool_config(opt, n_threads, device_id);
 	}
 
 	~mm_gpu_align_ctx_s()
 	{
-		mm_log_debug("[GPU align] destroying ctx: pool_size={}, pool={:p} owns={}",
-		    pool_size, (void*)mem_pool, owns_pool);
-		for (int i = 0; i < pool_size; i++) {
-			if (pool[i]) {
+		mm_log_debug("[GPU align] destroying ctx: pool_size={}", (int)pool.size());
+		for (size_t i = 0; i < pool.size(); i++) {
+			if (pool[i].accum) {
 				mm_log_debug("[GPU align] destroying pool accum[{}]", i);
-				mm_gpu_accum_destroy(pool[i]);
+				mm_gpu_accum_destroy(pool[i].accum);
 			}
 		}
 		mm_log_debug("[GPU align] all pool accums destroyed, calling hipDeviceSynchronize");
 		HIP_OK(hipDeviceSynchronize());
-		if (owns_pool && mem_pool) {
-			mm_log_debug("[GPU align] destroying dedicated pool {:p}", (void*)mem_pool);
-			HIP_OK(hipMemPoolDestroy(mem_pool));
-		}
 		mm_log_debug("[GPU align] ctx destroyed");
 	}
 
       private:
-	void derive_pool_config(const mm_mapopt_t* opt)
+	void derive_pool_config(const mm_mapopt_t* opt, int n_threads, int device_id)
 	{
 		resolved_batch_max_mem = opt->gpu_batch_max_mem;
 		resolved_batch_max_align = opt->gpu_batch_max_align;
@@ -155,16 +131,19 @@ struct mm_gpu_align_ctx_s {
 		double util_frac = xnack_on ? MM_GPU_VRAM_UTIL_FRAC_XNACK
 					    : MM_GPU_VRAM_UTIL_FRAC;
 		int64_t total_budget = (int64_t)(usable * util_frac);
+		int n_devices = device_list.empty() ? 1 : (int)device_list.size();
 
-		/* --- Pool size --- */
-		pool_size = opt->gpu_accum_pool_size;
-		if (pool_size <= 0) {
+		/* --- Accumulators per GPU / total slot count --- */
+		int accums_per_gpu = opt->gpu_accum_pool_size;
+		if (accums_per_gpu <= 0) {
 			int auto_size = (int)(total_budget / MM_GPU_VRAM_BUDGET_FLOOR);
 			if (auto_size < 2) auto_size = 2;
 			if (auto_size > n_threads) auto_size = n_threads;
-			pool_size = auto_size;
+			accums_per_gpu = auto_size;
 		}
-		if (pool_size > n_threads) pool_size = n_threads;
+		if (accums_per_gpu > n_threads) accums_per_gpu = n_threads;
+
+		int pool_size = accums_per_gpu * n_devices;
 
 		/* --- Per-accum memory budget --- */
 		if (resolved_batch_max_mem <= 0) {
@@ -200,23 +179,23 @@ struct mm_gpu_align_ctx_s {
 		}
 
 		/* Initialize pool vectors */
-		pool.resize(pool_size, nullptr);
-		pool_available.resize(pool_size, true);
-		pool_device_ids.resize(pool_size, device_id);
+		pool.resize(pool_size);
 		if (!device_list.empty()) {
 			for (int i = 0; i < pool_size; i++)
-				pool_device_ids[i] = device_list[i % device_list.size()]->device_id;
+				pool[i].device = device_list[i % device_list.size()];
 		}
 
 		/* Single consolidated log */
 		mm_log_debug("[GPU align] pool_size={}, per_accum={}MB, "
 			     "max_align={}, flush={}, aggregate={:.1f}GB "
-			     "(VRAM={:.1f}GB free={:.1f}GB CUs={} threads={}{})",
+			     "(per_gpu={}, devices={}, VRAM={:.1f}GB free={:.1f}GB CUs={} threads={}{})",
 		    pool_size,
 		    (long long)(resolved_batch_max_mem / (1024 * 1024)),
 		    resolved_batch_max_align,
 		    resolved_flush_threshold,
 		    (double)resolved_batch_max_mem * pool_size / (1024.0 * 1024 * 1024),
+		    accums_per_gpu,
+		    n_devices,
 		    total_mem / (1024.0 * 1024 * 1024),
 		    free_mem / (1024.0 * 1024 * 1024),
 		    n_cus, n_threads,
@@ -261,30 +240,36 @@ gpu_align_accum_t* mm_gpu_align_ctx_acquire_accum(mm_gpu_align_ctx_t* ctx,
 	if (!ctx) return NULL;
 	std::unique_lock<std::mutex> lock(ctx->pool_mtx);
 	ctx->pool_cv.wait(lock, [&] {
-		for (int i = 0; i < ctx->pool_size; i++)
-			if (ctx->pool_available[i]) return true;
+		for (size_t i = 0; i < ctx->pool.size(); i++)
+			if (ctx->pool[i].available) return true;
 		return false;
 	});
-	for (int i = 0; i < ctx->pool_size; i++) {
-		if (ctx->pool_available[i]) {
-			ctx->pool_available[i] = false;
-			if (!ctx->pool[i]) {
-				HIP_OK(hipSetDevice(ctx->pool_device_ids[i]));
-				ctx->pool[i] = mm_gpu_accum_init(opt, mi, ctx->mem_pool,
+	for (size_t i = 0; i < ctx->pool.size(); i++) {
+		if (ctx->pool[i].available) {
+			ctx->pool[i].available = false;
+			if (!ctx->pool[i].accum) {
+				auto device = ctx->pool[i].device;
+				if (!device) {
+					ctx->pool[i].available = true;
+					ctx->pool_cv.notify_one();
+					return NULL;
+				}
+				HIP_OK(hipSetDevice(device->device_id));
+				ctx->pool[i].accum = mm_gpu_accum_init(opt, mi, device->mempool,
 				    ctx->resolved_batch_max_mem,
 				    ctx->resolved_batch_max_align,
 				    ctx->resolved_flush_threshold,
-				    ctx->pool_device_ids[i]);
-				if (!ctx->pool[i]) {
+				    device->device_id);
+				if (!ctx->pool[i].accum) {
 					/* Lazy init failed (e.g. OOM). Release the
 					 * slot so it is not permanently lost, which
 					 * would eventually deadlock acquire(). */
-					ctx->pool_available[i] = true;
+					ctx->pool[i].available = true;
 					ctx->pool_cv.notify_one();
 					return NULL;
 				}
 			}
-			return ctx->pool[i];
+			return ctx->pool[i].accum;
 		}
 	}
 	return NULL; /* unreachable */
@@ -295,9 +280,9 @@ void mm_gpu_align_ctx_release_accum(mm_gpu_align_ctx_t* ctx,
 {
 	if (!ctx || !accum) return;
 	std::lock_guard<std::mutex> lock(ctx->pool_mtx);
-	for (int i = 0; i < ctx->pool_size; i++) {
-		if (ctx->pool[i] == accum) {
-			ctx->pool_available[i] = true;
+	for (size_t i = 0; i < ctx->pool.size(); i++) {
+		if (ctx->pool[i].accum == accum) {
+			ctx->pool[i].available = true;
 			ctx->pool_cv.notify_one();
 			return;
 		}
@@ -309,10 +294,10 @@ void mm_gpu_align_ctx_flush_all(mm_gpu_align_ctx_t* ctx,
 {
 	if (!ctx) return;
 	/* Acquire all pool accums, flush any with pending work, release */
-	for (int i = 0; i < ctx->pool_size; i++) {
+	for (size_t i = 0; i < ctx->pool.size(); i++) {
 		std::unique_lock<std::mutex> lock(ctx->pool_mtx);
-		ctx->pool_cv.wait(lock, [&] { return ctx->pool_available[i]; });
-		ctx->pool_available[i] = false;
+		ctx->pool_cv.wait(lock, [&] { return ctx->pool[i].available; });
+		ctx->pool[i].available = false;
 		lock.unlock();
 
 		/* Drain unconditionally: any accumulator with pending reads must be
@@ -321,11 +306,11 @@ void mm_gpu_align_ctx_flush_all(mm_gpu_align_ctx_t* ctx,
 		 * whose out_regs point into a step_t that is freed at end of step,
 		 * causing a use-after-free on the next flush. mm_gpu_accum_flush() is
 		 * a no-op when there is no pending work. */
-		if (ctx->pool[i])
-			mm_gpu_accum_flush(ctx->pool[i], t_align, core_ctx);
+		if (ctx->pool[i].accum)
+			mm_gpu_accum_flush(ctx->pool[i].accum, t_align, core_ctx);
 
 		std::lock_guard<std::mutex> rel(ctx->pool_mtx);
-		ctx->pool_available[i] = true;
+		ctx->pool[i].available = true;
 		ctx->pool_cv.notify_one();
 	}
 }
@@ -338,11 +323,11 @@ extern "C" int64_t mm_gpu_align_ctx_get_mem_budget(const mm_gpu_align_ctx_t* ctx
 
 extern "C" int mm_gpu_align_ctx_pool_size(const mm_gpu_align_ctx_t* ctx)
 {
-	return ctx ? ctx->pool_size : 0;
+	return ctx ? (int)ctx->pool.size() : 0;
 }
 
 extern "C" int mm_gpu_align_ctx_pool_device_id(const mm_gpu_align_ctx_t* ctx, int slot)
 {
-	if (!ctx || slot < 0 || slot >= ctx->pool_size) return -1;
-	return ctx->pool_device_ids[slot];
+	if (!ctx || slot < 0 || slot >= (int)ctx->pool.size()) return -1;
+	return ctx->pool[slot].device ? ctx->pool[slot].device->device_id : -1;
 }
