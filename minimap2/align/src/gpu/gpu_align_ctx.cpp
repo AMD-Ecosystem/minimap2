@@ -95,6 +95,10 @@ struct mm_gpu_align_ctx_s {
 			}
 		}
 		mm_log_debug("[GPU align] all pool accums destroyed, calling hipDeviceSynchronize");
+		/* Ensure all GPU work is complete before destroying context.
+		 * Set to primary device to be explicit about which device is synchronized. */
+		if (!device_list.empty())
+			HIP_OK(hipSetDevice(device_list[0]->device_id));
 		HIP_OK(hipDeviceSynchronize());
 		mm_log_debug("[GPU align] ctx destroyed");
 	}

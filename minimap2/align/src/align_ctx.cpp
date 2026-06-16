@@ -39,6 +39,11 @@ mm_align_ctx_t* mm_align_ctx_create(const mm_mapopt_t* opt, int n_threads,
 #ifdef HAVE_GPU_ALIGNMENT
 	if (!opt || !(opt->flag & MM_F_GPU_ALIGN)) return nullptr;
 	if (n_threads < 1) n_threads = 1;
+	/* Device list is the single point of GPU device configuration, set by
+	 * mm_mapctx_create at the pipeline entry point. This is an internal
+	 * invariant: mm_align_ctx_create is never called directly by end-user
+	 * code, only from map_ctx.cpp. Reject empty list to catch configuration
+	 * errors early rather than failing obscurely later during GPU work. */
 	if (device_list.empty()) {
 		mm_log_error("[GPU] mm_align_ctx_create called with no device list");
 		return nullptr;

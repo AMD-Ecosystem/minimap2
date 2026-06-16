@@ -268,7 +268,7 @@ TEST_F(GpuAlignBehavioralTest, MultiGpuAccumulatorAssignmentRoundRobin)
 	    mm_gpu_create_device_list(opt.gpu_device_ids, opt.gpu_num_devices));
 	ASSERT_NE(align_ctx, nullptr);
 	ASSERT_NE(align_ctx->gpu_align, nullptr);
-	ASSERT_EQ(mm_gpu_align_ctx_pool_size(align_ctx->gpu_align), 4);
+	ASSERT_EQ(mm_gpu_align_ctx_pool_size(align_ctx->gpu_align), 8);
 
 	for (int i = 0; i < mm_gpu_align_ctx_pool_size(align_ctx->gpu_align); i++) {
 		EXPECT_EQ(mm_gpu_align_ctx_pool_device_id(align_ctx->gpu_align, i), i % 2);

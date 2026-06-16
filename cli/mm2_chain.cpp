@@ -376,8 +376,8 @@ int main(int argc, char* argv[])
 
 	/* Build the GPU device list before any ctx creation.
 	 * Auto-discover all visible GPUs (no --gpu-devices flag for this tool). */
-#ifdef MM_ENABLE_HIP
 	gpu_device_list_t device_list;
+#ifdef MM_ENABLE_HIP
 	if (opt.flag & MM_F_GPU_CHAIN) {
 		device_list = mm_gpu_create_device_list(NULL, 0);
 		if (device_list.empty()) {
@@ -388,9 +388,7 @@ int main(int argc, char* argv[])
 	}
 #endif
 	mm_chain_ctx_t* chain_ctx = mm_chain_ctx_create(&opt, /*n_threads=*/1,
-#ifdef MM_ENABLE_HIP
 	    std::move(device_list)
-#endif
 	);
 	if (chain_ctx && chain_ctx->gpu_chain) {
 		mm_log_info("GPU initialized for chaining");
