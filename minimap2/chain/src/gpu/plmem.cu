@@ -954,7 +954,29 @@ void plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 	// --- Determine worker count ---
 	int n_workers;
 	if (n_gpu_workers > 0) {
-		n_workers = n_gpu_workers;
+		// User explicitly set --gpu-chain-workers N. Clamp to the VRAM-derived
+		// safe maximum to prevent OOM; warn if the request exceeds that limit.
+		size_t optimal_n_u = plmem_compute_optimal_anchors(
+		    ctx->device_prop.multiProcessorCount,
+		    ctx->range_config.anchor_per_block);
+		float dev_cost_u = plmem_dev_cost_per_anchor(ctx);
+		size_t per_worker_dev_u = (size_t)(optimal_n_u * dev_cost_u);
+		size_t dev_total_u = ctx->device_prop.totalGlobalMem;
+		size_t dev_reserve_u = merged.dev_mem_reserve;
+		if (dev_reserve_u >= dev_total_u) dev_reserve_u = dev_total_u / 2;
+		size_t dev_avail_u = (size_t)((dev_total_u - dev_reserve_u) * 0.9);
+		int vram_max = (per_worker_dev_u > 0)
+		    ? (int)(dev_avail_u / per_worker_dev_u)
+		    : n_gpu_workers;
+		if (vram_max < 1) vram_max = 1;
+		if (n_gpu_workers > vram_max) {
+			mm_log_warn("[gpu] --gpu-chain-workers {} exceeds VRAM-derived safe "
+			            "maximum ({}); clamping to avoid OOM. Use 0 for auto-detect.",
+			    n_gpu_workers, vram_max);
+			n_workers = vram_max;
+		} else {
+			n_workers = n_gpu_workers;
+		}
 	} else if (n_threads <= 1) {
 		n_workers = 1;
 	} else {
