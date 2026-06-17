@@ -954,29 +954,7 @@ void plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 	// --- Determine worker count ---
 	int n_workers;
 	if (n_gpu_workers > 0) {
-		// User explicitly set --gpu-chain-workers N. Clamp to the VRAM-derived
-		// safe maximum to prevent OOM; warn if the request exceeds that limit.
-		size_t optimal_n_u = plmem_compute_optimal_anchors(
-		    ctx->device_prop.multiProcessorCount,
-		    ctx->range_config.anchor_per_block);
-		float dev_cost_u = plmem_dev_cost_per_anchor(ctx);
-		size_t per_worker_dev_u = (size_t)(optimal_n_u * dev_cost_u);
-		size_t dev_total_u = ctx->device_prop.totalGlobalMem;
-		size_t dev_reserve_u = merged.dev_mem_reserve;
-		if (dev_reserve_u >= dev_total_u) dev_reserve_u = dev_total_u / 2;
-		size_t dev_avail_u = (size_t)((dev_total_u - dev_reserve_u) * 0.9);
-		int vram_max = (per_worker_dev_u > 0)
-		    ? (int)(dev_avail_u / per_worker_dev_u)
-		    : n_gpu_workers;
-		if (vram_max < 1) vram_max = 1;
-		if (n_gpu_workers > vram_max) {
-			mm_log_warn("[gpu] --gpu-chain-workers {} exceeds VRAM-derived safe "
-			            "maximum ({}); clamping to avoid OOM. Use 0 for auto-detect.",
-			    n_gpu_workers, vram_max);
-			n_workers = vram_max;
-		} else {
-			n_workers = n_gpu_workers;
-		}
+		n_workers = n_gpu_workers;
 	} else if (n_threads <= 1) {
 		n_workers = 1;
 	} else {
@@ -1044,6 +1022,38 @@ void plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 	    &long_seg_buffer_size);
 	plmem_config_stream(ctx, &max_range_grid, &max_num_cut, max_anchors_stream,
 	    max_read_local, min_anchors_local);
+
+	// If the user explicitly set --gpu-chain-workers N, validate that the
+	// requested worker count fits in available VRAM before allocating.  The
+	// auto path already enforces this; the override path intentionally skips
+	// it so expert users can exceed the conservative auto estimate — but we
+	// still need to catch values that would actually OOM, and give an
+	// actionable error rather than a mid-run crash or silent segfault.
+	//
+	// Note: max_anchors_stream is derived with the current n_workers already
+	// baked in (plmem_derive_batch_from_config divides the budget by n_workers),
+	// so per_worker_bytes × n_workers would cancel.  Instead, estimate using
+	// the compute-optimal batch size at n_workers=1 as the per-worker ceiling —
+	// this is what each worker would allocate if unconstrained by VRAM.
+	if (n_gpu_workers > 0) {
+		size_t optimal_n_1w = plmem_compute_optimal_anchors(
+		    ctx->device_prop.multiProcessorCount,
+		    ctx->range_config.anchor_per_block);
+		float dev_cost = plmem_dev_cost_per_anchor(ctx);
+		size_t per_worker_ceil = (size_t)(optimal_n_1w * dev_cost);
+		size_t total_needed = per_worker_ceil * (size_t)n_workers;
+		if (total_needed > gpu_free_mem) {
+			mm_log_error("[gpu] --gpu-chain-workers {} requires ~{:.2f} GB device "
+			             "memory (≤{:.2f} GB/worker × {} workers) but only {:.2f} GB "
+			             "is free. Lower --gpu-chain-workers or use 0 for auto-detect.",
+			    n_workers,
+			    (double)total_needed / OneG,
+			    (double)per_worker_ceil / OneG,
+			    n_workers,
+			    (double)gpu_free_mem / OneG);
+			exit(EXIT_FAILURE);
+		}
+	}
 
 	ctx->n_workers = n_workers;
 
