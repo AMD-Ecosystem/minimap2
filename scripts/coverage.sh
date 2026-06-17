@@ -54,7 +54,7 @@
 #   - Selects CMake preset coverage-gcc or coverage-clang automatically
 #   - Clang (default): includes host-side GPU (.cu/.cpp) code; device kernels excluded
 #   - GCC: CPU-only, excludes GPU files (gcov cannot instrument HIP/ROCm output)
-#   - Verifies minimum gcovr/llvm-cov version before proceeding
+#   - Clang uses llvm-cov/llvm-profdata only; GCC uses gcovr (>= 8.0 for markdown)
 #   - Clang: merges .profraw files via llvm-profdata before reporting
 #   - Falls back gracefully if optional report formats fail
 
@@ -230,33 +230,38 @@ if [[ "$COMPILER" == "clang" ]]; then
     fi
 fi
 
-# Check if gcovr is installed - prefer pipx version (8.4+) for markdown support
-if [[ -x "$HOME/.local/bin/gcovr" ]]; then
-    GCOVR="$HOME/.local/bin/gcovr"
-elif command -v gcovr &> /dev/null; then
-    GCOVR="gcovr"
-else
-    echo "ERROR: gcovr is not installed"
-    echo "Install with: pipx install gcovr (recommended) or sudo apt-get install gcovr"
-    exit 1
-fi
-
-# Check gcovr version for markdown support
-GCOVR_VERSION=$($GCOVR --version | head -1 | sed -n 's/.*gcovr \([0-9]*\.[0-9]*\).*/\1/p')
-GCOVR_MAJOR=$(echo "$GCOVR_VERSION" | cut -d. -f1)
-if [[ "$GCOVR_MAJOR" -lt 8 ]] && [[ "$FORMAT" == "all" || "$FORMAT" == "markdown" ]]; then
-    echo "WARNING: gcovr $GCOVR_VERSION detected. Markdown output requires gcovr 8.0+"
-    echo "         Install latest with: pipx install gcovr"
-    if [[ "$FORMAT" == "markdown" ]]; then
+# Check GCC-specific tools (gcovr) — only needed for the GCC coverage path.
+# Clang mode uses llvm-cov/llvm-profdata and generates Markdown directly, so
+# gcovr is not required.
+if [[ "$COMPILER" == "gcc" ]]; then
+    # Check if gcovr is installed - prefer pipx version (8.4+) for markdown support
+    if [[ -x "$HOME/.local/bin/gcovr" ]]; then
+        GCOVR="$HOME/.local/bin/gcovr"
+    elif command -v gcovr &> /dev/null; then
+        GCOVR="gcovr"
+    else
+        echo "ERROR: gcovr is not installed"
+        echo "Install with: pipx install gcovr (recommended) or sudo apt-get install gcovr"
         exit 1
     fi
-    FORMAT="html"
-    echo "         Falling back to HTML only"
+
+    # Check gcovr version for markdown support
+    GCOVR_VERSION=$($GCOVR --version | head -1 | sed -n 's/.*gcovr \([0-9]*\.[0-9]*\).*/\1/p')
+    GCOVR_MAJOR=$(echo "$GCOVR_VERSION" | cut -d. -f1)
+    if [[ "$GCOVR_MAJOR" -lt 8 ]] && [[ "$FORMAT" == "all" || "$FORMAT" == "markdown" ]]; then
+        echo "WARNING: gcovr $GCOVR_VERSION detected. Markdown output requires gcovr 8.0+"
+        echo "         Install latest with: pipx install gcovr"
+        if [[ "$FORMAT" == "markdown" ]]; then
+            exit 1
+        fi
+        FORMAT="html"
+        echo "         Falling back to HTML only"
+        echo ""
+    fi
+
+    echo "Using: $($GCOVR --version | head -1)"
     echo ""
 fi
-
-echo "Using: $($GCOVR --version | head -1)"
-echo ""
 
 # Clean previous build if requested
 if [[ "$CLEAN" == "true" ]]; then
