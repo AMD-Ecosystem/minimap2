@@ -29,13 +29,14 @@ preparing data for the minimap2 aligner.
 | [compare_binary_intermediates.py](#compare_binary_intermediatespy) | Compare per-query FlatBuffers `.bin` intermediate files between two runs |
 | [compare_json_intermediates.py](#compare_json_intermediatespy) | Compare per-query JSON intermediate files (seeds, chains, alignments) between two runs |
 | [test_output_formats.py](#test_output_formatspy) | Validate SAM/PAF output across CPU and GPU modes using samtools and paftools.js |
+| [compare_sam.py](#compare_sampy) | Compare SAM alignment correctness (primary, supplementary set, AS) between a baseline and test run(s) |
 | [coverage.sh](#coveragesh) | Generate code coverage reports (HTML, XML, JSON, Markdown) |
 
 ### Data Utilities
 
 | Script | Purpose |
 |--------|---------|
-| [download_preset_data.py](#download_preset_datapy) | Download GRCh38 reference genome and representative HPRC datasets for each minimap2 preset |
+| [download_preset_data.py](#download_preset_datapy) | Download GRCh38 reference genome and representative real-read datasets for every minimap2 preset (long-read, short-read, splice RNA, assembly) |
 | [subset_queries.py](#subset_queriespy) | Count or extract a subset of reads from a FASTA/FASTQ file |
 
 ### Shared Modules
@@ -815,6 +816,96 @@ Total: 24  Passed: 24  Failed: 0  Time: 414.4s
 
 ---
 
+## compare_sam.py
+
+Compare SAM alignment **correctness** between a baseline run and one or more
+test runs produced from the same reads. Built for oracle-vs-fork verification
+(e.g. upstream minimap2 vs the AMD fork's CPU/GPU modes), but works on any pair
+of SAM files.
+
+Unlike [test_output_formats.py](#test_output_formatspy) (which validates that
+each output is *well-formed*), this script checks that two outputs *agree* on
+where and how each read aligned.
+
+### Prerequisites
+
+- Python 3.6+ (standard library only)
+
+### Usage
+
+```bash
+python3 scripts/compare_sam.py <baseline.sam> <test.sam> [test2.sam ...] [OPTIONS]
+```
+
+### Arguments
+
+| Argument | Default | Description |
+|----------|---------|-------------|
+| `baseline` | — | Baseline/oracle SAM file (required) |
+| `test` | — | One or more test SAM files (required) |
+| `--labels` | file stem | Label per test file; count must match test files |
+| `--as-tol` | `0` | AS score tolerance; diffs within this window are not flagged |
+| `--max-samples` | `5` | Max AS-diff example rows to print per test |
+
+### What it checks (per read)
+
+| Check | Detail |
+|-------|--------|
+| Primary hit | Selected by SAM FLAG (not file order); `rname` + `pos` + `strand` + CIGAR must all match for an exact hit |
+| Unmapped | FLAG `0x4` handled explicitly (both-unmapped vs unmapped-mismatch) |
+| Supplementary/secondary | Full set of non-primary alignments compared (common GPU divergence) |
+| AS score | Difference reported with optional tolerance window and signed delta |
+
+Primary diff categories are mutually exclusive, so each read is counted once:
+`exact` \| `pos-diff` \| `cigar-only-diff` \| `unmapped-mismatch` \| `missing`.
+
+### Exit code
+
+`0` if all test files were found and compared; `1` if any test file was
+missing or the baseline did not exist.
+
+### Memory note
+
+Each SAM is loaded fully into memory (minimap2 output is not sorted by read
+name, so streaming comparison is not possible). Peak RAM is roughly
+proportional to total SAM size; very large all-vs-all (ava) outputs (>10 GB)
+need a machine with comparable free RAM.
+
+### Examples
+
+```bash
+# Single baseline vs test
+python3 scripts/compare_sam.py oracle.sam fork.sam
+
+# One baseline vs several modes, with labels
+python3 scripts/compare_sam.py oracle.sam cpu.sam gpu_chain.sam gpu_both.sam \
+    --labels cpu gpu_chain gpu_both
+
+# Tolerate small AS differences and show more examples
+python3 scripts/compare_sam.py oracle.sam gpu.sam --as-tol 5 --max-samples 10
+```
+
+### Example Output
+
+```
+cpu:
+  Total baseline queries:    51253
+  Exact primary match:       49407 (96.40%)
+  Both unmapped:             1846
+  Position/strand diff:      0
+  CIGAR-only diff:           0
+  Supp/secondary set diff:   0
+
+gpu_align:
+  Exact primary match:       49323 (96.23%)
+  Position/strand diff:      51
+  CIGAR-only diff:           33
+  Supp/secondary set diff:   154
+      <read>: baseline=612032, test=288758 (delta=-323274)
+```
+
+---
+
 ## coverage.sh
 
 Build minimap2 with coverage instrumentation (GCC or Clang) and generate
@@ -882,11 +973,18 @@ Reports are written to `out/coverage[-clang]/build/coverage/`:
 
 ## download_preset_data.py
 
-Download the GRCh38 reference genome and representative HPRC (Human Pangenome
-Reference Consortium) datasets for each minimap2 preset. Downloads the reference
-from NCBI FTP and read datasets from the HPRC S3 bucket, verifies SHA-256
-checksums, and optionally decompresses `.gz` files or converts BAM to FASTQ
+Download the GRCh38 reference genome and one representative real-read dataset for
+every minimap2 preset/flag combination, so each `-x` mode in USAGE.md can be
+exercised end to end. Sources include NCBI (reference), the HPRC S3 bucket
+(long-read + assembly), GIAB (PacBio CLR), the SG-NEx AWS Open Data bucket (ONT
+cDNA / direct-RNA for splice), and ENCODE (short-read RNA-seq for `splice:sr`).
+Verifies SHA-256 checksums where published (SG-NEx/ENCODE have none and are
+skipped), and optionally decompresses `.gz` files or converts BAM to FASTQ
 (requires `samtools`).
+
+> Ground-truth / accuracy inputs (GENCODE annotation, GIAB benchmark VCF,
+> simulated reads) are **not** here — those are fetched by
+> `download_verification_data.py`.
 
 ### Supported Presets & Datasets
 
@@ -897,7 +995,9 @@ checksums, and optionally decompresses `.gz` files or converts BAM to FASTQ
 | `map-pb` | PacBio CLR subreads (RS II) | HG002 | ~370 MB |
 | `map-ont` | Oxford Nanopore reads | NA18565 | ~973 MB |
 | `sr` | Illumina Hi-C paired-end reads (R1 + R2) | HG03098 | ~806 MB + ~920 MB |
+| `splice` | SG-NEx ONT cDNA (plain `splice`) + direct-RNA (`splice -uf -k14`) | A549 / Hct116 | ~102 MB + ~97 MB |
 | `splice:hq` | PacBio IsoSeq/Kinnex FLNC | HG00097 | ~15 GB |
+| `splice:sr` | ENCODE polyA short-read RNA-seq (R1 + R2) | ENCFF336WMA/ENCFF732TMT | ~272 MB + ~276 MB |
 | `asm5` | Assembly FASTA (paternal) | HG00438 | ~834 MB |
 
 ### Prerequisites
@@ -941,6 +1041,12 @@ python3 scripts/download_preset_data.py [OPTIONS]
   splice/
     HG00097.lymph.*.flnc.bam
     HG00097.lymph.*.flnc.fastq                     # BAM→FASTQ via samtools
+  splice-rna/
+    SGNex_A549_directcDNA_replicate3_run1.fastq    # plain `splice` (Decompressed)
+    SGNex_Hct116_directRNA_replicate1_run1.fastq   # `splice -uf -k14` (Decompressed)
+  splice-sr/
+    ENCFF336WMA.fastq                              # `splice:sr` R1 (Decompressed)
+    ENCFF732TMT.fastq                              # `splice:sr` R2 (Decompressed)
   asm/
     HG00438.paternal.f1_assembly_v2_genbank.fa      # Decompressed
 ```

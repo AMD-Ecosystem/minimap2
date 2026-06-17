@@ -369,8 +369,10 @@ def find_binary(root_dir, build_preset):
 
 def run_minimap2(binary, ref, query, threads, outdir, preset=None,
                  intermediates=False, dump_format="FLATBUF", extra_args=None,
-                 monitor_resources=True, gpu_id=0, sample_interval=0.5):
+                 monitor_resources=True, gpu_id=0, sample_interval=0.5,
+                 query2=None):
     """Run minimap2 with --extra-out-dir and optionally --dump-intermediates.
+    If query2 is given, runs paired-end (two mate files).
     Returns resource_summary dict if monitor_resources=True, else None."""
     cmd = [str(binary)]
     if preset:
@@ -382,6 +384,8 @@ def run_minimap2(binary, ref, query, threads, outdir, preset=None,
     if extra_args:
         cmd += extra_args
     cmd += ["-a", str(ref), str(query)]
+    if query2:
+        cmd += [str(query2)]
     outdir_path = Path(outdir)
     outdir_path.mkdir(parents=True, exist_ok=True)
     stdout_file = outdir_path / "minimap2.stdout"
@@ -554,7 +558,8 @@ def print_summary(avg):
 
 
 def generate_intermediates(binary, ref, query, threads, inter_dir, preset,
-                           dump_format, extra_args, compress=False):
+                           dump_format, extra_args, compress=False,
+                           query2=None):
     """Step 2: Generate intermediate dumps (seeds/chains/alignments)."""
     print(f"=== Generating intermediate dump ({dump_format}) ===")
     if (inter_dir / "stats" / "timer_summary.json").exists():
@@ -567,6 +572,7 @@ def generate_intermediates(binary, ref, query, threads, inter_dir, preset,
         binary, ref, query, threads, inter_dir,
         preset=preset, intermediates=True,
         dump_format=dump_format, extra_args=extra_args,
+        query2=query2,
     )
     if compress:
         _compress_intermediates(inter_dir, dump_format)
@@ -647,7 +653,7 @@ def _compress_intermediates(inter_dir, dump_format):
 
 
 def run_timing(binary, ref, query, threads, outdir, n_runs, preset, extra_args,
-               sample_interval=0.5):
+               sample_interval=0.5, query2=None):
     """Steps 3-4: Run timing iterations and compute averaged stats."""
     timing_dir = outdir / "timing_runs"
     timing_dir.mkdir(parents=True, exist_ok=True)
@@ -662,7 +668,7 @@ def run_timing(binary, ref, query, threads, outdir, n_runs, preset, extra_args,
         run_minimap2(
             binary, ref, query, threads, run_dir,
             preset=preset, intermediates=False, extra_args=extra_args,
-            sample_interval=sample_interval,
+            sample_interval=sample_interval, query2=query2,
         )
         print(f"  Run {i}/{n_runs} done")
     print()
@@ -690,6 +696,11 @@ def main():
     )
     parser.add_argument("-r", "--ref", required=True, help="Reference FASTA")
     parser.add_argument("-q", "--query", required=True, help="Query FASTA")
+    parser.add_argument(
+        "--query2", default=None,
+        help="Second mate FASTQ for paired-end mapping (e.g. sr R2). "
+             "When set, minimap2 runs paired-end: -a ref query query2.",
+    )
     parser.add_argument(
         "-n", "--runs", type=int, default=5,
         help="Number of timing runs (default: 5)",
@@ -770,17 +781,17 @@ def main():
         generate_intermediates(
             binary, args.ref, args.query, args.threads, inter_dir,
             args.preset, args.dump_format, extra_mm2_args,
-            compress=args.compress,
+            compress=args.compress, query2=args.query2,
         )
 
-    # ── Steps 3-4: Timing runs + averaging ─────────────────────────────────
+    # ── Steps 3-4: Timing runs + averaging ────────────────────────
     timing_dir = None
     avg_path = None
     if args.runs > 0:
         timing_dir, avg_path = run_timing(
             binary, args.ref, args.query, args.threads, outdir,
             args.runs, args.preset, extra_mm2_args,
-            sample_interval=args.sample_interval,
+            sample_interval=args.sample_interval, query2=args.query2,
         )
     else:
         print("=== Skipping timing runs (--runs 0) ===")

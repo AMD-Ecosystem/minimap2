@@ -219,6 +219,7 @@ def run_mode(
     gpu_cfg: Optional[str],
     extra_mm2_args: List[str],
     gpu_id: Optional[int] = None,
+    query2: Optional[str] = None,
 ) -> Optional[dict]:
     """Invoke generate_benchmark_data.py for a single mode, return avg JSON."""
     mode_dir = outdir / mode.name
@@ -240,6 +241,8 @@ def run_mode(
         "-t", str(mode.threads),
         "-o", str(mode_dir),
     ]
+    if query2:
+        cmd += ["--query2", query2]
     if preset:
         cmd += ["-p", preset]
     if skip_build:
@@ -418,6 +421,10 @@ EXAMPLES:
     parser.add_argument("-r", "--ref", required=True, help="Reference FASTA")
     parser.add_argument("-q", "--query", required=True, help="Query FASTA/FASTQ")
     parser.add_argument(
+        "--query2", default=None,
+        help="Second mate FASTQ for paired-end mapping (e.g. sr R2).",
+    )
+    parser.add_argument(
         "-n", "--runs", type=int, default=5,
         help="Number of timing runs per mode (default: 5; 0 to skip timing)",
     )
@@ -556,6 +563,7 @@ def run_all_modes(selected_modes: List[Mode], args, outdir: Path,
                 gpu_cfg=args.gpu_cfg,
                 extra_mm2_args=extra_mm2_args,
                 gpu_id=gpu_id,
+                query2=args.query2,
             )
             results[mode.name] = avg
         except Exception as e:
