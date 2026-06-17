@@ -824,8 +824,8 @@ code coverage reports in multiple formats.
 
 | Toolchain | Requirements |
 |-----------|-------------|
-| GCC (default) | `gcc`, `gcov`, `gcovr` >= 8.0 |
-| Clang | `clang`, `llvm-cov`, `llvm-profdata`, `lcov_cobertura` |
+| Clang (default) | ROCm `clang`, `llvm-cov`/`llvm-profdata` (>= 19, to match the ROCm Clang profile format), `lcov_cobertura` |
+| GCC | `gcc`, `gcov`, `gcovr` >= 8.0 |
 
 ### Usage
 
@@ -840,7 +840,7 @@ code coverage reports in multiple formats.
 | `--clean` | off | Remove previous build before generating coverage |
 | `--skip-build` | off | Skip build and test, only regenerate reports |
 | `--format` | `all` | Output format: `all`, `html`, `xml`, `json`, `markdown` |
-| `--compiler` | `gcc` | Compiler toolchain: `gcc` or `clang` |
+| `--compiler` | `clang` | Compiler toolchain: `gcc` or `clang` |
 | `--verbose` | off | Show verbose output |
 
 ### Output
@@ -858,11 +858,11 @@ Reports are written to `out/coverage[-clang]/build/coverage/`:
 ### Examples
 
 ```bash
-# GCC: full build + all reports
+# Clang (default): full build + all reports, includes host-side GPU code
 ./scripts/coverage.sh
 
-# Clang toolchain
-./scripts/coverage.sh --compiler clang
+# GCC toolchain (CPU-only)
+./scripts/coverage.sh --compiler gcc
 
 # Clean rebuild + reports
 ./scripts/coverage.sh --clean
@@ -870,11 +870,13 @@ Reports are written to `out/coverage[-clang]/build/coverage/`:
 # Regenerate reports only (skip build)
 ./scripts/coverage.sh --skip-build
 
-# HTML report only with Clang
-./scripts/coverage.sh --format html --compiler clang
+# HTML report only with GCC
+./scripts/coverage.sh --format html --compiler gcc
 ```
 
-> **Note:** GPU code (`.cu` files) is excluded — HIP/ROCm does not support gcov/llvm-cov.
+> **Note:** Clang (default) includes host-side GPU/HIP code; device kernel code is
+> not instrumented (ROCm provides no device-side profile runtime). GCC is CPU-only
+> — gcov cannot instrument HIP/ROCm output.
 
 ---
 
