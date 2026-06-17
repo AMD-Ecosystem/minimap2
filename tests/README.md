@@ -173,13 +173,13 @@ ctest --test-dir out/amd-default/build -R "Kalloc" --output-on-failure
 Use the automated coverage script:
 
 ```bash
-# GCC/gcov coverage (default)
+# Clang/llvm-cov coverage (default, includes host-side GPU code)
 ./scripts/coverage.sh
 ./scripts/coverage.sh --clean              # Clean rebuild
 
-# Clang/llvm-cov coverage
-./scripts/coverage.sh --compiler clang
-./scripts/coverage.sh --compiler clang --clean
+# GCC/gcov coverage (CPU-only)
+./scripts/coverage.sh --compiler gcc
+./scripts/coverage.sh --compiler gcc --clean
 
 # Generate specific format only
 ./scripts/coverage.sh --format html
