@@ -136,15 +136,30 @@ elseif(DEBUG_MODE STREQUAL "verbose")
 endif()
 
 # Code Coverage
+# LLVM/Clang path supports GPU=AMD: HIP sources are instrumented on the HOST
+# compilation pass only (via -Xarch_host). The device (amdgcn) pass is left
+# uninstrumented because ROCm ships no device-side profile runtime — the bulk
+# of the GPU source files is host-side orchestration code that runs on the CPU.
+# GCC path stays CPU-only (GPU=NONE): GCC's gcov cannot consume the .gcno files
+# that ROCm clang emits for HIP sources.
 if(ENABLE_COVERAGE)
-    # Check if using LLVM/Clang coverage or GCC coverage
     if(COVERAGE_TYPE STREQUAL "LLVM" OR CMAKE_C_COMPILER_ID MATCHES "Clang")
-        # Clang/LLVM coverage flags
-        add_compile_options(-g -O0 -fprofile-instr-generate -fcoverage-mapping)
+        # Non-HIP (C/C++) sources: instrument normally.
+        add_compile_options(
+            $<$<NOT:$<COMPILE_LANGUAGE:HIP>>:-g>
+            $<$<NOT:$<COMPILE_LANGUAGE:HIP>>:-O0>
+            $<$<NOT:$<COMPILE_LANGUAGE:HIP>>:-fprofile-instr-generate>
+            $<$<NOT:$<COMPILE_LANGUAGE:HIP>>:-fcoverage-mapping>
+        )
+        # HIP sources: instrument the host pass only; the amdgcn device pass has
+        # no profile runtime (would fail with undefined __llvm_profile_* symbols).
+        add_compile_options(
+            "$<$<COMPILE_LANGUAGE:HIP>:SHELL:-g -O0 -Xarch_host -fprofile-instr-generate -Xarch_host -fcoverage-mapping>"
+        )
         add_link_options(-fprofile-instr-generate)
-        message(STATUS "Code coverage enabled (LLVM/Clang)")
+        message(STATUS "Code coverage enabled (LLVM/Clang, GPU host code instrumented)")
     else()
-        # GCC coverage flags
+        # GCC coverage flags (CPU-only build)
         add_compile_options(-g -O0 --coverage -fprofile-arcs -ftest-coverage)
         add_link_options(--coverage)
         message(STATUS "Code coverage enabled (GCC/gcov)")
@@ -252,6 +267,35 @@ if(DEBUG_MODE STREQUAL "verbose")
     set(GPU_FLAGS "${GPU_FLAGS} ${GPU_TEST_FLAGS}")
 endif()
 
+# =============================================================================
+# Helper: detect flatc version from its --version output
+# Both v2.x (apt/Ubuntu) and v25.x (FetchContent/latest) share identical
+# flag syntax (--cpp, --python, -o PATH). Version detection is used for
+# logging and future-proofing only.
+# =============================================================================
+function(detect_flatc_version FLATC_EXECUTABLE_PATH FLATC_VERSION_OUT)
+    execute_process(
+        COMMAND ${FLATC_EXECUTABLE_PATH} --version
+        OUTPUT_VARIABLE FLATC_VERSION_STR
+        ERROR_VARIABLE  FLATC_VERSION_ERR
+        RESULT_VARIABLE FLATC_VERSION_RESULT
+    )
+    if(NOT FLATC_VERSION_RESULT EQUAL 0)
+        message(WARNING "Could not detect flatc version: ${FLATC_VERSION_ERR}")
+        set(${FLATC_VERSION_OUT} "unknown" PARENT_SCOPE)
+        return()
+    endif()
+    # Parse "flatc version X.Y.Z" or bare "X.Y.Z"
+    string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" FLATC_VERSION_MATCH "${FLATC_VERSION_STR}")
+    if(FLATC_VERSION_MATCH)
+        set(${FLATC_VERSION_OUT} "${FLATC_VERSION_MATCH}" PARENT_SCOPE)
+        message(STATUS "FlatBuffers flatc version detected: ${FLATC_VERSION_MATCH}")
+    else()
+        message(WARNING "Could not parse flatc version from: ${FLATC_VERSION_STR}")
+        set(${FLATC_VERSION_OUT} "unknown" PARENT_SCOPE)
+    endif()
+endfunction()
+
 find_package(FlatBuffers QUIET)
 if(NOT FlatBuffers_FOUND)
     message(STATUS "System FlatBuffers not found — fetching via FetchContent")
@@ -271,9 +315,11 @@ if(NOT FlatBuffers_FOUND)
         add_library(flatbuffers::flatbuffers ALIAS flatbuffers)
     endif()
     set(FLATC_TARGET flatc)
+    set(FLATC_VERSION "25.12.19")
 else()
     find_program(FLATC_EXECUTABLE flatc REQUIRED)
     set(FLATC_TARGET)
+    detect_flatc_version(${FLATC_EXECUTABLE} FLATC_VERSION)
 endif()
 
 # Generate C++ and Python bindings from FlatBuffers schema at build time.
@@ -288,30 +334,31 @@ file(MAKE_DIRECTORY ${FLATBUF_CPP_OUT})
 file(MAKE_DIRECTORY ${FLATBUF_PY_OUT})
 
 if(FLATC_TARGET)
-    # FetchContent: use the built flatc target
+    # FetchContent: generate at build time (flatc is a build target)
     add_custom_command(
         OUTPUT  ${FLATBUF_CPP_HEADER}
         COMMAND flatc --cpp -o ${FLATBUF_CPP_OUT} ${FLATBUF_SCHEMA}
         DEPENDS ${FLATBUF_SCHEMA} flatc
-        COMMENT "Generating FlatBuffers C++ header"
+        COMMENT "Generating FlatBuffers C++ header (v${FLATC_VERSION})"
     )
     add_custom_command(
-        OUTPUT  ${FLATBUF_PY_OUT}/mm2/dump/QueryDump.py
+        OUTPUT  ${FLATBUF_PY_INIT2}
         COMMAND flatc --python -o ${FLATBUF_PY_OUT} ${FLATBUF_SCHEMA}
         COMMAND ${CMAKE_COMMAND} -E touch ${FLATBUF_PY_INIT1}
         COMMAND ${CMAKE_COMMAND} -E touch ${FLATBUF_PY_INIT2}
         DEPENDS ${FLATBUF_SCHEMA} flatc
-        COMMENT "Generating FlatBuffers Python bindings"
+        COMMENT "Generating FlatBuffers Python bindings (v${FLATC_VERSION})"
     )
 else()
-    # System flatc: run at configure time (original behavior)
+    # System flatc: run at configure time
+    message(STATUS "Generating FlatBuffers with system flatc v${FLATC_VERSION}")
     execute_process(
         COMMAND ${FLATC_EXECUTABLE} --cpp -o ${FLATBUF_CPP_OUT} ${FLATBUF_SCHEMA}
         RESULT_VARIABLE FLATC_CPP_RESULT
         ERROR_VARIABLE  FLATC_CPP_ERROR
     )
     if(NOT FLATC_CPP_RESULT EQUAL 0)
-        message(FATAL_ERROR "flatc --cpp failed: ${FLATC_CPP_ERROR}")
+        message(FATAL_ERROR "flatc --cpp failed (v${FLATC_VERSION}): ${FLATC_CPP_ERROR}")
     endif()
     execute_process(
         COMMAND ${FLATC_EXECUTABLE} --python -o ${FLATBUF_PY_OUT} ${FLATBUF_SCHEMA}
@@ -319,18 +366,17 @@ else()
         ERROR_VARIABLE  FLATC_PY_ERROR
     )
     if(NOT FLATC_PY_RESULT EQUAL 0)
-        message(FATAL_ERROR "flatc --python failed: ${FLATC_PY_ERROR}")
+        message(FATAL_ERROR "flatc --python failed (v${FLATC_VERSION}): ${FLATC_PY_ERROR}")
     endif()
-    file(WRITE "${FLATBUF_PY_INIT1}" "")
-    file(WRITE "${FLATBUF_PY_INIT2}" "")
 endif()
 
 add_custom_target(flatbuf_generated
-    DEPENDS ${FLATBUF_CPP_HEADER} ${FLATBUF_PY_OUT}/mm2/dump/QueryDump.py
+    DEPENDS ${FLATBUF_CPP_HEADER} ${FLATBUF_PY_INIT2}
 )
 
 message(STATUS "FlatBuffers: C++ header -> ${FLATBUF_CPP_HEADER}")
 message(STATUS "FlatBuffers: Python -> ${FLATBUF_PY_OUT}/mm2/dump/")
+message(STATUS "FlatBuffers: Version ${FLATC_VERSION}")
 
 # ============================================================================
 # Component Libraries (Static Libraries)

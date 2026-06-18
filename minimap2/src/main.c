@@ -585,9 +585,9 @@ int main(int argc, char* argv[])
 	}
 	// Dump system is initialized after mapctx creation (see below)
 
-	// GPU operations require single-threaded mode due to lack of thread-safe state management.
-	// The GPU implementations use global state that assumes single-threaded access.
-	// Multi-threaded access causes race conditions and crashes.
+	// GPU operations are thread-safe: per-thread trbufs + a worker pool sized by
+	// the GPU's XCC topology (2 workers/XCC, min 8). --gpu-chain-workers overrides
+	// the auto count; use -t N normally alongside --gpu-chain / --gpu-align.
 #if defined(MM_ENABLE_HIP)
 	if ((opt.flag & MM_F_GPU_CHAIN) && !max_chain_skip_user_set) {
 		// Keep legacy GPU-chaining behavior while preserving CPU parity when GPU is not requested.
@@ -674,12 +674,12 @@ int main(int argc, char* argv[])
 		help_out("    --version    show version number");
 #if defined(MM_ENABLE_HIP)
 		help_out("  GPU Acceleration:");
-		help_out("    --gpu-chain        use GPU for chaining (forces -t 1)");
+		help_out("    --gpu-chain        use GPU for chaining (compatible with -t N; default workers auto-sized by GPU)");
 		help_out("    --gpu-align        use GPU for alignment");
 		help_out("    --gpu-cfg FILE     GPU configuration JSON file (optional; overrides auto-detected defaults) []");
 		help_out("    --gpu-flush-threshold INT  accumulated tasks before GPU flush; 0 = auto-detect [0]");
 		help_out("    --gpu-batch-max-align INT  max alignments per GPU batch; 0 = auto-detect [0]");
-		help_out("    --gpu-chain-workers INT    number of GPU chain workers; 0 = auto-detect [0]");
+		help_out("    --gpu-chain-workers INT    number of GPU chain workers; 0 = auto-detect (2/XCC, min 8) [0]");
 		help_out("    --gpu-batch-max-mem NUM    GPU memory limit per accumulator for alignment batching; 0 = auto-detect [0]");
 		help_out("    --gpu-accum-pool-size INT  shared accumulator pool size; 0 = auto-detect [0]");
 #endif

@@ -34,13 +34,14 @@
 #   --clean       Remove previous build before generating coverage
 #   --skip-build  Skip build and test, only regenerate reports
 #   --format FMT  Output format: all, html, xml, json, markdown (default: all)
-#   --compiler CC Use gcc or clang for coverage (default: gcc)
+#   --compiler CC Use gcc or clang for coverage (default: clang)
 #   --verbose     Show verbose output
 #   -h, --help    Show this help message
 #
 # Prerequisites:
-#   GCC toolchain:   gcc, gcov, gcovr >= 8.0 (pipx install gcovr)
-#   Clang toolchain: clang, llvm-cov, llvm-profdata, lcov_cobertura
+#   Clang toolchain (default): ROCm clang, llvm-cov/llvm-profdata (>= 19, to match
+#                              the ROCm Clang profile format), lcov_cobertura
+#   GCC toolchain:             gcc, gcov, gcovr >= 8.0 (pipx install gcovr)
 #
 # Output directory: out/coverage[-clang]/build/coverage/
 #   html/index.html  - Interactive HTML with annotated source
@@ -51,8 +52,9 @@
 #
 # Key behaviors:
 #   - Selects CMake preset coverage-gcc or coverage-clang automatically
-#   - Excludes GPU (.cu) files: HIP/ROCm lacks gcov/llvm-cov support
-#   - Verifies minimum gcovr/llvm-cov version before proceeding
+#   - Clang (default): includes host-side GPU (.cu/.cpp) code; device kernels excluded
+#   - GCC: CPU-only, excludes GPU files (gcov cannot instrument HIP/ROCm output)
+#   - Clang uses llvm-cov/llvm-profdata only; GCC uses gcovr (>= 8.0 for markdown)
 #   - Clang: merges .profraw files via llvm-profdata before reporting
 #   - Falls back gracefully if optional report formats fail
 
@@ -62,7 +64,7 @@ set -e
 CLEAN=false
 SKIP_BUILD=false
 FORMAT="all"
-COMPILER="gcc"
+COMPILER="clang"
 VERBOSE=false
 
 # Parse arguments
@@ -78,13 +80,13 @@ OPTIONS
   --clean         Remove previous build before generating coverage
   --skip-build    Skip build and test, only regenerate reports
   --format FMT    Output format: all, html, xml, json, markdown (default: all)
-  --compiler CC   Compiler toolchain: gcc or clang (default: gcc)
+  --compiler CC   Compiler toolchain: gcc or clang (default: clang)
   --verbose       Show verbose output
   -h, --help      Show this help message
 
 COMPILER TOOLCHAINS
-  gcc    gcov/gcovr toolchain (default)
-  clang  llvm-cov/llvm-profdata toolchain
+  clang  llvm-cov/llvm-profdata toolchain (default; includes host-side GPU code)
+  gcc    gcov/gcovr toolchain (CPU-only)
 
 OUTPUT FILES (in out/coverage[-clang]/build/coverage/)
   html/index.html   Interactive HTML report with source annotations
@@ -94,18 +96,19 @@ OUTPUT FILES (in out/coverage[-clang]/build/coverage/)
   coverage.lcov     LCOV tracefile (Clang only, intermediate for XML)
 
 REQUIREMENTS
-  GCC:   gcc, gcov, gcovr >= 8.0 (pipx install gcovr)
-  Clang: clang, llvm-cov, llvm-profdata, lcov_cobertura (pipx install lcov_cobertura)
+  Clang (default): ROCm clang, llvm-cov/llvm-profdata (>= 19), lcov_cobertura (pipx install lcov_cobertura)
+  GCC:             gcc, gcov, gcovr >= 8.0 (pipx install gcovr)
 
 EXAMPLES
-  coverage.sh                              # GCC: full build + all reports
-  coverage.sh --compiler clang             # Clang: full build + all reports
+  coverage.sh                              # Clang: full build + all reports (CPU + GPU host code)
+  coverage.sh --compiler gcc               # GCC: CPU-only full build + all reports
   coverage.sh --clean                      # Clean rebuild + reports
   coverage.sh --skip-build                 # Regenerate reports only
   coverage.sh --format html                # HTML report only
-  coverage.sh --format xml --compiler clang  # Cobertura XML with Clang
+  coverage.sh --format xml --compiler gcc  # Cobertura XML with GCC
 
-NOTE: GPU code (.cu files) is excluded - HIP/ROCm doesn't support gcov/llvm-cov.
+NOTE: Clang (default) includes host-side GPU code; device kernels are not
+      instrumented. GCC is CPU-only (gcov cannot instrument HIP/ROCm output).
 EOF
             exit 0
             ;;
@@ -190,9 +193,28 @@ check_command ctest "Install with: sudo apt-get install cmake"
 # Check Clang-specific tools
 if [[ "$COMPILER" == "clang" ]]; then
     check_command clang "Install with: sudo apt-get install clang"
-    check_command llvm-profdata "Install with: sudo apt-get install llvm"
-    check_command llvm-cov "Install with: sudo apt-get install llvm"
-    
+
+    # The coverage-clang preset builds with the ROCm Clang toolchain (so the
+    # host-side pass of GPU/HIP sources is instrumented in the same profile
+    # format as the rest of the code). ROCm Clang emits a newer raw-profile
+    # version than the system llvm-18 tools can read, so prefer the newest
+    # available versioned llvm-profdata/llvm-cov.
+    pick_llvm_tool() {
+        local base="$1" c
+        for c in "${base}-22" "${base}-21" "${base}-20" "${base}-19" "$base"; do
+            if command -v "$c" &> /dev/null; then echo "$c"; return 0; fi
+        done
+        return 1
+    }
+    LLVM_PROFDATA="$(pick_llvm_tool llvm-profdata)"
+    LLVM_COV="$(pick_llvm_tool llvm-cov)"
+    if [[ -z "$LLVM_PROFDATA" || -z "$LLVM_COV" ]]; then
+        echo "ERROR: llvm-profdata/llvm-cov not found"
+        echo "Install a recent LLVM (e.g. sudo apt-get install llvm-20) to match the ROCm Clang profile format"
+        exit 1
+    fi
+    echo "Using LLVM coverage tools: ${LLVM_PROFDATA}, ${LLVM_COV}"
+
     # Check for lcov_cobertura (for XML output)
     if [[ -x "$HOME/.local/bin/lcov_cobertura" ]]; then
         LCOV_COBERTURA="$HOME/.local/bin/lcov_cobertura"
@@ -208,33 +230,38 @@ if [[ "$COMPILER" == "clang" ]]; then
     fi
 fi
 
-# Check if gcovr is installed - prefer pipx version (8.4+) for markdown support
-if [[ -x "$HOME/.local/bin/gcovr" ]]; then
-    GCOVR="$HOME/.local/bin/gcovr"
-elif command -v gcovr &> /dev/null; then
-    GCOVR="gcovr"
-else
-    echo "ERROR: gcovr is not installed"
-    echo "Install with: pipx install gcovr (recommended) or sudo apt-get install gcovr"
-    exit 1
-fi
-
-# Check gcovr version for markdown support
-GCOVR_VERSION=$($GCOVR --version | head -1 | sed -n 's/.*gcovr \([0-9]*\.[0-9]*\).*/\1/p')
-GCOVR_MAJOR=$(echo "$GCOVR_VERSION" | cut -d. -f1)
-if [[ "$GCOVR_MAJOR" -lt 8 ]] && [[ "$FORMAT" == "all" || "$FORMAT" == "markdown" ]]; then
-    echo "WARNING: gcovr $GCOVR_VERSION detected. Markdown output requires gcovr 8.0+"
-    echo "         Install latest with: pipx install gcovr"
-    if [[ "$FORMAT" == "markdown" ]]; then
+# Check GCC-specific tools (gcovr) — only needed for the GCC coverage path.
+# Clang mode uses llvm-cov/llvm-profdata and generates Markdown directly, so
+# gcovr is not required.
+if [[ "$COMPILER" == "gcc" ]]; then
+    # Check if gcovr is installed - prefer pipx version (8.4+) for markdown support
+    if [[ -x "$HOME/.local/bin/gcovr" ]]; then
+        GCOVR="$HOME/.local/bin/gcovr"
+    elif command -v gcovr &> /dev/null; then
+        GCOVR="gcovr"
+    else
+        echo "ERROR: gcovr is not installed"
+        echo "Install with: pipx install gcovr (recommended) or sudo apt-get install gcovr"
         exit 1
     fi
-    FORMAT="html"
-    echo "         Falling back to HTML only"
+
+    # Check gcovr version for markdown support
+    GCOVR_VERSION=$($GCOVR --version | head -1 | sed -n 's/.*gcovr \([0-9]*\.[0-9]*\).*/\1/p')
+    GCOVR_MAJOR=$(echo "$GCOVR_VERSION" | cut -d. -f1)
+    if [[ "$GCOVR_MAJOR" -lt 8 ]] && [[ "$FORMAT" == "all" || "$FORMAT" == "markdown" ]]; then
+        echo "WARNING: gcovr $GCOVR_VERSION detected. Markdown output requires gcovr 8.0+"
+        echo "         Install latest with: pipx install gcovr"
+        if [[ "$FORMAT" == "markdown" ]]; then
+            exit 1
+        fi
+        FORMAT="html"
+        echo "         Falling back to HTML only"
+        echo ""
+    fi
+
+    echo "Using: $($GCOVR --version | head -1)"
     echo ""
 fi
-
-echo "Using: $($GCOVR --version | head -1)"
-echo ""
 
 # Clean previous build if requested
 if [[ "$CLEAN" == "true" ]]; then
@@ -280,7 +307,7 @@ if [[ "$SKIP_BUILD" == "false" ]]; then
             exit 1
         fi
         echo "    Found profile files: $(echo "$PROFRAW_FILES" | wc -l) files"
-        llvm-profdata merge -sparse ${BUILD_DIR}/coverage/*.profraw -o ${BUILD_DIR}/coverage/coverage.profdata
+        ${LLVM_PROFDATA} merge -sparse ${BUILD_DIR}/coverage/*.profraw -o ${BUILD_DIR}/coverage/coverage.profdata
     fi
 else
     echo "==> Skipping build and tests (--skip-build)"
@@ -310,12 +337,34 @@ if [[ "$COMPILER" == "clang" ]]; then
     
     PROFDATA="${COVERAGE_DIR}/coverage.profdata"
     TEST_BINARY="tests/core/test_core"
-    
-    # Find all instrumented binaries
+
+    # Files to exclude from the report: unit tests and third-party/vendored code
+    # under external/ (spdlog, simde, ittapi, cJSON, googletest) and FetchContent
+    # dependencies under _deps/ (flatbuffers). Only first-party minimap2 sources
+    # should appear in coverage.
+    IGNORE_REGEX='tests/|external/|googletest|googlemock|_deps'
+
+    # llvm-cov needs every instrumented binary/shared library passed as -object
+    # (unlike gcovr, which reads .gcda files from the build tree). Most of the
+    # mapping code lives in libminimap2.so, so it must be included or the report
+    # collapses to just the few statically-linked translation units.
     BINARIES=(-object "${TEST_BINARY}")
-    if [[ -f "minimap2" ]]; then
-        BINARIES+=(-object "minimap2")
+    # GPU test binary (built with GPU=AMD) exercises the host-side pass of the
+    # instrumented HIP sources.
+    if [[ -f "tests/gpu/test_gpu" ]]; then
+        BINARIES+=(-object "tests/gpu/test_gpu")
     fi
+    # Shared library holding the bulk of the instrumented pipeline code.
+    for so in $(find . -name 'libminimap2.so' 2>/dev/null); do
+        BINARIES+=(-object "$so")
+    done
+    # Main executable (lives under bin/ with CMake presets).
+    for exe in "bin/minimap2" "minimap2"; do
+        if [[ -f "$exe" ]]; then
+            BINARIES+=(-object "$exe")
+            break
+        fi
+    done
     
     # Helper function to generate Markdown from llvm-cov report
     generate_markdown_from_llvm_cov() {
@@ -384,7 +433,7 @@ EOF
         cat >> "$output_file" << EOF
 
 ---
-*Coverage data generated by llvm-cov. GPU code (.cu files) is not included.*
+*Coverage data generated by llvm-cov. Includes host-side GPU/HIP code; device kernel code is not instrumented.*
 EOF
     }
     
@@ -394,28 +443,28 @@ EOF
             echo "    Generating HTML, XML, JSON, and Markdown reports..."
             
             # HTML via llvm-cov
-            llvm-cov show "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
+            ${LLVM_COV} show "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
                 -format=html -output-dir="${COVERAGE_DIR}/html" \
-                -ignore-filename-regex='tests/|cJSON/|googletest|_deps' \
+                -ignore-filename-regex="${IGNORE_REGEX}" \
                 ${VERBOSE:+--show-line-counts-or-regions}
             
             # JSON via llvm-cov (native llvm-cov format)
-            llvm-cov export "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
-                -ignore-filename-regex='tests/|cJSON/|googletest|_deps' \
+            ${LLVM_COV} export "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
+                -ignore-filename-regex="${IGNORE_REGEX}" \
                 > "${COVERAGE_DIR}/coverage.json"
             
             # XML (Cobertura) via llvm-cov lcov export + lcov_cobertura
             if [[ -n "$LCOV_COBERTURA" ]]; then
-                llvm-cov export "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
+                ${LLVM_COV} export "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
                     -format=lcov \
-                    -ignore-filename-regex='tests/|cJSON/|googletest|_deps' \
+                    -ignore-filename-regex="${IGNORE_REGEX}" \
                     > "${COVERAGE_DIR}/coverage.lcov"
                 $LCOV_COBERTURA "${COVERAGE_DIR}/coverage.lcov" -o "${COVERAGE_DIR}/coverage.xml"
             fi
             
             # Generate text report for parsing
-            llvm-cov report "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
-                -ignore-filename-regex='tests/|cJSON/|googletest|_deps' \
+            ${LLVM_COV} report "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
+                -ignore-filename-regex="${IGNORE_REGEX}" \
                 > "${COVERAGE_DIR}/coverage_report.txt"
             
             # Generate Markdown from llvm-cov report
@@ -427,34 +476,34 @@ EOF
             ;;
         html)
             echo "    Generating HTML report..."
-            llvm-cov show "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
+            ${LLVM_COV} show "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
                 -format=html -output-dir="${COVERAGE_DIR}/html" \
-                -ignore-filename-regex='tests/|cJSON/|googletest|_deps'
-            llvm-cov report "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
-                -ignore-filename-regex='tests/|cJSON/|googletest|_deps'
+                -ignore-filename-regex="${IGNORE_REGEX}"
+            ${LLVM_COV} report "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
+                -ignore-filename-regex="${IGNORE_REGEX}"
             ;;
         xml)
             echo "    Generating XML (Cobertura) report..."
-            llvm-cov export "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
+            ${LLVM_COV} export "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
                 -format=lcov \
-                -ignore-filename-regex='tests/|cJSON/|googletest|_deps' \
+                -ignore-filename-regex="${IGNORE_REGEX}" \
                 > "${COVERAGE_DIR}/coverage.lcov"
             $LCOV_COBERTURA "${COVERAGE_DIR}/coverage.lcov" -o "${COVERAGE_DIR}/coverage.xml"
-            llvm-cov report "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
-                -ignore-filename-regex='tests/|cJSON/|googletest|_deps'
+            ${LLVM_COV} report "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
+                -ignore-filename-regex="${IGNORE_REGEX}"
             ;;
         json)
             echo "    Generating JSON report (llvm-cov format)..."
-            llvm-cov export "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
-                -ignore-filename-regex='tests/|cJSON/|googletest|_deps' \
+            ${LLVM_COV} export "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
+                -ignore-filename-regex="${IGNORE_REGEX}" \
                 > "${COVERAGE_DIR}/coverage.json"
-            llvm-cov report "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
-                -ignore-filename-regex='tests/|cJSON/|googletest|_deps'
+            ${LLVM_COV} report "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
+                -ignore-filename-regex="${IGNORE_REGEX}"
             ;;
         markdown)
             echo "    Generating Markdown report..."
-            llvm-cov report "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
-                -ignore-filename-regex='tests/|cJSON/|googletest|_deps' \
+            ${LLVM_COV} report "${BINARIES[@]}" -instr-profile="${PROFDATA}" \
+                -ignore-filename-regex="${IGNORE_REGEX}" \
                 > "${COVERAGE_DIR}/coverage_report.txt"
             generate_markdown_from_llvm_cov "${COVERAGE_DIR}/coverage_report.txt" "${COVERAGE_DIR}/coverage.md"
             cat "${COVERAGE_DIR}/coverage_report.txt"
@@ -472,7 +521,7 @@ else
         --filter "${PROJECT_ROOT}/.*\\.[ch]$"
         --filter "${PROJECT_ROOT}/gpu/.*\\.h$"
         --exclude "${PROJECT_ROOT}/tests/.*"
-        --exclude "${PROJECT_ROOT}/cJSON/.*"
+        --exclude "${PROJECT_ROOT}/external/.*"
         --exclude ".*/googletest.*"
         --exclude ".*/googlemock.*"
         --exclude ".*/_deps/.*"
@@ -563,7 +612,13 @@ if [[ "$FORMAT" == "all" || "$FORMAT" == "markdown" ]]; then
 fi
 
 echo ""
-echo "Note: GPU code (.cu files) is excluded - HIP/ROCm does not support gcov/llvm-cov."
+if [[ "$COMPILER" == "clang" ]]; then
+    echo "Note: Host-side GPU/HIP code is included. Device kernel code is not"
+    echo "      instrumented (ROCm provides no device-side profile runtime)."
+else
+    echo "Note: GPU code (.cu files) is excluded - GCC gcov cannot instrument HIP."
+    echo "      Use --compiler clang for host-side GPU coverage."
+fi
 echo ""
 echo "To view HTML report:"
 echo "  • Open in browser: file://$(realpath ${COVERAGE_PATH}/html/index.html 2>/dev/null || echo "${COVERAGE_PATH}/html/index.html")"
