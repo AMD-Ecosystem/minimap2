@@ -589,7 +589,14 @@ int main(int argc, char* argv[])
 	// the GPU's XCC topology (2 workers/XCC, min 8). --gpu-chain-workers overrides
 	// the auto count; use -t N normally alongside --gpu-chain / --gpu-align.
 #if defined(MM_ENABLE_HIP)
-	if ((opt.flag & MM_F_GPU_CHAIN) && !max_chain_skip_user_set) {
+	if ((opt.flag & MM_F_GPU_CHAIN) && (opt.flag & MM_F_RMQ)) {
+		// RMQ chaining (asm5/asm10/asm20 presets, or --rmq) has no GPU kernel;
+		// the per-read chain dispatch already falls back to CPU mg_lchain_rmq.
+		// Do NOT force max_chain_skip = INT32_MAX here (that is a GPU-DP-only
+		// tweak); leaving it at the preset default keeps the CPU RMQ fallback
+		// bit-identical to plain CPU mode / upstream.
+		mm_log_warn("GPU chaining is not supported with RMQ chaining (asm5/asm10/asm20 or --rmq); chaining runs on the CPU. Output matches CPU mode; --gpu-chain has no effect here.");
+	} else if ((opt.flag & MM_F_GPU_CHAIN) && !max_chain_skip_user_set) {
 		// Keep legacy GPU-chaining behavior while preserving CPU parity when GPU is not requested.
 		opt.max_chain_skip = INT32_MAX;
 	}
