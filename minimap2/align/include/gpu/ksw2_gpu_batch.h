@@ -98,6 +98,21 @@ int ksw_extd2_gpu_batch_add(gpu_batch_t* batch,
     ksw_extz_t* ez);
 
 /**
+ * Test whether a single alignment can ever fit the batch's VRAM budget.
+ *
+ * A task whose estimated device memory exceeds the per-batch budget can never
+ * be flushed on the GPU (the device alloc would OOM), so the caller should run
+ * it on the CPU directly instead of adding it to the batch. Returns 1 if the
+ * task fits the budget, 0 if it is too large (or batch is NULL).
+ *
+ * @param batch      Batch handle
+ * @param qlen,tlen  Query / target lengths
+ * @param w          Band width (<0 = full)
+ * @param flag       KSW_EZ_* flags (affects CIGAR buffer sizing)
+ */
+int ksw_extd2_gpu_task_fits(gpu_batch_t* batch, int qlen, int tlen, int w, int flag);
+
+/**
  * Flush (execute) all pending alignments in the batch
  *
  * After this call, all ksw_extz_t structures passed to batch_add will

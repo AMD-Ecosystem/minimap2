@@ -563,12 +563,38 @@ int align_batch_execute(const mm_mapopt_t* opt, gpu_batch_t* gpu_batch, align_ba
 {
 	int n_tasks = batch->n_tasks;
 
-	int done = gpu_try_range(gpu_batch, batch, 0, n_tasks);
-	if (done < n_tasks) {
-		mm_log_warn("[GPU align] GPU batch failed at task {}, "
-			    "falling back to CPU for {} tasks",
-		    done, n_tasks - done);
-		align_batch_cpu_fallback_range(opt, batch, done, n_tasks);
+	/* Route tasks in order. An alignment whose traceback matrix can never fit
+	 * the GPU batch's VRAM budget (e.g. whole-assembly asm5 contigs, whose `p`
+	 * buffer is tens of GB) must NOT be added to the GPU batch: the device
+	 * grow() would OOM, and under concurrency the recovery path can corrupt the
+	 * heap. Run those on the CPU directly, and GPU-batch the runs in between. */
+	int i = 0;
+	while (i < n_tasks) {
+		align_task_t* t = &batch->tasks[i];
+		if (!ksw_extd2_gpu_task_fits(gpu_batch, t->qlen, t->tlen, t->w, t->flag)) {
+			mm_log_warn("[GPU align] alignment too large for GPU VRAM budget "
+				    "(qlen={}, tlen={}); falling back to CPU for this task",
+			    t->qlen, t->tlen);
+			align_batch_cpu_fallback_range(opt, batch, i, i + 1);
+			i++;
+			continue;
+		}
+		/* Gather a maximal run of GPU-eligible tasks. */
+		int j = i;
+		while (j < n_tasks) {
+			align_task_t* tj = &batch->tasks[j];
+			if (!ksw_extd2_gpu_task_fits(gpu_batch, tj->qlen, tj->tlen, tj->w, tj->flag))
+				break;
+			j++;
+		}
+		int done = gpu_try_range(gpu_batch, batch, i, j);
+		if (done < j) {
+			mm_log_warn("[GPU align] GPU batch failed at task {}, "
+				    "falling back to CPU for {} tasks",
+			    done, j - done);
+			align_batch_cpu_fallback_range(opt, batch, done, j);
+		}
+		i = j;
 	}
 
 	return n_tasks;

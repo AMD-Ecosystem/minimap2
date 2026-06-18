@@ -344,6 +344,14 @@ int ksw_extd2_gpu_batch_add(gpu_batch_t* batch,
 	return flushed ? 1 : 0;
 }
 
+int ksw_extd2_gpu_task_fits(gpu_batch_t* batch, int qlen, int tlen, int w, int flag)
+{
+	if (!batch || qlen <= 0 || tlen <= 0)
+		return 0;
+	size_t task_mem = estimate_alignment_memory(qlen, tlen, w, flag);
+	return task_mem <= batch->avail_mem ? 1 : 0;
+}
+
 int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 {
 	if (!batch || batch->tasks.empty()) {
