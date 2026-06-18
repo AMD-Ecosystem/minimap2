@@ -639,7 +639,8 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 		}
 #endif
 
-		hipMemcpyAsync(batch->cigar_off_d.get(), batch->cigar_offsets.data(), (num_align + 1) * sizeof(uint32_t), hipMemcpyHostToDevice, stream);
+		if (!HIP_OK(hipMemcpyAsync(batch->cigar_off_d.get(), batch->cigar_offsets.data(), (num_align + 1) * sizeof(uint32_t), hipMemcpyHostToDevice, stream)))
+			FAIL_FLUSH();
 
 		{
 			int bt_threads = 256;
@@ -659,21 +660,21 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 				FAIL_FLUSH();
 		}
 
-		/* Post-kernel D2H copies are intentionally unwrapped: if the kernel
-		 * or any prior async op failed, these enqueue calls will also fail,
-		 * and hipStreamSynchronize below will surface the first error. */
-		hipMemcpyAsync(ez_v, batch->ez_d.get(), num_align * sizeof(ksw_extz_t), hipMemcpyDeviceToHost, stream);
+		if (!HIP_OK(hipMemcpyAsync(ez_v, batch->ez_d.get(), num_align * sizeof(ksw_extz_t), hipMemcpyDeviceToHost, stream)))
+			FAIL_FLUSH();
 
 		batch->n_cigar_host.resize(num_align);
 		batch->reach_end_host.resize(num_align);
 
-		hipMemcpyAsync(batch->n_cigar_host.data(), batch->n_cigar_d.get(), num_align * sizeof(int), hipMemcpyDeviceToHost, stream);
-		hipMemcpyAsync(batch->reach_end_host.data(), batch->reach_end_d.get(), num_align * sizeof(int), hipMemcpyDeviceToHost, stream);
-
-		batch->cigar_host.grow(total_cigar_buf);
-		if (!batch->cigar_host.get())
+		if (!HIP_OK(hipMemcpyAsync(batch->n_cigar_host.data(), batch->n_cigar_d.get(), num_align * sizeof(int), hipMemcpyDeviceToHost, stream)))
 			FAIL_FLUSH();
-		hipMemcpyAsync(batch->cigar_host.get(), batch->cigar_buf_d.get(), total_cigar_buf * sizeof(uint32_t), hipMemcpyDeviceToHost, stream);
+		if (!HIP_OK(hipMemcpyAsync(batch->reach_end_host.data(), batch->reach_end_d.get(), num_align * sizeof(int), hipMemcpyDeviceToHost, stream)))
+			FAIL_FLUSH();
+
+		if (!HIP_OK(batch->cigar_host.grow(total_cigar_buf)) || !batch->cigar_host.get())
+			FAIL_FLUSH();
+		if (!HIP_OK(hipMemcpyAsync(batch->cigar_host.get(), batch->cigar_buf_d.get(), total_cigar_buf * sizeof(uint32_t), hipMemcpyDeviceToHost, stream)))
+			FAIL_FLUSH();
 
 		if (!HIP_OK(hipStreamSynchronize(stream)))
 			FAIL_FLUSH();
@@ -708,7 +709,8 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 		}
 
 	} else {
-		hipMemcpyAsync(ez_v, batch->ez_d.get(), num_align * sizeof(ksw_extz_t), hipMemcpyDeviceToHost, stream);
+		if (!HIP_OK(hipMemcpyAsync(ez_v, batch->ez_d.get(), num_align * sizeof(ksw_extz_t), hipMemcpyDeviceToHost, stream)))
+			FAIL_FLUSH();
 		if (!HIP_OK(hipStreamSynchronize(stream)))
 			FAIL_FLUSH();
 		for (uint32_t i = 0; i < num_align; i++) {

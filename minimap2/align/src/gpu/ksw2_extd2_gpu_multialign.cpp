@@ -579,7 +579,7 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 
 		} else if (!(flag & KSW_EZ_RIGHT)) { /* gap left-alignment */
 
-			int row_offset = ((r * n_col_) << 4) - st; // Fixed: was >>4, should be <<4 (multiply by 16, not divide)
+			int64_t row_offset = (((int64_t)r * n_col_) << 4) - st; // signed 64-bit: offset may be negative and r*n_col_*16 overflows int
 
 			for (int t = st; t <= en; t += SEGMENT_SIZE) {
 
@@ -750,7 +750,7 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 
 		} else { /* gap right-alignment */
 
-			int row_offset = ((r * n_col_) << 4) - st; // Fixed: was >>4, should be <<4 (multiply by 16, not divide)
+			int64_t row_offset = (((int64_t)r * n_col_) << 4) - st; // signed 64-bit: offset may be negative and r*n_col_*16 overflows int
 
 			for (int t = st; t <= en; t += SEGMENT_SIZE) {
 
