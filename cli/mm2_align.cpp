@@ -443,7 +443,7 @@ int main(int argc, char* argv[])
 	if (use_gpu) {
 		device_list = mm_gpu_create_device_list(NULL, 0);
 		if (device_list.empty()) {
-			mm_log_error("No GPU devices found for GPU alignment");
+			mm_log_error("No GPU devices found for accelerated alignment");
 			return 1;
 		}
 
