@@ -77,7 +77,7 @@ static inline bool hip_check_impl(hipError_t err, const char* file, int line, co
 	if (err == hipSuccess) return true;
 	mm_logger_t* _lg = mm_tl_logger();
 	_lg->log_warn(_lg, file, line, function,
-	    mm_log_format("[GPU Batch] HIP error {}: {}", (int)err, hipGetErrorString(err)));
+	    fmt::format("[GPU Batch] HIP error {}: {}", (int)err, hipGetErrorString(err)).c_str());
 	return false;
 }
 

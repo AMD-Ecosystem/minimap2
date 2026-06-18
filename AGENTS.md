@@ -95,8 +95,8 @@ ctest --test-dir out/amd-default/build -j$(nproc) --output-on-failure
     test/MT-human.fa test/MT-orang.fa > out_chain.paf
 
 # Code coverage report
-./scripts/coverage.sh               # GCC
-./scripts/coverage.sh --compiler clang   # Clang
+./scripts/coverage.sh               # Clang (default, includes host-side GPU code)
+./scripts/coverage.sh --compiler gcc   # GCC (CPU-only)
 ```
 
 ## Regenerating Test Data

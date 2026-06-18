@@ -80,22 +80,22 @@
     {
       "name": "coverage",
       "displayName": "Code Coverage (GCC)",
-      "description": "Build with GCC code coverage support (gcov)",
+      "description": "Build with GCC code coverage support (gcov, CPU-only — GPU device code coverage requires ROCm-specific tooling)",
       "inherits": "default",
       "cacheVariables": {
         "BUILD_TESTING": "ON",
         "ENABLE_COVERAGE": "ON",
-        "GPU": "AMD"
+        "GPU": "NONE"
       }
     },
     {
       "name": "coverage-clang",
       "displayName": "Code Coverage (Clang)",
-      "description": "Build with Clang code coverage support (llvm-cov)",
+      "description": "Build with Clang code coverage support (llvm-cov). Uses the ROCm Clang toolchain for host and GPU/HIP host-side code so all profile data shares one format; device kernel code is not instrumented (no ROCm device profile runtime).",
       "inherits": "default",
       "cacheVariables": {
-        "CMAKE_C_COMPILER": "clang",
-        "CMAKE_CXX_COMPILER": "clang++",
+        "CMAKE_C_COMPILER": "/opt/rocm/llvm/bin/clang",
+        "CMAKE_CXX_COMPILER": "/opt/rocm/llvm/bin/clang++",
         "BUILD_TESTING": "ON",
         "ENABLE_COVERAGE": "ON",
         "COVERAGE_TYPE": "LLVM",
@@ -186,6 +186,18 @@
         "CMAKE_BUILD_TYPE": "Release",
         "GPU": "AMD",
         "GPUARCH": "gfx950"
+      }
+    },
+    {
+      "name": "gfx1100",
+      "displayName": "gfx1100 Architecture",
+      "description": "Build for gfx1100 architecture (Radeon RX 7900XTX/7900XT, RDNA 3)",
+      "inherits": "default",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "BUILD_TESTING": "ON",
+        "GPU": "AMD",
+        "GPUARCH": "gfx1100"
       }
     },
     {
@@ -359,6 +371,11 @@
     {
       "name": "release-gfx950",
       "configurePreset": "release-gfx950",
+      "jobs": 0
+    },
+    {
+      "name": "gfx1100",
+      "configurePreset": "gfx1100",
       "jobs": 0
     },
     {

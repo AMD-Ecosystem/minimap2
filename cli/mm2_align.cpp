@@ -203,6 +203,7 @@ static void print_usage(const char* prog)
 	mm_log("  --gpu-flush-threshold INT  accumulated tasks before GPU flush [8192]");
 	mm_log("  --gpu-batch-max-align INT  max alignments per GPU batch [16384]");
 	mm_log("  --gpu-batch-max-mem NUM    GPU memory limit for batching [4G]");
+	mm_log("  --gpu-accum-pool-size INT  shared accumulator pool size [0=auto]");
 #endif
 	mm_log("\nOther options:");
 	mm_log("  -V                  Show version");
@@ -226,6 +227,7 @@ int main(int argc, char* argv[])
 	int gpu_flush_threshold = 0;
 	int gpu_batch_max_align = 0;
 	int64_t gpu_batch_max_mem = 0;
+	int gpu_accum_pool_size = 0;
 #endif
 
 	// Parse long options
@@ -235,6 +237,7 @@ int main(int argc, char* argv[])
 	    {"gpu-flush-threshold", required_argument, 0, 1},
 	    {"gpu-batch-max-align", required_argument, 0, 2},
 	    {"gpu-batch-max-mem", required_argument, 0, 3},
+	    {"gpu-accum-pool-size", required_argument, 0, 4},
 #endif
 	    {"version", no_argument, 0, 'V'},
 	    {0, 0, 0, 0}};
@@ -273,6 +276,10 @@ int main(int argc, char* argv[])
 			else if (*s == 'K' || *s == 'k')
 				x *= 1e3;
 			gpu_batch_max_mem = (int64_t)(x + .499);
+			continue;
+		}
+		if (c == 4) {
+			gpu_accum_pool_size = atoi(optarg);
 			continue;
 		}
 #endif
@@ -419,6 +426,7 @@ int main(int argc, char* argv[])
 		if (gpu_flush_threshold > 0) ctx.opt.gpu_flush_threshold = gpu_flush_threshold;
 		if (gpu_batch_max_align > 0) ctx.opt.gpu_batch_max_align = gpu_batch_max_align;
 		if (gpu_batch_max_mem > 0) ctx.opt.gpu_batch_max_mem = gpu_batch_max_mem;
+		if (gpu_accum_pool_size > 0) ctx.opt.gpu_accum_pool_size = gpu_accum_pool_size;
 		mm_log_info("GPU alignment enabled");
 	}
 #endif

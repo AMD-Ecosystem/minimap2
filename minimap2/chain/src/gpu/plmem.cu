@@ -987,15 +987,27 @@ void plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 		    : n_threads;
 		n_workers = n_from_dev < n_from_host ? n_from_dev : n_from_host;
 		if (n_workers > n_threads) n_workers = n_threads;
-		if (n_workers > 8) n_workers = 8;
+		// Cap workers by XCD/XCC topology: target ~2 workers per compute
+		// die (XCC). MI300X has 8 XCCs -> 16. Floored at 8 so single-die
+		// parts (RDNA) and the no-attribute fallback keep the historical
+		// cap. Empirically (map-ont, MI300X) 2/XCC is the knee: 16 workers
+		// beat the old flat cap of 8 by 6-13% on gpu_chain and gpu_both,
+		// while >2/XCC (24, 32) regressed from GPU-queue contention.
+		int n_xcc = 0;
+		if (hipDeviceGetAttribute(&n_xcc, hipDeviceAttributeNumberOfXccs, 0) != hipSuccess || n_xcc < 1)
+			n_xcc = 4; // fallback -> worker_cap 8 (legacy behavior)
+		int worker_cap = 2 * n_xcc;
+		if (worker_cap < 8) worker_cap = 8;
+		if (n_workers > worker_cap) n_workers = worker_cap;
 		if (n_workers < 1) n_workers = 1;
 		mm_log_debug("[gpu] auto workers: optimal_n={:.1f}M, "
 			     "per_worker_dev={:.2f} GB, per_worker_host={:.2f} GB, "
-			     "n_from_dev={}, n_from_host={} → n_workers={}",
+			     "n_from_dev={}, n_from_host={}, n_xcc={}, "
+			     "worker_cap={} → n_workers={}",
 		    (double)optimal_n / 1e6,
 		    (double)per_worker_dev / OneG,
 		    (double)per_worker_host / OneG,
-		    n_from_dev, n_from_host, n_workers);
+		    n_from_dev, n_from_host, n_xcc, worker_cap, n_workers);
 	}
 	if (n_workers > n_threads) n_workers = n_threads;
 
@@ -1010,6 +1022,38 @@ void plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 	    &long_seg_buffer_size);
 	plmem_config_stream(ctx, &max_range_grid, &max_num_cut, max_anchors_stream,
 	    max_read_local, min_anchors_local);
+
+	// If the user explicitly set --gpu-chain-workers N, validate that the
+	// requested worker count fits in available VRAM before allocating.  The
+	// auto path already enforces this; the override path intentionally skips
+	// it so expert users can exceed the conservative auto estimate — but we
+	// still need to catch values that would actually OOM, and give an
+	// actionable error rather than a mid-run crash or silent segfault.
+	//
+	// Note: max_anchors_stream is derived with the current n_workers already
+	// baked in (plmem_derive_batch_from_config divides the budget by n_workers),
+	// so per_worker_bytes × n_workers would cancel.  Instead, estimate using
+	// the compute-optimal batch size at n_workers=1 as the per-worker ceiling —
+	// this is what each worker would allocate if unconstrained by VRAM.
+	if (n_gpu_workers > 0) {
+		size_t optimal_n_1w = plmem_compute_optimal_anchors(
+		    ctx->device_prop.multiProcessorCount,
+		    ctx->range_config.anchor_per_block);
+		float dev_cost = plmem_dev_cost_per_anchor(ctx);
+		size_t per_worker_ceil = (size_t)(optimal_n_1w * dev_cost);
+		size_t total_needed = per_worker_ceil * (size_t)n_workers;
+		if (total_needed > gpu_free_mem) {
+			mm_log_error("[gpu] --gpu-chain-workers {} requires ~{:.2f} GB device "
+			             "memory (≤{:.2f} GB/worker × {} workers) but only {:.2f} GB "
+			             "is free. Lower --gpu-chain-workers or use 0 for auto-detect.",
+			    n_workers,
+			    (double)total_needed / OneG,
+			    (double)per_worker_ceil / OneG,
+			    n_workers,
+			    (double)gpu_free_mem / OneG);
+			exit(EXIT_FAILURE);
+		}
+	}
 
 	ctx->n_workers = n_workers;
 
