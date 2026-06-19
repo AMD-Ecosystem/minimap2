@@ -36,8 +36,11 @@ option(BUILD_PYTHON_ONLY "Build only Python module (skip shared lib and executab
 option(ENABLE_COVERAGE "Enable code coverage" OFF)
 option(ENABLE_ASAN "Enable AddressSanitizer" OFF)
 option(ENABLE_TSAN "Enable ThreadSanitizer" OFF)
+option(ENABLE_UBSAN "Enable UndefinedBehaviorSanitizer (host code)" OFF)
+option(MM_ENABLE_WARNINGS "Enable an extended compiler warning set (narrowing/overflow checks)" OFF)
 option(ENABLE_PROFILING "Enable profiling instrumentation (ITT/NVTX/ROCTX)" OFF)
 option(ENABLE_TRACE "Enable trace logging with timing" OFF)
+option(MM_ENABLE_CLANG_TIDY "Run clang-tidy on first-party C++/HIP sources during the build (requires clang-tidy on PATH)" OFF)
 option(MM_DEBUG_SEED_VERBOSE "Enable verbose debug output for mm_map_seed" OFF)
 option(MM_DEBUG_CHAIN_VERBOSE "Enable verbose debug output for mm_map_chain" OFF)
 option(MM_DEBUG_ALIGN_VERBOSE "Enable verbose debug output for mm_map_align" OFF)
@@ -70,6 +73,30 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 # Set C++ standard
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# clang-tidy integration (opt-in; default OFF so normal builds are unaffected).
+# When ON, CMake runs clang-tidy on every first-party C++ translation unit using
+# the repo-root .clang-tidy config. hipcc is clang-based, so the checks also
+# cover HIP device code under minimap2/**/gpu/. Applied to CXX only — the C
+# translation units are left untouched.
+if(MM_ENABLE_CLANG_TIDY)
+    find_program(MM_CLANG_TIDY_EXE NAMES clang-tidy
+        HINTS /opt/rocm/llvm/bin /opt/rocm/bin)
+    if(MM_CLANG_TIDY_EXE)
+        # The -extra-arg flags make clang-tidy tolerant of the hipcc/clang
+        # compile flags it re-parses each TU with (HIP offload flags etc. it
+        # would otherwise report as unknown/unused), and pin the C++ standard.
+        set(CMAKE_CXX_CLANG_TIDY
+            "${MM_CLANG_TIDY_EXE}"
+            "-extra-arg=-Wno-unknown-warning-option"
+            "-extra-arg=-Wno-ignored-optimization-argument"
+            "-extra-arg=-Wno-unused-command-line-argument"
+            "-extra-arg=-std=c++${CMAKE_CXX_STANDARD}")
+        message(STATUS "clang-tidy enabled: ${MM_CLANG_TIDY_EXE}")
+    else()
+        message(WARNING "MM_ENABLE_CLANG_TIDY=ON but clang-tidy was not found on PATH; skipping")
+    endif()
+endif()
 
 # Base definitions
 add_compile_definitions(HAVE_KALLOC)
@@ -175,6 +202,33 @@ endif()
 if(ENABLE_TSAN)
     add_compile_options(-fsanitize=thread)
     add_link_options(-fsanitize=thread)
+endif()
+
+# UndefinedBehaviorSanitizer — host code only. The amdgcn device pass has no
+# UBSan runtime, so HIP device compilation is excluded (same pattern as the
+# coverage block). This keeps ENABLE_UBSAN usable on GPU builds to catch
+# host-side integer-overflow / UB in the CPU pipeline at runtime.
+if(ENABLE_UBSAN)
+    add_compile_options(
+        $<$<NOT:$<COMPILE_LANGUAGE:HIP>>:-fsanitize=undefined>
+        $<$<NOT:$<COMPILE_LANGUAGE:HIP>>:-fno-omit-frame-pointer>
+        "$<$<COMPILE_LANGUAGE:HIP>:SHELL:-Xarch_host -fsanitize=undefined>"
+    )
+    add_link_options(-fsanitize=undefined)
+    message(STATUS "UndefinedBehaviorSanitizer enabled (host code)")
+endif()
+
+# Extended compiler warnings (opt-in; default OFF). -Wall/-Wextra are portable;
+# the precise narrowing/overflow warnings — the class behind the GA-4 32-bit
+# index bug (a 32-bit value multiplied into a >2 GB device buffer) — are
+# Clang-only, so they are gated on an all-Clang toolchain. Warnings only, never
+# errors, so the build is unaffected during incremental adoption.
+if(MM_ENABLE_WARNINGS)
+    add_compile_options(-Wall -Wextra)
+    if(CMAKE_C_COMPILER_ID MATCHES "Clang" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        add_compile_options(-Wshorten-64-to-32 -Wimplicit-int-conversion -Wfloat-conversion)
+    endif()
+    message(STATUS "Extended compiler warnings enabled")
 endif()
 
 # Find required packages
