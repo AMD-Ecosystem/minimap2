@@ -162,6 +162,7 @@ static ko_longopt_t long_options[] = {
     {"gpu-flush-threshold", ko_required_argument, 605},
     {"gpu-batch-max-align", ko_required_argument, 606},
     {"gpu-batch-max-mem", ko_required_argument, 607},
+    {"gpu-batch-max-mem-cap", ko_required_argument, 611},
     {"gpu-chain-workers", ko_required_argument, 609},
     {"gpu-accum-pool-size", ko_required_argument, 610},
 #endif
@@ -562,6 +563,8 @@ int main(int argc, char* argv[])
 			opt.gpu_batch_max_align = atoi(o.arg);
 		} else if (c == 607) {
 			opt.gpu_batch_max_mem = mm_parse_num(o.arg);
+		} else if (c == 611) {
+			opt.gpu_batch_max_mem_cap = mm_parse_num(o.arg);
 		} else if (c == 609) {
 			opt.gpu_chain_workers = atoi(o.arg);
 		} else if (c == 610) {
@@ -688,6 +691,7 @@ int main(int argc, char* argv[])
 		help_out("    --gpu-batch-max-align INT  max alignments per GPU batch; 0 = auto-detect [0]");
 		help_out("    --gpu-chain-workers INT    number of GPU chain workers; 0 = auto-detect (2/XCC, min 8) [0]");
 		help_out("    --gpu-batch-max-mem NUM    GPU memory limit per accumulator for alignment batching; 0 = auto-detect [0]");
+		help_out("    --gpu-batch-max-mem-cap NUM  hard cap on auto-derived per-accumulator GPU budget; 0 = compile-time default (4G) [0]");
 		help_out("    --gpu-accum-pool-size INT  shared accumulator pool size; 0 = auto-detect [0]");
 #endif
 		help_out("  Preset:");

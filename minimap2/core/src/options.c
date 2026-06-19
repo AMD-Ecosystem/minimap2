@@ -114,6 +114,7 @@ void mm_mapopt_init(mm_mapopt_t* opt)
 	opt->gpu_flush_threshold = 0;
 	opt->gpu_batch_max_align = 0;
 	opt->gpu_batch_max_mem = 0;
+	opt->gpu_batch_max_mem_cap = 0;
 }
 
 void mm_mapopt_max_intron_len(mm_mapopt_t* opt, int max_intron_len)

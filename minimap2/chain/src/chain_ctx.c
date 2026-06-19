@@ -97,8 +97,11 @@ mm_gpu_chain_ctx_t* mm_gpu_chain_ctx_create(const mm_mapopt_t* opt, int n_thread
 				int64_t budget = (int64_t)(free_vram * MM_GPU_VRAM_UTIL_FRAC / n_threads);
 				if (budget < MM_GPU_VRAM_BUDGET_FLOOR)
 					budget = MM_GPU_VRAM_BUDGET_FLOOR;
-				if (budget > MM_GPU_BATCH_MAX_MEM_CAP)
-					budget = MM_GPU_BATCH_MAX_MEM_CAP;
+				int64_t mem_cap = opt->gpu_batch_max_mem_cap > 0
+				    ? opt->gpu_batch_max_mem_cap
+				    : MM_GPU_BATCH_MAX_MEM_CAP;
+				if (budget > mem_cap)
+					budget = mem_cap;
 				align_per_thread = (size_t)budget;
 			} else {
 				align_per_thread = (size_t)MM_GPU_VRAM_BUDGET_FLOOR;

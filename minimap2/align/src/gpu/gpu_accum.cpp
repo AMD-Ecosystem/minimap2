@@ -24,6 +24,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <atomic>
 #include "gpu/align_batch_priv.h"
 #include "align_internal.h"
 #include "misc.h"
@@ -572,9 +573,16 @@ int align_batch_execute(const mm_mapopt_t* opt, gpu_batch_t* gpu_batch, align_ba
 	while (i < n_tasks) {
 		align_task_t* t = &batch->tasks[i];
 		if (!ksw_extd2_gpu_task_fits(gpu_batch, t->qlen, t->tlen, t->w, t->flag)) {
+			static std::atomic<bool> cap_hinted{false};
+			bool first_hint = !cap_hinted.exchange(true);
 			mm_log_warn("[GPU align] alignment too large for GPU VRAM budget "
-				    "(qlen={}, tlen={}); falling back to CPU for this task",
-			    t->qlen, t->tlen);
+				    "(qlen={}, tlen={}); falling back to CPU for this task{}",
+			    t->qlen, t->tlen,
+			    first_hint
+				? " -- raise the per-thread GPU budget cap with "
+				  "--gpu-batch-max-mem-cap (e.g. --gpu-batch-max-mem-cap 16G, "
+				  "or lower the thread count) to keep larger alignments on the GPU"
+				: "");
 			align_batch_cpu_fallback_range(opt, batch, i, i + 1);
 			i++;
 			continue;
