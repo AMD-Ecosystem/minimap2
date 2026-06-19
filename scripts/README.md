@@ -30,6 +30,7 @@ preparing data for the minimap2 aligner.
 | [compare_json_intermediates.py](#compare_json_intermediatespy) | Compare per-query JSON intermediate files (seeds, chains, alignments) between two runs |
 | [test_output_formats.py](#test_output_formatspy) | Validate SAM/PAF output across CPU and GPU modes using samtools and paftools.js |
 | [compare_sam.py](#compare_sampy) | Compare SAM alignment correctness (primary, supplementary set, AS) between a baseline and test run(s) |
+| [run_accuracy_eval.py](#run_accuracy_evalpy) | Ground-truth accuracy floor: `mapeval` (simulated ONT/HiFi/PacBio/short reads) + `junceval` (splice vs GENCODE) across one or more minimap2 builds |
 | [coverage.sh](#coveragesh) | Generate code coverage reports (HTML, XML, JSON, Markdown) |
 
 ### Data Utilities
@@ -968,6 +969,145 @@ Reports are written to `out/coverage[-clang]/build/coverage/`:
 > **Note:** Clang (default) includes host-side GPU/HIP code; device kernel code is
 > not instrumented (ROCm provides no device-side profile runtime). GCC is CPU-only
 > — gcov cannot instrument HIP/ROCm output.
+
+---
+
+## run_accuracy_eval.py
+
+Measures an **absolute accuracy floor** (truth-based, not just cross-version
+agreement) for **one or more** minimap2 builds across execution modes. Builds are
+passed generically as `--binary NAME=PATH[=MODES]`, so the script makes no
+assumption about which build is the "reference" — any labelled build can be the
+baseline (it survives a future upstream merge). Two evaluations, both scored with
+`misc/paftools.js`:
+
+- **mapeval** — simulate reads from a chosen reference region, map them back to the
+  **full** reference, and score the fraction of wrong mappings (truth coordinates
+  ride in the read names). Long reads (`map-ont`, `map-hifi`, `map-pb`) use
+  `pbsim3` + `paftools.js pbsim2fq`; short reads (`sr`) use `mason2` +
+  `paftools.js mason2fq`.
+- **junceval** — map real RNA reads with `-ax splice -uf` and score predicted
+  splice junctions against a GENCODE GTF (`paftools.js junceval`).
+
+The summary prints both the aggregate err% and a **per-mapQ accuracy floor** table
+(cumulative err% at mapQ ≥ 60/30/10/1/0) — the aggregate is dominated by
+deliberately-ambiguous low-mapQ reads, so the high-confidence bands are where a
+real regression shows. It also prints a **GPU↔CPU primary divergence** table
+(each GPU mode vs the same build's cpu mode: pos/strand, CIGAR-only, and mapQ
+differences at the primary locus) so GPU-vs-CPU divergence is reported alongside
+the accuracy numbers. Supplementary/secondary-set and AS differences are
+additional — use [compare_sam.py](#compare_sampy) for the full SAM-level diff.
+
+Simulated reads and per-mode SAMs are **cached** (reuse unless `--force`). Sim
+filenames encode their parameters (depth / read count), and SAMs auto-invalidate
+when the binary or reads are newer, so swapping in a rebuilt binary transparently
+re-maps.
+
+### Prerequisites
+
+- `k8` + `misc/paftools.js` (scoring), `samtools` (region extraction/indexing).
+- `pbsim3` with `ERRHMM-*.model` files (long-read mapeval).
+- `mason2` (`mason_simulator`) for short-read mapeval — the `sr` point is skipped
+  if it is not on `PATH` (dwgsim read names are **not** parsed by `mapeval`).
+- A local reference FASTA + `.fai` on fast storage.
+- junceval only: a GENCODE annotation GTF + real RNA reads.
+
+See [Getting the data](#getting-the-data-for-run_accuracy_evalpy) below.
+
+### Usage
+
+```bash
+python3 scripts/run_accuracy_eval.py --ref REF.fa --binary NAME=PATH[=MODES] [options]
+```
+
+### Key arguments
+
+| Argument | Description |
+|----------|-------------|
+| `--ref` | Reference FASTA (**required**; mapping target + simulation source) |
+| `--binary` | `NAME=PATH[=MODES]`, **repeatable**. NAME is a free-form label; optional `=MODES` (comma-separated subset of `cpu,gpu_chain,gpu_align,gpu_both`) overrides `--modes` for that build. A cpu-only reference build is `NAME=PATH=cpu`. |
+| `--modes` | Default modes per build unless overridden (default: `cpu gpu_chain gpu_align`) |
+| `--eval` | `mapeval`, `junceval`, or both (default: both) |
+| `--sim-region` | Contigs to simulate from for mapeval (default: `chr21,chr22`) |
+| `--sim-models` | Subset of `map-ont,map-hifi,map-pb,sr` (default: all four) |
+| `--sim-depth` | pbsim3 simulated depth (default: `10`) |
+| `--sr-num-reads` / `--sr-read-length` | mason2 fragment pairs / read length (default: `2000000` / `150`) |
+| `--pbsim-data` | Dir with `ERRHMM-*.model` files (default: `~/.local/src/pbsim3/data`) |
+| `--gpu-cfg` | GPU config JSON for GPU chain modes (default: none — built-in defaults) |
+| `--junc-subset` | Map only the first N RNA reads for junceval (default: `100000`) |
+| `--splice-reads` / `--gtf` | RNA reads / GENCODE GTF (required when `--eval junceval`) |
+| `--workdir` | Output dir for sims/SAMs (default: `accuracy_eval`) |
+| `--force` | Regenerate sims/SAMs even if present |
+
+### Examples
+
+```bash
+# One build, all sim points, default modes (per-mapQ floor printed)
+python3 scripts/run_accuracy_eval.py --ref ref.fa \
+  --binary dev=out/release-gfx942/build/bin/minimap2 --eval mapeval
+
+# Two builds: a cpu-only reference vs a GPU dev build
+python3 scripts/run_accuracy_eval.py --ref ref.fa \
+  --binary v2.31=/path/to/upstream/minimap2=cpu \
+  --binary dev=out/release-gfx942/build/bin/minimap2 \
+  --eval mapeval --modes cpu gpu_chain gpu_align \
+  --sim-models map-ont,map-hifi,map-pb,sr -t 32
+
+# junceval only, first 100k cDNA reads
+python3 scripts/run_accuracy_eval.py --ref ref.fa \
+  --binary dev=out/release-gfx942/build/bin/minimap2 \
+  --eval junceval --junc-subset 100000 \
+  --splice-reads reads.fastq --gtf gencode.v46.annotation.gtf
+```
+
+A correct build yields **cpu err% identical across versions**, with GPU modes
+within statistical noise (tie/chain ordering). See
+[`docs/V2.31_VERIFICATION_REPORT.md`](../docs/V2.31_VERIFICATION_REPORT.md) for
+measured results.
+
+### Getting the data for run_accuracy_eval.py
+
+All inputs are local files / user-space tools (no root required).
+
+**Reference FASTA** (GRCh38) — download once and index:
+
+```bash
+python3 scripts/download_preset_data.py        # fetches GRCh38 ref.fa
+samtools faidx ref.fa                           # build ref.fa.fai
+```
+
+**k8 + paftools.js** — `paftools.js` ships in `misc/`; install the `k8`
+JavaScript shell on `PATH` from its release page
+([attractivechaos/k8](https://github.com/attractivechaos/k8/releases)) — download
+the prebuilt binary for your platform and symlink it as `~/.local/bin/k8`.
+
+**pbsim3 + ERRHMM models** (long-read mapeval) — build pbsim3 and point
+`--pbsim-data` at its `data/` dir (contains `ERRHMM-ONT`, `ERRHMM-ONT-HQ`,
+`ERRHMM-RSII`, ...):
+
+```bash
+git clone https://github.com/yukiteruono/pbsim3 ~/.local/src/pbsim3
+cd ~/.local/src/pbsim3 && ./configure && make
+ln -sf $PWD/src/pbsim ~/.local/bin/pbsim3
+# models are in ~/.local/src/pbsim3/data  (the --pbsim-data default)
+```
+
+**mason2** (short-read mapeval) — no upstream prebuilt binary tarball exists;
+extract the Debian `seqan-apps` package into `~/.local` (no root):
+
+```bash
+url=http://ftp.debian.org/debian/pool/main/s/seqan2/seqan-apps_2.4.0+dfsg-15_amd64.deb
+curl -fL -o /tmp/seqan-apps.deb "$url"
+dpkg-deb -x /tmp/seqan-apps.deb /tmp/seqan-extract
+mkdir -p ~/.local/src/seqan-apps ~/.local/bin
+cp -a /tmp/seqan-extract/usr/lib/seqan/bin/mason_* ~/.local/src/seqan-apps/
+for b in ~/.local/src/seqan-apps/mason_*; do ln -sf "$b" ~/.local/bin/; done
+mason_simulator --version    # verify
+```
+
+**junceval inputs** (GENCODE GTF + RNA reads) — fetch via
+`download_verification_data.py` (GENCODE annotation + SG-NEx RNA reads), then
+pass them with `--gtf` / `--splice-reads`.
 
 ---
 
