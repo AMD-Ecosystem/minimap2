@@ -82,7 +82,7 @@ typedef struct {
 typedef struct {
 	align_task_t* tasks;
 	int n_tasks;
-	int max_tasks;
+	int64_t max_tasks;
 	uint8_t* seq_buf;
 	size_t seq_buf_size;
 	size_t seq_buf_used;
@@ -107,7 +107,7 @@ typedef struct {
 } read_align_ctx_t;
 
 /* Batch management */
-align_batch_t* align_batch_init(void* km, int max_tasks);
+align_batch_t* align_batch_init(void* km, int64_t max_tasks);
 void align_batch_reset(align_batch_t* batch);
 void align_batch_destroy(void* km, align_batch_t* batch);
 int align_batch_execute(const mm_mapopt_t* opt, gpu_batch_t* gpu_batch, align_batch_t* batch);

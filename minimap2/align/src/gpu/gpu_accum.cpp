@@ -242,7 +242,7 @@ void mm_gpu_accum_flush(gpu_align_accum_t* accum, mm_stage_timer_t* t_align, con
 	read_align_ctx_t* ctxs = accum->ctxs;
 	gpu_batch_t* gpu_batch = accum->gpu_batch;
 
-	int total_regs_est = 0;
+	int64_t total_regs_est = 0;
 	for (r = 0; r < n_ctxs; r++)
 		total_regs_est += ctxs[r].n_regs0;
 	align_batch_t* batch = align_batch_init(km, total_regs_est * 4 + 256);
@@ -486,13 +486,13 @@ void mm_gpu_accum_destroy(gpu_align_accum_t* accum)
 
 #define ALIGN_BATCH_MAX_TASKS 4096
 
-align_batch_t* align_batch_init(void* km, int max_tasks)
+align_batch_t* align_batch_init(void* km, int64_t max_tasks)
 {
 	align_batch_t* batch = (align_batch_t*)kcalloc(km, 1, sizeof(align_batch_t));
 	batch->tasks = (align_task_t*)kcalloc(km, max_tasks, sizeof(align_task_t));
 	batch->max_tasks = max_tasks;
 	batch->n_tasks = 0;
-	batch->seq_buf_size = max_tasks * 10240;
+	batch->seq_buf_size = (size_t)max_tasks * 10240;
 	batch->seq_buf = (uint8_t*)kmalloc(km, batch->seq_buf_size);
 	batch->seq_buf_used = 0;
 	return batch;
