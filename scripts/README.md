@@ -28,6 +28,7 @@ preparing data for the minimap2 aligner.
 | [generate_test_data.py](#generate_test_datapy) | Generate a single JSON test data file from minimap2 `--dump-intermediates JSON` output |
 | [compare_binary_intermediates.py](#compare_binary_intermediatespy) | Compare per-query FlatBuffers `.bin` intermediate files between two runs |
 | [compare_json_intermediates.py](#compare_json_intermediatespy) | Compare per-query JSON intermediate files (seeds, chains, alignments) between two runs |
+| [flatbuf_to_json.py](#flatbuf_to_jsonpy) | Convert a FlatBuffers intermediate dump (`.bin`) to JSON (single file or batch) |
 | [test_output_formats.py](#test_output_formatspy) | Validate SAM/PAF output across CPU and GPU modes using samtools and paftools.js |
 | [compare_sam.py](#compare_sampy) | Compare SAM alignment correctness (primary, supplementary set, AS) between a baseline and test run(s) |
 | [run_accuracy_eval.py](#run_accuracy_evalpy) | Ground-truth accuracy floor: `mapeval` (simulated ONT/HiFi/PacBio/short reads) + `junceval` (splice vs GENCODE) across one or more minimap2 builds |
@@ -39,6 +40,7 @@ preparing data for the minimap2 aligner.
 | Script | Purpose |
 |--------|---------|
 | [download_preset_data.py](#download_preset_datapy) | Download GRCh38 reference genome and representative real-read datasets for every minimap2 preset (long-read, short-read, splice RNA, assembly) |
+| [download_verification_data.py](#download_verification_datapy) | Acquire ground-truth verification inputs: GENCODE annotation, GIAB benchmark VCF/BED, and opt-in HG002 HiFi region reads |
 | [subset_queries.py](#subset_queriespy) | Count or extract a subset of reads from a FASTA/FASTQ file |
 
 ### Shared Modules
@@ -127,6 +129,7 @@ python3 scripts/generate_benchmark_data.py -r <ref.fa> -q <query.fa> [OPTIONS] [
 | `--skip-intermediates` | off | Skip intermediate dump generation |
 | `--build-preset` | `amd-default` | CMake build preset |
 | `--binary` | auto-detect | Explicit path to minimap2 binary |
+| `--auto-download` | off | Fetch any missing `--ref`/`--query`/`--query2` input via `download_preset_data.py` instead of failing |
 | `--dump-format` | `FLATBUF` | Dump format: `FLATBUF` or `JSON` |
 | `--compress` | off | Compress intermediates into a `.zip` archive (zstd per file) |
 | `-- [args]` | — | Extra arguments passed to minimap2 |
@@ -215,6 +218,7 @@ python3 scripts/generate_all_mode_benchmark_data.py -r <ref.fa> -q <query.fa> [O
 | `-p, --preset` | — | Minimap2 preset (e.g. `map-ont`) |
 | `--build-preset` | `release` | CMake build preset |
 | `--binary` | auto-detect | Explicit path to minimap2 binary |
+| `--auto-download` | off | Fetch any missing `--ref`/`--query`/`--query2` input via `download_preset_data.py` instead of failing |
 | `-B, --skip-build` | off | Skip the build step |
 | `--skip-intermediates` | off | Skip intermediate dump generation in each mode |
 | `--no-compress` | off | Keep raw intermediate files (default: compress into `.zip`) |
@@ -736,6 +740,41 @@ python3 scripts/compare_binary_intermediates.py dir1/ dir2/ -o mismatches.json
 
 ---
 
+## flatbuf_to_json.py
+
+Convert a FlatBuffers intermediate dump (`.bin`, produced by
+`minimap2 --dump-intermediates FLATBUF`) into human-readable JSON. Accepts a
+single `.bin` file or a directory of them (batch mode). Useful for inspecting
+intermediates by eye or feeding the JSON comparators.
+
+### Usage
+
+```bash
+python3 scripts/flatbuf_to_json.py <input.bin | dir/> [-o OUTPUT]
+```
+
+### Arguments
+
+| Argument | Default | Description |
+|----------|---------|-------------|
+| `input` | — | A single `.bin` file or a directory of `.bin` files |
+| `-o, --output` | stdout | Output JSON file (single input) or output directory (batch) |
+
+### Examples
+
+```bash
+# Print one file to stdout
+python3 scripts/flatbuf_to_json.py query.bin
+
+# Convert one file to JSON
+python3 scripts/flatbuf_to_json.py query.bin -o query.json
+
+# Batch-convert a directory of .bin files
+python3 scripts/flatbuf_to_json.py dir_of_bins/ -o out/
+```
+
+---
+
 ## test_output_formats.py
 
 Validate minimap2 SAM and PAF output across CPU and GPU modes using
@@ -1038,6 +1077,7 @@ python3 scripts/run_accuracy_eval.py --ref REF.fa --binary NAME=PATH[=MODES] [op
 | `--junc-subset` | Map only the first N RNA reads for junceval (default: `100000`) |
 | `--splice-reads` / `--gtf` | RNA reads / GENCODE GTF (required when `--eval junceval`) |
 | `--workdir` | Output dir for sims/SAMs (default: `accuracy_eval`) |
+| `--auto-download` | Fetch any missing `--ref`/`--gtf`/`--splice-reads` input via the `download_*_data.py` helpers instead of failing |
 | `--force` | Regenerate sims/SAMs even if present |
 
 ### Examples
@@ -1110,6 +1150,9 @@ mason_simulator --version    # verify
 `download_verification_data.py` (GENCODE annotation + SG-NEx RNA reads), then
 pass them with `--gtf` / `--splice-reads`.
 
+> Or pass `--auto-download` to fetch any missing `--ref`/`--gtf`/`--splice-reads`
+> input on demand (to the exact path given) via the `download_*_data.py` helpers.
+
 ---
 
 ## run_giab_concordance.py
@@ -1138,6 +1181,10 @@ python3 scripts/download_verification_data.py --components giab --dest <preset_d
 # PrecisionFDA BAM via byte-range — needs a libcurl samtools or staphb/samtools docker)
 python3 scripts/download_verification_data.py --components giab-reads --giab-region chr20 --dest <preset_data>
 ```
+
+Or skip the manual prep and pass `--auto-download`, which fetches any missing
+`--ref`/`--reads`/`--truth-*` input (to the exact path given) via the
+`download_*_data.py` helpers before running.
 
 **Run**:
 
@@ -1263,6 +1310,71 @@ python3 scripts/download_preset_data.py --verify
 
 # Download reference + short reads only, suppress example commands
 python3 scripts/download_preset_data.py --presets ref,sr --dest /data/input -q
+```
+
+---
+
+## download_verification_data.py
+
+Acquire the ground-truth / feature-flag inputs that `download_preset_data.py`
+deliberately leaves out. These back the correctness-verification flows
+(junceval, GIAB variant concordance):
+
+| Component | Contents | In `all` |
+|-----------|----------|----------|
+| `anno` | GENCODE GRCh38 annotation (GTF → BED12 via `paftools.js gff2bed`). Unblocks `--junc-bed`/`-j`/`--jump-pass1`, derived `.spsc`, and junceval. | yes |
+| `giab` | GIAB HG002 v4.2.1 benchmark VCF + high-confidence BED (+ `.tbi`). | yes |
+| `giab-reads` | HG002 HiFi reads for one chromosome (default `chr20`), streamed from the remote PrecisionFDA BAM via byte-range (~1.5 GB). Read input for [run_giab_concordance.py](#run_giab_concordancepy). | no (opt-in) |
+
+> Simulated reads for `paftools.js mapeval` are **not** fetched here —
+> [run_accuracy_eval.py](#run_accuracy_evalpy) generates them on demand
+> (pbsim3/mason2).
+
+Everything is idempotent: existing/extracted outputs are skipped, and steps
+whose required tool is missing are skipped with an actionable message. A single
+explicit URL can also be fetched with `--url`/`--into`.
+
+### Prerequisites
+
+- Python 3.10+
+- `requests` and `tqdm` Python packages
+- `paftools.js` (in `misc/`) for the `anno` GTF → BED12 conversion
+- `samtools` (local with libcurl, or via docker) for the `giab-reads` component
+
+### Usage
+
+```bash
+python3 scripts/download_verification_data.py [OPTIONS]
+```
+
+### Arguments
+
+| Argument | Default | Description |
+|----------|---------|-------------|
+| `--dest` | `/scratch/users/rocm-ls/minimap2/input/preset_data` | Destination preset_data root |
+| `--components` | `all` | Comma-separated: `anno,giab,giab-reads` or `all` (`all` excludes the heavy `giab-reads`) |
+| `--giab-region` | `chr20` | Chromosome to stream for `--components giab-reads` |
+| `--url` | — | Fetch a single explicit URL (for SG-NEx/ENCODE accessions) |
+| `--into` | URL basename | With `--url`: destination path relative to `--dest` |
+| `--decompress` | off | With `--url`: gunzip a `.gz` after download |
+| `--dry-run` | off | Show actions without downloading/generating |
+| `--list` | off | List registered items and exit |
+| `-q, --quiet` | off | Suppress the manual-items hint |
+
+### Examples
+
+```bash
+# Ground-truth datasets in 'all' (anno + giab)
+python3 scripts/download_verification_data.py --components anno,giab
+
+# Opt-in: stream HG002 HiFi chr20 reads for GIAB concordance
+python3 scripts/download_verification_data.py --components giab-reads --giab-region chr20
+
+# Fetch a single explicit URL
+python3 scripts/download_verification_data.py --url <FASTQ_URL> --into splice-sr/encode_R1.fastq.gz
+
+# Preview without downloading
+python3 scripts/download_verification_data.py --dry-run
 ```
 
 ---

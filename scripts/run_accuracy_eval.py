@@ -85,6 +85,24 @@ def have(tool: str) -> bool:
     return shutil.which(tool) is not None
 
 
+def auto_fetch(target, kind):
+    """Fetch a missing input via the download_*_data.py helpers (--auto-download).
+
+    kind 'ref'/'reads' use download_preset_data; 'gtf' uses
+    download_verification_data. Returns True if ``target`` exists afterwards.
+    """
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    try:
+        if kind == "gtf":
+            import download_verification_data as dvd
+            return dvd.ensure_path(target)
+        import download_preset_data as dpd
+        return dpd.ensure_path(target)
+    except ImportError as exc:
+        print(c(RED, f"  auto-download unavailable ({exc}); install 'requests'/'tqdm'"))
+        return False
+
+
 def parse_binaries(specs, default_modes):
     """Parse ``NAME=PATH[=MODES]`` build specs into (name, path, modes) tuples.
 
@@ -518,10 +536,16 @@ def eval_junceval(args, binaries, work):
         print(c(RED, "  junceval needs --gtf and --splice-reads"))
         return []
     gtf = Path(args.gtf)
+    if not gtf.exists() and getattr(args, "auto_download", False):
+        print(c(YELLOW, f"  auto-download: fetching missing annotation → {gtf}"))
+        auto_fetch(str(gtf), "gtf")
     if not gtf.exists():
         print(c(RED, f"  junceval needs annotation {gtf}"))
         return []
     reads = Path(args.splice_reads)
+    if not reads.exists() and getattr(args, "auto_download", False):
+        print(c(YELLOW, f"  auto-download: fetching missing splice reads → {reads}"))
+        auto_fetch(str(reads), "reads")
     if not reads.exists():
         print(c(RED, f"  junceval needs splice reads {reads}"))
         return []
@@ -739,6 +763,10 @@ def main():
     p.add_argument("--junc-subset", type=int, default=100000,
                    help="map only the first N RNA reads for junceval (0 = all; default: %(default)s)")
 
+    p.add_argument("--auto-download", action="store_true",
+                   help="fetch missing --ref/--gtf/--splice-reads inputs via the "
+                        "download_*_data.py helpers instead of failing")
+
     args = p.parse_args()
 
     if not PAFTOOLS.exists() or not have("k8"):
@@ -751,6 +779,15 @@ def main():
     for name, path, _modes in binaries:
         if not Path(path).exists():
             print(c(RED, f"error: binary not found for '{name}': {path}"))
+            sys.exit(2)
+
+    if not Path(args.ref).exists():
+        if args.auto_download:
+            print(c(YELLOW, f"  auto-download: fetching missing reference → {args.ref}"))
+            auto_fetch(args.ref, "ref")
+        if not Path(args.ref).exists():
+            print(c(RED, f"error: reference not found: {args.ref}"
+                         + ("" if args.auto_download else " (pass --auto-download to fetch)")))
             sys.exit(2)
 
     work = Path(args.workdir)

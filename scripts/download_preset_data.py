@@ -309,6 +309,38 @@ def convert_bam_to_fastq(src: Path, dst: Path) -> bool:
 # ── Main ─────────────────────────────────────────────────────────────────────
 
 
+def ensure_path(target, *, dry_run: bool = False) -> bool:
+    """Fetch a known preset artifact to ``target`` if it is missing.
+
+    Matches ``target``'s basename against the download registry by its
+    post-processed name (decompressed / BAM→FASTQ) or its raw filename, then
+    downloads and post-processes so the final file lands at ``target``. Returns
+    True if the file exists afterwards (or under ``dry_run``), else False. Lets
+    consumer scripts auto-fetch a missing reference/reads input on demand.
+    """
+    target = Path(target)
+    if target.exists():
+        return True
+    name = target.name
+    for dl in DOWNLOADS:
+        final = dl.bam_to_fastq or dl.decompress_to or dl.filename
+        if name not in (final, dl.filename):
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        raw = target.with_name(dl.filename)
+        if not raw.exists() and not download_file(dl.url, raw, dl.sha256, dry_run=dry_run):
+            return False
+        if dry_run:
+            return True
+        if dl.decompress_to and name == dl.decompress_to:
+            return decompress_gz(raw, target)
+        if dl.bam_to_fastq and name == dl.bam_to_fastq:
+            return convert_bam_to_fastq(raw, target)
+        return target.exists()
+    print(f"  {_c(RED, 'auto-download:')} no known preset source for {name}")
+    return False
+
+
 def run(args: argparse.Namespace) -> int:
     dest = Path(args.dest)
     presets = {p.strip() for p in args.presets.split(",")} if args.presets != "all" else None

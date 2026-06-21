@@ -71,6 +71,24 @@ def docker_usable():
     return have("docker") and subprocess.run(["docker", "info"], capture_output=True).returncode == 0
 
 
+def auto_fetch(target, kind, region):
+    """Fetch a missing input via the download_*_data.py helpers (--auto-download).
+
+    kind 'ref' uses download_preset_data; 'reads'/'truth' use
+    download_verification_data. Returns True if ``target`` exists afterwards.
+    """
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    try:
+        if kind == "ref":
+            import download_preset_data as dpd
+            return dpd.ensure_path(target)
+        import download_verification_data as dvd
+        return dvd.ensure_path(target, region=region)
+    except ImportError as exc:
+        print(c(RED, f"  auto-download unavailable ({exc}); install 'requests'/'tqdm'"))
+        return False
+
+
 def parse_binaries(specs, default_modes):
     """NAME=PATH[=MODES] -> list of (name, path, [modes]). Mirrors run_accuracy_eval.py."""
     out = []
@@ -190,6 +208,9 @@ def main():
     p.add_argument("--clair3-image", default="hkubal/clair3:latest")
     p.add_argument("--clair3-model", default="hifi")
     p.add_argument("--happy-image", default="jmcdani20/hap.py:v0.3.12")
+    p.add_argument("--auto-download", action="store_true",
+                   help="fetch any missing --ref/--reads/--truth-* input via the "
+                        "download_*_data.py helpers instead of failing")
     p.add_argument("--force", action="store_true", help="recompute even if outputs exist")
     args = p.parse_args()
 
@@ -200,10 +221,16 @@ def main():
 
     if not args.binary:
         sys.exit("error: need at least one --binary NAME=PATH[=MODES]")
-    for f in (args.ref, args.reads, args.truth_vcf, args.truth_bed):
-        if not Path(f).exists():
-            sys.exit(f"error: missing input: {f}\n  (prep via scripts/download_verification_data.py "
-                     f"--components giab,giab-reads)")
+    for f, kind in ((args.ref, "ref"), (args.reads, "reads"),
+                    (args.truth_vcf, "truth"), (args.truth_bed, "truth")):
+        if Path(f).exists():
+            continue
+        if args.auto_download:
+            print(c(YELLOW, f"  auto-download: fetching missing {kind} → {f}"))
+            if auto_fetch(f, kind, args.region):
+                continue
+        sys.exit(f"error: missing input: {f}\n  (prep via scripts/download_verification_data.py "
+                 f"--components giab,giab-reads, or pass --auto-download)")
     if not have("samtools"):
         sys.exit("error: samtools not on PATH (needed for sort/index)")
     if not docker_usable():

@@ -689,6 +689,19 @@ def run_timing(binary, ref, query, threads, outdir, n_runs, preset, extra_args,
     return timing_dir, avg_path
 
 
+def auto_fetch(target):
+    """Fetch a missing ref/query input via download_preset_data.ensure_path
+    (--auto-download). Returns True if ``target`` exists afterwards."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        import download_preset_data as dpd
+    except ImportError as exc:
+        print(f"  auto-download unavailable ({exc}); install 'requests'/'tqdm'",
+              file=sys.stderr)
+        return False
+    return dpd.ensure_path(target)
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Benchmark AMD minimap2 fork: build, generate intermediates, "
@@ -728,6 +741,11 @@ def main():
     parser.add_argument(
         "--binary", default=None,
         help="Explicit path to minimap2 binary (overrides auto-detect)",
+    )
+    parser.add_argument(
+        "--auto-download", action="store_true",
+        help="fetch any missing --ref/--query/--query2 input via "
+             "download_preset_data.py instead of failing",
     )
     parser.add_argument(
         "--dump-format", choices=["JSON", "FLATBUF"], default="FLATBUF",
@@ -773,6 +791,17 @@ def main():
         print(f"Extra minimap2 args: {' '.join(extra_mm2_args)}")
     outdir.mkdir(parents=True, exist_ok=True)
 
+    # ── Step 1b: Ensure inputs are present (optionally auto-download) ───────
+    for f in [args.ref, args.query] + ([args.query2] if args.query2 else []):
+        if Path(f).exists():
+            continue
+        if args.auto_download and auto_fetch(f):
+            continue
+        print(f"ERROR: input not found: {f}"
+              + ("" if args.auto_download
+                 else " (pass --auto-download to fetch a known preset dataset)"),
+              file=sys.stderr)
+        sys.exit(1)
     # ── Step 2: Generate intermediates (single run) ────────────────────────
     inter_dir = outdir / "intermediates"
     if args.skip_intermediates:

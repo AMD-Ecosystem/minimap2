@@ -391,6 +391,19 @@ def export_json(results: Dict[str, Optional[dict]], modes: List[Mode], outdir: P
 # Main
 # ─────────────────────────────────────────────────────────────────────────────
 
+def auto_fetch(target, script_dir: Path):
+    """Fetch a missing ref/query input via download_preset_data.ensure_path
+    (--auto-download). Returns True if ``target`` exists afterwards."""
+    sys.path.insert(0, str(script_dir))
+    try:
+        import download_preset_data as dpd
+    except ImportError as exc:
+        print(f"  auto-download unavailable ({exc}); install 'requests'/'tqdm'",
+              file=sys.stderr)
+        return False
+    return dpd.ensure_path(target)
+
+
 def parse_args():
     """Parse command-line arguments."""
     script_dir = Path(__file__).resolve().parent
@@ -449,8 +462,9 @@ EXAMPLES:
         help="Explicit path to minimap2 binary (overrides auto-detect)",
     )
     parser.add_argument(
-        "-B", "--skip-build", action="store_true",
-        help="Skip the build step (only first mode builds by default)",
+        "--auto-download", action="store_true",
+        help="fetch any missing --ref/--query/--query2 input via "
+             "download_preset_data.py instead of failing",
     )
     parser.add_argument(
         "--skip-intermediates", action="store_true",
@@ -578,6 +592,17 @@ def main():
 
     if args.no_color:
         Colors.disable()
+
+    for f in [args.ref, args.query] + ([args.query2] if args.query2 else []):
+        if Path(f).exists():
+            continue
+        if args.auto_download and auto_fetch(f, script_dir):
+            continue
+        print(f"ERROR: input not found: {f}"
+              + ("" if args.auto_download
+                 else " (pass --auto-download to fetch a known preset dataset)"),
+              file=sys.stderr)
+        sys.exit(1)
 
     outdir = Path(args.outdir) if args.outdir else workspace_dir / "all_mode_data"
     outdir.mkdir(parents=True, exist_ok=True)

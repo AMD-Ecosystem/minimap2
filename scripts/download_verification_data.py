@@ -32,6 +32,7 @@ failing the whole run.
 import argparse
 import gzip
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -334,6 +335,51 @@ def acquire_giab_reads(dest: Path, region: str, dry_run: bool) -> bool:
 
     print(f"    {_c(GREEN, '✓ prepared')} {out_fq.name} ({human_size(out_fq.stat().st_size)})")
     return True
+
+
+def ensure_path(target, *, region: str | None = None, dry_run: bool = False) -> bool:
+    """Fetch a known verification artifact to ``target`` if it is missing.
+
+    Matches ``target``'s basename against the dataset registry (GIAB truth
+    VCF/BED — the VCF's .tbi index is pulled alongside it — and the GENCODE GTF
+    or its decompressed form) or the HG002 HiFi region-reads pattern
+    ``hg002.hifi.<region>.fastq.gz``. Returns True if the file exists afterwards
+    (or under ``dry_run``), else False. Lets consumer scripts (e.g.
+    run_giab_concordance.py, run_accuracy_eval.py) auto-fetch inputs on demand.
+    """
+    target = Path(target)
+    if target.exists():
+        return True
+    name = target.name
+
+    m = re.fullmatch(r"hg002\.hifi\.(.+)\.fastq\.gz", name)
+    if m:
+        if target.parent.name != "giab":
+            print(f"  {_c(RED, 'auto-download:')} giab-reads must live under a 'giab/' "
+                  f"directory; got {target}")
+            return False
+        if not acquire_giab_reads(target.parent.parent, region or m.group(1), dry_run):
+            return False
+        return dry_run or target.exists()
+
+    for it in ITEMS:
+        if it.filename == name:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if not download_file(it.url, target, dry_run=dry_run):
+                return False
+            tbi = next((x for x in ITEMS if x.filename == name + ".tbi"), None)
+            if tbi:
+                download_file(tbi.url, target.with_name(tbi.filename), dry_run=dry_run)
+            return dry_run or target.exists()
+        if it.decompress_to == name:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            gz = target.with_name(it.filename)
+            if not gz.exists() and not download_file(it.url, gz, dry_run=dry_run):
+                return False
+            return True if dry_run else decompress_gz(gz, target)
+
+    print(f"  {_c(RED, 'auto-download:')} no known verification source for {name}")
+    return False
 
 
 # ── Main ──────────────────────────────────────────────────────
