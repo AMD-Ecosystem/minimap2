@@ -1102,9 +1102,7 @@ python3 scripts/run_accuracy_eval.py --ref ref.fa \
 ```
 
 A correct build yields **cpu err% identical across versions**, with GPU modes
-within statistical noise (tie/chain ordering). See
-[`docs/V2.31_VERIFICATION_REPORT.md`](../docs/V2.31_VERIFICATION_REPORT.md) for
-measured results.
+within statistical noise (tie/chain ordering).
 
 ### Getting the data for run_accuracy_eval.py
 

@@ -878,8 +878,8 @@ static int process_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_
 		// GPU returned results - process any CPU fallback reads
 		assert(tr->has_launched);
 		for (; kernel_batch.count < tr->launched_batch.count; kernel_batch.count++) {
-			if (mm_core_ctx_verbose(s->p->core_ctx) >= 2)
-				mm_log_warn("Run CPU kernel for read %d", kernel_batch.count);
+			mm_log_debug("[gpu-chain] read '%s' exceeded GPU microbatch capacity; chaining on CPU",
+			    kernel_batch.reads[kernel_batch.count].seq.name);
 			mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], NULL, tr->launched_batch.km, s->p->core_ctx);
 		}
 		assert(kernel_batch.count == tr->launched_batch.count);
@@ -937,8 +937,8 @@ static void finish_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_
 
 	// CPU fallback for reads that didn't fit in microbatch
 	for (; kernel_batch.count < tr->launched_batch.count; kernel_batch.count++) {
-		if (mm_core_ctx_verbose(s->p->core_ctx) >= 2)
-			mm_log_warn("Run CPU kernel for read %d", kernel_batch.count);
+		mm_log_debug("[gpu-chain] read '%s' exceeded GPU microbatch capacity; chaining on CPU",
+		    kernel_batch.reads[kernel_batch.count].seq.name);
 		mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], NULL, kernel_batch.km, s->p->core_ctx);
 	}
 	assert(kernel_batch.count == tr->launched_batch.count);

@@ -22,12 +22,13 @@ Data prep (one-time):
   scripts/download_verification_data.py --components giab-reads     # HG002 HiFi reads
 
 Example:
-  scripts/run_giab_concordance.py --ref /tmp/v231/ref.fa \\
-    --binary upstream=/tmp/v231/upstream-v2.31/minimap2=cpu \\
-    --binary dev=out/release-gfx942/build/bin/minimap2 \\
-    --reads     /tmp/v231/preset_data/giab/hg002.hifi.chr20.fastq.gz \\
-    --truth-vcf /tmp/v231/preset_data/giab/HG002_GRCh38_1_22_v4.2.1_benchmark.vcf.gz \\
-    --truth-bed /tmp/v231/preset_data/giab/HG002_GRCh38_1_22_v4.2.1_benchmark_noinconsistent.bed
+python3 scripts/run_giab_concordance.py --ref ref.fa \\
+  --binary upstream=/path/to/upstream/minimap2=cpu \\
+  --binary dev=out/release-gfx942/build/bin/minimap2 \\
+  --reads     <preset_data>/giab/hg002.hifi.chr20.fastq.gz \\
+  --truth-vcf <preset_data>/giab/HG002_GRCh38_1_22_v4.2.1_benchmark.vcf.gz \\
+  --truth-bed <preset_data>/giab/HG002_GRCh38_1_22_v4.2.1_benchmark_noinconsistent.bed \\
+  --region chr20 --modes cpu gpu_chain gpu_align -t 48
 """
 
 import argparse

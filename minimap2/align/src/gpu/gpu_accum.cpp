@@ -117,6 +117,11 @@ void mm_gpu_accum_add_read(gpu_align_accum_t* accum, chain_read_t* rd,
 	 * are normally n_seg==2 (paired) and caught by the n_seg test, but weak/no
 	 * pairing makes them n_seg==1, so gate on is_sr explicitly too. */
 	if (rd->n_seg != 1 || accum->is_splice || accum->is_sr || !(opt->flag & MM_F_CIGAR)) {
+		mm_log_debug("[gpu-align] read '{}' aligned on CPU ({})", rd->seq.name,
+		    rd->n_seg != 1	   ? "multi-segment read"
+			: accum->is_splice ? "splice mode: no GPU spliced kernel"
+			: accum->is_sr	   ? "short-read/SR mode: no GPU SR kernel"
+					   : "CIGAR output not requested");
 		mm_map_align(mi, opt, rd, out_regs, out_n_regs, t_align, batch_km, core_ctx, NULL, 0);
 		return;
 	}
