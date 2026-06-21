@@ -2,14 +2,20 @@
 """Acquire the extra ground-truth datasets for minimap2 correctness verification.
 
 This complements ``download_preset_data.py`` (real preset reads + reference) by
-fetching/generating the ground-truth and feature-flag inputs:
+fetching the ground-truth and feature-flag inputs:
 
   anno   GENCODE GRCh38 annotation (GTF -> BED12 via paftools.js gff2bed).
          Unblocks --junc-bed/-j/--jump-pass1, derived .spsc, and junceval.
   giab   GIAB HG002 v4.2.1 benchmark VCF + high-confidence BED (variant-calling
          concordance ground truth for the genomic presets).
-  sim    Simulated reads generated from ref.fa for paftools.js mapeval
-         (absolute-truth floor): ONT/HiFi/CLR via pbsim3, Illumina via dwgsim.
+  giab-reads  HG002 HiFi reads for one chromosome (default chr20), streamed from
+         the remote PrecisionFDA BAM via byte-range — the read input for the
+         hap.py concordance (scripts/run_giab_concordance.py). Heavy (~1.5 GB);
+         NOT part of 'all', opt in with --components giab-reads.
+
+Simulated reads for paftools.js mapeval are generated on demand by
+``scripts/run_accuracy_eval.py`` itself (pbsim3/mason2), so they are not fetched
+here.
 
 Real per-preset input reads (including the splice RNA sets: SG-NEx ONT cDNA /
 direct-RNA and ENCODE short-read RNA-seq) are downloaded by
@@ -29,7 +35,7 @@ import os
 import shutil
 import subprocess
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 try:
@@ -212,78 +218,136 @@ def run_gff2bed(gtf: Path, bed12: Path, dry_run: bool) -> bool:
         return False
 
 
-# ── Read simulation (mapeval ground truth) ───────────────────────────────────
+# ── GIAB concordance reads (HG002 HiFi, one chromosome) ───────────────────────
+
+# HG002 PacBio HiFi aligned to GRCh38 (PrecisionFDA Truth Challenge V2). The
+# whole-genome BAM is ~73 GB but supports HTTP byte-range, so we stream just one
+# chromosome (~1.5 GB) using its remote .bai. The GIAB hap.py concordance
+# (scripts/run_giab_concordance.py) re-aligns the extracted reads with each
+# minimap2 build.
+GIAB_READS_BAM = (
+    "https://storage.googleapis.com/deepvariant/pacbio-case-study-testdata/"
+    "HG002.pfda_challenge.grch38.phased.bam"
+)
+SAMTOOLS_IMAGE = "staphb/samtools:latest"
 
 
-@dataclass
-class SimSpec:
-    name: str          # output basename
-    preset: str        # minimap2 preset the reads target
-    tool: str          # required simulator binary
-    note: str = ""
-
-
-SIMS: list[SimSpec] = [
-    SimSpec("sim.map-ont", "map-ont", "pbsim3", "ONT R10 error model"),
-    SimSpec("sim.map-hifi", "map-hifi", "pbsim3", "HiFi/CCS error model"),
-    SimSpec("sim.map-pb", "map-pb", "pbsim3", "CLR error model"),
-    SimSpec("sim.sr", "sr", "dwgsim", "Illumina paired-end"),
-]
-
-
-def simulate(spec: SimSpec, ref: Path, out_dir: Path, depth: float, dry_run: bool) -> bool:
-    """Generate simulated reads from ``ref`` for one preset.
-
-    Only emits the simulator command when the tool is available; otherwise
-    prints actionable guidance. mapeval consumes the simulator's truth coords
-    embedded in the read names (pbsim3 maf / dwgsim).
-    """
-    out_dir.mkdir(parents=True, exist_ok=True)
-    sentinel = out_dir / f"{spec.name}.fastq"
-    if sentinel.exists() or (out_dir / f"{spec.name}.bwa.read1.fastq.gz").exists():
-        print(f"    {_c(GREEN, '✓ already simulated')} ({spec.name})")
-        return True
-    if not have(spec.tool):
-        print(f"    {_c(YELLOW, f'skip {spec.name}:')} '{spec.tool}' not found "
-              f"({spec.note}); install it, then re-run --components sim")
-        return True
-    if dry_run:
-        print(f"    {_c(DIM, 'dry-run:')} simulate {spec.name} with {spec.tool} "
-              f"(depth {depth}×) from {ref.name}")
-        return True
-
+def _local_samtools_has_libcurl() -> bool:
     try:
-        if spec.tool == "pbsim3":
-            # pbsim3 writes <prefix>_*.fastq + .maf (truth). Caller picks the
-            # error model that matches the preset via PBSIM_MODEL if set.
-            model = os.environ.get("PBSIM_MODEL", "")
-            cmd = ["pbsim", "--strategy", "wgs", "--method", "errhmm",
-                   "--depth", str(depth), "--genome", str(ref),
-                   "--prefix", str(out_dir / spec.name)]
-            if model:
-                cmd += ["--errhmm", model]
-            print(f"    simulating {spec.name} (pbsim3, depth {depth}×) ...", flush=True)
-            subprocess.run(cmd, check=True)
-        elif spec.tool == "dwgsim":
-            print(f"    simulating {spec.name} (dwgsim) ...", flush=True)
-            subprocess.run(["dwgsim", "-C", str(depth), str(ref),
-                            str(out_dir / spec.name)], check=True)
-        print(f"    {_c(GREEN, '✓ simulated')} ({spec.name})")
+        out = subprocess.run(["samtools", "--version"], capture_output=True, text=True, check=True)
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    return "libcurl=yes" in out.stdout
+
+
+def _docker_usable() -> bool:
+    return have("docker") and subprocess.run(["docker", "info"], capture_output=True).returncode == 0
+
+
+def _host_ca_bundle() -> str | None:
+    for f in ("/etc/ssl/certs/ca-certificates.crt",
+              "/etc/pki/tls/certs/ca-bundle.crt",
+              "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"):
+        if Path(f).is_file():
+            return f
+    return None
+
+
+def acquire_giab_reads(dest: Path, region: str, dry_run: bool) -> bool:
+    """Stream HG002 HiFi reads for one chromosome from the remote PrecisionFDA BAM.
+
+    Produces dest/giab/hg002.hifi.<region>.fastq.gz (the read input for the GIAB
+    hap.py concordance). Only the requested region is transferred via the remote
+    .bai, not the 73 GB whole-genome BAM. Needs a libcurl-enabled samtools (the
+    local binary if built with libcurl, else the staphb/samtools docker image);
+    skips with guidance if neither is available.
+    """
+    giab = dest / "giab"
+    giab.mkdir(parents=True, exist_ok=True)
+    out_fq = giab / f"hg002.hifi.{region}.fastq.gz"
+    print()
+    print(f"  {_c(BOLD, '[giab-reads]')} HG002 HiFi {region} reads (for hap.py concordance)")
+    if out_fq.exists():
+        print(f"    {_c(GREEN, '✓ already prepared')} ({human_size(out_fq.stat().st_size)})")
         return True
-    except (subprocess.CalledProcessError, OSError) as exc:
-        print(f"    {_c(RED, 'FAILED:')} {exc}")
+
+    bai = giab / "HG002.pfda_challenge.grch38.phased.bam.bai"
+    if not bai.exists():
+        print("    fetching remote index (.bai) ...")
+        if not download_file(GIAB_READS_BAM + ".bai", bai, dry_run=dry_run):
+            return False
+    if dry_run:
+        print(f"    {_c(DIM, 'dry-run:')} stream {region} from PrecisionFDA HiFi BAM → {out_fq.name}")
+        return True
+
+    region_bam = giab / f"hg002.hifi.{region}.bam"
+    # 1) Stream the region (needs a libcurl-enabled samtools).
+    if _local_samtools_has_libcurl():
+        try:
+            with open(region_bam, "wb") as fo:
+                subprocess.run(["samtools", "view", "-b", "-@", "8", "-X",
+                                GIAB_READS_BAM, str(bai), region], stdout=fo, check=True)
+        except (OSError, subprocess.CalledProcessError) as exc:
+            print(f"    {_c(RED, 'FAILED (stream):')} {exc}")
+            return False
+    elif _docker_usable():
+        ca = _host_ca_bundle()
+        if not ca:
+            print(f"    {_c(YELLOW, 'skip giab-reads:')} no host CA bundle found for docker-samtools TLS")
+            return True
+        cmd = ["docker", "run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}",
+               "-e", "CURL_CA_BUNDLE=/ca.crt", "-v", f"{ca}:/ca.crt:ro",
+               "-v", f"{giab}:{giab}", "-w", str(giab), "--entrypoint", "sh",
+               SAMTOOLS_IMAGE, "-c",
+               f"samtools view -b -@ 8 -X '{GIAB_READS_BAM}' '{bai}' {region} -o '{region_bam}'"]
+        if subprocess.run(cmd).returncode != 0:
+            print(f"    {_c(RED, 'FAILED (docker stream)')}")
+            return False
+    else:
+        print(f"    {_c(YELLOW, 'skip giab-reads:')} need a libcurl-enabled samtools "
+              f"(local samtools built with libcurl, or the '{SAMTOOLS_IMAGE}' docker image)")
+        return True
+
+    # 2) BAM → FASTQ (primary reads only; operates on the local file).
+    print(f"    region BAM {human_size(region_bam.stat().st_size)}; extracting reads → {out_fq.name} ...")
+    try:
+        if have("samtools"):
+            p1 = subprocess.Popen(["samtools", "fastq", "-@", "8", "-F", "0x900", str(region_bam)],
+                                  stdout=subprocess.PIPE)
+            with open(out_fq, "wb") as fo:
+                p2 = subprocess.Popen(["gzip"], stdin=p1.stdout, stdout=fo)
+                p1.stdout.close()
+                p2.communicate()
+            p1.wait()
+            if p1.returncode or p2.returncode:
+                raise subprocess.CalledProcessError(p1.returncode or p2.returncode, "samtools fastq | gzip")
+        else:
+            cmd = ["docker", "run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}",
+                   "-v", f"{giab}:{giab}", "-w", str(giab), "--entrypoint", "sh",
+                   SAMTOOLS_IMAGE, "-c",
+                   f"samtools fastq -@ 8 -F 0x900 '{region_bam}' | gzip > '{out_fq}'"]
+            if subprocess.run(cmd).returncode != 0:
+                raise subprocess.CalledProcessError(1, "docker samtools fastq")
+    except (OSError, subprocess.CalledProcessError) as exc:
+        print(f"    {_c(RED, 'FAILED (fastq):')} {exc}")
         return False
 
+    print(f"    {_c(GREEN, '✓ prepared')} {out_fq.name} ({human_size(out_fq.stat().st_size)})")
+    return True
 
-# ── Main ─────────────────────────────────────────────────────────────────────
 
-COMPONENTS = ("anno", "giab", "sim")
+# ── Main ──────────────────────────────────────────────────────
+
+# 'all' deliberately excludes giab-reads (a heavy ~1.5 GB docker/byte-range
+# stream); request it explicitly with --components giab-reads.
+COMPONENTS = ("anno", "giab", "giab-reads")
+ALL_COMPONENTS = ("anno", "giab")
 
 
 def run(args: argparse.Namespace) -> int:
     dest = Path(args.dest)
     selected = (
-        set(COMPONENTS) if args.components == "all"
+        set(ALL_COMPONENTS) if args.components == "all"
         else {c.strip() for c in args.components.split(",")}
     )
     unknown = selected - set(COMPONENTS)
@@ -337,18 +401,10 @@ def run(args: argparse.Namespace) -> int:
             if not run_gff2bed(gtf, bed12, args.dry_run):
                 failed += 1
 
-    # Simulation component
-    if "sim" in selected:
-        ref = Path(args.ref) if args.ref else dest / "ref.fa"
-        print()
-        print(f"  {_c(BOLD, '[sim]')} simulated reads for mapeval (ref: {ref.name})")
-        if not ref.exists() and not args.dry_run:
-            print(f"    {_c(YELLOW, 'skip sim:')} reference {ref} not found "
-                  f"(run download_preset_data.py --presets ref, or pass --ref)")
-        else:
-            for spec in SIMS:
-                if not simulate(spec, ref, dest / "sim", args.sim_depth, args.dry_run):
-                    failed += 1
+    # GIAB concordance reads (opt-in; heavy remote stream)
+    if "giab-reads" in selected:
+        if not acquire_giab_reads(dest, args.giab_region, args.dry_run):
+            failed += 1
 
     print()
     print(_c(DIM, SEP))
@@ -385,13 +441,14 @@ def fetch_url(args: argparse.Namespace) -> int:
 
 def main() -> None:
     p = argparse.ArgumentParser(
-        description="Acquire ground-truth verification datasets (annotation, GIAB, simulated reads).",
+        description="Acquire ground-truth verification datasets (annotation, GIAB).",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
-            "components: anno (GENCODE→BED12), giab (HG002 v4.2.1), sim (simulated reads)\n"
+            "components: anno (GENCODE→BED12), giab (HG002 v4.2.1),\n"
+            "            giab-reads (HG002 HiFi region reads, opt-in)\n"
             "examples:\n"
             "  %(prog)s --components anno,giab\n"
-            "  %(prog)s --components sim --ref /path/ref.fa --sim-depth 1\n"
+            "  %(prog)s --components giab-reads --giab-region chr20\n"
             "  %(prog)s --url <FASTQ_URL> --into splice-sr/encode_R1.fastq.gz\n"
             "  %(prog)s --dry-run"
         ),
@@ -399,11 +456,10 @@ def main() -> None:
     p.add_argument("--dest", default=DEFAULT_DEST,
                    help="destination preset_data root (default: %(default)s)")
     p.add_argument("--components", default="all",
-                   help="comma-separated: anno,giab,sim or 'all' (default: all)")
-    p.add_argument("--ref", default=None,
-                   help="reference FASTA for simulation (default: <dest>/ref.fa)")
-    p.add_argument("--sim-depth", type=float, default=1.0,
-                   help="simulated read depth (default: %(default)s×)")
+                   help="comma-separated: anno,giab,giab-reads or 'all' "
+                        "(default: all; 'all' excludes the heavy giab-reads)")
+    p.add_argument("--giab-region", default="chr20",
+                   help="chromosome to stream for --components giab-reads (default: %(default)s)")
     p.add_argument("--url", default=None,
                    help="fetch a single explicit URL (for SG-NEx/ENCODE accessions)")
     p.add_argument("--into", default=None,
@@ -422,8 +478,6 @@ def main() -> None:
         print("components:", ", ".join(COMPONENTS))
         for it in ITEMS:
             print(f"  [{it.component}] {it.subdir}/{it.filename}  ({it.size_hint})")
-        for s in SIMS:
-            print(f"  [sim] {s.name}  preset={s.preset} tool={s.tool}")
         sys.exit(0)
 
     if args.url:

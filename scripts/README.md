@@ -31,6 +31,7 @@ preparing data for the minimap2 aligner.
 | [test_output_formats.py](#test_output_formatspy) | Validate SAM/PAF output across CPU and GPU modes using samtools and paftools.js |
 | [compare_sam.py](#compare_sampy) | Compare SAM alignment correctness (primary, supplementary set, AS) between a baseline and test run(s) |
 | [run_accuracy_eval.py](#run_accuracy_evalpy) | Ground-truth accuracy floor: `mapeval` (simulated ONT/HiFi/PacBio/short reads) + `junceval` (splice vs GENCODE) across one or more minimap2 builds |
+| [run_giab_concordance.py](#run_giab_concordancepy) | GIAB HG002 small-variant concordance (`hap.py` + Clair3) across one or more minimap2 builds/modes |
 | [coverage.sh](#coveragesh) | Generate code coverage reports (HTML, XML, JSON, Markdown) |
 
 ### Data Utilities
@@ -1108,6 +1109,51 @@ mason_simulator --version    # verify
 **junceval inputs** (GENCODE GTF + RNA reads) — fetch via
 `download_verification_data.py` (GENCODE annotation + SG-NEx RNA reads), then
 pass them with `--gtf` / `--splice-reads`.
+
+---
+
+## run_giab_concordance.py
+
+GIAB **HG002 small-variant concordance** — the real-data genomic accuracy oracle.
+For each build/mode it aligns HG002 HiFi reads (`-ax map-hifi`), calls variants
+with **Clair3** (`hifi` model), and scores against the **GIAB HG002 v4.2.1**
+benchmark with **`hap.py`**, reporting SNP/INDEL recall, precision and F1.
+Comparing a dev build to the upstream oracle shows whether a change regresses
+variant-calling-relevant alignment; comparing a build's GPU modes to its own CPU
+shows whether GPU divergence reaches downstream variant calls.
+
+Builds use the same `--binary NAME=PATH[=MODES]` convention as
+[run_accuracy_eval.py](#run_accuracy_evalpy).
+
+**Tooling** (no sudo if `docker` is usable without sudo): Clair3 (`hkubal/clair3`)
+and `hap.py` (`jmcdani20/hap.py`, or any `hap.py` on PATH) run as docker images;
+local `samtools` for sort/index.
+
+**Data prep** (one-time):
+
+```bash
+# GIAB truth (VCF + high-conf BED)
+python3 scripts/download_verification_data.py --components giab --dest <preset_data>
+# HG002 HiFi reads for one chromosome (streams ~1.5 GB of chr20 from the remote
+# PrecisionFDA BAM via byte-range — needs a libcurl samtools or staphb/samtools docker)
+python3 scripts/download_verification_data.py --components giab-reads --giab-region chr20 --dest <preset_data>
+```
+
+**Run**:
+
+```bash
+python3 scripts/run_giab_concordance.py --ref ref.fa \
+  --binary upstream=/path/to/upstream/minimap2=cpu \
+  --binary dev=out/release-gfx942/build/bin/minimap2 \
+  --reads     <preset_data>/giab/hg002.hifi.chr20.fastq.gz \
+  --truth-vcf <preset_data>/giab/HG002_GRCh38_1_22_v4.2.1_benchmark.vcf.gz \
+  --truth-bed <preset_data>/giab/HG002_GRCh38_1_22_v4.2.1_benchmark_noinconsistent.bed \
+  --region chr20 --modes cpu gpu_chain gpu_align -t 48
+```
+
+Outputs a per-build-mode table; full artifacts (BAM, Clair3 VCF, hap.py reports)
+land under `--workdir`. The GIAB truth must share the reference assembly
+(`GRCh38_no_alt_analysis_set`, as fetched by `download_preset_data.py --presets ref`).
 
 ---
 
