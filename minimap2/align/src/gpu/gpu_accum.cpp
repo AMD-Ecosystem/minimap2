@@ -111,7 +111,12 @@ void mm_gpu_accum_add_read(gpu_align_accum_t* accum, chain_read_t* rd,
 	void* akm = accum->km;
 	int i;
 
-	if (rd->n_seg != 1 || accum->is_splice || !(opt->flag & MM_F_CIGAR)) {
+	/* Route to the CPU aligner unless this is a single-segment, non-splice,
+	 * CIGAR read that the GPU kernel can handle. Short-read (MM_F_SR) reads use
+	 * the CPU ungapped/SR scoring path the GPU kernel does not implement; they
+	 * are normally n_seg==2 (paired) and caught by the n_seg test, but weak/no
+	 * pairing makes them n_seg==1, so gate on is_sr explicitly too. */
+	if (rd->n_seg != 1 || accum->is_splice || accum->is_sr || !(opt->flag & MM_F_CIGAR)) {
 		mm_map_align(mi, opt, rd, out_regs, out_n_regs, t_align, batch_km, core_ctx, NULL, 0);
 		return;
 	}

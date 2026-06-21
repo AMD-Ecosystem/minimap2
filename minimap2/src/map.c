@@ -677,6 +677,8 @@ static void mm_consolidate_timers(step_t* s, pipeline_t* p)
  * strategy that allows chaining (CPU or GPU) to process pending batch while new
  * seeds are collected into the accumulation batch.
  */
+static inline int mm_seg_independent(const mm_mapopt_t* opt); // defined below
+
 static void mm_trbuf_is_full(mm_trbuf_t* tr, step_t* s)
 {
 	while (tr->acc_batch.total_n > s->batch_max_anchors) { // if the batch is full
@@ -687,7 +689,7 @@ static void mm_trbuf_is_full(mm_trbuf_t* tr, step_t* s)
 		chain_read_t* read_ptr_pending_batch = &tr->pending_batch.reads[tr->pending_batch.count];
 		/* deep copy, with memory pool transaction*/
 		*read_ptr_pending_batch = *read_ptr_acc_batch;
-		if (s->p->opt->flag & MM_F_INDEPEND_SEG) {
+		if (mm_seg_independent(s->p->opt)) {
 			read_ptr_pending_batch->qlens = (int*)kmalloc(tr->pending_batch.km, sizeof(int));
 			read_ptr_pending_batch->qseqs = (const char**)kmalloc(tr->pending_batch.km, sizeof(const char*));
 			read_ptr_pending_batch->qlens[0] = read_ptr_acc_batch->qlens[0];
@@ -731,6 +733,23 @@ static void mm_trbuf_is_full(mm_trbuf_t* tr, step_t* s)
 // ============================================================================
 
 /**
+ * mm_seg_independent: whether a paired read's segments are mapped *independently*
+ * (one chain_read_t per segment) rather than as a single joint fragment.
+ *
+ * True for --pairing no (MM_F_INDEPEND_SEG) and for weak pairing
+ * (MM_F_WEAK_PAIRING, under the same gate the mm_map_frag wrapper uses:
+ * pe_ori >= 0 && CIGAR). Weak pairing maps each mate on its own and then
+ * re-pairs them with mm_pair in a post-alignment pass (see step 1); --pairing no
+ * leaves them unpaired. The legacy mm_map_frag wrapper carries this dispatch for
+ * the public API, but the staged worker pipeline must implement it here.
+ */
+static inline int mm_seg_independent(const mm_mapopt_t* opt)
+{
+	return (opt->flag & MM_F_INDEPEND_SEG) ||
+	    ((opt->flag & MM_F_WEAK_PAIRING) && opt->pe_ori >= 0 && (opt->flag & MM_F_CIGAR));
+}
+
+/**
  * prepare_read_for_batch: Prepare a single read/fragment for batch processing
  * @param s step_t structure with sequence data
  * @param i fragment index
@@ -746,9 +765,9 @@ static void mm_trbuf_is_full(mm_trbuf_t* tr, step_t* s)
 static int prepare_read_for_batch(step_t* s, long i, chain_read_t* read_ptr, void* km, int pe_ori)
 {
 	int j, off = s->seg_off[i];
-	int n_indep_reads = (s->p->opt->flag & MM_F_INDEPEND_SEG) ? s->n_seg[i] : 1;
+	int n_indep_reads = mm_seg_independent(s->p->opt) ? s->n_seg[i] : 1;
 
-	if (s->p->opt->flag & MM_F_INDEPEND_SEG) {
+	if (mm_seg_independent(s->p->opt)) {
 		// Independent mode: each segment gets its own chain_read_t structure
 		for (j = 0; j < s->n_seg[i]; ++j) {
 			read_ptr->qlens = (int*)kmalloc(km, sizeof(int));
@@ -1002,13 +1021,41 @@ static void process_alignment_batch(step_t* s, mm_batch_trbuf_t* batch, mm_stage
 		}
 	}
 
+	// Weak pairing (--pairing weak / splice:sr): mates were mapped independently
+	// (mm_seg_independent). Pair each 2-segment fragment now — on the mapping-frame
+	// coordinates, BEFORE the strand flip-back below, matching the mm_map_frag
+	// wrapper (mm_pair must run before the coordinate conversion below).
+	// Both segments of a fragment are always in the same batch (added atomically),
+	// so they are aligned by this point.
+	if ((s->p->opt->flag & MM_F_WEAK_PAIRING) && pe_ori >= 0 && (s->p->opt->flag & MM_F_CIGAR)) {
+		for (iread = 0; iread < batch->count; iread++) {
+			if (batch->reads[iread].seq.seg_id != 0)
+				continue; // pair once per fragment, from its first segment
+			i = batch->reads[iread].seq.i;
+			off = s->seg_off[i];
+			if (s->n_seg[i] == 2) {
+				int qlens2[2];
+				qlens2[0] = s->seq[off].l_seq;
+				qlens2[1] = s->seq[off + 1].l_seq;
+				mm_pair(batch->km, s->p->opt->max_gap_ref, s->p->opt->pe_bonus,
+				    s->p->opt->a * 2 + s->p->opt->b, s->p->opt->a, qlens2,
+				    &s->n_reg[off], &s->reg[off]);
+				// The paired (joint-fragment) mapping path writes the shared
+				// rep_len (left by the LAST segment) to *both* segments. Our
+				// independent mapping produced per-segment rep_len; match that
+				// by giving both segments the last segment's value.
+				s->rep_len[off] = s->rep_len[off + 1];
+			}
+		}
+	}
+
 	// Coordinate conversion for reverse-complemented segments
 	for (iread = 0; iread < batch->count; iread++) {
 		i = batch->reads[iread].seq.i;
 		off = s->seg_off[i];
 		j = batch->reads[iread].seq.seg_id;
 
-		if (s->p->opt->flag & MM_F_INDEPEND_SEG) {
+		if (mm_seg_independent(s->p->opt)) {
 			if (s->n_seg[i] == 2 && ((j == 0 && (pe_ori >> 1 & 1)) || (j == 1 && (pe_ori & 1)))) {
 				mm_revcomp_bseq(&s->seq[off + j]);
 				for (int k = 0; k < s->n_reg[off + j]; ++k) {
@@ -1102,7 +1149,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 		}
 
 		// Determine batch and memory pool
-		int n_indep_reads = (s->p->opt->flag & MM_F_INDEPEND_SEG) ? s->n_seg[i] : 1;
+		int n_indep_reads = mm_seg_independent(s->p->opt) ? s->n_seg[i] : 1;
 		void* km;
 		chain_read_t* read_ptr;
 		mm_batch_trbuf_t* target_batch;
