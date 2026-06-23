@@ -28,14 +28,19 @@ preparing data for the minimap2 aligner.
 | [generate_test_data.py](#generate_test_datapy) | Generate a single JSON test data file from minimap2 `--dump-intermediates JSON` output |
 | [compare_binary_intermediates.py](#compare_binary_intermediatespy) | Compare per-query FlatBuffers `.bin` intermediate files between two runs |
 | [compare_json_intermediates.py](#compare_json_intermediatespy) | Compare per-query JSON intermediate files (seeds, chains, alignments) between two runs |
+| [flatbuf_to_json.py](#flatbuf_to_jsonpy) | Convert a FlatBuffers intermediate dump (`.bin`) to JSON (single file or batch) |
 | [test_output_formats.py](#test_output_formatspy) | Validate SAM/PAF output across CPU and GPU modes using samtools and paftools.js |
+| [compare_sam.py](#compare_sampy) | Compare SAM alignment correctness (primary, supplementary set, AS) between a baseline and test run(s) |
+| [run_accuracy_eval.py](#run_accuracy_evalpy) | Ground-truth accuracy floor: `mapeval` (simulated ONT/HiFi/PacBio/short reads) + `junceval` (splice vs GENCODE) across one or more minimap2 builds |
+| [run_giab_concordance.py](#run_giab_concordancepy) | GIAB HG002 small-variant concordance (`hap.py` + Clair3) across one or more minimap2 builds/modes |
 | [coverage.sh](#coveragesh) | Generate code coverage reports (HTML, XML, JSON, Markdown) |
 
 ### Data Utilities
 
 | Script | Purpose |
 |--------|---------|
-| [download_preset_data.py](#download_preset_datapy) | Download GRCh38 reference genome and representative HPRC datasets for each minimap2 preset |
+| [download_preset_data.py](#download_preset_datapy) | Download GRCh38 reference genome and representative real-read datasets for every minimap2 preset (long-read, short-read, splice RNA, assembly) |
+| [download_verification_data.py](#download_verification_datapy) | Acquire ground-truth verification inputs: GENCODE annotation, GIAB benchmark VCF/BED, and opt-in HG002 HiFi region reads |
 | [subset_queries.py](#subset_queriespy) | Count or extract a subset of reads from a FASTA/FASTQ file |
 
 ### Shared Modules
@@ -124,6 +129,7 @@ python3 scripts/generate_benchmark_data.py -r <ref.fa> -q <query.fa> [OPTIONS] [
 | `--skip-intermediates` | off | Skip intermediate dump generation |
 | `--build-preset` | `amd-default` | CMake build preset |
 | `--binary` | auto-detect | Explicit path to minimap2 binary |
+| `--auto-download` | off | Fetch any missing `--ref`/`--query`/`--query2` input via `download_preset_data.py` instead of failing |
 | `--dump-format` | `FLATBUF` | Dump format: `FLATBUF` or `JSON` |
 | `--compress` | off | Compress intermediates into a `.zip` archive (zstd per file) |
 | `-- [args]` | — | Extra arguments passed to minimap2 |
@@ -212,6 +218,7 @@ python3 scripts/generate_all_mode_benchmark_data.py -r <ref.fa> -q <query.fa> [O
 | `-p, --preset` | — | Minimap2 preset (e.g. `map-ont`) |
 | `--build-preset` | `release` | CMake build preset |
 | `--binary` | auto-detect | Explicit path to minimap2 binary |
+| `--auto-download` | off | Fetch any missing `--ref`/`--query`/`--query2` input via `download_preset_data.py` instead of failing |
 | `-B, --skip-build` | off | Skip the build step |
 | `--skip-intermediates` | off | Skip intermediate dump generation in each mode |
 | `--no-compress` | off | Keep raw intermediate files (default: compress into `.zip`) |
@@ -733,6 +740,41 @@ python3 scripts/compare_binary_intermediates.py dir1/ dir2/ -o mismatches.json
 
 ---
 
+## flatbuf_to_json.py
+
+Convert a FlatBuffers intermediate dump (`.bin`, produced by
+`minimap2 --dump-intermediates FLATBUF`) into human-readable JSON. Accepts a
+single `.bin` file or a directory of them (batch mode). Useful for inspecting
+intermediates by eye or feeding the JSON comparators.
+
+### Usage
+
+```bash
+python3 scripts/flatbuf_to_json.py <input.bin | dir/> [-o OUTPUT]
+```
+
+### Arguments
+
+| Argument | Default | Description |
+|----------|---------|-------------|
+| `input` | — | A single `.bin` file or a directory of `.bin` files |
+| `-o, --output` | stdout | Output JSON file (single input) or output directory (batch) |
+
+### Examples
+
+```bash
+# Print one file to stdout
+python3 scripts/flatbuf_to_json.py query.bin
+
+# Convert one file to JSON
+python3 scripts/flatbuf_to_json.py query.bin -o query.json
+
+# Batch-convert a directory of .bin files
+python3 scripts/flatbuf_to_json.py dir_of_bins/ -o out/
+```
+
+---
+
 ## test_output_formats.py
 
 Validate minimap2 SAM and PAF output across CPU and GPU modes using
@@ -815,6 +857,96 @@ Total: 24  Passed: 24  Failed: 0  Time: 414.4s
 
 ---
 
+## compare_sam.py
+
+Compare SAM alignment **correctness** between a baseline run and one or more
+test runs produced from the same reads. Built for oracle-vs-fork verification
+(e.g. upstream minimap2 vs the AMD fork's CPU/GPU modes), but works on any pair
+of SAM files.
+
+Unlike [test_output_formats.py](#test_output_formatspy) (which validates that
+each output is *well-formed*), this script checks that two outputs *agree* on
+where and how each read aligned.
+
+### Prerequisites
+
+- Python 3.6+ (standard library only)
+
+### Usage
+
+```bash
+python3 scripts/compare_sam.py <baseline.sam> <test.sam> [test2.sam ...] [OPTIONS]
+```
+
+### Arguments
+
+| Argument | Default | Description |
+|----------|---------|-------------|
+| `baseline` | — | Baseline/oracle SAM file (required) |
+| `test` | — | One or more test SAM files (required) |
+| `--labels` | file stem | Label per test file; count must match test files |
+| `--as-tol` | `0` | AS score tolerance; diffs within this window are not flagged |
+| `--max-samples` | `5` | Max AS-diff example rows to print per test |
+
+### What it checks (per read)
+
+| Check | Detail |
+|-------|--------|
+| Primary hit | Selected by SAM FLAG (not file order); `rname` + `pos` + `strand` + CIGAR must all match for an exact hit |
+| Unmapped | FLAG `0x4` handled explicitly (both-unmapped vs unmapped-mismatch) |
+| Supplementary/secondary | Full set of non-primary alignments compared (common GPU divergence) |
+| AS score | Difference reported with optional tolerance window and signed delta |
+
+Primary diff categories are mutually exclusive, so each read is counted once:
+`exact` \| `pos-diff` \| `cigar-only-diff` \| `unmapped-mismatch` \| `missing`.
+
+### Exit code
+
+`0` if all test files were found and compared; `1` if any test file was
+missing or the baseline did not exist.
+
+### Memory note
+
+Each SAM is loaded fully into memory (minimap2 output is not sorted by read
+name, so streaming comparison is not possible). Peak RAM is roughly
+proportional to total SAM size; very large all-vs-all (ava) outputs (>10 GB)
+need a machine with comparable free RAM.
+
+### Examples
+
+```bash
+# Single baseline vs test
+python3 scripts/compare_sam.py oracle.sam fork.sam
+
+# One baseline vs several modes, with labels
+python3 scripts/compare_sam.py oracle.sam cpu.sam gpu_chain.sam gpu_both.sam \
+    --labels cpu gpu_chain gpu_both
+
+# Tolerate small AS differences and show more examples
+python3 scripts/compare_sam.py oracle.sam gpu.sam --as-tol 5 --max-samples 10
+```
+
+### Example Output
+
+```
+cpu:
+  Total baseline queries:    51253
+  Exact primary match:       49407 (96.40%)
+  Both unmapped:             1846
+  Position/strand diff:      0
+  CIGAR-only diff:           0
+  Supp/secondary set diff:   0
+
+gpu_align:
+  Exact primary match:       49323 (96.23%)
+  Position/strand diff:      51
+  CIGAR-only diff:           33
+  Supp/secondary set diff:   154
+      <read>: baseline=612032, test=288758 (delta=-323274)
+```
+
+---
+
 ## coverage.sh
 
 Build minimap2 with coverage instrumentation (GCC or Clang) and generate
@@ -880,15 +1012,212 @@ Reports are written to `out/coverage[-clang]/build/coverage/`:
 
 ---
 
+## run_accuracy_eval.py
+
+Measures an **absolute accuracy floor** (truth-based, not just cross-version
+agreement) for **one or more** minimap2 builds across execution modes. Builds are
+passed generically as `--binary NAME=PATH[=MODES]`, so the script makes no
+assumption about which build is the "reference" — any labelled build can be the
+baseline (it survives a future upstream merge). Two evaluations, both scored with
+`misc/paftools.js`:
+
+- **mapeval** — simulate reads from a chosen reference region, map them back to the
+  **full** reference, and score the fraction of wrong mappings (truth coordinates
+  ride in the read names). Long reads (`map-ont`, `map-hifi`, `map-pb`) use
+  `pbsim3` + `paftools.js pbsim2fq`; short reads (`sr`) use `mason2` +
+  `paftools.js mason2fq`.
+- **junceval** — map real RNA reads with `-ax splice -uf` and score predicted
+  splice junctions against a GENCODE GTF (`paftools.js junceval`).
+
+The summary prints both the aggregate err% and a **per-mapQ accuracy floor** table
+(cumulative err% at mapQ ≥ 60/30/10/1/0) — the aggregate is dominated by
+deliberately-ambiguous low-mapQ reads, so the high-confidence bands are where a
+real regression shows. It also prints a **GPU↔CPU primary divergence** table
+(each GPU mode vs the same build's cpu mode: pos/strand, CIGAR-only, and mapQ
+differences at the primary locus) so GPU-vs-CPU divergence is reported alongside
+the accuracy numbers. Supplementary/secondary-set and AS differences are
+additional — use [compare_sam.py](#compare_sampy) for the full SAM-level diff.
+
+Simulated reads and per-mode SAMs are **cached** (reuse unless `--force`). Sim
+filenames encode their parameters (depth / read count), and SAMs auto-invalidate
+when the binary or reads are newer, so swapping in a rebuilt binary transparently
+re-maps.
+
+### Prerequisites
+
+- `k8` + `misc/paftools.js` (scoring), `samtools` (region extraction/indexing).
+- `pbsim3` with `ERRHMM-*.model` files (long-read mapeval).
+- `mason2` (`mason_simulator`) for short-read mapeval — the `sr` point is skipped
+  if it is not on `PATH` (dwgsim read names are **not** parsed by `mapeval`).
+- A local reference FASTA + `.fai` on fast storage.
+- junceval only: a GENCODE annotation GTF + real RNA reads.
+
+See [Getting the data](#getting-the-data-for-run_accuracy_evalpy) below.
+
+### Usage
+
+```bash
+python3 scripts/run_accuracy_eval.py --ref REF.fa --binary NAME=PATH[=MODES] [options]
+```
+
+### Key arguments
+
+| Argument | Description |
+|----------|-------------|
+| `--ref` | Reference FASTA (**required**; mapping target + simulation source) |
+| `--binary` | `NAME=PATH[=MODES]`, **repeatable**. NAME is a free-form label; optional `=MODES` (comma-separated subset of `cpu,gpu_chain,gpu_align,gpu_both`) overrides `--modes` for that build. A cpu-only reference build is `NAME=PATH=cpu`. |
+| `--modes` | Default modes per build unless overridden (default: `cpu gpu_chain gpu_align`) |
+| `--eval` | `mapeval`, `junceval`, or both (default: both) |
+| `--sim-region` | Contigs to simulate from for mapeval (default: `chr21,chr22`) |
+| `--sim-models` | Subset of `map-ont,map-hifi,map-pb,sr` (default: all four) |
+| `--sim-depth` | pbsim3 simulated depth (default: `10`) |
+| `--sr-num-reads` / `--sr-read-length` | mason2 fragment pairs / read length (default: `2000000` / `150`) |
+| `--pbsim-data` | Dir with `ERRHMM-*.model` files (default: `~/.local/src/pbsim3/data`) |
+| `--gpu-cfg` | GPU config JSON for GPU chain modes (default: none — built-in defaults) |
+| `--junc-subset` | Map only the first N RNA reads for junceval (default: `100000`) |
+| `--splice-reads` / `--gtf` | RNA reads / GENCODE GTF (required when `--eval junceval`) |
+| `--workdir` | Output dir for sims/SAMs (default: `accuracy_eval`) |
+| `--auto-download` | Fetch any missing `--ref`/`--gtf`/`--splice-reads` input via the `download_*_data.py` helpers instead of failing |
+| `--force` | Regenerate sims/SAMs even if present |
+
+### Examples
+
+```bash
+# One build, all sim points, default modes (per-mapQ floor printed)
+python3 scripts/run_accuracy_eval.py --ref ref.fa \
+  --binary dev=out/release-gfx942/build/bin/minimap2 --eval mapeval
+
+# Two builds: a cpu-only reference vs a GPU dev build
+python3 scripts/run_accuracy_eval.py --ref ref.fa \
+  --binary v2.31=/path/to/upstream/minimap2=cpu \
+  --binary dev=out/release-gfx942/build/bin/minimap2 \
+  --eval mapeval --modes cpu gpu_chain gpu_align \
+  --sim-models map-ont,map-hifi,map-pb,sr -t 32
+
+# junceval only, first 100k cDNA reads
+python3 scripts/run_accuracy_eval.py --ref ref.fa \
+  --binary dev=out/release-gfx942/build/bin/minimap2 \
+  --eval junceval --junc-subset 100000 \
+  --splice-reads reads.fastq --gtf gencode.v46.annotation.gtf
+```
+
+A correct build yields **cpu err% identical across versions**, with GPU modes
+within statistical noise (tie/chain ordering).
+
+### Getting the data for run_accuracy_eval.py
+
+All inputs are local files / user-space tools (no root required).
+
+**Reference FASTA** (GRCh38) — download once and index:
+
+```bash
+python3 scripts/download_preset_data.py        # fetches GRCh38 ref.fa
+samtools faidx ref.fa                           # build ref.fa.fai
+```
+
+**k8 + paftools.js** — `paftools.js` ships in `misc/`; install the `k8`
+JavaScript shell on `PATH` from its release page
+([attractivechaos/k8](https://github.com/attractivechaos/k8/releases)) — download
+the prebuilt binary for your platform and symlink it as `~/.local/bin/k8`.
+
+**pbsim3 + ERRHMM models** (long-read mapeval) — build pbsim3 and point
+`--pbsim-data` at its `data/` dir (contains `ERRHMM-ONT`, `ERRHMM-ONT-HQ`,
+`ERRHMM-RSII`, ...):
+
+```bash
+git clone https://github.com/yukiteruono/pbsim3 ~/.local/src/pbsim3
+cd ~/.local/src/pbsim3 && ./configure && make
+ln -sf $PWD/src/pbsim ~/.local/bin/pbsim3
+# models are in ~/.local/src/pbsim3/data  (the --pbsim-data default)
+```
+
+**mason2** (short-read mapeval) — no upstream prebuilt binary tarball exists;
+extract the Debian `seqan-apps` package into `~/.local` (no root):
+
+```bash
+url=http://ftp.debian.org/debian/pool/main/s/seqan2/seqan-apps_2.4.0+dfsg-15_amd64.deb
+curl -fL -o /tmp/seqan-apps.deb "$url"
+dpkg-deb -x /tmp/seqan-apps.deb /tmp/seqan-extract
+mkdir -p ~/.local/src/seqan-apps ~/.local/bin
+cp -a /tmp/seqan-extract/usr/lib/seqan/bin/mason_* ~/.local/src/seqan-apps/
+for b in ~/.local/src/seqan-apps/mason_*; do ln -sf "$b" ~/.local/bin/; done
+mason_simulator --version    # verify
+```
+
+**junceval inputs** (GENCODE GTF + RNA reads) — fetch via
+`download_verification_data.py` (GENCODE annotation + SG-NEx RNA reads), then
+pass them with `--gtf` / `--splice-reads`.
+
+> Or pass `--auto-download` to fetch any missing `--ref`/`--gtf`/`--splice-reads`
+> input on demand (to the exact path given) via the `download_*_data.py` helpers.
+
+---
+
+## run_giab_concordance.py
+
+GIAB **HG002 small-variant concordance** — the real-data genomic accuracy oracle.
+For each build/mode it aligns HG002 HiFi reads (`-ax map-hifi`), calls variants
+with **Clair3** (`hifi` model), and scores against the **GIAB HG002 v4.2.1**
+benchmark with **`hap.py`**, reporting SNP/INDEL recall, precision and F1.
+Comparing a dev build to the upstream oracle shows whether a change regresses
+variant-calling-relevant alignment; comparing a build's GPU modes to its own CPU
+shows whether GPU divergence reaches downstream variant calls.
+
+Builds use the same `--binary NAME=PATH[=MODES]` convention as
+[run_accuracy_eval.py](#run_accuracy_evalpy).
+
+**Tooling** (no sudo if `docker` is usable without sudo): Clair3 (`hkubal/clair3`)
+and `hap.py` (`jmcdani20/hap.py`, or any `hap.py` on PATH) run as docker images;
+local `samtools` for sort/index.
+
+**Data prep** (one-time):
+
+```bash
+# GIAB truth (VCF + high-conf BED)
+python3 scripts/download_verification_data.py --components giab --dest <preset_data>
+# HG002 HiFi reads for one chromosome (streams ~1.5 GB of chr20 from the remote
+# PrecisionFDA BAM via byte-range — needs a libcurl samtools or staphb/samtools docker)
+python3 scripts/download_verification_data.py --components giab-reads --giab-region chr20 --dest <preset_data>
+```
+
+Or skip the manual prep and pass `--auto-download`, which fetches any missing
+`--ref`/`--reads`/`--truth-*` input (to the exact path given) via the
+`download_*_data.py` helpers before running.
+
+**Run**:
+
+```bash
+python3 scripts/run_giab_concordance.py --ref ref.fa \
+  --binary upstream=/path/to/upstream/minimap2=cpu \
+  --binary dev=out/release-gfx942/build/bin/minimap2 \
+  --reads     <preset_data>/giab/hg002.hifi.chr20.fastq.gz \
+  --truth-vcf <preset_data>/giab/HG002_GRCh38_1_22_v4.2.1_benchmark.vcf.gz \
+  --truth-bed <preset_data>/giab/HG002_GRCh38_1_22_v4.2.1_benchmark_noinconsistent.bed \
+  --region chr20 --modes cpu gpu_chain gpu_align -t 48
+```
+
+Outputs a per-build-mode table; full artifacts (BAM, Clair3 VCF, hap.py reports)
+land under `--workdir`. The GIAB truth must share the reference assembly
+(`GRCh38_no_alt_analysis_set`, as fetched by `download_preset_data.py --presets ref`).
+
+---
+
 # Data Utilities
 
 ## download_preset_data.py
 
-Download the GRCh38 reference genome and representative HPRC (Human Pangenome
-Reference Consortium) datasets for each minimap2 preset. Downloads the reference
-from NCBI FTP and read datasets from the HPRC S3 bucket, verifies SHA-256
-checksums, and optionally decompresses `.gz` files or converts BAM to FASTQ
+Download the GRCh38 reference genome and one representative real-read dataset for
+every minimap2 preset/flag combination, so each `-x` mode in USAGE.md can be
+exercised end to end. Sources include NCBI (reference), the HPRC S3 bucket
+(long-read + assembly), GIAB (PacBio CLR), the SG-NEx AWS Open Data bucket (ONT
+cDNA / direct-RNA for splice), and ENCODE (short-read RNA-seq for `splice:sr`).
+Verifies SHA-256 checksums where published (SG-NEx/ENCODE have none and are
+skipped), and optionally decompresses `.gz` files or converts BAM to FASTQ
 (requires `samtools`).
+
+> Ground-truth / accuracy inputs (GENCODE annotation, GIAB benchmark VCF,
+> simulated reads) are **not** here — those are fetched by
+> `download_verification_data.py`.
 
 ### Supported Presets & Datasets
 
@@ -899,7 +1228,9 @@ checksums, and optionally decompresses `.gz` files or converts BAM to FASTQ
 | `map-pb` | PacBio CLR subreads (RS II) | HG002 | ~370 MB |
 | `map-ont` | Oxford Nanopore reads | NA18565 | ~973 MB |
 | `sr` | Illumina Hi-C paired-end reads (R1 + R2) | HG03098 | ~806 MB + ~920 MB |
+| `splice` | SG-NEx ONT cDNA (plain `splice`) + direct-RNA (`splice -uf -k14`) | A549 / Hct116 | ~102 MB + ~97 MB |
 | `splice:hq` | PacBio IsoSeq/Kinnex FLNC | HG00097 | ~15 GB |
+| `splice:sr` | ENCODE polyA short-read RNA-seq (R1 + R2) | ENCFF336WMA/ENCFF732TMT | ~272 MB + ~276 MB |
 | `asm5` | Assembly FASTA (paternal) | HG00438 | ~834 MB |
 
 ### Prerequisites
@@ -943,6 +1274,12 @@ python3 scripts/download_preset_data.py [OPTIONS]
   splice/
     HG00097.lymph.*.flnc.bam
     HG00097.lymph.*.flnc.fastq                     # BAM→FASTQ via samtools
+  splice-rna/
+    SGNex_A549_directcDNA_replicate3_run1.fastq    # plain `splice` (Decompressed)
+    SGNex_Hct116_directRNA_replicate1_run1.fastq   # `splice -uf -k14` (Decompressed)
+  splice-sr/
+    ENCFF336WMA.fastq                              # `splice:sr` R1 (Decompressed)
+    ENCFF732TMT.fastq                              # `splice:sr` R2 (Decompressed)
   asm/
     HG00438.paternal.f1_assembly_v2_genbank.fa      # Decompressed
 ```
@@ -971,6 +1308,71 @@ python3 scripts/download_preset_data.py --verify
 
 # Download reference + short reads only, suppress example commands
 python3 scripts/download_preset_data.py --presets ref,sr --dest /data/input -q
+```
+
+---
+
+## download_verification_data.py
+
+Acquire the ground-truth / feature-flag inputs that `download_preset_data.py`
+deliberately leaves out. These back the correctness-verification flows
+(junceval, GIAB variant concordance):
+
+| Component | Contents | In `all` |
+|-----------|----------|----------|
+| `anno` | GENCODE GRCh38 annotation (GTF → BED12 via `paftools.js gff2bed`). Unblocks `--junc-bed`/`-j`/`--jump-pass1`, derived `.spsc`, and junceval. | yes |
+| `giab` | GIAB HG002 v4.2.1 benchmark VCF + high-confidence BED (+ `.tbi`). | yes |
+| `giab-reads` | HG002 HiFi reads for one chromosome (default `chr20`), streamed from the remote PrecisionFDA BAM via byte-range (~1.5 GB). Read input for [run_giab_concordance.py](#run_giab_concordancepy). | no (opt-in) |
+
+> Simulated reads for `paftools.js mapeval` are **not** fetched here —
+> [run_accuracy_eval.py](#run_accuracy_evalpy) generates them on demand
+> (pbsim3/mason2).
+
+Everything is idempotent: existing/extracted outputs are skipped, and steps
+whose required tool is missing are skipped with an actionable message. A single
+explicit URL can also be fetched with `--url`/`--into`.
+
+### Prerequisites
+
+- Python 3.10+
+- `requests` and `tqdm` Python packages
+- `paftools.js` (in `misc/`) for the `anno` GTF → BED12 conversion
+- `samtools` (local with libcurl, or via docker) for the `giab-reads` component
+
+### Usage
+
+```bash
+python3 scripts/download_verification_data.py [OPTIONS]
+```
+
+### Arguments
+
+| Argument | Default | Description |
+|----------|---------|-------------|
+| `--dest` | `/scratch/users/rocm-ls/minimap2/input/preset_data` | Destination preset_data root |
+| `--components` | `all` | Comma-separated: `anno,giab,giab-reads` or `all` (`all` excludes the heavy `giab-reads`) |
+| `--giab-region` | `chr20` | Chromosome to stream for `--components giab-reads` |
+| `--url` | — | Fetch a single explicit URL (for SG-NEx/ENCODE accessions) |
+| `--into` | URL basename | With `--url`: destination path relative to `--dest` |
+| `--decompress` | off | With `--url`: gunzip a `.gz` after download |
+| `--dry-run` | off | Show actions without downloading/generating |
+| `--list` | off | List registered items and exit |
+| `-q, --quiet` | off | Suppress the manual-items hint |
+
+### Examples
+
+```bash
+# Ground-truth datasets in 'all' (anno + giab)
+python3 scripts/download_verification_data.py --components anno,giab
+
+# Opt-in: stream HG002 HiFi chr20 reads for GIAB concordance
+python3 scripts/download_verification_data.py --components giab-reads --giab-region chr20
+
+# Fetch a single explicit URL
+python3 scripts/download_verification_data.py --url <FASTQ_URL> --into splice-sr/encode_R1.fastq.gz
+
+# Preview without downloading
+python3 scripts/download_verification_data.py --dry-run
 ```
 
 ---

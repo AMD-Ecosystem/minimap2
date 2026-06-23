@@ -219,6 +219,7 @@ def run_mode(
     gpu_cfg: Optional[str],
     extra_mm2_args: List[str],
     gpu_id: Optional[int] = None,
+    query2: Optional[str] = None,
 ) -> Optional[dict]:
     """Invoke generate_benchmark_data.py for a single mode, return avg JSON."""
     mode_dir = outdir / mode.name
@@ -240,6 +241,8 @@ def run_mode(
         "-t", str(mode.threads),
         "-o", str(mode_dir),
     ]
+    if query2:
+        cmd += ["--query2", query2]
     if preset:
         cmd += ["-p", preset]
     if skip_build:
@@ -388,6 +391,19 @@ def export_json(results: Dict[str, Optional[dict]], modes: List[Mode], outdir: P
 # Main
 # ─────────────────────────────────────────────────────────────────────────────
 
+def auto_fetch(target, script_dir: Path):
+    """Fetch a missing ref/query input via download_preset_data.ensure_path
+    (--auto-download). Returns True if ``target`` exists afterwards."""
+    sys.path.insert(0, str(script_dir))
+    try:
+        import download_preset_data as dpd
+    except ImportError as exc:
+        print(f"  auto-download unavailable ({exc}); install 'requests'/'tqdm'",
+              file=sys.stderr)
+        return False
+    return dpd.ensure_path(target)
+
+
 def parse_args():
     """Parse command-line arguments."""
     script_dir = Path(__file__).resolve().parent
@@ -418,6 +434,10 @@ EXAMPLES:
     parser.add_argument("-r", "--ref", required=True, help="Reference FASTA")
     parser.add_argument("-q", "--query", required=True, help="Query FASTA/FASTQ")
     parser.add_argument(
+        "--query2", default=None,
+        help="Second mate FASTQ for paired-end mapping (e.g. sr R2).",
+    )
+    parser.add_argument(
         "-n", "--runs", type=int, default=5,
         help="Number of timing runs per mode (default: 5; 0 to skip timing)",
     )
@@ -442,8 +462,9 @@ EXAMPLES:
         help="Explicit path to minimap2 binary (overrides auto-detect)",
     )
     parser.add_argument(
-        "-B", "--skip-build", action="store_true",
-        help="Skip the build step (only first mode builds by default)",
+        "--auto-download", action="store_true",
+        help="fetch any missing --ref/--query/--query2 input via "
+             "download_preset_data.py instead of failing",
     )
     parser.add_argument(
         "--skip-intermediates", action="store_true",
@@ -556,6 +577,7 @@ def run_all_modes(selected_modes: List[Mode], args, outdir: Path,
                 gpu_cfg=args.gpu_cfg,
                 extra_mm2_args=extra_mm2_args,
                 gpu_id=gpu_id,
+                query2=args.query2,
             )
             results[mode.name] = avg
         except Exception as e:
@@ -570,6 +592,17 @@ def main():
 
     if args.no_color:
         Colors.disable()
+
+    for f in [args.ref, args.query] + ([args.query2] if args.query2 else []):
+        if Path(f).exists():
+            continue
+        if args.auto_download and auto_fetch(f, script_dir):
+            continue
+        print(f"ERROR: input not found: {f}"
+              + ("" if args.auto_download
+                 else " (pass --auto-download to fetch a known preset dataset)"),
+              file=sys.stderr)
+        sys.exit(1)
 
     outdir = Path(args.outdir) if args.outdir else workspace_dir / "all_mode_data"
     outdir.mkdir(parents=True, exist_ok=True)

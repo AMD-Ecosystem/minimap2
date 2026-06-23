@@ -168,9 +168,12 @@ struct mm_gpu_align_ctx_s {
 
 		/* --- Per-accum memory budget --- */
 		if (resolved_batch_max_mem <= 0) {
+			int64_t mem_cap = opt->gpu_batch_max_mem_cap > 0
+			    ? opt->gpu_batch_max_mem_cap
+			    : MM_GPU_BATCH_MAX_MEM_CAP;
 			int64_t per_accum = total_budget / pool_size;
-			if (per_accum > MM_GPU_BATCH_MAX_MEM_CAP)
-				per_accum = MM_GPU_BATCH_MAX_MEM_CAP;
+			if (per_accum > mem_cap)
+				per_accum = mem_cap;
 			resolved_batch_max_mem = per_accum;
 		}
 

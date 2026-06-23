@@ -1,5 +1,13 @@
 #!/usr/bin/env python3
-"""Download representative HPRC datasets for each minimap2 preset."""
+"""Download representative real-read datasets for every minimap2 preset.
+
+Provides one canonical input dataset per preset/flag combination so each
+``-x`` mode in USAGE.md can be exercised end to end: HPRC/GIAB long reads and
+assemblies, plus the splice RNA inputs (SG-NEx ONT cDNA / direct-RNA and ENCODE
+short-read RNA-seq). Ground-truth / accuracy inputs (GENCODE annotation, GIAB
+benchmark VCF, simulated reads) are *not* here — those live in
+``download_verification_data.py``.
+"""
 
 import argparse
 import gzip
@@ -56,12 +64,13 @@ class Download:
     subdir: str
     filename: str
     size_hint: str
-    sha256: str
+    sha256: str = ""
     s3_path: str = ""
     url_override: str | None = None
     alt_existing: str | None = None
     decompress_to: str | None = None
     bam_to_fastq: str | None = None
+    extra_flags: str = ""
     extra_files: list["Download"] = field(default_factory=list)
 
     @property
@@ -74,6 +83,12 @@ class Download:
 
 
 NCBI_REF_URL = "https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/000/001/405/GCA_000001405.15_GRCh38/seqs_for_alignment_pipelines.ucsc_ids/GCA_000001405.15_GRCh38_no_alt_analysis_set.fna.gz"
+
+# SG-NEx (Singapore Nanopore Expression) public AWS Open Data bucket — long-read
+# RNA inputs for the splice presets (no upstream checksums published).
+SGNEX_BASE = "https://sg-nex-data.s3.amazonaws.com/data/sequencing_data_ont/fastq"
+# ENCODE paired-end polyA+ RNA-seq (76 bp) — short-read RNA preset (splice:sr).
+ENCODE_BASE = "https://www.encodeproject.org/files"
 
 DOWNLOADS: list[Download] = [
     Download(
@@ -146,6 +161,7 @@ DOWNLOADS: list[Download] = [
         s3_path="working/HPRC/HG00097/raw_data/PacBio_Kinnex/HG00097.lymph.m84203_240914_042802_s4-m84203_240914_022843_s3.flnc.bam",
         size_hint="~15 GB",
         sha256="caa72115f286c5154d79c81de92f9edf75984b50a78dadd50d07f540fd605748",
+        extra_flags="-uf",
         bam_to_fastq="HG00097.lymph.m84203_240914_042802_s4-m84203_240914_022843_s3.flnc.fastq",
     ),
     Download(
@@ -158,6 +174,49 @@ DOWNLOADS: list[Download] = [
         sha256="a5840157a6995c5fbc08698e52b614fbdf6f57a7245db944edb328a0b3e23ff8",
         alt_existing="HG00438.paternal.f1_assembly_v2_genbank.fa",
         decompress_to="HG00438.paternal.f1_assembly_v2_genbank.fa",
+    ),
+    Download(
+        preset="splice",
+        label="SG-NEx ONT cDNA (A549 directcDNA rep3 run1) → plain `splice`",
+        subdir="splice-rna",
+        filename="SGNex_A549_directcDNA_replicate3_run1.fastq.gz",
+        url_override=f"{SGNEX_BASE}/SGNex_A549_directcDNA_replicate3_run1/"
+                     "SGNex_A549_directcDNA_replicate3_run1.fastq.gz",
+        size_hint="~102 MB",
+        sha256="ff773a56038ffd62777b7a7c4f289f3c129ac58a57811ee682c8598f97259a7a",
+        decompress_to="SGNex_A549_directcDNA_replicate3_run1.fastq",
+    ),
+    Download(
+        preset="splice",
+        label="SG-NEx ONT direct-RNA (Hct116 rep1 run1) → `splice -uf -k14`",
+        subdir="splice-rna",
+        filename="SGNex_Hct116_directRNA_replicate1_run1.fastq.gz",
+        url_override=f"{SGNEX_BASE}/SGNex_Hct116_directRNA_replicate1_run1/"
+                     "SGNex_Hct116_directRNA_replicate1_run1.fastq.gz",
+        size_hint="~97 MB",
+        sha256="956556902a1ef5433ac32e6e60857324aad8a759d62d9d439c76409862ed1f4a",
+        extra_flags="-uf -k14",
+        decompress_to="SGNex_Hct116_directRNA_replicate1_run1.fastq",
+    ),
+    Download(
+        preset="splice:sr",
+        label="ENCODE polyA RNA-seq R1 (ENCFF336WMA, 76 bp) → `splice:sr`",
+        subdir="splice-sr",
+        filename="ENCFF336WMA.fastq.gz",
+        url_override=f"{ENCODE_BASE}/ENCFF336WMA/@@download/ENCFF336WMA.fastq.gz",
+        size_hint="~272 MB",
+        decompress_to="ENCFF336WMA.fastq",
+        extra_files=[
+            Download(
+                preset="splice:sr",
+                label="ENCODE polyA RNA-seq R2 (ENCFF732TMT, 76 bp)",
+                subdir="splice-sr",
+                filename="ENCFF732TMT.fastq.gz",
+                url_override=f"{ENCODE_BASE}/ENCFF732TMT/@@download/ENCFF732TMT.fastq.gz",
+                size_hint="~276 MB",
+                decompress_to="ENCFF732TMT.fastq",
+            ),
+        ],
     ),
 ]
 
@@ -190,13 +249,16 @@ def download_file(url: str, dest: Path, expected_sha256: str,
                 bar.update(len(chunk))
 
         actual = h.hexdigest()
-        if actual != expected_sha256:
+        if expected_sha256 and actual != expected_sha256:
             print(f"    {_c(RED, '✗ SHA256 mismatch!')}")
             print(f"      expected: {expected_sha256}")
             print(f"      got:      {actual}")
             tmp.unlink(missing_ok=True)
             return False
-        print(f"    {_c(GREEN, '✓ SHA256 verified')}")
+        if expected_sha256:
+            print(f"    {_c(GREEN, '✓ SHA256 verified')}")
+        else:
+            print(f"    {_c(YELLOW, '⚠ no SHA256 on record — skipped verification')}")
 
         tmp.rename(dest)
         return True
@@ -245,6 +307,38 @@ def convert_bam_to_fastq(src: Path, dst: Path) -> bool:
 
 
 # ── Main ─────────────────────────────────────────────────────────────────────
+
+
+def ensure_path(target, *, dry_run: bool = False) -> bool:
+    """Fetch a known preset artifact to ``target`` if it is missing.
+
+    Matches ``target``'s basename against the download registry by its
+    post-processed name (decompressed / BAM→FASTQ) or its raw filename, then
+    downloads and post-processes so the final file lands at ``target``. Returns
+    True if the file exists afterwards (or under ``dry_run``), else False. Lets
+    consumer scripts auto-fetch a missing reference/reads input on demand.
+    """
+    target = Path(target)
+    if target.exists():
+        return True
+    name = target.name
+    for dl in DOWNLOADS:
+        final = dl.bam_to_fastq or dl.decompress_to or dl.filename
+        if name not in (final, dl.filename):
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        raw = target.with_name(dl.filename)
+        if not raw.exists() and not download_file(dl.url, raw, dl.sha256, dry_run=dry_run):
+            return False
+        if dry_run:
+            return True
+        if dl.decompress_to and name == dl.decompress_to:
+            return decompress_gz(raw, target)
+        if dl.bam_to_fastq and name == dl.bam_to_fastq:
+            return convert_bam_to_fastq(raw, target)
+        return target.exists()
+    print(f"  {_c(RED, 'auto-download:')} no known preset source for {name}")
+    return False
 
 
 def run(args: argparse.Namespace) -> int:
@@ -307,7 +401,7 @@ def run(args: argparse.Namespace) -> int:
         if target.exists():
             if extracted:
                 print(f"    {_c(GREEN, '✓ Already downloaded')} ({human_size(target.stat().st_size)})")
-                if args.verify:
+                if args.verify and dl.sha256:
                     print("    Verifying SHA256...", end=" ", flush=True)
                     actual = sha256_file(target)
                     if actual == dl.sha256:
@@ -331,7 +425,7 @@ def run(args: argparse.Namespace) -> int:
                 continue
             else:
                 print(f"    {_c(GREEN, '✓ Already exists')} ({human_size(target.stat().st_size)})")
-                if args.verify:
+                if args.verify and dl.sha256:
                     print("    Verifying SHA256...", end=" ", flush=True)
                     actual = sha256_file(target)
                     if actual == dl.sha256:
@@ -390,7 +484,7 @@ def run(args: argparse.Namespace) -> int:
                     name = d.bam_to_fastq or d.decompress_to or d.filename
                     return str(dest / d.subdir / name)
                 files = " ".join(_fname(d) for d in [dl] + dl.extra_files)
-                extra = " -uf" if dl.preset == "splice:hq" else ""
+                extra = f" {dl.extra_flags}" if dl.extra_flags else ""
                 print(f"    {_c(DIM, '$')} minimap2 -ax {dl.preset}{extra} {ref} {files}")
             print()
 
@@ -402,7 +496,7 @@ def main() -> None:
         description="Download representative HPRC datasets for minimap2 presets.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
-            "presets: map-hifi, map-pb, map-ont, sr, splice:hq, asm5\n"
+            "presets: map-hifi, map-pb, map-ont, sr, splice, splice:hq, splice:sr, asm5\n"
             "example: %(prog)s --presets map-hifi,map-pb --dest /data/input"
         ),
     )

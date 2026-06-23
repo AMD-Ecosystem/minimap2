@@ -35,7 +35,41 @@ set(KSW2_INCLUDE_DIRS
     ${CMAKE_SOURCE_DIR}/minimap2/align/include
 )
 
-if(SSE2_ONLY)
+if(ARM_NEON)
+    # ARM NEON build: compile the SSE kernels through the sse2neon shim
+    # (mirrors the Makefile arm_neon / aarch64 targets). KSW_SSE2_ONLY + __SSE2__
+    # select the SSE2 code path, which sse2neon translates to NEON. No CPU
+    # dispatch object is built (that is x86-only).
+    set(KSW2_NEON_DEFS KSW_SSE2_ONLY __SSE2__)
+    set(KSW2_NEON_INCLUDES ${KSW2_INCLUDE_DIRS} ${CMAKE_SOURCE_DIR}/sse2neon)
+
+    add_library(ksw2_extz2_sse OBJECT ${CMAKE_CURRENT_SOURCE_DIR}/src/ksw2_extz2_sse.c)
+    target_compile_definitions(ksw2_extz2_sse PRIVATE ${KSW2_NEON_DEFS})
+    target_include_directories(ksw2_extz2_sse PRIVATE ${KSW2_NEON_INCLUDES})
+    target_link_libraries(ksw2_extz2_sse PRIVATE mm2_core)
+
+    add_library(ksw2_extd2_sse OBJECT ${CMAKE_CURRENT_SOURCE_DIR}/src/ksw2_extd2_sse.c)
+    target_compile_definitions(ksw2_extd2_sse PRIVATE ${KSW2_NEON_DEFS})
+    target_include_directories(ksw2_extd2_sse PRIVATE ${KSW2_NEON_INCLUDES})
+    target_link_libraries(ksw2_extd2_sse PRIVATE mm2_core)
+
+    add_library(ksw2_exts2_sse OBJECT ${CMAKE_CURRENT_SOURCE_DIR}/src/ksw2_exts2_sse.c)
+    target_compile_definitions(ksw2_exts2_sse PRIVATE ${KSW2_NEON_DEFS})
+    target_include_directories(ksw2_exts2_sse PRIVATE ${KSW2_NEON_INCLUDES})
+    target_link_libraries(ksw2_exts2_sse PRIVATE mm2_core)
+
+    # ksw2_ll_sse is compiled through the sse2neon shim too (no -msse2 on ARM)
+    add_library(ksw2_ll_sse OBJECT ${CMAKE_CURRENT_SOURCE_DIR}/src/ksw2_ll_sse.c)
+    target_include_directories(ksw2_ll_sse PRIVATE ${KSW2_NEON_INCLUDES})
+    target_link_libraries(ksw2_ll_sse PRIVATE mm2_core)
+
+    set(KSW2_OBJECTS
+        $<TARGET_OBJECTS:ksw2_extz2_sse>
+        $<TARGET_OBJECTS:ksw2_extd2_sse>
+        $<TARGET_OBJECTS:ksw2_exts2_sse>
+        $<TARGET_OBJECTS:ksw2_ll_sse>
+    )
+elseif(SSE2_ONLY)
     # SSE2 only versions
     add_library(ksw2_extz2_sse OBJECT ${CMAKE_CURRENT_SOURCE_DIR}/src/ksw2_extz2_sse.c)
     target_compile_options(ksw2_extz2_sse PRIVATE -msse2)
@@ -135,6 +169,7 @@ endif()
 
 set(MM2_ALIGN_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/align.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/jump.c
     ${CMAKE_CURRENT_SOURCE_DIR}/src/esterr.c
     ${CMAKE_CURRENT_SOURCE_DIR}/src/hit.c
     ${CMAKE_CURRENT_SOURCE_DIR}/src/pe.c

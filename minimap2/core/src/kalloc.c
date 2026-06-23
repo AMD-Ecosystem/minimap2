@@ -62,7 +62,10 @@ void* km_init2(void* km_par, size_t min_core_size)
 	kmem_t* km;
 	km = (kmem_t*)kcalloc(km_par, 1, sizeof(kmem_t));
 	km->par = km_par;
-	km->min_core_size = min_core_size > 0 ? min_core_size : 0x80000;
+	if (km_par)
+		km->min_core_size = min_core_size > 0 ? min_core_size : ((kmem_t*)km_par)->min_core_size - 2;
+	else
+		km->min_core_size = min_core_size > 0 ? min_core_size : 0x80000;
 	return (void*)km;
 }
 
@@ -87,10 +90,27 @@ static header_t* morecore(kmem_t* km, size_t nu)
 {
 	header_t* q;
 	size_t bytes, *p;
+	size_t nu_req = nu; /* units requested by the caller, before rounding to a whole core */
 	nu = (nu + 1 + (km->min_core_size - 1)) / km->min_core_size * km->min_core_size; /* the first +1 for core header */
 	bytes = nu * sizeof(header_t);
 	q = (header_t*)kmalloc(km->par, bytes);
-	if (!q) panic("[morecore] insufficient memory");
+	if (!q) {
+		const double GB = 1024.0 * 1024.0 * 1024.0;
+		km_stat_t st;
+		km_stat(km, &st);
+		fprintf(stderr,
+		    "[morecore] insufficient memory: caller asked %zu units (%.3f GB); "
+		    "core alloc %zu units = %zu bytes (%.3f GB) via %s; "
+		    "min_core_size=%zu units (%.3f GB); "
+		    "arena cap=%.3f GB avail=%.3f GB n_cores=%zu largest_core=%.3f GB\n",
+		    nu_req, (double)(nu_req * sizeof(header_t)) / GB,
+		    nu, bytes, (double)bytes / GB,
+		    km->par ? "parent kalloc arena" : "system malloc",
+		    km->min_core_size, (double)(km->min_core_size * sizeof(header_t)) / GB,
+		    (double)st.capacity / GB, (double)st.available / GB,
+		    st.n_cores, (double)st.largest / GB);
+		panic("[morecore] insufficient memory");
+	}
 	q->ptr = km->core_head, q->size = nu, km->core_head = q;
 	p = (size_t*)(q + 1);
 	*p = nu - 1; /* the size of the free block; -1 because the first unit is used for the core header */
@@ -209,6 +229,16 @@ void* krealloc(void* _km, void* ap, size_t n_bytes) // TODO: this can be made mo
 	return q;
 }
 
+void* krelocate(void* km, void* ap, size_t n_bytes)
+{
+	void* p;
+	if (km == 0 || ap == 0) return ap;
+	p = kmalloc(km, n_bytes);
+	memcpy(p, ap, n_bytes);
+	kfree(km, ap);
+	return p;
+}
+
 void km_stat(const void* _km, km_stat_t* s)
 {
 	kmem_t* km = (kmem_t*)_km;
@@ -230,4 +260,12 @@ void km_stat(const void* _km, km_stat_t* s)
 	}
 
 	s->meta_size = s->n_cores * sizeof(header_t);
+}
+
+void km_stat_print(const void* km)
+{
+	km_stat_t st;
+	km_stat(km, &st);
+	fprintf(stderr, "[km_stat] cap=%ld, avail=%ld, largest=%ld, n_core=%ld, n_block=%ld\n",
+	    st.capacity, st.available, st.largest, st.n_blocks, st.n_cores);
 }

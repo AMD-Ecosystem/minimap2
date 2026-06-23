@@ -29,7 +29,6 @@ set(MM2_SEED_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/seed_map.c
     ${CMAKE_CURRENT_SOURCE_DIR}/src/sketch.c
     ${CMAKE_CURRENT_SOURCE_DIR}/src/sdust.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/index.c
 )
 
 # Build as STATIC library

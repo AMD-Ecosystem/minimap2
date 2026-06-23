@@ -279,6 +279,7 @@ static step_t* init_step(pipeline_t* p)
 				j = i;
 			}
 		// MM_F_GPU_CHAIN flag indicates --gpu-chain CLI flag was provided
+#ifdef MM_ENABLE_HIP
 		if (s->p->opt->flag & MM_F_GPU_CHAIN && s->p->chain_ctx && s->p->chain_ctx->gpu_chain) {
 			// GPU mode: use auto-derived anchor threshold, increase batch size
 			s->batch_max_anchors = gpu_chain_ctx_target_batch_anchors(s->p->chain_ctx->gpu_chain);
@@ -288,7 +289,9 @@ static step_t* init_step(pipeline_t* p)
 			int gpu_max_reads = gpu_chain_ctx_max_reads(s->p->chain_ctx->gpu_chain);
 			size_t computed_max_reads = (s->batch_max_anchors / 10000) + N_ACCUM;
 			s->batch_max_reads = (int)MIN(computed_max_reads, gpu_max_reads);
-		} else {
+		} else
+#endif
+		{
 			// CPU mode or GPU not available: unlimited anchors, static read threshold
 			s->batch_max_anchors = SIZE_MAX;
 			s->batch_max_reads = N_ACCUM;
@@ -331,34 +334,6 @@ static void free_step(step_t* s)
 	if (mm_core_ctx_verbose(ctx) >= 3)
 		mm_log("[M::%s::%.3f*%.2f] mapped %d sequences", __func__, realtime() - mm_realtime0, cputime() / (realtime() - mm_realtime0), s->n_seq);
 	free(s);
-}
-
-/**
- * chain_post: Post-process chains - set parent relationships and select suboptimal chains
- * @param opt mapping options
- * @param max_chain_gap_ref maximum gap on reference sequence
- * @param mi minimap2 index
- * @param km memory pool for allocation
- * @param qlen query length
- * @param n_segs number of query segments
- * @param qlens array of segment lengths
- * @param n_regs number of chains/regions
- * @param regs array of mapping regions
- * @param a array of anchors
- *
- * Performs post-chaining filtering: identifies primary/secondary chains using
- * mm_set_parent() and optionally selects subset of chains with mm_select_sub().
- * This reduces output complexity and identifies conflicting mappings.
- */
-static void chain_post(const mm_mapopt_t* opt, int max_chain_gap_ref, const mm_idx_t* mi, void* km, int qlen, int n_segs, const int* qlens, int* n_regs, mm_reg1_t* regs, mm128_t* a)
-{
-	if (!(opt->flag & MM_F_ALL_CHAINS)) { // don't choose primary mapping(s)
-		mm_set_parent(km, opt->mask_level, opt->mask_len, *n_regs, regs, opt->a * 2 + opt->b, opt->flag & MM_F_HARD_MLEVEL, opt->alt_drop);
-		if (n_segs <= 1)
-			mm_select_sub(km, opt->pri_ratio, mi->k * 2, opt->best_n, 1, opt->max_gap * 0.8, n_regs, regs);
-		else
-			mm_select_sub_multi(km, opt->pri_ratio, 0.2f, 0.7f, max_chain_gap_ref, mi->k * 2, opt->best_n, n_segs, qlens, n_regs, regs);
-	}
 }
 
 /**
@@ -423,7 +398,7 @@ static void mm_timer_stats_record_batch(mm_timer_stats_t* ts,
 /* Single-read path: always CPU seed/chain/align. Per-read GPU chaining is
  * not implemented; library callers that need GPU chaining should use
  * mm_map_file_ctx / mm_map_file_frag_ctx (the multi-read pipeline). */
-void mm_map_frag(const mm_idx_t* mi, int n_segs, const int* qlens, const char** seqs, int* n_regs, mm_reg1_t** regs, mm_tbuf_t* b, const mm_mapopt_t* opt, const char* qname)
+static void mm_map_frag_core(const mm_idx_t* mi, int n_segs, const int* qlens, const char** seqs, int* n_regs, mm_reg1_t** regs, mm_tbuf_t* b, const mm_mapopt_t* opt, const char* qname)
 {
 	int i, qlen_sum = 0;
 	chain_read_t read;
@@ -508,6 +483,18 @@ void mm_map_frag(const mm_idx_t* mi, int n_segs, const int* qlens, const char** 
 	}
 
 	MM_PROFILE_FUNCTION_END();
+}
+
+void mm_map_frag(const mm_idx_t* mi, int n_segs, const int* qlens, const char** seqs, int* n_regs, mm_reg1_t** regs, mm_tbuf_t* b, const mm_mapopt_t* opt, const char* qname)
+{
+	if ((opt->flag & MM_F_WEAK_PAIRING) && n_segs == 2 && opt->pe_ori >= 0 && (opt->flag & MM_F_CIGAR)) {
+		int i;
+		for (i = 0; i < n_segs; ++i)
+			mm_map_frag_core(mi, 1, &qlens[i], &seqs[i], &n_regs[i], &regs[i], b, opt, qname);
+		mm_pair(b->km, opt->max_gap_ref, opt->pe_bonus, opt->a * 2 + opt->b, opt->a, qlens, n_regs, regs);
+	} else {
+		mm_map_frag_core(mi, n_segs, qlens, seqs, n_regs, regs, b, opt, qname);
+	}
 }
 
 /**
@@ -690,6 +677,8 @@ static void mm_consolidate_timers(step_t* s, pipeline_t* p)
  * strategy that allows chaining (CPU or GPU) to process pending batch while new
  * seeds are collected into the accumulation batch.
  */
+static inline int mm_seg_independent(const mm_mapopt_t* opt); // defined below
+
 static void mm_trbuf_is_full(mm_trbuf_t* tr, step_t* s)
 {
 	while (tr->acc_batch.total_n > s->batch_max_anchors) { // if the batch is full
@@ -700,7 +689,7 @@ static void mm_trbuf_is_full(mm_trbuf_t* tr, step_t* s)
 		chain_read_t* read_ptr_pending_batch = &tr->pending_batch.reads[tr->pending_batch.count];
 		/* deep copy, with memory pool transaction*/
 		*read_ptr_pending_batch = *read_ptr_acc_batch;
-		if (s->p->opt->flag & MM_F_INDEPEND_SEG) {
+		if (mm_seg_independent(s->p->opt)) {
 			read_ptr_pending_batch->qlens = (int*)kmalloc(tr->pending_batch.km, sizeof(int));
 			read_ptr_pending_batch->qseqs = (const char**)kmalloc(tr->pending_batch.km, sizeof(const char*));
 			read_ptr_pending_batch->qlens[0] = read_ptr_acc_batch->qlens[0];
@@ -744,6 +733,23 @@ static void mm_trbuf_is_full(mm_trbuf_t* tr, step_t* s)
 // ============================================================================
 
 /**
+ * mm_seg_independent: whether a paired read's segments are mapped *independently*
+ * (one chain_read_t per segment) rather than as a single joint fragment.
+ *
+ * True for --pairing no (MM_F_INDEPEND_SEG) and for weak pairing
+ * (MM_F_WEAK_PAIRING, under the same gate the mm_map_frag wrapper uses:
+ * pe_ori >= 0 && CIGAR). Weak pairing maps each mate on its own and then
+ * re-pairs them with mm_pair in a post-alignment pass (see step 1); --pairing no
+ * leaves them unpaired. The legacy mm_map_frag wrapper carries this dispatch for
+ * the public API, but the staged worker pipeline must implement it here.
+ */
+static inline int mm_seg_independent(const mm_mapopt_t* opt)
+{
+	return (opt->flag & MM_F_INDEPEND_SEG) ||
+	    ((opt->flag & MM_F_WEAK_PAIRING) && opt->pe_ori >= 0 && (opt->flag & MM_F_CIGAR));
+}
+
+/**
  * prepare_read_for_batch: Prepare a single read/fragment for batch processing
  * @param s step_t structure with sequence data
  * @param i fragment index
@@ -759,9 +765,9 @@ static void mm_trbuf_is_full(mm_trbuf_t* tr, step_t* s)
 static int prepare_read_for_batch(step_t* s, long i, chain_read_t* read_ptr, void* km, int pe_ori)
 {
 	int j, off = s->seg_off[i];
-	int n_indep_reads = (s->p->opt->flag & MM_F_INDEPEND_SEG) ? s->n_seg[i] : 1;
+	int n_indep_reads = mm_seg_independent(s->p->opt) ? s->n_seg[i] : 1;
 
-	if (s->p->opt->flag & MM_F_INDEPEND_SEG) {
+	if (mm_seg_independent(s->p->opt)) {
 		// Independent mode: each segment gets its own chain_read_t structure
 		for (j = 0; j < s->n_seg[i]; ++j) {
 			read_ptr->qlens = (int*)kmalloc(km, sizeof(int));
@@ -872,8 +878,8 @@ static int process_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_
 		// GPU returned results - process any CPU fallback reads
 		assert(tr->has_launched);
 		for (; kernel_batch.count < tr->launched_batch.count; kernel_batch.count++) {
-			if (mm_core_ctx_verbose(s->p->core_ctx) >= 2)
-				mm_log_warn("Run CPU kernel for read %d", kernel_batch.count);
+			mm_log_debug("[gpu-chain] read '%s' exceeded GPU microbatch capacity; chaining on CPU",
+			    kernel_batch.reads[kernel_batch.count].seq.name);
 			mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], NULL, tr->launched_batch.km, s->p->core_ctx);
 		}
 		assert(kernel_batch.count == tr->launched_batch.count);
@@ -931,8 +937,8 @@ static void finish_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_
 
 	// CPU fallback for reads that didn't fit in microbatch
 	for (; kernel_batch.count < tr->launched_batch.count; kernel_batch.count++) {
-		if (mm_core_ctx_verbose(s->p->core_ctx) >= 2)
-			mm_log_warn("Run CPU kernel for read %d", kernel_batch.count);
+		mm_log_debug("[gpu-chain] read '%s' exceeded GPU microbatch capacity; chaining on CPU",
+		    kernel_batch.reads[kernel_batch.count].seq.name);
 		mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], NULL, kernel_batch.km, s->p->core_ctx);
 	}
 	assert(kernel_batch.count == tr->launched_batch.count);
@@ -1015,21 +1021,57 @@ static void process_alignment_batch(step_t* s, mm_batch_trbuf_t* batch, mm_stage
 		}
 	}
 
+	// Weak pairing (--pairing weak / splice:sr): mates were mapped independently
+	// (mm_seg_independent). Pair each 2-segment fragment now — on the mapping-frame
+	// coordinates, BEFORE the strand flip-back below, matching the mm_map_frag
+	// wrapper (mm_pair must run before the coordinate conversion below).
+	// Both segments of a fragment are always in the same batch (added atomically),
+	// so they are aligned by this point.
+	if ((s->p->opt->flag & MM_F_WEAK_PAIRING) && pe_ori >= 0 && (s->p->opt->flag & MM_F_CIGAR)) {
+		for (iread = 0; iread < batch->count; iread++) {
+			if (batch->reads[iread].seq.seg_id != 0)
+				continue; // pair once per fragment, from its first segment
+			i = batch->reads[iread].seq.i;
+			off = s->seg_off[i];
+			if (s->n_seg[i] == 2) {
+				int qlens2[2];
+				qlens2[0] = s->seq[off].l_seq;
+				qlens2[1] = s->seq[off + 1].l_seq;
+				mm_pair(batch->km, s->p->opt->max_gap_ref, s->p->opt->pe_bonus,
+				    s->p->opt->a * 2 + s->p->opt->b, s->p->opt->a, qlens2,
+				    &s->n_reg[off], &s->reg[off]);
+				// The paired (joint-fragment) mapping path writes the shared
+				// rep_len (left by the LAST segment) to *both* segments. Our
+				// independent mapping produced per-segment rep_len; match that
+				// by giving both segments the last segment's value.
+				s->rep_len[off] = s->rep_len[off + 1];
+			}
+		}
+	}
+
 	// Coordinate conversion for reverse-complemented segments
 	for (iread = 0; iread < batch->count; iread++) {
 		i = batch->reads[iread].seq.i;
 		off = s->seg_off[i];
 		j = batch->reads[iread].seq.seg_id;
 
-		if (s->p->opt->flag & MM_F_INDEPEND_SEG) {
+		if (mm_seg_independent(s->p->opt)) {
 			if (s->n_seg[i] == 2 && ((j == 0 && (pe_ori >> 1 & 1)) || (j == 1 && (pe_ori & 1)))) {
 				mm_revcomp_bseq(&s->seq[off + j]);
 				for (int k = 0; k < s->n_reg[off + j]; ++k) {
 					mm_reg1_t* r = &s->reg[off + j][k];
 					int t = r->qs;
-					r->qs = batch->reads[iread].qlens[j] - r->qe;
-					r->qe = batch->reads[iread].qlens[j] - t;
+					// Per-segment read: qlens holds only this segment at [0] (seg_id j may be 1).
+					r->qs = batch->reads[iread].qlens[0] - r->qe;
+					r->qe = batch->reads[iread].qlens[0] - t;
 					r->rev = !r->rev;
+					// flip trans_strand to match the reverse-complemented read
+					if (r->p) {
+						if (r->p->trans_strand == 1)
+							r->p->trans_strand = 2;
+						else if (r->p->trans_strand == 2)
+							r->p->trans_strand = 1;
+					}
 				}
 			}
 		} else {
@@ -1042,6 +1084,12 @@ static void process_alignment_batch(step_t* s, mm_batch_trbuf_t* batch, mm_stage
 						r->qs = batch->reads[iread].qlens[j] - r->qe;
 						r->qe = batch->reads[iread].qlens[j] - t;
 						r->rev = !r->rev;
+						if (r->p) {
+							if (r->p->trans_strand == 1)
+								r->p->trans_strand = 2;
+							else if (r->p->trans_strand == 2)
+								r->p->trans_strand = 1;
+						}
 					}
 				}
 			}
@@ -1101,7 +1149,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 		}
 
 		// Determine batch and memory pool
-		int n_indep_reads = (s->p->opt->flag & MM_F_INDEPEND_SEG) ? s->n_seg[i] : 1;
+		int n_indep_reads = mm_seg_independent(s->p->opt) ? s->n_seg[i] : 1;
 		void* km;
 		chain_read_t* read_ptr;
 		mm_batch_trbuf_t* target_batch;
@@ -1303,7 +1351,7 @@ static void merge_hits(step_t* s)
 				mm_select_sub(km, opt->pri_ratio, s->p->mi->k * 2, opt->best_n, 0, opt->max_gap * 0.8, &s->n_reg[k], s->reg[k]);
 				mm_set_sam_pri(s->n_reg[k], s->reg[k]);
 			}
-			mm_set_mapq(km, s->n_reg[k], s->reg[k], opt->min_chain_score, opt->a, rep_len, !!(opt->flag & MM_F_SR));
+			mm_set_mapq2(km, s->n_reg[k], s->reg[k], opt->min_chain_score, opt->a, rep_len, !!(opt->flag & (MM_F_SR | MM_F_SR_RNA)), !!(opt->flag & MM_F_SPLICE));
 		}
 		if (s->n_seg[f] == 2 && opt->pe_ori >= 0 && (opt->flag & MM_F_CIGAR))
 			mm_pair(km, frag_gap_part[0], opt->pe_bonus, opt->a * 2 + opt->b, opt->a, qlens, &s->n_reg[k0], &s->reg[k0]);
@@ -1382,23 +1430,30 @@ static void* worker_pipeline(void* shared, int step, void* in)
 							mm_err_fwrite(r->p, r->p->capacity, 4, p->fp_split);
 						}
 					}
+				} else if (p->opt->flag & MM_F_OUT_JUNC) { // extra logic for --write-junc
+					for (j = 0; j < s->n_reg[i]; ++j) {
+						const mm_reg1_t* r = &s->reg[i][j];
+						if (r->id != r->parent || r->mapq < 10) continue;
+						mm_write_junc(&p->str, mi, t, r);
+						if (p->str.l > 0) mm_print_str(p->str.s);
+					}
 				} else if (s->n_reg[i] > 0) { // the query has at least one hit
 					for (j = 0; j < s->n_reg[i]; ++j) {
-						mm_reg1_t* r = &s->reg[i][j];
+						const mm_reg1_t* r = &s->reg[i][j];
 						assert(!r->sam_pri || r->id == r->parent);
 						if ((p->opt->flag & MM_F_NO_PRINT_2ND) && r->id != r->parent)
 							continue;
 						if (p->opt->flag & MM_F_OUT_SAM)
 							mm_write_sam3(&p->str, mi, t, i - seg_st, j, s->n_seg[k], &s->n_reg[seg_st], (const mm_reg1_t* const*)&s->reg[seg_st], km, p->opt->flag, s->rep_len[i]);
 						else
-							mm_write_paf3(&p->str, mi, t, r, km, p->opt->flag, s->rep_len[i]);
+							mm_write_paf4(&p->str, mi, t, r, km, p->opt->flag, s->rep_len[i], s->n_seg[k], i - seg_st);
 						mm_print_str(p->str.s);
 					}
 				} else if ((p->opt->flag & MM_F_PAF_NO_HIT) || ((p->opt->flag & MM_F_OUT_SAM) && !(p->opt->flag & MM_F_SAM_HIT_ONLY))) { // output an empty hit, if requested
 					if (p->opt->flag & MM_F_OUT_SAM)
 						mm_write_sam3(&p->str, mi, t, i - seg_st, -1, s->n_seg[k], &s->n_reg[seg_st], (const mm_reg1_t* const*)&s->reg[seg_st], km, p->opt->flag, s->rep_len[i]);
 					else
-						mm_write_paf3(&p->str, mi, t, 0, 0, p->opt->flag, s->rep_len[i]);
+						mm_write_paf4(&p->str, mi, t, 0, 0, p->opt->flag, s->rep_len[i], s->n_seg[k], i - seg_st);
 					mm_print_str(p->str.s);
 				}
 			}
@@ -1499,6 +1554,10 @@ mm_mapctx_t* mm_mapctx_create(mm_logger_t* logger, const mm_mapopt_t* opt, int n
 	ctx->chain_ctx = mm_chain_ctx_create(opt, n_threads);
 	ctx->align_ctx = mm_align_ctx_create(opt, n_threads);
 	ctx->timer_stats = (mm_timer_stats_t*)calloc(1, sizeof(mm_timer_stats_t));
+	if (opt && (opt->flag & MM_F_GPU_ALIGN) && ctx->align_ctx == NULL) {
+		mm_log_warn("GPU alignment context could not be created; falling back to CPU alignment");
+		((mm_mapopt_t*)opt)->flag &= ~MM_F_GPU_ALIGN;
+	}
 	if (ctx->timer_stats) mm_timer_stats_init(ctx->timer_stats);
 	return ctx;
 }

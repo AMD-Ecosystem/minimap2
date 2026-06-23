@@ -33,6 +33,9 @@
 
 #include "minimap.h"
 
+#define MM_JUNC_ANNO 0x1
+#define MM_JUNC_MISC 0x2
+
 /* GPU alignment batching defaults */
 #define MM_GPU_FLUSH_THRESHOLD_DEFAULT 8192
 #define MM_GPU_BATCH_MAX_ALIGNMENTS_DEFAULT 16384

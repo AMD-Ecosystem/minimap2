@@ -1,4 +1,5 @@
 # Minimap2
+**ALERT:** `minimap2.com` is a [phishing site](https://github.com/lh3/minimap2/issues/1316). Please don't use anything from that website.
 
 Minimap2 is a versatile sequence alignment program that aligns DNA or mRNA
 sequences against a large reference database. Typical use cases include: (1)

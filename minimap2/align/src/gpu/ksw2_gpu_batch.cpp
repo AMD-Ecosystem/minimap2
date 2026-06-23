@@ -40,6 +40,7 @@
 #include "ksw2.h"
 
 extern "C" void ksw_gen_simple_mat(int m, int8_t* mat, int8_t a, int8_t b, int8_t sc_ambi);
+extern "C" void ksw_gen_ts_mat(int m, int8_t* mat, int8_t a, int8_t b, int8_t transition, int8_t sc_ambi);
 
 /* External kernel declaration (defined in ksw2_extd2_gpu_multialign.cpp) */
 __global__ void ksw_extd2_gpu_multialign(
@@ -222,7 +223,7 @@ extern "C" {
 
 gpu_batch_t* ksw_extd2_gpu_batch_init(size_t avail_mem, int max_alignments,
     int8_t q, int8_t e, int8_t q2, int8_t e2,
-    int w, int zdrop, int8_t a, int8_t b, int8_t sc_ambi,
+    int w, int zdrop, int8_t a, int8_t b, int8_t transition, int8_t sc_ambi,
     void* stream, void* mem_pool)
 {
 	auto batch = std::make_unique<gpu_batch_t>();
@@ -236,7 +237,7 @@ gpu_batch_t* ksw_extd2_gpu_batch_init(size_t avail_mem, int max_alignments,
 	batch->mem_pool = (hipMemPool_t)mem_pool;
 	batch->max_alignments = max_alignments;
 
-	ksw_gen_simple_mat(5, batch->mat, a, b, sc_ambi);
+	ksw_gen_ts_mat(5, batch->mat, a, b, transition, sc_ambi);
 
 	int ma = batch->max_alignments;
 	batch->avail_mem = avail_mem;
@@ -341,6 +342,57 @@ int ksw_extd2_gpu_batch_add(gpu_batch_t* batch,
 	batch->current_mem += task_mem;
 
 	return flushed ? 1 : 0;
+}
+
+int ksw_extd2_gpu_task_fits(gpu_batch_t* batch, int qlen, int tlen, int w, int flag)
+{
+	if (!batch || qlen <= 0 || tlen <= 0)
+		return 0;
+	size_t task_mem = estimate_alignment_memory(qlen, tlen, w, flag);
+	return task_mem <= batch->avail_mem ? 1 : 0;
+}
+
+/* Diagnostics for a batch that just failed on the GPU (e.g. HIP error 700).
+ * The preceding HIP_OK warning already names the failing file:line; this adds
+ * the batch shape (sizes, the largest task's traceback-matrix footprint, and
+ * VRAM) so an oversized / size-overflowing alignment can be distinguished from a
+ * genuine kernel fault. Cheap and only runs on the error path. */
+static void log_batch_failure_diag(gpu_batch_t* batch)
+{
+	uint32_t n = batch ? (uint32_t)batch->tasks.size() : 0;
+	if (n == 0) {
+		mm_log_warn("[GPU align] batch failed with no tasks");
+		return;
+	}
+	int max_q = 0, max_t = 0, max_w = 0;
+	uint64_t sum_qt = 0, max_p = 0, sum_p = 0;
+	uint32_t big_i = 0;
+	for (uint32_t i = 0; i < n; i++) {
+		const batch_task_t& tk = batch->tasks[i];
+		if (tk.qlen > max_q) max_q = tk.qlen;
+		if (tk.tlen > max_t) max_t = tk.tlen;
+		if (tk.w > max_w) max_w = tk.w;
+		sum_qt += (uint64_t)tk.qlen + (uint64_t)tk.tlen;
+		int wi = tk.w;
+		if (wi < 0) wi = (tk.tlen > tk.qlen) ? tk.tlen : tk.qlen;
+		int n_col = (tk.qlen < tk.tlen) ? tk.qlen : tk.tlen;
+		n_col = ((n_col < wi + 1 ? n_col : wi + 1) + 15) / 16 + 1;
+		uint64_t p = ((uint64_t)(tk.qlen + tk.tlen - 1) * (uint64_t)n_col + 1) * 16;
+		sum_p += p;
+		if (p > max_p) {
+			max_p = p;
+			big_i = i;
+		}
+	}
+	size_t vfree = 0, vtotal = 0;
+	(void)hipMemGetInfo(&vfree, &vtotal);
+	mm_log_warn("[GPU align] batch failed: n_align={} max_qlen={} max_tlen={} max_w={} "
+		    "largest_task[{}] p={}MB sum_p={}MB est_mem={}MB budget={}MB "
+		    "vram_free={:.1f}GB/{:.1f}GB",
+	    n, max_q, max_t, max_w, big_i,
+	    max_p / (1024 * 1024), sum_p / (1024 * 1024),
+	    batch->current_mem / (1024 * 1024), batch->avail_mem / (1024 * 1024),
+	    vfree / (1024.0 * 1024 * 1024), vtotal / (1024.0 * 1024 * 1024));
 }
 
 int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
@@ -455,6 +507,7 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 	do { \
 		(void)hipStreamSynchronize(stream); \
 		(void)hipGetLastError(); \
+		log_batch_failure_diag(batch); \
 		batch->tasks.clear(); \
 		batch->current_mem = 25 * sizeof(int8_t) + batch->max_alignments * sizeof(ksw_extz_t); \
 		return -1; \
@@ -638,7 +691,8 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 		}
 #endif
 
-		hipMemcpyAsync(batch->cigar_off_d.get(), batch->cigar_offsets.data(), (num_align + 1) * sizeof(uint32_t), hipMemcpyHostToDevice, stream);
+		if (!HIP_OK(hipMemcpyAsync(batch->cigar_off_d.get(), batch->cigar_offsets.data(), (num_align + 1) * sizeof(uint32_t), hipMemcpyHostToDevice, stream)))
+			FAIL_FLUSH();
 
 		{
 			int bt_threads = 256;
@@ -658,21 +712,21 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 				FAIL_FLUSH();
 		}
 
-		/* Post-kernel D2H copies are intentionally unwrapped: if the kernel
-		 * or any prior async op failed, these enqueue calls will also fail,
-		 * and hipStreamSynchronize below will surface the first error. */
-		hipMemcpyAsync(ez_v, batch->ez_d.get(), num_align * sizeof(ksw_extz_t), hipMemcpyDeviceToHost, stream);
+		if (!HIP_OK(hipMemcpyAsync(ez_v, batch->ez_d.get(), num_align * sizeof(ksw_extz_t), hipMemcpyDeviceToHost, stream)))
+			FAIL_FLUSH();
 
 		batch->n_cigar_host.resize(num_align);
 		batch->reach_end_host.resize(num_align);
 
-		hipMemcpyAsync(batch->n_cigar_host.data(), batch->n_cigar_d.get(), num_align * sizeof(int), hipMemcpyDeviceToHost, stream);
-		hipMemcpyAsync(batch->reach_end_host.data(), batch->reach_end_d.get(), num_align * sizeof(int), hipMemcpyDeviceToHost, stream);
-
-		batch->cigar_host.grow(total_cigar_buf);
-		if (!batch->cigar_host.get())
+		if (!HIP_OK(hipMemcpyAsync(batch->n_cigar_host.data(), batch->n_cigar_d.get(), num_align * sizeof(int), hipMemcpyDeviceToHost, stream)))
 			FAIL_FLUSH();
-		hipMemcpyAsync(batch->cigar_host.get(), batch->cigar_buf_d.get(), total_cigar_buf * sizeof(uint32_t), hipMemcpyDeviceToHost, stream);
+		if (!HIP_OK(hipMemcpyAsync(batch->reach_end_host.data(), batch->reach_end_d.get(), num_align * sizeof(int), hipMemcpyDeviceToHost, stream)))
+			FAIL_FLUSH();
+
+		if (!HIP_OK(batch->cigar_host.grow(total_cigar_buf)) || !batch->cigar_host.get())
+			FAIL_FLUSH();
+		if (!HIP_OK(hipMemcpyAsync(batch->cigar_host.get(), batch->cigar_buf_d.get(), total_cigar_buf * sizeof(uint32_t), hipMemcpyDeviceToHost, stream)))
+			FAIL_FLUSH();
 
 		if (!HIP_OK(hipStreamSynchronize(stream)))
 			FAIL_FLUSH();
@@ -707,7 +761,8 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 		}
 
 	} else {
-		hipMemcpyAsync(ez_v, batch->ez_d.get(), num_align * sizeof(ksw_extz_t), hipMemcpyDeviceToHost, stream);
+		if (!HIP_OK(hipMemcpyAsync(ez_v, batch->ez_d.get(), num_align * sizeof(ksw_extz_t), hipMemcpyDeviceToHost, stream)))
+			FAIL_FLUSH();
 		if (!HIP_OK(hipStreamSynchronize(stream)))
 			FAIL_FLUSH();
 		for (uint32_t i = 0; i < num_align; i++) {

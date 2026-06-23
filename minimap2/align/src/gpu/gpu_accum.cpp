@@ -24,7 +24,9 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <atomic>
 #include "gpu/align_batch_priv.h"
+#include "align_internal.h"
 #include "misc.h"
 #include "index.h"
 #include "kalloc.h"
@@ -85,13 +87,17 @@ gpu_align_accum_t* mm_gpu_accum_init(const mm_mapopt_t* opt, const mm_idx_t* mi,
 	accum->opt = opt;
 	accum->mi = mi;
 	accum->is_sr = !!(opt->flag & MM_F_SR);
-	accum->is_splice = (opt->flag & MM_F_SPLICE) && (opt->flag & MM_F_SPLICE_FOR) && (opt->flag & MM_F_SPLICE_REV);
+	/* Route any splice mode to the CPU path. The GPU aligner does not implement
+	 * spliced alignment; gating on the plain MM_F_SPLICE flag (rather than the
+	 * both-strand FOR+REV combination) ensures single-strand splice modes
+	 * (e.g. --splice -u f) and spsc/jump features also fall back to CPU. */
+	accum->is_splice = !!(opt->flag & MM_F_SPLICE);
 	accum->flush_threshold = flush_threshold;
 
 	accum->gpu_batch = ksw_extd2_gpu_batch_init(
 	    batch_max_mem, batch_max_align,
 	    opt->q, opt->e, opt->q2, opt->e2,
-	    opt->bw, opt->zdrop, opt->a, opt->b, opt->sc_ambi, NULL, mem_pool);
+	    opt->bw, opt->zdrop, opt->a, opt->b, opt->transition, opt->sc_ambi, NULL, mem_pool);
 	return accum;
 }
 
@@ -105,7 +111,17 @@ void mm_gpu_accum_add_read(gpu_align_accum_t* accum, chain_read_t* rd,
 	void* akm = accum->km;
 	int i;
 
-	if (rd->n_seg != 1 || accum->is_splice || !(opt->flag & MM_F_CIGAR)) {
+	/* Route to the CPU aligner unless this is a single-segment, non-splice,
+	 * CIGAR read that the GPU kernel can handle. Short-read (MM_F_SR) reads use
+	 * the CPU ungapped/SR scoring path the GPU kernel does not implement; they
+	 * are normally n_seg==2 (paired) and caught by the n_seg test, but weak/no
+	 * pairing makes them n_seg==1, so gate on is_sr explicitly too. */
+	if (rd->n_seg != 1 || accum->is_splice || accum->is_sr || !(opt->flag & MM_F_CIGAR)) {
+		mm_log_debug("[gpu-align] read '{}' aligned on CPU ({})", rd->seq.name,
+		    rd->n_seg != 1	   ? "multi-segment read"
+			: accum->is_splice ? "splice mode: no GPU spliced kernel"
+			: accum->is_sr	   ? "short-read/SR mode: no GPU SR kernel"
+					   : "CIGAR output not requested");
 		mm_map_align(mi, opt, rd, out_regs, out_n_regs, t_align, batch_km, core_ctx, NULL, 0);
 		return;
 	}
@@ -227,12 +243,16 @@ void mm_gpu_accum_flush(gpu_align_accum_t* accum, mm_stage_timer_t* t_align, con
 	const mm_mapopt_t* opt = accum->opt;
 	const mm_idx_t* mi = accum->mi;
 	int is_sr = accum->is_sr;
+	/* mm_set_mapq2() expects the plain --splice flag, matching the CPU path in
+	 * mm_map_align(). accum->is_splice has both-strand-splice semantics, which
+	 * is the wrong predicate here. */
+	int is_splice = !!(opt->flag & MM_F_SPLICE);
 	int r, i, j;
 	int n_ctxs = accum->n_ctxs;
 	read_align_ctx_t* ctxs = accum->ctxs;
 	gpu_batch_t* gpu_batch = accum->gpu_batch;
 
-	int total_regs_est = 0;
+	int64_t total_regs_est = 0;
 	for (r = 0; r < n_ctxs; r++)
 		total_regs_est += ctxs[r].n_regs0;
 	align_batch_t* batch = align_batch_init(km, total_regs_est * 4 + 256);
@@ -418,7 +438,7 @@ void mm_gpu_accum_flush(gpu_align_accum_t* accum, mm_stage_timer_t* t_align, con
 		}
 
 		mm_filter_regs(opt, ctx->qlen, &ctx->n_regs0, ctx->regs0);
-		if (!is_sr && !opt->split_prefix && ctx->qlen >= opt->rank_min_len) {
+		if (!(opt->flag & (MM_F_SR | MM_F_SR_RNA | MM_F_ALL_CHAINS)) && !opt->split_prefix && ctx->qlen >= opt->rank_min_len) {
 			mm_update_dp_max(ctx->qlen, ctx->n_regs0, ctx->regs0, opt->rank_frac, opt->a, opt->b);
 			mm_filter_regs(opt, ctx->qlen, &ctx->n_regs0, ctx->regs0);
 		}
@@ -433,8 +453,8 @@ void mm_gpu_accum_flush(gpu_align_accum_t* accum, mm_stage_timer_t* t_align, con
 		}
 
 		ctx->regs0 = (mm_reg1_t*)realloc(ctx->regs0, sizeof(mm_reg1_t) * ctx->n_regs0);
-		mm_set_mapq(km, ctx->n_regs0, ctx->regs0, opt->min_chain_score, opt->a,
-		    ctx->rep_len, is_sr);
+		mm_set_mapq2(km, ctx->n_regs0, ctx->regs0, opt->min_chain_score, opt->a,
+		    ctx->rep_len, is_sr, is_splice);
 
 		*ctx->out_n_regs = ctx->n_regs0;
 		*ctx->out_regs = ctx->regs0;
@@ -476,13 +496,13 @@ void mm_gpu_accum_destroy(gpu_align_accum_t* accum)
 
 #define ALIGN_BATCH_MAX_TASKS 4096
 
-align_batch_t* align_batch_init(void* km, int max_tasks)
+align_batch_t* align_batch_init(void* km, int64_t max_tasks)
 {
 	align_batch_t* batch = (align_batch_t*)kcalloc(km, 1, sizeof(align_batch_t));
 	batch->tasks = (align_task_t*)kcalloc(km, max_tasks, sizeof(align_task_t));
 	batch->max_tasks = max_tasks;
 	batch->n_tasks = 0;
-	batch->seq_buf_size = max_tasks * 10240;
+	batch->seq_buf_size = (size_t)max_tasks * 10240;
 	batch->seq_buf = (uint8_t*)kmalloc(km, batch->seq_buf_size);
 	batch->seq_buf_used = 0;
 	return batch;
@@ -517,7 +537,7 @@ static void align_batch_cpu_fallback_range(const mm_mapopt_t* opt,
     align_batch_t* batch, int start, int end)
 {
 	int8_t mat[25];
-	ksw_gen_simple_mat(5, mat, opt->a, opt->b, opt->sc_ambi);
+	ksw_gen_ts_mat(5, mat, opt->a, opt->b, opt->transition, opt->sc_ambi);
 
 	for (int i = start; i < end; i++) {
 		align_task_t* t = &batch->tasks[i];
@@ -554,12 +574,45 @@ int align_batch_execute(const mm_mapopt_t* opt, gpu_batch_t* gpu_batch, align_ba
 {
 	int n_tasks = batch->n_tasks;
 
-	int done = gpu_try_range(gpu_batch, batch, 0, n_tasks);
-	if (done < n_tasks) {
-		mm_log_warn("[GPU align] GPU batch failed at task {}, "
-			    "falling back to CPU for {} tasks",
-		    done, n_tasks - done);
-		align_batch_cpu_fallback_range(opt, batch, done, n_tasks);
+	/* Route tasks in order. An alignment whose traceback matrix can never fit
+	 * the GPU batch's VRAM budget (e.g. whole-assembly asm5 contigs, whose `p`
+	 * buffer is tens of GB) must NOT be added to the GPU batch: the device
+	 * grow() would OOM, and under concurrency the recovery path can corrupt the
+	 * heap. Run those on the CPU directly, and GPU-batch the runs in between. */
+	int i = 0;
+	while (i < n_tasks) {
+		align_task_t* t = &batch->tasks[i];
+		if (!ksw_extd2_gpu_task_fits(gpu_batch, t->qlen, t->tlen, t->w, t->flag)) {
+			static std::atomic<bool> cap_hinted{false};
+			bool first_hint = !cap_hinted.exchange(true);
+			mm_log_warn("[GPU align] alignment too large for GPU VRAM budget "
+				    "(qlen={}, tlen={}); falling back to CPU for this task{}",
+			    t->qlen, t->tlen,
+			    first_hint
+				? " -- raise the per-thread GPU budget cap with "
+				  "--gpu-batch-max-mem-cap (e.g. --gpu-batch-max-mem-cap 16G, "
+				  "or lower the thread count) to keep larger alignments on the GPU"
+				: "");
+			align_batch_cpu_fallback_range(opt, batch, i, i + 1);
+			i++;
+			continue;
+		}
+		/* Gather a maximal run of GPU-eligible tasks. */
+		int j = i;
+		while (j < n_tasks) {
+			align_task_t* tj = &batch->tasks[j];
+			if (!ksw_extd2_gpu_task_fits(gpu_batch, tj->qlen, tj->tlen, tj->w, tj->flag))
+				break;
+			j++;
+		}
+		int done = gpu_try_range(gpu_batch, batch, i, j);
+		if (done < j) {
+			mm_log_warn("[GPU align] GPU batch failed at task {}, "
+				    "falling back to CPU for {} tasks",
+			    done, j - done);
+			align_batch_cpu_fallback_range(opt, batch, done, j);
+		}
+		i = j;
 	}
 
 	return n_tasks;
@@ -584,7 +637,7 @@ int mm_align1_prepare_state(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi
 	st->dropped = 0;
 	st->completed = 0;
 
-	ksw_gen_simple_mat(5, st->mat, opt->a, opt->b, opt->sc_ambi);
+	ksw_gen_ts_mat(5, st->mat, opt->a, opt->b, opt->transition, opt->sc_ambi);
 	st->bw = (int)(opt->bw * 1.5 + 1.);
 	st->bw_long = (int)(opt->bw_long * 1.5 + 1.);
 	if (st->bw_long < st->bw) st->bw_long = st->bw;
@@ -615,7 +668,10 @@ int mm_align1_prepare_state(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi
 		if (splice_flag & MM_F_SPLICE_FOR) st->extra_flag |= st->rev ? KSW_EZ_SPLICE_REV : KSW_EZ_SPLICE_FOR;
 		if (splice_flag & MM_F_SPLICE_REV) st->extra_flag |= st->rev ? KSW_EZ_SPLICE_FOR : KSW_EZ_SPLICE_REV;
 		if (opt->flag & MM_F_SPLICE_FLANK) st->extra_flag |= KSW_EZ_SPLICE_FLANK;
+		if (!(opt->flag & MM_F_SPLICE_OLD)) st->extra_flag |= KSW_EZ_SPLICE_CMPLX;
 	}
+	// Transition scoring (-b, e.g. map-iclr) requires matrix-based DP; mirrors mm_align_pair in align.c.
+	if (opt->transition != 0 && opt->b != opt->transition) st->extra_flag |= KSW_EZ_GENERIC_SC;
 
 	/* Compute region boundaries */
 	if (is_sr) {
@@ -826,14 +882,18 @@ void mm_region_gap_fill(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
 
 			if (is_sr) {
 				if (qe - qs != re - rs) continue;
+				int32_t max_gapped_score = (qe - qs - 2) * opt->a - 2 * (opt->q + opt->e);
 				ksw_reset_extz(ez);
 				for (j = 0, ez->score = 0; j < qe - qs; ++j) {
 					if (qseq[j] >= 4 || st->tseq[j] >= 4)
-						ez->score += opt->e2;
+						ez->score += opt->sc_ambi > 0 ? -opt->sc_ambi : opt->sc_ambi;
 					else
 						ez->score += qseq[j] == st->tseq[j] ? opt->a : -opt->b;
 				}
-				ez->cigar = ksw_push_cigar(km, &ez->n_cigar, &ez->m_cigar, ez->cigar, MM_CIGAR_MATCH, qe - qs);
+				if (ez->score > max_gapped_score)
+					ez->cigar = ksw_push_cigar(km, &ez->n_cigar, &ez->m_cigar, ez->cigar, MM_CIGAR_MATCH, qe - qs);
+				else
+					mm_align_pair(km, opt, qe - qs, qseq, re - rs, st->tseq, st->junc, st->mat, bw1, -1, opt->zdrop, st->extra_flag | KSW_EZ_APPROX_MAX, ez, core_ctx, NULL);
 			} else {
 				mm_align_pair(km, opt, qe - qs, qseq, re - rs, st->tseq, st->junc, st->mat, bw1, -1, opt->zdrop, st->extra_flag | KSW_EZ_APPROX_MAX, ez, core_ctx, NULL);
 			}

@@ -58,6 +58,7 @@ typedef struct gpu_batch_s gpu_batch_t;
  * @param zdrop          Z-drop threshold
  * @param a              Match score for scoring matrix generation
  * @param b              Mismatch penalty for scoring matrix generation
+ * @param transition     Transition mismatch penalty (A:G, C:T); 0 disables transition scoring
  * @param sc_ambi        Ambiguity score for scoring matrix generation
  * @param stream         HIP stream to use for all GPU operations (caller-owned).
  *                       If NULL, the batch creates its own stream.
@@ -67,7 +68,7 @@ typedef struct gpu_batch_s gpu_batch_t;
  */
 gpu_batch_t* ksw_extd2_gpu_batch_init(size_t avail_mem, int max_alignments,
     int8_t q, int8_t e, int8_t q2, int8_t e2,
-    int w, int zdrop, int8_t a, int8_t b, int8_t sc_ambi,
+    int w, int zdrop, int8_t a, int8_t b, int8_t transition, int8_t sc_ambi,
     void* stream, void* mem_pool);
 
 /**
@@ -95,6 +96,21 @@ int ksw_extd2_gpu_batch_add(gpu_batch_t* batch,
     int tlen, const uint8_t* tseq,
     int w, int end_bonus, int zdrop, int flag,
     ksw_extz_t* ez);
+
+/**
+ * Test whether a single alignment can ever fit the batch's VRAM budget.
+ *
+ * A task whose estimated device memory exceeds the per-batch budget can never
+ * be flushed on the GPU (the device alloc would OOM), so the caller should run
+ * it on the CPU directly instead of adding it to the batch. Returns 1 if the
+ * task fits the budget, 0 if it is too large (or batch is NULL).
+ *
+ * @param batch      Batch handle
+ * @param qlen,tlen  Query / target lengths
+ * @param w          Band width (<0 = full)
+ * @param flag       KSW_EZ_* flags (affects CIGAR buffer sizing)
+ */
+int ksw_extd2_gpu_task_fits(gpu_batch_t* batch, int qlen, int tlen, int w, int flag);
 
 /**
  * Flush (execute) all pending alignments in the batch

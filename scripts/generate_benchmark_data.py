@@ -369,8 +369,10 @@ def find_binary(root_dir, build_preset):
 
 def run_minimap2(binary, ref, query, threads, outdir, preset=None,
                  intermediates=False, dump_format="FLATBUF", extra_args=None,
-                 monitor_resources=True, gpu_id=0, sample_interval=0.5):
+                 monitor_resources=True, gpu_id=0, sample_interval=0.5,
+                 query2=None):
     """Run minimap2 with --extra-out-dir and optionally --dump-intermediates.
+    If query2 is given, runs paired-end (two mate files).
     Returns resource_summary dict if monitor_resources=True, else None."""
     cmd = [str(binary)]
     if preset:
@@ -382,6 +384,8 @@ def run_minimap2(binary, ref, query, threads, outdir, preset=None,
     if extra_args:
         cmd += extra_args
     cmd += ["-a", str(ref), str(query)]
+    if query2:
+        cmd += [str(query2)]
     outdir_path = Path(outdir)
     outdir_path.mkdir(parents=True, exist_ok=True)
     stdout_file = outdir_path / "minimap2.stdout"
@@ -554,7 +558,8 @@ def print_summary(avg):
 
 
 def generate_intermediates(binary, ref, query, threads, inter_dir, preset,
-                           dump_format, extra_args, compress=False):
+                           dump_format, extra_args, compress=False,
+                           query2=None):
     """Step 2: Generate intermediate dumps (seeds/chains/alignments)."""
     print(f"=== Generating intermediate dump ({dump_format}) ===")
     if (inter_dir / "stats" / "timer_summary.json").exists():
@@ -567,6 +572,7 @@ def generate_intermediates(binary, ref, query, threads, inter_dir, preset,
         binary, ref, query, threads, inter_dir,
         preset=preset, intermediates=True,
         dump_format=dump_format, extra_args=extra_args,
+        query2=query2,
     )
     if compress:
         _compress_intermediates(inter_dir, dump_format)
@@ -647,7 +653,7 @@ def _compress_intermediates(inter_dir, dump_format):
 
 
 def run_timing(binary, ref, query, threads, outdir, n_runs, preset, extra_args,
-               sample_interval=0.5):
+               sample_interval=0.5, query2=None):
     """Steps 3-4: Run timing iterations and compute averaged stats."""
     timing_dir = outdir / "timing_runs"
     timing_dir.mkdir(parents=True, exist_ok=True)
@@ -662,7 +668,7 @@ def run_timing(binary, ref, query, threads, outdir, n_runs, preset, extra_args,
         run_minimap2(
             binary, ref, query, threads, run_dir,
             preset=preset, intermediates=False, extra_args=extra_args,
-            sample_interval=sample_interval,
+            sample_interval=sample_interval, query2=query2,
         )
         print(f"  Run {i}/{n_runs} done")
     print()
@@ -683,6 +689,19 @@ def run_timing(binary, ref, query, threads, outdir, n_runs, preset, extra_args,
     return timing_dir, avg_path
 
 
+def auto_fetch(target):
+    """Fetch a missing ref/query input via download_preset_data.ensure_path
+    (--auto-download). Returns True if ``target`` exists afterwards."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        import download_preset_data as dpd
+    except ImportError as exc:
+        print(f"  auto-download unavailable ({exc}); install 'requests'/'tqdm'",
+              file=sys.stderr)
+        return False
+    return dpd.ensure_path(target)
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Benchmark AMD minimap2 fork: build, generate intermediates, "
@@ -690,6 +709,11 @@ def main():
     )
     parser.add_argument("-r", "--ref", required=True, help="Reference FASTA")
     parser.add_argument("-q", "--query", required=True, help="Query FASTA")
+    parser.add_argument(
+        "--query2", default=None,
+        help="Second mate FASTQ for paired-end mapping (e.g. sr R2). "
+             "When set, minimap2 runs paired-end: -a ref query query2.",
+    )
     parser.add_argument(
         "-n", "--runs", type=int, default=5,
         help="Number of timing runs (default: 5)",
@@ -717,6 +741,11 @@ def main():
     parser.add_argument(
         "--binary", default=None,
         help="Explicit path to minimap2 binary (overrides auto-detect)",
+    )
+    parser.add_argument(
+        "--auto-download", action="store_true",
+        help="fetch any missing --ref/--query/--query2 input via "
+             "download_preset_data.py instead of failing",
     )
     parser.add_argument(
         "--dump-format", choices=["JSON", "FLATBUF"], default="FLATBUF",
@@ -762,6 +791,17 @@ def main():
         print(f"Extra minimap2 args: {' '.join(extra_mm2_args)}")
     outdir.mkdir(parents=True, exist_ok=True)
 
+    # ── Step 1b: Ensure inputs are present (optionally auto-download) ───────
+    for f in [args.ref, args.query] + ([args.query2] if args.query2 else []):
+        if Path(f).exists():
+            continue
+        if args.auto_download and auto_fetch(f):
+            continue
+        print(f"ERROR: input not found: {f}"
+              + ("" if args.auto_download
+                 else " (pass --auto-download to fetch a known preset dataset)"),
+              file=sys.stderr)
+        sys.exit(1)
     # ── Step 2: Generate intermediates (single run) ────────────────────────
     inter_dir = outdir / "intermediates"
     if args.skip_intermediates:
@@ -770,17 +810,17 @@ def main():
         generate_intermediates(
             binary, args.ref, args.query, args.threads, inter_dir,
             args.preset, args.dump_format, extra_mm2_args,
-            compress=args.compress,
+            compress=args.compress, query2=args.query2,
         )
 
-    # ── Steps 3-4: Timing runs + averaging ─────────────────────────────────
+    # ── Steps 3-4: Timing runs + averaging ────────────────────────
     timing_dir = None
     avg_path = None
     if args.runs > 0:
         timing_dir, avg_path = run_timing(
             binary, args.ref, args.query, args.threads, outdir,
             args.runs, args.preset, extra_mm2_args,
-            sample_interval=args.sample_interval,
+            sample_interval=args.sample_interval, query2=args.query2,
         )
     else:
         print("=== Skipping timing runs (--runs 0) ===")

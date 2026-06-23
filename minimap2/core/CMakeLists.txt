@@ -29,6 +29,7 @@
 # ============================================================================
 set(MM2_CORE_SOURCES
     src/kalloc.c
+    src/index.c
     src/kthread.c
     src/bseq.c
     src/misc.c

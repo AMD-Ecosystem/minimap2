@@ -53,7 +53,7 @@ void mm_seed_mz_flt(void* km, mm128_v* mv, int32_t q_occ_max, float q_occ_frac)
 		MM_PROFILE_RANGE_POP();
 		return;
 	}
-	KMALLOC(km, a, mv->n);
+	a = Kmalloc(km, mm128_t, mv->n);
 #ifdef MM_ENABLE_SEED_GPU
 	mm_copy_mz_gpu(a, mv->a, mv->n);
 #else
@@ -199,6 +199,8 @@ mm_seed_t* mm_collect_matches(void* km, int* _n_m, int qlen, int max_occ, int ma
 	}
 	for (i = 0, n_m = 0, *rep_len = 0, *n_a = 0; i < n_m0; ++i) {
 		mm_seed_t* q = &m[i];
+		if (mm_dbg_flag & MM_DBG_SEED_FREQ)
+			fprintf(stderr, "SF\t%d\t%d\t%d\n", q->q_pos >> 1, q->n, q->flt);
 		if (q->flt) {
 			int en = (q->q_pos >> 1) + 1, st = en - q->q_span;
 			if (st > rep_en) {
@@ -356,7 +358,7 @@ mm128_t* collect_seed_hits_heap(void* km, const mm_mapopt_t* opt, int max_occ,
 	int64_t j, n_for = 0, n_rev = 0;
 	mm_seed_t* m;
 	mm128_t *a, *heap;
-	int flag = opt->flag;
+	int64_t flag = opt->flag;
 
 	m = mm_collect_matches(km, &n_m, qlen, max_occ, opt->max_max_occ, opt->occ_dist, mi, mv, n_a, rep_len, n_mini_pos, mini_pos);
 
@@ -440,7 +442,7 @@ mm128_t* collect_seed_hits(void* km, const mm_mapopt_t* opt, int max_occ,
 {
 	MM_PROFILE_SEED("collect_hits_radix");
 	int i, n_m;
-	int flag = opt->flag;
+	int64_t flag = opt->flag;
 	mm_seed_t* m;
 	mm128_t* a;
 	m = mm_collect_matches(km, &n_m, qlen, max_occ, opt->max_max_occ, opt->occ_dist, mi, mv, n_a, rep_len, n_mini_pos, mini_pos);
