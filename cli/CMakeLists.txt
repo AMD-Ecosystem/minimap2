@@ -34,7 +34,7 @@ target_sources(mm2_seed_cli PRIVATE $<TARGET_OBJECTS:mm2_version>)
 target_include_directories(mm2_seed_cli PRIVATE ${MM2_INTERNAL_INCLUDES})
 
 # Chain stage executable - uses mm_map_chain and the public
-# mm_gpu_chain_ctx_* lifecycle from mm2_chain (chain_ctx.c).
+# mm_gpu_chain_ctx_* lifecycle from mm2_chain (chain_ctx.cpp).
 add_executable(mm2_chain_cli mm2_chain.cpp)
 set_target_properties(mm2_chain_cli PROPERTIES OUTPUT_NAME mm2_chain)
 target_link_libraries(mm2_chain_cli PRIVATE mm2_chain cjson)

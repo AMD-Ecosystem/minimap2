@@ -25,6 +25,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <atomic>
+#include <hip/hip_runtime.h>
 #include "gpu/align_batch_priv.h"
 #include "align_internal.h"
 #include "misc.h"
@@ -46,6 +47,7 @@ struct gpu_align_accum_s {
 	gpu_batch_t* gpu_batch;
 	const mm_mapopt_t* opt;
 	const mm_idx_t* mi;
+	int device_id;
 	int is_sr;
 	int is_splice;
 	int flush_threshold;
@@ -76,7 +78,8 @@ void mm_region_gap_fill(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
     ksw_extz_t* ez, int n_a, const mm_core_ctx_t* core_ctx);
 
 gpu_align_accum_t* mm_gpu_accum_init(const mm_mapopt_t* opt, const mm_idx_t* mi, void* mem_pool,
-    int64_t batch_max_mem, int batch_max_align, int flush_threshold)
+	int64_t batch_max_mem, int batch_max_align, int flush_threshold,
+	int device_id)
 {
 	gpu_align_accum_t* accum = (gpu_align_accum_t*)calloc(1, sizeof(*accum));
 	if (!accum) return NULL;
@@ -86,6 +89,11 @@ gpu_align_accum_t* mm_gpu_accum_init(const mm_mapopt_t* opt, const mm_idx_t* mi,
 	accum->ctxs = (read_align_ctx_t*)calloc(accum->cap_ctxs, sizeof(read_align_ctx_t));
 	accum->opt = opt;
 	accum->mi = mi;
+	accum->device_id = device_id;
+	/* Multi-GPU: set device context for all GPU operations within this
+	 * accumulator. The hipSetDevice call adds minimal overhead (register save
+	 * on the device, no host-device transfer) and ensures all subsequent
+	 * hipMalloc, kernel launches, and HIP calls target the correct GPU. */
 	accum->is_sr = !!(opt->flag & MM_F_SR);
 	/* Route any splice mode to the CPU path. The GPU aligner does not implement
 	 * spliced alignment; gating on the plain MM_F_SPLICE flag (rather than the
@@ -94,6 +102,7 @@ gpu_align_accum_t* mm_gpu_accum_init(const mm_mapopt_t* opt, const mm_idx_t* mi,
 	accum->is_splice = !!(opt->flag & MM_F_SPLICE);
 	accum->flush_threshold = flush_threshold;
 
+	hipSetDevice(device_id);
 	accum->gpu_batch = ksw_extd2_gpu_batch_init(
 	    batch_max_mem, batch_max_align,
 	    opt->q, opt->e, opt->q2, opt->e2,
@@ -236,6 +245,9 @@ int mm_gpu_accum_should_flush(const gpu_align_accum_t* accum)
 void mm_gpu_accum_flush(gpu_align_accum_t* accum, mm_stage_timer_t* t_align, const mm_core_ctx_t* core_ctx)
 {
 	if (!accum || accum->n_ctxs == 0) return;
+	/* Multi-GPU: set device context to ensure all HIP calls (kernels, hipFree,
+	 * hipDeviceSynchronize, etc.) target the correct GPU device. */
+	hipSetDevice(accum->device_id);
 	mm_log_debug("mm_gpu_accum_flush n_ctxs={}", accum->n_ctxs);
 
 	double t1 = t_align ? realtime() : 0;
@@ -479,6 +491,9 @@ void mm_gpu_accum_flush(gpu_align_accum_t* accum, mm_stage_timer_t* t_align, con
 void mm_gpu_accum_destroy(gpu_align_accum_t* accum)
 {
 	if (!accum) return;
+	/* Multi-GPU: set device context before cleanup to ensure hipFree and
+	 * hipDeviceSynchronize target the device where memory was allocated. */
+	hipSetDevice(accum->device_id);
 	if (accum->n_ctxs > 0) {
 		for (int r = 0; r < accum->n_ctxs; r++) {
 			if (accum->ctxs[r].regs0) free(accum->ctxs[r].regs0);

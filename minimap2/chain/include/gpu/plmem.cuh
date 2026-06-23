@@ -147,6 +147,10 @@ typedef struct gpu_worker_t {
 	bool busy = false;
 	size_t max_long_segs; // capacity of long-seg device sort buffers
 
+	int device_id; // HIP device id this worker is assigned to (multi-GPU support)
+	cudaDeviceProp device_prop;
+	hipMemPool_t device_mempool;
+
 	uint64_t* staging_raw;
 } gpu_worker_t;
 
@@ -178,20 +182,14 @@ typedef struct mm_gpu_chain_ctx_s {
 	int min_n_anchors;
 	size_t target_batch_anchors; // Auto-derived optimal batch size for accumulation
 
-	// Device info captured once at init (formerly ~5 redundant
-	// cudaGetDeviceProperties calls in plmem.cu). hipGetDevicePropertiesR0600
-	// is ~106 ms per call on AMD; collapsing to one is real wall-time.
-	int device_id;
-	cudaDeviceProp device_prop;
-
 	// Cached gpu_stream_config_t (parsed once at init / create); avoids
 	// re-parsing the JSON config file per index part.
 	gpu_stream_config_t stream_config;
 
-	// Shared HIP memory pool for async device allocations. Created once at
-	// init; all per-worker device buffers are allocated from this pool via
-	// hipMallocFromPoolAsync, eliminating per-call hipMalloc overhead.
-	hipMemPool_t dev_mempool;
+	// Multi-GPU device list: vector<shared_ptr<GPU_device>>* cast to void*
+	// Passed in at init time; worker devices and device-local pools are
+	// derived from this list.
+	gpu_device_list_t device_list;
 } gpu_chain_ctx_t;
 
 /* memory management methods */
@@ -208,7 +206,7 @@ gpu_stream_config_t plmem_parse_stream_config(const char* gpu_config_file);
 // the post-derivation batch sizing without going through the ctx getters.
 // The same values are written to ctx->max_anchors_per_batch / max_reads_per_batch
 // / min_n_anchors regardless.
-void plmem_stream_initialize(gpu_chain_ctx_t* ctx, size_t* max_total_n, int* max_read, int* min_n, const gpu_stream_config_t* config, int n_threads, int n_gpu_workers);
+void plmem_stream_initialize(gpu_chain_ctx_t* ctx, size_t* max_total_n, int* max_read, int* min_n, const gpu_stream_config_t* config, int n_threads, int n_gpu_workers, gpu_device_list_t device_list);
 void plmem_stream_cleanup(gpu_chain_ctx_t* ctx);
 
 // Worker pool acquire/release
@@ -224,7 +222,7 @@ void plmem_malloc_host_mem(hostMemPtr* host_mem, size_t anchor_per_batch,
 void plmem_malloc_long_mem(const gpu_chain_ctx_t* ctx, longMemPtr* long_mem, size_t buffer_size_long);
 void plmem_free_host_mem(hostMemPtr* host_mem);
 void plmem_free_long_mem(longMemPtr* long_mem);
-void plmem_malloc_device_mem(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev_mem, size_t anchor_per_batch,
+void plmem_malloc_device_mem(const gpu_chain_ctx_t* ctx, hipMemPool_t mempool, deviceMemPtr* dev_mem, size_t anchor_per_batch,
     int range_grid_size, int num_cut, cudaStream_t stream);
 void plmem_free_device_mem(deviceMemPtr* dev_mem, cudaStream_t stream);
 

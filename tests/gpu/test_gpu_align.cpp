@@ -49,6 +49,7 @@
  */
 
 #include "test_gpu_common.h"
+#include "gpu/gpu_device_queries.h"
 
 // ============================================================================
 // Parameterized tests - run against all test datasets
@@ -247,6 +248,36 @@ TEST_F(GpuAlignBehavioralTest, GpuAlignBasicsAndDeterminism)
 			}
 		}
 	}
+}
+
+TEST_F(GpuAlignBehavioralTest, MultiGpuAccumulatorAssignmentRoundRobin)
+{
+	int device_count = mm_gpu_visible_device_count();
+	if (device_count < 2)
+		GTEST_SKIP() << "requires at least 2 visible GPUs";
+
+	opt.gpu_accum_pool_size = 4;
+	opt.gpu_device_ids = (int*)malloc(2 * sizeof(int));
+	ASSERT_NE(opt.gpu_device_ids, nullptr);
+	opt.gpu_device_ids[0] = 0;
+	opt.gpu_device_ids[1] = 1;
+	opt.gpu_num_devices = 2;
+
+	mm_align_ctx_t* align_ctx = mm_align_ctx_create(
+	    &opt, 4,
+	    mm_gpu_create_device_list(opt.gpu_device_ids, opt.gpu_num_devices));
+	ASSERT_NE(align_ctx, nullptr);
+	ASSERT_NE(align_ctx->gpu_align, nullptr);
+	ASSERT_EQ(mm_gpu_align_ctx_pool_size(align_ctx->gpu_align), 8);
+
+	for (int i = 0; i < mm_gpu_align_ctx_pool_size(align_ctx->gpu_align); i++) {
+		EXPECT_EQ(mm_gpu_align_ctx_pool_device_id(align_ctx->gpu_align, i), i % 2);
+	}
+
+	mm_align_ctx_destroy(align_ctx);
+	free(opt.gpu_device_ids);
+	opt.gpu_device_ids = nullptr;
+	opt.gpu_num_devices = 0;
 }
 
 // Combines: GpuAlignMappingQuality + GpuAlignCIGARVerification

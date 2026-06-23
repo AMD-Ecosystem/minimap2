@@ -33,8 +33,7 @@ extern "C" {
 typedef __int32_t int32_t;
 
 /* functions declaration */
-void plrange_upload_misc(const gpu_chain_ctx_t* ctx, Misc misc);
-void plrange_async_range_selection(const gpu_chain_ctx_t* ctx, deviceMemPtr* device_mem_ptr, cudaStream_t* stream);
+void plrange_async_range_selection(const gpu_chain_ctx_t* ctx, deviceMemPtr* device_mem_ptr, cudaStream_t* stream, Misc misc);
 // plrange_sync_range_selection has been retired.
 
 // range_kernel_config global has been retired; kernel configs now live on

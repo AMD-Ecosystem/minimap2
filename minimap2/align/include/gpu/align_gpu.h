@@ -32,14 +32,15 @@
 #define ALIGN_GPU_H
 
 #include "mm2_align.h" /* mm_gpu_align_ctx_t fwd typedef */
+#ifdef __cplusplus
+#include "gpu/gpu_device_list_fwd.h"
+#endif
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 /* ---- Context lifecycle ---- */
-mm_gpu_align_ctx_t* mm_gpu_align_ctx_create(int n_threads,
-    const mm_mapopt_t* opt);
 void mm_gpu_align_ctx_destroy(mm_gpu_align_ctx_t* ctx);
 
 /** Return the resolved per-thread VRAM budget (auto-derived or user-set). */
@@ -47,6 +48,9 @@ int64_t mm_gpu_align_ctx_get_mem_budget(const mm_gpu_align_ctx_t* ctx);
 
 #ifdef __cplusplus
 }
+/* C++ only: takes gpu_device_list_t by value. */
+mm_gpu_align_ctx_t* mm_gpu_align_ctx_create(int n_threads,
+    const mm_mapopt_t* opt, gpu_device_list_t device_list = {});
 #endif
 
 #endif /* ALIGN_GPU_H */

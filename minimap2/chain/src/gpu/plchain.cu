@@ -29,6 +29,7 @@
 
 
 #include "chain_priv.h"
+#include "gpu_device_descriptor.h"
 #include "plutils.h"
 #include "plmem.cuh"
 #include "plrange.cuh"
@@ -183,6 +184,7 @@ void plchain_backtracking(hostMemPtr* host_mem, chain_read_t* reads, Misc misc, 
 int plchain_post_gpu_helper(gpu_chain_ctx_t* ctx, int wid, Misc misc, void* km)
 {
 	gpu_worker_t* w = &ctx->workers[wid];
+	hipSetDevice(w->device_id);
 	int n_reads = 0; // Number of reads in the batch
 
 	seg_t* long_segs = w->long_mem.long_segs_og_idx;
@@ -224,6 +226,8 @@ int plchain_post_gpu_helper(gpu_chain_ctx_t* ctx, int wid, Misc misc, void* km)
 void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu_chain_ctx_t* ctx, int wid, void* km)
 {
 	gpu_worker_t* w = &ctx->workers[wid];
+	hipSetDevice(w->device_id);
+
 	chain_read_t* reads = *reads_;
 	*reads_ = NULL;
 	int n_read = *n_read_;
@@ -255,6 +259,7 @@ void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu
 	cudaCheck();
 	w->long_mem.total_long_segs_num[0] = 0;
 	w->long_mem.total_long_segs_n[0] = 0;
+
 	for (int uid = 0; uid < ctx->score_config.micro_batch; uid++) {
 		w->host_mems[uid].long_segs_num[0] = 0;
 		w->host_mems[uid].index = uid;
@@ -303,8 +308,8 @@ void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu
 
 		plmem_async_h2d_short_memcpy(w, uid);
 		plmem_async_soa_extract(w, uid);
-		plrange_async_range_selection(ctx, &w->dev_mem, &w->cudastream);
-		plscore_async_short_mid_forward_dp(ctx, &w->dev_mem, &w->cudastream);
+		plrange_async_range_selection(ctx, &w->dev_mem, &w->cudastream, misc);
+		plscore_async_short_mid_forward_dp(ctx, &w->dev_mem, &w->cudastream, misc);
 		plmem_async_d2h_short_memcpy(w, uid);
 		double t_r2 = gpu_chain_wtime();
 
@@ -322,7 +327,7 @@ void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu
 	// step6: sort long segments on device and launch long kernel (all on-stream, no CPU sync)
 	double t_long0 = gpu_chain_wtime();
 	plmem_async_sort_long_segs(w, w->max_long_segs);
-	plscore_async_long_forward_dp(ctx, &w->dev_mem, &w->cudastream);
+	plscore_async_long_forward_dp(ctx, &w->dev_mem, &w->cudastream, misc);
 	plmem_async_d2h_long_memcpy(w);
 	double t_long_queue = gpu_chain_wtime();
 
@@ -365,14 +370,19 @@ extern "C" void gpu_chain_dealloc(gpu_chain_ctx_t* ctx)
 	std::free(ctx);
 }
 
+#ifdef __cplusplus
+}
+#endif
+
 void gpu_chain_init(gpu_chain_ctx_t* ctx, const gpu_stream_config_t* config,
-    int n_threads, int n_gpu_workers)
+    int n_threads, int n_gpu_workers, gpu_device_list_t device_list)
 {
 	assert(ctx != NULL);
+	assert(!device_list.empty() && "gpu_chain_init: caller must provide a non-empty device list");
 	// No more writes to mm_mapopt_t::gpu_chain_*; the resolved batch sizing is
 	// captured directly on the ctx (max_anchors_per_batch / max_reads_per_batch /
 	// min_n_anchors) and read via the gpu_chain_ctx_* getters.
-	plmem_stream_initialize(ctx, NULL, NULL, NULL, config, n_threads, n_gpu_workers);
+	plmem_stream_initialize(ctx, NULL, NULL, NULL, config, n_threads, n_gpu_workers, std::move(device_list));
 #ifdef DEBUG_PRINT
 	mm_gpu_log_info("gpu initialized for chaining");
 	mm_gpu_log_info("Compile time config:");
@@ -510,13 +520,8 @@ void gpu_chain_submit(gpu_chain_ctx_t* ctx, const mm_idx_t* mi, const mm_mapopt_
 	int wid = plmem_pool_acquire(ctx, thread_id);
 	double t1 = gpu_chain_wtime();
 
-	const bool const_lock_held = gpu_chain_apply_constants(ctx, misc);
-	double t2 = gpu_chain_wtime();
-
 	plchain_cal_score_async(in_arr_, n_read_, misc, ctx, wid, km);
-	double t3 = gpu_chain_wtime();
-
-	if (const_lock_held) gpu_chain_release_constants(ctx);
+	double t2 = gpu_chain_wtime();
 
 	if (in_arr_) {
 		int n_read = *n_read_;
@@ -525,11 +530,10 @@ void gpu_chain_submit(gpu_chain_ctx_t* ctx, const mm_idx_t* mi, const mm_mapopt_
 			post_chaining_helper(mi, opt, &out_arr[i], misc, km);
 		}
 	}
-	double t4 = gpu_chain_wtime();
+	double t3 = gpu_chain_wtime();
 
-	mm_log_debug("[gpu-chain] submit: pool_wait={:.3f}s const={:.3f}s "
-		     "cal_score={:.3f}s post_chain={:.3f}s total={:.3f}s",
-	    t1 - t0, t2 - t1, t3 - t2, t4 - t3, t4 - t0);
+	mm_log_debug("[gpu-chain] submit: pool_wait={:.3f}s cal_score={:.3f}s post_chain={:.3f}s total={:.3f}s",
+	    t1 - t0, t2 - t1, t3 - t2, t3 - t0);
 }
 
 
@@ -566,6 +570,7 @@ void gpu_chain_finish(gpu_chain_ctx_t* ctx, const mm_idx_t* mi, const mm_mapopt_
 
 	chain_read_t* reads;
 	int n_read = 0;
+	hipSetDevice(ctx->workers[wid].device_id);
 	cudaStreamSynchronize(ctx->workers[wid].cudastream);
 	cudaCheck();
 
@@ -604,6 +609,10 @@ void gpu_chain_free(gpu_chain_ctx_t* ctx, int n_threads)
 	}
 #endif
 }
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 /* Internal getters used by map.c so the chaining pipeline can size per-thread
  * batches without touching mm_mapopt_t::gpu_chain_*. NULL ctx -> 0 (CPU-only).

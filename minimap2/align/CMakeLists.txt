@@ -170,6 +170,7 @@ endif()
 set(MM2_ALIGN_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/align.c
     ${CMAKE_CURRENT_SOURCE_DIR}/src/jump.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/align_ctx.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/esterr.c
     ${CMAKE_CURRENT_SOURCE_DIR}/src/hit.c
     ${CMAKE_CURRENT_SOURCE_DIR}/src/pe.c
@@ -203,6 +204,8 @@ set_target_properties(mm2_align PROPERTIES
 if(GPU STREQUAL "AMD")
     # Collect GPU source files (.cpp files compiled as HIP)
     file(GLOB MM2_ALIGN_GPU_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/*.cpp")
+    # align_ctx.cpp includes gpu_device_descriptor.h; compile this TU with HIP too.
+    set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/align_ctx.cpp PROPERTIES LANGUAGE HIP)
     
     # Build GPU object library using modern CMake HIP support
     add_library(mm2_align_gpu_objects OBJECT ${MM2_ALIGN_GPU_SOURCES})

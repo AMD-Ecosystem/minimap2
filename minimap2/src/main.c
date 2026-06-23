@@ -24,6 +24,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <errno.h>
+#include <ctype.h>
 #include <signal.h>
 #include <stdint.h>
 #include <unistd.h>
@@ -36,6 +37,64 @@
 
 #if defined(MM_ENABLE_HIP)
 extern int mm_gpu_check_available(void);
+
+static int mm_parse_gpu_device_ids_arg(mm_mapopt_t* opt, const char* arg, const char* opt_name)
+{
+	if (opt->gpu_device_ids) {
+		free(opt->gpu_device_ids);
+		opt->gpu_device_ids = NULL;
+		opt->gpu_num_devices = 0;
+	}
+
+	/* NULL/empty means auto-discover all visible GPUs. */
+	if (arg == NULL || *arg == '\0')
+		return 0;
+
+	char* arg_copy = strdup(arg);
+	if (!arg_copy) {
+		mm_log("[ERROR]\033[1;31m memory allocation failed for --%s\033[0m", opt_name);
+		return -1;
+	}
+
+	/* Count commas to estimate device count. */
+	int count = 1;
+	for (const char* p = arg_copy; *p; ++p)
+		if (*p == ',') ++count;
+
+	opt->gpu_device_ids = (int*)malloc((size_t)count * sizeof(int));
+	if (!opt->gpu_device_ids) {
+		mm_log("[ERROR]\033[1;31m memory allocation failed for device id array\033[0m");
+		free(arg_copy);
+		return -1;
+	}
+
+	int idx = 0;
+	char* saveptr = NULL;
+	char* token = strtok_r(arg_copy, ",", &saveptr);
+	while (token && idx < count) {
+		while (isspace((unsigned char)*token)) ++token;
+		char* endtrim = token + strlen(token);
+		while (endtrim > token && isspace((unsigned char)*(endtrim - 1))) --endtrim;
+		*endtrim = '\0';
+
+		char* endptr = NULL;
+		long val = strtol(token, &endptr, 10);
+		if (token[0] == '\0' || endptr == token || *endptr != '\0' || val < 0 || val > 255) {
+			mm_log("[ERROR]\033[1;31m invalid GPU device id in --%s: '%s'\033[0m", opt_name, token);
+			free(opt->gpu_device_ids);
+			opt->gpu_device_ids = NULL;
+			opt->gpu_num_devices = 0;
+			free(arg_copy);
+			return -1;
+		}
+		opt->gpu_device_ids[idx++] = (int)val;
+		token = strtok_r(NULL, ",", &saveptr);
+	}
+
+	opt->gpu_num_devices = idx;
+	free(arg_copy);
+	return 0;
+}
 #endif
 
 static volatile sig_atomic_t s_signal_received = 0;
@@ -165,6 +224,7 @@ static ko_longopt_t long_options[] = {
     {"gpu-batch-max-mem-cap", ko_required_argument, 611},
     {"gpu-chain-workers", ko_required_argument, 609},
     {"gpu-accum-pool-size", ko_required_argument, 610},
+    {"multi-gpu", ko_optional_argument, 612}, // optional explicit ids; absent => auto-discover all GPUs
 #endif
     {"extra-out-dir", ko_required_argument, 700}, // extra output directory for timer stats and intermediates
     {"dump-intermediates", ko_optional_argument, 701}, // dump intermediate data: FLATBUF (default) or JSON
@@ -219,6 +279,7 @@ int main(int argc, char* argv[])
 	int i, c, n_threads = 3, n_parts, old_best_n = -1;
 	float spsc_scale = 0.7f;
 	int max_chain_skip_user_set = 0;
+	int gpu_device_selection_set = 0;
 	char *fnw = 0, *rg = 0, *fn_bed_junc = 0, *fn_bed_jump = 0, *fn_bed_pass1 = 0, *fn_spsc = 0, *s, *alt_list = 0;
 	char* debug_log_file = 0;
 	int help_to_stdout = 0;
@@ -569,6 +630,13 @@ int main(int argc, char* argv[])
 			opt.gpu_chain_workers = atoi(o.arg);
 		} else if (c == 610) {
 			opt.gpu_accum_pool_size = atoi(o.arg);
+		} else if (c == 612) {
+			/* --multi-gpu or --multi-gpu=<id1,id2,...>
+			 * no arg: auto-discover all visible GPUs
+			 * arg: explicit subset */
+			if (mm_parse_gpu_device_ids_arg(&opt, o.arg, "multi-gpu") != 0)
+				return 1;
+			gpu_device_selection_set = 1;
 		}
 #endif
 		else if (c == 700) {
@@ -602,6 +670,16 @@ int main(int argc, char* argv[])
 	} else if ((opt.flag & MM_F_GPU_CHAIN) && !max_chain_skip_user_set) {
 		// Keep legacy GPU-chaining behavior while preserving CPU parity when GPU is not requested.
 		opt.max_chain_skip = INT32_MAX;
+	}
+	if ((opt.flag & (MM_F_GPU_CHAIN | MM_F_GPU_ALIGN)) && !gpu_device_selection_set) {
+		/* CLI default: single-GPU mode on device 0 unless user requests multi-GPU or explicit ids. */
+		opt.gpu_device_ids = (int*)malloc(sizeof(int));
+		if (!opt.gpu_device_ids) {
+			mm_log("[ERROR]\033[1;31m memory allocation failed for default GPU device selection\033[0m");
+			return 1;
+		}
+		opt.gpu_device_ids[0] = 0;
+		opt.gpu_num_devices = 1;
 	}
 #endif
 	if (!fnw && !(opt.flag & MM_F_CIGAR))
@@ -693,6 +771,7 @@ int main(int argc, char* argv[])
 		help_out("    --gpu-batch-max-mem NUM    GPU memory limit per accumulator for alignment batching; 0 = auto-detect [0]");
 		help_out("    --gpu-batch-max-mem-cap NUM  hard cap on auto-derived per-accumulator GPU budget; 0 = compile-time default (4G) [0]");
 		help_out("    --gpu-accum-pool-size INT  shared accumulator pool size; 0 = auto-detect [0]");
+		help_out("    --multi-gpu[=STR]  use multi-GPU mode; STR(optional)=comma-separated device ids (e.g., 0,1); absent=auto-all []");
 #endif
 		help_out("  Preset:");
 		help_out("    -x STR       preset (always applied before other options; see minimap2.1 for details) []");
@@ -725,7 +804,7 @@ int main(int argc, char* argv[])
 	if (opt.best_n == 0 && (opt.flag & MM_F_CIGAR) && mm_verbose >= 2)
 		mm_log("[WARNING]\033[1;31m `-N 0' reduces alignment accuracy. Please use --secondary=no to suppress secondary alignments.\033[0m");
 
-	/* Hoist the mapping context to process scope: the GPU chaining context
+		/* Hoist the mapping context to process scope: the GPU chaining context
 	 * and core context are created once up front.  mm_mapctx_create
 	 * internally calls mm_core_ctx_create and mm_gpu_chain_ctx_create.
 	 * On CPU-only paths (or if MM_F_GPU_CHAIN is unset) the gpu_chain

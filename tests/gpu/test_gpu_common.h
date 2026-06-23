@@ -131,7 +131,7 @@ class GpuEnvironment : public ::testing::Environment
 		// init no longer needs it.
 		s_default_ctx = gpu_chain_alloc();
 		gpu_stream_config_t config = make_gpu_config();
-		gpu_chain_init(s_default_ctx, &config, 1, 0);
+		gpu_chain_init(s_default_ctx, &config, 1, 0, mm_gpu_create_device_list(NULL, 0));
 		// Mirror the resolved batch sizing into the static vars existing tests
 		// read; gpu_chain_init no longer writes back to mm_mapopt_t.
 		s_max_total_n = gpu_chain_ctx_max_anchors(s_default_ctx);
@@ -204,11 +204,13 @@ inline void runGpuChaining(const mm_idx_t* mi, const mm_mapopt_t* opt,
 inline void runGpuAlign(const mm_idx_t* mi, const mm_mapopt_t* opt,
     chain_read_t* read, mm_reg1_t** regs, int* n_regs, void* km = NULL)
 {
-	mm_align_ctx_t* align_ctx = mm_align_ctx_create(opt, 1);
-	gpu_align_accum_t* accum = mm_gpu_align_ctx_get_accum(
-	    align_ctx->gpu_align, 0, opt, mi);
+	mm_align_ctx_t* align_ctx = mm_align_ctx_create(opt, 1,
+	    mm_gpu_create_device_list(NULL, 0));
+	gpu_align_accum_t* accum = mm_gpu_align_ctx_acquire_accum(
+	    align_ctx->gpu_align, opt, mi);
 	mm_gpu_accum_add_read(accum, read, regs, n_regs, NULL, km, NULL);
 	mm_gpu_accum_flush(accum, NULL, NULL);
+	mm_gpu_align_ctx_release_accum(align_ctx->gpu_align, accum);
 	mm_align_ctx_destroy(align_ctx);
 }
 

@@ -1536,7 +1536,6 @@ int mm_map_file_frag_ctx(const mm_idx_t* idx, int n_segs, const char** fn, const
 	pl_threads = n_threads == 1 ? 1 : (opt->flag & MM_F_2_IO_THREADS) ? 3
 									  : 2;
 	kt_pipeline(pl_threads, worker_pipeline, &pl, 3);
-
 	free(pl.str.s);
 	if (pl.fp_split)
 		fclose(pl.fp_split);
@@ -1544,43 +1543,6 @@ int mm_map_file_frag_ctx(const mm_idx_t* idx, int n_segs, const char** fn, const
 		mm_bseq_close(pl.fp[i]);
 	free(pl.fp);
 	return 0;
-}
-
-mm_mapctx_t* mm_mapctx_create(mm_logger_t* logger, const mm_mapopt_t* opt, int n_threads)
-{
-	mm_mapctx_t* ctx = (mm_mapctx_t*)calloc(1, sizeof(mm_mapctx_t));
-	if (!ctx) return NULL;
-	ctx->core_ctx = mm_core_ctx_create(logger);
-	ctx->chain_ctx = mm_chain_ctx_create(opt, n_threads);
-	ctx->align_ctx = mm_align_ctx_create(opt, n_threads);
-	ctx->timer_stats = (mm_timer_stats_t*)calloc(1, sizeof(mm_timer_stats_t));
-	if (opt && (opt->flag & MM_F_GPU_ALIGN) && ctx->align_ctx == NULL) {
-		mm_log_warn("GPU alignment context could not be created; falling back to CPU alignment");
-		((mm_mapopt_t*)opt)->flag &= ~MM_F_GPU_ALIGN;
-	}
-	if (ctx->timer_stats) mm_timer_stats_init(ctx->timer_stats);
-	return ctx;
-}
-
-void mm_mapctx_destroy(mm_mapctx_t* ctx)
-{
-	if (!ctx) return;
-	mm_log_debug("mm_mapctx_destroy: destroying align_ctx");
-	mm_align_ctx_destroy(ctx->align_ctx);
-	mm_log_debug("mm_mapctx_destroy: destroying chain_ctx");
-	mm_chain_ctx_destroy(ctx->chain_ctx);
-	mm_log_debug("mm_mapctx_destroy: destroying core_ctx");
-	mm_core_ctx_destroy(ctx->core_ctx);
-	free(ctx->timer_stats);
-	free(ctx);
-	mm_log_debug("mm_mapctx_destroy: done");
-}
-
-void mm_mapctx_reset(mm_mapctx_t* ctx)
-{
-	if (!ctx) return;
-	mm_core_ctx_reset(ctx->core_ctx);
-	mm_timer_stats_init(ctx->timer_stats);
 }
 
 int mm_map_file_frag(const mm_idx_t* idx, int n_segs, const char** fn, const mm_mapopt_t* opt, int n_threads)

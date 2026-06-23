@@ -36,16 +36,13 @@ CUDA/HIP kernel for range selection using forward chaining
 */
 
 /* kernels begin */
-__constant__ int d_max_dist_x;
-__constant__ int d_max_iter;
-__constant__ int d_cut_check_anchors;
 
-inline __device__ int64_t range_binary_search(const int32_t* ax, const int32_t* rev, int64_t i, int64_t st_end)
+inline __device__ int64_t range_binary_search(const int32_t* ax, const int32_t* rev, int64_t i, int64_t st_end, int max_dist_x)
 {
 	int64_t st_high = st_end, st_low = i;
 	while (st_high != st_low) {
 		int64_t mid = (st_high + st_low - 1) / 2 + 1;
-		if (rev[i] != rev[mid] || ax[mid] > ax[i] + d_max_dist_x) {
+		if (rev[i] != rev[mid] || ax[mid] > ax[i] + max_dist_x) {
 			st_high = mid - 1;
 		} else {
 			st_low = mid;
@@ -75,9 +72,9 @@ __global__ void range_selection_kernel_binary(const int32_t* ax, const int32_t* 
 	}
 	cut_idx++;
 	int range_op[3] = {16, 512, 5000}; // Range Options
-	range_op[2] = d_max_iter;
+	range_op[2] = config.max_iter;
 	for (size_t i = start_idx + tid; i < end_idx; i += blockDim.x) {
-		size_t st_max = i + d_max_iter;
+		size_t st_max = i + config.max_iter;
 		st_max = st_max < read_end_idx ? st_max : read_end_idx - 1;
 		size_t st;
 		for (int j = 0; j < 3; ++j) {
@@ -85,14 +82,14 @@ __global__ void range_selection_kernel_binary(const int32_t* ax, const int32_t* 
 			st = st <= st_max ? st : st_max;
 			assert(st < total_n);
 			assert(i < total_n);
-			if (st > i && (rev[st] != rev[i] || ax[st] > ax[i] + d_max_dist_x)) {
+			if (st > i && (rev[st] != rev[i] || ax[st] > ax[i] + config.max_dist_x)) {
 				break;
 			}
 		}
-		st = range_binary_search(ax, rev, i, st);
+		st = range_binary_search(ax, rev, i, st, config.max_dist_x);
 		range[i] = st - i;
 
-		if (tid >= blockDim.x - d_cut_check_anchors &&
+		if (tid >= blockDim.x - config.cut_check_anchors &&
 		    blockDim.x - tid + i <= end_idx) {
 			if (st == i) cut[cut_idx] = i + 1;
 		}
@@ -130,18 +127,18 @@ __global__ void range_selection_kernel_naive(const int32_t* ax, const int32_t* r
 	}
 	cut_idx++;
 	for (size_t i = start_idx + tid; i < end_idx; i += blockDim.x) {
-		size_t st = i + d_max_iter;
-		st = i + d_max_iter < read_end_idx ? st : read_end_idx - 1;
+		size_t st = i + config.max_iter;
+		st = i + config.max_iter < read_end_idx ? st : read_end_idx - 1;
 		assert(st < total_n);
 		assert(i < total_n);
 		while (st > i &&
 		    (rev[i] != rev[st] // NOTE: different prefix cannot become predecessor
-			|| ax[st] > ax[i] + d_max_dist_x)) { // NOTE: same prefix compare the value
+			|| ax[st] > ax[i] + config.max_dist_x)) { // NOTE: same prefix compare the value
 			--st;
 		}
 		range[i] = st - i;
 
-		if (tid >= blockDim.x - d_cut_check_anchors && blockDim.x - tid + i <= end_idx) {
+		if (tid >= blockDim.x - config.cut_check_anchors && blockDim.x - tid + i <= end_idx) {
 			if (st == i) cut[cut_idx] = i + 1;
 		}
 		cut_idx++;
@@ -249,24 +246,7 @@ extern "C" {
 // range_kernel_config global has been retired; configs now live on each
 // gpu_chain_ctx_t (ctx->range_config).
 
-void plrange_upload_misc(const gpu_chain_ctx_t* ctx, Misc misc)
-{
-#ifdef USEHIP
-	hipMemcpyToSymbol(HIP_SYMBOL(d_max_dist_x), &misc.max_dist_x, sizeof(int));
-	hipMemcpyToSymbol(HIP_SYMBOL(d_max_iter), &misc.max_iter, sizeof(int));
-	hipMemcpyToSymbol(HIP_SYMBOL(d_cut_check_anchors),
-	    &ctx->range_config.cut_check_anchors, sizeof(int));
-#else
-	cudaCheck();
-	cudaMemcpyToSymbol(d_max_dist_x, &misc.max_dist_x, sizeof(int));
-	cudaMemcpyToSymbol(d_max_iter, &misc.max_iter, sizeof(int));
-	cudaMemcpyToSymbol(d_cut_check_anchors,
-	    &ctx->range_config.cut_check_anchors, sizeof(int));
-#endif // USEHIP
-	cudaCheck();
-}
-
-void plrange_async_range_selection(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev_mem, cudaStream_t* stream)
+void plrange_async_range_selection(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev_mem, cudaStream_t* stream, Misc misc)
 {
 	size_t total_n = dev_mem->total_n, cut_num = dev_mem->num_cut;
 	int griddim = dev_mem->griddim;
@@ -279,10 +259,14 @@ void plrange_async_range_selection(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev
 	dim3 DimBlock(ctx->range_config.blockdim, 1, 1);
 	dim3 DimGrid(griddim, 1, 1);
 
+	range_kernel_config_t config = ctx->range_config;
+	config.max_dist_x = misc.max_dist_x;
+	config.max_iter = misc.max_iter;
+
 	// Run kernel
 	range_selection_kernel_binary<<<DimGrid, DimBlock, 0, *stream>>>(
 	    dev_mem->d_ax, dev_mem->d_xrev, dev_mem->d_start_idx, dev_mem->d_read_end_idx,
-	    dev_mem->d_range, dev_mem->d_cut, dev_mem->d_cut_start_idx, total_n, ctx->range_config);
+	    dev_mem->d_range, dev_mem->d_cut, dev_mem->d_cut_start_idx, total_n, config);
 	cudaCheck();
 #ifdef DEBUG_PRINT
 	// fprintf(stderr, "[Info] %s (%s:%d): Batch total_n %lu, Range Kernel Launched, grid %d cut %d\n", __func__, __FILE__, __LINE__, total_n, DimGrid.x, cut_num);

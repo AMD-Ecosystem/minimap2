@@ -149,11 +149,13 @@ typedef struct mm_chain_ctx_s {
 	mm_gpu_chain_ctx_t* gpu_chain;
 } mm_chain_ctx_t;
 
-mm_chain_ctx_t* mm_chain_ctx_create(const mm_mapopt_t* opt, int n_threads);
 void mm_chain_ctx_destroy(mm_chain_ctx_t* ctx);
 
 #ifdef __cplusplus
 }
+#include "gpu/gpu_device_list_fwd.h"
+mm_chain_ctx_t* mm_chain_ctx_create(const mm_mapopt_t* opt, int n_threads,
+    gpu_device_list_t device_list = {});
 #endif
 
 #endif /* CHAIN_PRIV_H */

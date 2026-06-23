@@ -26,6 +26,9 @@
 #include <stddef.h>
 #include "minimap.h"
 #include "chain_read.h"
+#ifdef __cplusplus
+#include "gpu_device_list_fwd.h"
+#endif
 
 /* GPU stream configuration - all values parsed from a JSON config file.
  * Can also be constructed directly (e.g. in tests) to avoid file I/O. */
@@ -61,6 +64,8 @@ typedef struct range_kernel_config_t {
 	int blockdim;
 	int cut_check_anchors;
 	int anchor_per_block;
+	int max_dist_x;
+	int max_iter;
 } range_kernel_config_t;
 
 /* Score Generation Kernel configuration */
@@ -85,9 +90,6 @@ extern "C" {
  * Real definition lives in plmem.cuh; non-GPU TUs see only the typedef. */
 typedef struct mm_gpu_chain_ctx_s gpu_chain_ctx_t;
 
-/* High-level create/destroy -- the only API chain_ctx.c calls.
- * mm_gpu_chain_ctx_create returns NULL when GPU chaining is unavailable. */
-gpu_chain_ctx_t* mm_gpu_chain_ctx_create(const mm_mapopt_t* opt, int n_threads);
 void mm_gpu_chain_ctx_destroy(gpu_chain_ctx_t* ctx);
 
 /* Low-level alloc/dealloc for the opaque struct (used inside
@@ -100,9 +102,6 @@ void gpu_chain_dealloc(gpu_chain_ctx_t* ctx);
  * Pass NULL or "" to get an all-zero config (pure auto-detection). */
 gpu_stream_config_t parse_gpu_config(const char* gpu_config_file);
 
-/* Lifecycle: init sets up streams/memory, free tears them down. */
-void gpu_chain_init(gpu_chain_ctx_t* ctx, const gpu_stream_config_t* config,
-    int n_threads, int n_gpu_workers);
 void gpu_chain_free(gpu_chain_ctx_t* ctx, int n_threads);
 
 /* Chaining entry points. */
@@ -120,12 +119,18 @@ int gpu_chain_ctx_min_n(const gpu_chain_ctx_t* ctx);
 size_t gpu_chain_ctx_target_batch_anchors(const gpu_chain_ctx_t* ctx); // Returns SIZE_MAX on NULL
 int gpu_chain_ctx_n_workers(const gpu_chain_ctx_t* ctx);
 int gpu_chain_ctx_n_threads(const gpu_chain_ctx_t* ctx);
+int gpu_chain_ctx_worker_device_id(const gpu_chain_ctx_t* ctx, int worker_id);
 
 /* Query current free VRAM (bytes). Returns 0 on failure. */
 size_t gpu_query_free_vram(void);
 
 #ifdef __cplusplus
 }
+/* C++ only: take gpu_device_list_t by value. */
+void gpu_chain_init(gpu_chain_ctx_t* ctx, const gpu_stream_config_t* config,
+	int n_threads, int n_gpu_workers, gpu_device_list_t device_list = {});
+gpu_chain_ctx_t* mm_gpu_chain_ctx_create(const mm_mapopt_t* opt, int n_threads,
+	gpu_device_list_t device_list = {});
 #endif
 
 #endif // _PLCHAIN_H_

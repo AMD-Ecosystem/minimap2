@@ -98,19 +98,6 @@ static inline Misc build_misc(const mm_idx_t* mi, const mm_mapopt_t* opt, const 
 extern "C" {
 #endif // __cplusplus
 
-/* Per-device constant-memory upload + cache. See plconst.cu for details. */
-bool gpu_chain_apply_constants(const gpu_chain_ctx_t* ctx, Misc misc);
-void gpu_chain_release_constants(const gpu_chain_ctx_t* ctx);
-uint64_t mm_gpu_chain_const_upload_count(void);
-
-#ifndef MM_MAX_DEVICES
-#define MM_MAX_DEVICES 16
-#endif
-
-#ifndef MM_GPU_CHAIN_CONST_CACHE
-#define MM_GPU_CHAIN_CONST_CACHE 1
-#endif
-
 /* <lchain.c> Chaining backtracking methods */
 uint64_t* mg_chain_backtrack(void* km, int64_t n, const int32_t* f,
     const int64_t* p, int32_t* v, int32_t* t,

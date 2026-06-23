@@ -41,12 +41,10 @@
 #include <getopt.h>
 #include "cli_common.h"
 
-extern "C" {
 #include "chain_read.h"
 #include "minimap.h" /* Include before mm2_chain.h for typedefs */
 #include "mm2_chain.h"
 #include "chain_priv.h"
-}
 
 // Apply preset configurations for chaining
 static int apply_preset(const char* preset, mm_mapopt_t* opt)
@@ -376,11 +374,22 @@ int main(int argc, char* argv[])
 		return 1;
 	}
 
-	/* Hoist the GPU chaining context to tool scope: one create call here,
-	 * one destroy at every exit path (NULL-safe so the CPU-only build works
-	 * without #ifdef gates around destroy). The former three
-	 * gpu_chain_free sites collapse into the same destroy. */
-	mm_chain_ctx_t* chain_ctx = mm_chain_ctx_create(&opt, /*n_threads=*/1);
+	/* Build the GPU device list before any ctx creation.
+	 * Auto-discover all visible GPUs (no --gpu-devices flag for this tool). */
+	gpu_device_list_t device_list;
+#ifdef MM_ENABLE_HIP
+	if (opt.flag & MM_F_GPU_CHAIN) {
+		device_list = mm_gpu_create_device_list(NULL, 0);
+		if (device_list.empty()) {
+			mm_log_error("No GPU devices found for GPU chaining");
+			mm_idx_destroy(mi);
+			return 1;
+		}
+	}
+#endif
+	mm_chain_ctx_t* chain_ctx = mm_chain_ctx_create(&opt, /*n_threads=*/1,
+	    std::move(device_list)
+	);
 	if (chain_ctx && chain_ctx->gpu_chain) {
 		mm_log_info("GPU initialized for chaining");
 	} else if (opt.flag & MM_F_GPU_CHAIN) {

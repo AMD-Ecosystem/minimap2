@@ -36,10 +36,8 @@
 #include <vector>
 #include "cli_common.h"
 
-extern "C" {
 #include "chain_read.h"
 #include "mm2_align.h"
-}
 
 // Apply preset configurations for alignment
 static int apply_preset(const char* preset, int* a, int* b, int* q, int* e,
@@ -439,10 +437,19 @@ int main(int argc, char* argv[])
 	cJSON* input_queries = ctx.get_input_queries();
 
 #ifdef MM_ENABLE_HIP
+	/* Build the GPU device list before any ctx creation.
+	 * Auto-discover all visible GPUs (no --gpu-devices flag for this tool). */
+	gpu_device_list_t device_list;
 	if (use_gpu) {
-		mm_align_ctx_t* align_ctx = mm_align_ctx_create(&ctx.opt, 1);
-		gpu_align_accum_t* accum = mm_gpu_align_ctx_get_accum(
-		    align_ctx->gpu_align, 0, &ctx.opt, ctx.mi);
+		device_list = mm_gpu_create_device_list(NULL, 0);
+		if (device_list.empty()) {
+			mm_log_error("No GPU devices found for accelerated alignment");
+			return 1;
+		}
+
+		mm_align_ctx_t* align_ctx = mm_align_ctx_create(&ctx.opt, 1, std::move(device_list));
+		gpu_align_accum_t* accum = mm_gpu_align_ctx_acquire_accum(
+		    align_ctx->gpu_align, &ctx.opt, ctx.mi);
 
 		struct read_result {
 			chain_read_t read;
@@ -501,6 +508,7 @@ int main(int argc, char* argv[])
 			free_chain_read(&rr.read);
 		}
 
+		mm_gpu_align_ctx_release_accum(align_ctx->gpu_align, accum);
 		mm_align_ctx_destroy(align_ctx);
 	} else
 #endif

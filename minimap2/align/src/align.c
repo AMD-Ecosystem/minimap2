@@ -1295,45 +1295,6 @@ static mm_reg1_t* align_regs(const mm_mapopt_t* opt, const mm_idx_t* mi, void* k
 	return regs;
 }
 
-/* ---- Align context lifecycle ----
- * Thin wrapper that allocates the GPU context when the build supports it and
- * the runtime flag is set.  CPU-only builds always return NULL — the rest of
- * the pipeline (mm_align_pair, mm_align1, etc.) treats a NULL gpu_align_ctx as
- * "use the CPU path", so callers don't need to gate. */
-mm_align_ctx_t* mm_align_ctx_create(const mm_mapopt_t* opt, int n_threads)
-{
-#ifdef HAVE_GPU_ALIGNMENT
-	if (!opt || !(opt->flag & MM_F_GPU_ALIGN)) return NULL;
-	/* Defensive parity with mm_gpu_align_ctx_create's own clamp: kt_for
-	 * hands tid=0 to indexed structures, so a zero-sized per-thread vector
-	 * would dereference out of bounds. mm_gpu_align_ctx_create currently
-	 * clamps internally too, but the two should stay in sync if either
-	 * side is ever refactored. */
-	if (n_threads < 1) n_threads = 1;
-	mm_align_ctx_t* ctx = (mm_align_ctx_t*)calloc(1, sizeof(mm_align_ctx_t));
-	if (!ctx) return NULL;
-	ctx->gpu_align = mm_gpu_align_ctx_create(n_threads, opt);
-	if (!ctx->gpu_align) {
-		free(ctx);
-		return NULL;
-	}
-	return ctx;
-#else
-	(void)opt;
-	(void)n_threads;
-	return NULL;
-#endif
-}
-
-void mm_align_ctx_destroy(mm_align_ctx_t* ctx)
-{
-	if (!ctx) return;
-#ifdef HAVE_GPU_ALIGNMENT
-	mm_gpu_align_ctx_destroy(ctx->gpu_align);
-#endif
-	free(ctx);
-}
-
 /**
  * mm_map_align: STAGE 3 - Align chains and generate final mappings
  * @param mi minimap2 index

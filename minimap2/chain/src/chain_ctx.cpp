@@ -21,7 +21,7 @@
 // SOFTWARE.
 
 /**
- * chain_ctx.c
+ * chain_ctx.cpp
  *
  * Public mm_gpu_chain_ctx_t lifecycle. Lives in the chain library because
  * the implementation depends only on chain-internal helpers
@@ -48,8 +48,12 @@
 #include "option.h"
 #include "chain_priv.h"
 #include "gpu/plchain.h"
+#ifdef MM_ENABLE_HIP
+#include "gpu/gpu_device_descriptor.h"
+#endif
 
-mm_gpu_chain_ctx_t* mm_gpu_chain_ctx_create(const mm_mapopt_t* opt, int n_threads)
+mm_gpu_chain_ctx_t* mm_gpu_chain_ctx_create(const mm_mapopt_t* opt, int n_threads,
+    gpu_device_list_t device_list)
 {
 	if (opt == NULL) return NULL;
 	if (!(opt->flag & MM_F_GPU_CHAIN)) return NULL;
@@ -58,6 +62,11 @@ mm_gpu_chain_ctx_t* mm_gpu_chain_ctx_create(const mm_mapopt_t* opt, int n_thread
 	 * call into it. */
 	if (n_threads < 1) n_threads = 1;
 #ifdef MM_ENABLE_HIP
+	if (device_list.empty()) {
+		mm_log_error("[GPU] mm_gpu_chain_ctx_create called with no device list");
+		return NULL;
+	}
+
 	/* opt->gpu_config_file is optional. When NULL or empty, all config
 	 * values are auto-derived from GPU hardware properties at init time
 	 * (no JSON file needed). When a path is provided, the JSON fields
@@ -112,7 +121,7 @@ mm_gpu_chain_ctx_t* mm_gpu_chain_ctx_create(const mm_mapopt_t* opt, int n_thread
 
 	/* Misc is uploaded lazily on the first gpu_chain_submit (it depends on
 	 * mi + opt and is rebuilt per-batch); init does not need it any more. */
-	gpu_chain_init(ctx, &gpu_config, n_threads, opt->gpu_chain_workers);
+	gpu_chain_init(ctx, &gpu_config, n_threads, opt->gpu_chain_workers, std::move(device_list));
 	return ctx;
 #else
 	(void)n_threads;
@@ -172,11 +181,12 @@ int gpu_chain_ctx_n_threads(const gpu_chain_ctx_t* ctx)
 }
 #endif
 
-mm_chain_ctx_t* mm_chain_ctx_create(const mm_mapopt_t* opt, int n_threads)
+mm_chain_ctx_t* mm_chain_ctx_create(const mm_mapopt_t* opt, int n_threads,
+    gpu_device_list_t device_list)
 {
 	mm_chain_ctx_t* ctx = (mm_chain_ctx_t*)malloc(sizeof(mm_chain_ctx_t));
 	if (!ctx) return NULL;
-	ctx->gpu_chain = mm_gpu_chain_ctx_create(opt, n_threads);
+	ctx->gpu_chain = mm_gpu_chain_ctx_create(opt, n_threads, std::move(device_list));
 	return ctx;
 }
 

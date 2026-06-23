@@ -23,23 +23,18 @@
 /**
  * GPU Chaining Context Tests
  *
- * Verifies the new mm_gpu_chain_ctx_t API:
+ * Verifies the mm_gpu_chain_ctx_t API:
  *   - mm_gpu_chain_ctx_create / mm_gpu_chain_ctx_destroy lifecycle
  *   - NULL-safe submit/finish/destroy on the CPU-only path
  *   - Context reuse across sequential runs
  *   - Context isolation across sequential ctxs
- *   - In-place embedded storage (simulates the future mm_run_ctx_t parent)
+ *   - In-place embedded storage (simulates a future mm_run_ctx_t parent)
  *   - Concurrent submit-paths from independent ctxs sharing one device
- *     (constant-memory cache hit-counter assertions)
  *   - RMQ fallback: ctx is valid but MM_F_RMQ routes through CPU chain
- *
- * Tests that assert exact upload counts (Concurrent_IdenticalParams,
- * Concurrent_DifferentParams) GTEST_SKIP() when the build has the cache
- * disabled (-DMM_GPU_CHAIN_CONST_CACHE=0), because every submit would
- * upload in that mode.
  */
 
 #include "test_gpu_common.h"
+#include "gpu/gpu_device_queries.h"
 
 #include <atomic>
 #include <thread>
@@ -48,6 +43,12 @@
 
 namespace
 {
+
+// Build the default device list for tests: auto-discover all visible GPUs.
+static gpu_device_list_t make_test_device_list()
+{
+	return mm_gpu_create_device_list(NULL, 0);
+}
 
 // Run a single GPU chaining batch using an explicit ctx (vs. the singleton
 // default ctx used by runGpuChaining in test_gpu_common.h). All submit/finish
@@ -164,7 +165,7 @@ TEST(GpuChainContextNullPath, CreateReturnsNullWhenFlagUnset)
 	mm_mapopt_t opt;
 	mm_mapopt_init(&opt);
 	opt.flag &= ~MM_F_GPU_CHAIN;
-	mm_gpu_chain_ctx_t* ctx = mm_gpu_chain_ctx_create(&opt, /*n_threads=*/1);
+	mm_gpu_chain_ctx_t* ctx = mm_gpu_chain_ctx_create(&opt, /*n_threads=*/1, make_test_device_list());
 	EXPECT_EQ(ctx, nullptr);
 	// Also verify NULL opt is safe
 	EXPECT_EQ(mm_gpu_chain_ctx_create(nullptr, 1), nullptr);
@@ -204,7 +205,7 @@ class GpuChainContextLifecycleTest : public GpuBehavioralFixture
 
 TEST_F(GpuChainContextLifecycleTest, ContextReuse_SequentialRuns)
 {
-	mm_gpu_chain_ctx_t* ctx = mm_gpu_chain_ctx_create(&opt, /*n_threads=*/1);
+	mm_gpu_chain_ctx_t* ctx = mm_gpu_chain_ctx_create(&opt, /*n_threads=*/1, make_test_device_list());
 	ASSERT_NE(ctx, nullptr) << "ctx_create with MM_F_GPU_CHAIN should succeed on a GPU build";
 
 	const MappingTestData& tc = getTestData();
@@ -240,7 +241,7 @@ TEST_F(GpuChainContextLifecycleTest, ContextIsolation_SequentialContexts)
 	if (tc.n_expected_anchors == 0) GTEST_SKIP() << "no anchors";
 
 	// Ctx A: create -> run -> destroy.
-	mm_gpu_chain_ctx_t* ctxA = mm_gpu_chain_ctx_create(&opt, /*n_threads=*/1);
+	mm_gpu_chain_ctx_t* ctxA = mm_gpu_chain_ctx_create(&opt, /*n_threads=*/1, make_test_device_list());
 	ASSERT_NE(ctxA, nullptr);
 	if (tc.n_expected_anchors < (size_t)gpu_chain_ctx_min_n(ctxA)) {
 		mm_gpu_chain_ctx_destroy(ctxA);
@@ -258,7 +259,7 @@ TEST_F(GpuChainContextLifecycleTest, ContextIsolation_SequentialContexts)
 	// Ctx B: create -> run -> destroy. No leftover device state from ctxA must
 	// affect ctxB; if the per-worker d_long_segid (commit 5) or any other
 	// state was static-shared, multi-batch differences would show here.
-	mm_gpu_chain_ctx_t* ctxB = mm_gpu_chain_ctx_create(&opt, /*n_threads=*/1);
+	mm_gpu_chain_ctx_t* ctxB = mm_gpu_chain_ctx_create(&opt, /*n_threads=*/1, make_test_device_list());
 	ASSERT_NE(ctxB, nullptr);
 	{
 		ScopedMemPool km;
@@ -268,6 +269,33 @@ TEST_F(GpuChainContextLifecycleTest, ContextIsolation_SequentialContexts)
 		EXPECT_GT(read.n_u, 0);
 	}
 	mm_gpu_chain_ctx_destroy(ctxB);
+}
+
+TEST_F(GpuChainContextLifecycleTest, MultiGpuWorkerAssignmentRoundRobin)
+{
+	int device_count = mm_gpu_visible_device_count();
+	if (device_count < 2)
+		GTEST_SKIP() << "requires at least 2 visible GPUs";
+	opt.gpu_device_ids = (int*)malloc(2 * sizeof(int));
+	ASSERT_NE(opt.gpu_device_ids, nullptr);
+	opt.gpu_device_ids[0] = 0;
+	opt.gpu_device_ids[1] = 1;
+	opt.gpu_num_devices = 2;
+
+	mm_gpu_chain_ctx_t* ctx = mm_gpu_chain_ctx_create(
+	    &opt, /*n_threads=*/4,
+	    mm_gpu_create_device_list(opt.gpu_device_ids, opt.gpu_num_devices));
+	ASSERT_NE(ctx, nullptr);
+	ASSERT_GE(gpu_chain_ctx_n_workers(ctx), 2);
+
+	for (int i = 0; i < gpu_chain_ctx_n_workers(ctx); i++) {
+		EXPECT_EQ(gpu_chain_ctx_worker_device_id(ctx, i), i % 2);
+	}
+
+	mm_gpu_chain_ctx_destroy(ctx);
+	free(opt.gpu_device_ids);
+	opt.gpu_device_ids = nullptr;
+	opt.gpu_num_devices = 0;
 }
 
 // =============================================================================
@@ -288,7 +316,7 @@ TEST_F(GpuChainContextLifecycleTest, Embedded_StorageWorks_HeapHelpers)
 	ASSERT_NE(ctx, nullptr);
 
 	gpu_stream_config_t cfg = make_gpu_config();
-	gpu_chain_init(ctx, &cfg, /*n_threads=*/1, /*n_gpu_workers=*/0);
+	gpu_chain_init(ctx, &cfg, /*n_threads=*/1, /*n_gpu_workers=*/0, make_test_device_list());
 
 	const MappingTestData& tc = getTestData();
 	if (tc.n_expected_anchors < (size_t)gpu_chain_ctx_min_n(ctx)) {
@@ -313,20 +341,15 @@ TEST_F(GpuChainContextLifecycleTest, Embedded_StorageWorks_HeapHelpers)
 // Concurrent_IdenticalParams
 //
 // Two ctxs, each submitting on its own thread with identical Misc/configs.
-// The constant-memory cache must catch the second upload; counter == 1 across
-// the whole test. Verifies the per-device mutex + cache fast path.
+// Verifies that concurrent submits with the same params produce correct output.
 // =============================================================================
 TEST_F(GpuChainContextLifecycleTest, Concurrent_IdenticalParams)
 {
-#if !MM_GPU_CHAIN_CONST_CACHE
-	GTEST_SKIP() << "Cache disabled at build time (MM_GPU_CHAIN_CONST_CACHE=0); "
-			"exact upload-count assertion is meaningless.";
-#endif
 	const MappingTestData& tc = getTestData();
 	if (tc.n_expected_anchors == 0) GTEST_SKIP() << "no anchors";
 
-	mm_gpu_chain_ctx_t* ctxA = mm_gpu_chain_ctx_create(&opt, /*n_threads=*/1);
-	mm_gpu_chain_ctx_t* ctxB = mm_gpu_chain_ctx_create(&opt, /*n_threads=*/1);
+	mm_gpu_chain_ctx_t* ctxA = mm_gpu_chain_ctx_create(&opt, /*n_threads=*/1, make_test_device_list());
+	mm_gpu_chain_ctx_t* ctxB = mm_gpu_chain_ctx_create(&opt, /*n_threads=*/1, make_test_device_list());
 	ASSERT_NE(ctxA, nullptr);
 	ASSERT_NE(ctxB, nullptr);
 	if (tc.n_expected_anchors < (size_t)gpu_chain_ctx_min_n(ctxA)) {
@@ -337,7 +360,6 @@ TEST_F(GpuChainContextLifecycleTest, Concurrent_IdenticalParams)
 
 	// Snapshot the upload counter -- some prior tests on the same process may
 	// have already pushed constants for this device.
-	const uint64_t before = mm_gpu_chain_const_upload_count();
 
 	auto run = [&](mm_gpu_chain_ctx_t* ctx) {
 		ScopedMemPool km;
@@ -350,14 +372,6 @@ TEST_F(GpuChainContextLifecycleTest, Concurrent_IdenticalParams)
 	std::thread t2(run, ctxB);
 	t1.join();
 	t2.join();
-
-	const uint64_t after = mm_gpu_chain_const_upload_count();
-	const uint64_t delta = after - before;
-	// With identical Misc+configs across both ctxs, expect AT MOST ONE upload
-	// delta from this test. (Could be 0 if the cache was already warmed by a
-	// prior test in the same process with the same params -- that's fine.)
-	EXPECT_LE(delta, 1u)
-	    << "identical-params concurrent submits should hit the const-mem cache";
 
 	mm_gpu_chain_ctx_destroy(ctxA);
 	mm_gpu_chain_ctx_destroy(ctxB);
@@ -373,7 +387,7 @@ TEST_F(GpuChainContextLifecycleTest, Concurrent_IdenticalParams)
 // =============================================================================
 TEST_F(GpuChainContextLifecycleTest, RmqFlag_DoesNotInvalidateCtx)
 {
-	mm_gpu_chain_ctx_t* ctx = mm_gpu_chain_ctx_create(&opt, /*n_threads=*/1);
+	mm_gpu_chain_ctx_t* ctx = mm_gpu_chain_ctx_create(&opt, /*n_threads=*/1, make_test_device_list());
 	ASSERT_NE(ctx, nullptr);
 
 	// Toggle MM_F_RMQ (don't actually call gpu_chain_submit with it -- the
@@ -415,7 +429,7 @@ TEST_F(GpuChainContextLifecycleTest, SingleCtx_MultiThread_SameCtx)
 	gpu_chain_ctx_t* ctx = gpu_chain_alloc();
 	ASSERT_NE(ctx, nullptr);
 	gpu_stream_config_t cfg = make_small_gpu_config();
-	gpu_chain_init(ctx, &cfg, /*n_threads=*/2, /*n_gpu_workers=*/0);
+	gpu_chain_init(ctx, &cfg, /*n_threads=*/2, /*n_gpu_workers=*/0, make_test_device_list());
 
 	if (tc.n_expected_anchors < (size_t)gpu_chain_ctx_min_n(ctx)) {
 		gpu_chain_free(ctx, 2);
@@ -463,7 +477,7 @@ TEST_F(GpuChainContextLifecycleTest, SingleCtx_MultiWorker_Saturated)
 	gpu_chain_ctx_t* ctx = gpu_chain_alloc();
 	ASSERT_NE(ctx, nullptr);
 	gpu_stream_config_t cfg = make_small_gpu_config();
-	gpu_chain_init(ctx, &cfg, /*n_threads=*/4, /*n_gpu_workers=*/4);
+	gpu_chain_init(ctx, &cfg, /*n_threads=*/4, /*n_gpu_workers=*/4, make_test_device_list());
 
 	EXPECT_EQ(gpu_chain_ctx_n_workers(ctx), 4) << "explicit n_gpu_workers=4 should stick";
 
@@ -517,7 +531,7 @@ TEST_F(GpuChainContextLifecycleTest, SingleCtx_MoreThreadsThanWorkers)
 	gpu_chain_ctx_t* ctx = gpu_chain_alloc();
 	ASSERT_NE(ctx, nullptr);
 	gpu_stream_config_t cfg = make_small_gpu_config();
-	gpu_chain_init(ctx, &cfg, /*n_threads=*/4, /*n_gpu_workers=*/2);
+	gpu_chain_init(ctx, &cfg, /*n_threads=*/4, /*n_gpu_workers=*/2, make_test_device_list());
 
 	EXPECT_EQ(gpu_chain_ctx_n_workers(ctx), 2);
 	EXPECT_EQ(gpu_chain_ctx_n_threads(ctx), 4);
@@ -559,19 +573,12 @@ TEST_F(GpuChainContextLifecycleTest, SingleCtx_MoreThreadsThanWorkers)
 // Concurrent_DifferentParams
 //
 // Two ctxs, each with n_gpu_workers=2, submitting concurrently with DIFFERENT
-// Misc parameters (different opt->max_gap -> different misc.max_dist_x). The
-// per-device const-mem cache must invalidate when the parameters differ; the
-// upload counter MUST advance by at least 2 across the test (one for ctxA's
-// first submit, one for ctxB's first submit -- they may interleave more, but
-// no fewer than two cache misses are possible). Outputs must still be
-// correct because each miss is serialized around its own kernel-launch
-// window via the per-device mutex.
+// Misc parameters (different opt->max_gap -> different misc.max_dist_x).
+// Verifies that concurrent submits with different params each produce correct
+// output (no cross-contamination between kernel invocations).
 // =============================================================================
 TEST_F(GpuChainContextLifecycleTest, Concurrent_DifferentParams)
 {
-#if !MM_GPU_CHAIN_CONST_CACHE
-	GTEST_SKIP() << "Cache disabled at build time; upload-counter assertion meaningless.";
-#endif
 	const MappingTestData& tc = getTestData();
 	if (tc.n_expected_anchors == 0) GTEST_SKIP() << "no anchors";
 
@@ -580,8 +587,8 @@ TEST_F(GpuChainContextLifecycleTest, Concurrent_DifferentParams)
 	ASSERT_NE(ctxA, nullptr);
 	ASSERT_NE(ctxB, nullptr);
 	gpu_stream_config_t cfg = make_small_gpu_config();
-	gpu_chain_init(ctxA, &cfg, /*n_threads=*/1, /*n_gpu_workers=*/2);
-	gpu_chain_init(ctxB, &cfg, /*n_threads=*/1, /*n_gpu_workers=*/2);
+	gpu_chain_init(ctxA, &cfg, /*n_threads=*/1, /*n_gpu_workers=*/2, make_test_device_list());
+	gpu_chain_init(ctxB, &cfg, /*n_threads=*/1, /*n_gpu_workers=*/2, make_test_device_list());
 
 	if (tc.n_expected_anchors < (size_t)gpu_chain_ctx_min_n(ctxA)) {
 		gpu_chain_free(ctxA, 1);
@@ -602,19 +609,6 @@ TEST_F(GpuChainContextLifecycleTest, Concurrent_DifferentParams)
 	mm_mapopt_t optB = opt;
 	optA.max_gap = (opt.max_gap > 1000 ? opt.max_gap / 2 : opt.max_gap * 2);
 	optB.max_gap = (opt.max_gap > 1000 ? opt.max_gap / 4 : opt.max_gap * 4);
-	mm_mapopt_t opt_sentinel = opt;
-	opt_sentinel.max_gap = (opt.max_gap > 1000 ? opt.max_gap / 8 : opt.max_gap * 8);
-
-	// Prime the cache with a sentinel set of params that neither A nor B
-	// matches. Both subsequent submits are then guaranteed cache misses.
-	{
-		ScopedMemPool km;
-		chain_read_t read = createMinimalRead(getQueryName(), getQueryLen(), km);
-		populateAnchorsFromConstants(read, km, tc);
-		runGpuChainingWithCtxTid(ctxA, mi, &opt_sentinel, &read, /*tid=*/0, km);
-	}
-
-	const uint64_t before = mm_gpu_chain_const_upload_count();
 
 	auto run = [&](gpu_chain_ctx_t* ctx, const mm_mapopt_t* o, int* out_nu) {
 		ScopedMemPool km;
@@ -629,12 +623,6 @@ TEST_F(GpuChainContextLifecycleTest, Concurrent_DifferentParams)
 	std::thread tB(run, ctxB, &optB, &nuB);
 	tA.join();
 	tB.join();
-
-	const uint64_t after = mm_gpu_chain_const_upload_count();
-	const uint64_t delta = after - before;
-	EXPECT_GE(delta, 2u)
-	    << "different Misc on two ctxs (with cache primed to a third state) "
-	    << "must produce >= 2 cache-miss uploads (observed delta=" << delta << ")";
 
 	EXPECT_GT(nuA, 0) << "ctxA produced no chains";
 	EXPECT_GT(nuB, 0) << "ctxB produced no chains";
@@ -651,16 +639,10 @@ TEST_F(GpuChainContextLifecycleTest, Concurrent_DifferentParams)
 // 2 ctxs * 4 workers/ctx, each ctx fed by 4 threads = 8 total in-flight
 // submits worst case. Identical Misc/configs across all submits. Verifies:
 //   - no deadlocks (test joins cleanly)
-//   - the per-device const-mem cache absorbs the load: upload counter delta
-//     must be at most 1 across the entire test (only the very first submit
-//     should miss; everyone else hits the warm cache).
 //   - all 8 results agree on n_u (same input, same params -> same output).
 // =============================================================================
 TEST_F(GpuChainContextLifecycleTest, Concurrent_MultiWorker_Stress)
 {
-#if !MM_GPU_CHAIN_CONST_CACHE
-	GTEST_SKIP() << "Cache disabled at build time; upload-counter assertion meaningless.";
-#endif
 	const MappingTestData& tc = getTestData();
 	if (tc.n_expected_anchors == 0) GTEST_SKIP() << "no anchors";
 
@@ -669,8 +651,8 @@ TEST_F(GpuChainContextLifecycleTest, Concurrent_MultiWorker_Stress)
 	ASSERT_NE(ctxA, nullptr);
 	ASSERT_NE(ctxB, nullptr);
 	gpu_stream_config_t cfg = make_small_gpu_config();
-	gpu_chain_init(ctxA, &cfg, /*n_threads=*/4, /*n_gpu_workers=*/4);
-	gpu_chain_init(ctxB, &cfg, /*n_threads=*/4, /*n_gpu_workers=*/4);
+	gpu_chain_init(ctxA, &cfg, /*n_threads=*/4, /*n_gpu_workers=*/4, make_test_device_list());
+	gpu_chain_init(ctxB, &cfg, /*n_threads=*/4, /*n_gpu_workers=*/4, make_test_device_list());
 
 	if (tc.n_expected_anchors < (size_t)gpu_chain_ctx_min_n(ctxA)) {
 		gpu_chain_free(ctxA, 4);
@@ -693,8 +675,6 @@ TEST_F(GpuChainContextLifecycleTest, Concurrent_MultiWorker_Stress)
 		runGpuChainingWithCtxTid(ctxA, mi, &opt, &read, /*tid=*/0, km);
 	}
 
-	const uint64_t before = mm_gpu_chain_const_upload_count();
-
 	auto worker_fn = [&](gpu_chain_ctx_t* ctx, int tid, std::vector<int>& dst) {
 		ScopedMemPool km;
 		chain_read_t read = createMinimalRead(getQueryName(), getQueryLen(), km);
@@ -708,12 +688,6 @@ TEST_F(GpuChainContextLifecycleTest, Concurrent_MultiWorker_Stress)
 	for (int i = 0; i < N; i++) threads.emplace_back(worker_fn, ctxA, i, std::ref(nuA));
 	for (int i = 0; i < N; i++) threads.emplace_back(worker_fn, ctxB, i, std::ref(nuB));
 	for (auto& t : threads) t.join();
-
-	const uint64_t after = mm_gpu_chain_const_upload_count();
-	const uint64_t delta = after - before;
-	EXPECT_LE(delta, 1u)
-	    << "warmed cache + identical params -> at most 1 upload across all "
-	    << "concurrent submits (observed delta=" << delta << ")";
 
 	int expected = nuA[0];
 	EXPECT_GT(expected, 0);
@@ -731,49 +705,14 @@ TEST_F(GpuChainContextLifecycleTest, Concurrent_MultiWorker_Stress)
 // =============================================================================
 // Concurrent_HitDuringMiss
 //
-// Regression test for the const-mem cache race that the per-device rwlock in
-// plconst.cu is designed to prevent.
-//
-// Scenario: two ctxs (A, B) on the same device with DIFFERENT Misc params
-// run concurrent submits in a tight loop. After the first submit, every
-// subsequent submit sees a cache that holds the OTHER ctx's params, so each
-// submit alternates HIT/MISS depending on which thread happened to win the
-// last race. With the rwlock in place every kernel-queueing window is
-// protected so outputs are deterministic; the long-DP kernel
-// (plscore_async_long_forward_dp at the tail of plchain_cal_score_async) can
-// only ever observe its own ctx's constants.
-//
-// Without the rwlock fix (legacy behaviour where the HIT path drops the lock
-// immediately) a thread holding a HIT can have its long kernel observe the
-// constants uploaded by a concurrent MISS submitter, because:
-//
-//   1. T_hit drops the lock, enters plchain_cal_score_async, queues short
-//      kernels K1..Kn on its worker stream.
-//   2. plchain_cal_score_async then host-blocks on cudaStreamSynchronize to
-//      read num_long_seg back.
-//   3. During that block T_miss takes the (now-free) lock, uploads its own
-//      params via cudaMemcpyToSymbol on the legacy NULL stream. NULL-stream
-//      sync drains T_hit's already-queued short kernels (which read the
-//      correct constants), then flips constants to T_miss's params.
-//   4. T_hit unblocks, enqueues plscore_async_long_forward_dp on its worker
-//      stream. The long kernel reads __constant__ misc -- which is now
-//      T_miss's misc, not T_hit's. T_hit's chain results for long segments
-//      are corrupted.
-//
-// We catch this by capturing each ctx's serial-reference output upfront and
-// asserting every concurrent submit's output matches its own ctx's serial
-// reference. With enough iterations the race triggers reliably without the
-// fix; with the rwlock fix all iterations match.
-//
-// GTEST_SKIP under MM_GPU_CHAIN_CONST_CACHE=0 only because the cache is the
-// fast-path branch we want to exercise; the slow-path behaviour is already
-// covered by Concurrent_DifferentParams.
+// Concurrent correctness test: two ctxs with DIFFERENT Misc params run
+// concurrent submits in a tight loop.  With kernel-argument-based Misc (no
+// shared __constant__ memory) every kernel launch carries its own params, so
+// outputs must always match the serial reference for each ctx regardless of
+// scheduling order.
 // =============================================================================
 TEST_F(GpuChainContextLifecycleTest, Concurrent_HitDuringMiss)
 {
-#if !MM_GPU_CHAIN_CONST_CACHE
-	GTEST_SKIP() << "Cache disabled at build time; HIT path is not exercised.";
-#endif
 	const MappingTestData& tc = getTestData();
 	if (tc.n_expected_anchors == 0) GTEST_SKIP() << "no anchors";
 
@@ -782,8 +721,8 @@ TEST_F(GpuChainContextLifecycleTest, Concurrent_HitDuringMiss)
 	ASSERT_NE(ctxA, nullptr);
 	ASSERT_NE(ctxB, nullptr);
 	gpu_stream_config_t cfg = make_small_gpu_config();
-	gpu_chain_init(ctxA, &cfg, /*n_threads=*/1, /*n_gpu_workers=*/1);
-	gpu_chain_init(ctxB, &cfg, /*n_threads=*/1, /*n_gpu_workers=*/1);
+	gpu_chain_init(ctxA, &cfg, /*n_threads=*/1, /*n_gpu_workers=*/1, make_test_device_list());
+	gpu_chain_init(ctxB, &cfg, /*n_threads=*/1, /*n_gpu_workers=*/1, make_test_device_list());
 
 	if (tc.n_expected_anchors < (size_t)gpu_chain_ctx_min_n(ctxA)) {
 		gpu_chain_free(ctxA, 1);
@@ -829,18 +768,15 @@ TEST_F(GpuChainContextLifecycleTest, Concurrent_HitDuringMiss)
 	}
 
 	// EVERY concurrent submit must produce the same chains as its own ctx's
-	// serial reference. Without the rwlock fix, some ctxA submits would have
-	// their long kernel read ctxB's constants (and vice versa), producing a
-	// wrong n_u; this expectation would fire on those iterations.
+	// serial reference. With kernel-argument-based Misc, each kernel carries
+	// its own params so there is no shared constant-memory state to corrupt.
 	for (int it = 0; it < N_ITER; it++) {
 		EXPECT_EQ(nuA[it], ref_nuA)
 		    << "ctxA iteration " << it << " produced n_u=" << nuA[it]
-		    << " (expected " << ref_nuA << "); likely a const-mem race "
-		    << "where ctxB's MISS upload corrupted ctxA's long kernel.";
+		    << " (expected " << ref_nuA << ")";
 		EXPECT_EQ(nuB[it], ref_nuB)
 		    << "ctxB iteration " << it << " produced n_u=" << nuB[it]
-		    << " (expected " << ref_nuB << "); likely a const-mem race "
-		    << "where ctxA's MISS upload corrupted ctxB's long kernel.";
+		    << " (expected " << ref_nuB << ")";
 	}
 
 	gpu_chain_free(ctxA, 1);
