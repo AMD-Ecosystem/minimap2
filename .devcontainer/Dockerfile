@@ -1,7 +1,12 @@
-ARG BASE_IMAGE=rocm/dev-ubuntu-24.04:7.0.2-complete
+ARG BASE_IMAGE=rocm/dev-ubuntu-24.04:7.2-complete
 FROM ${BASE_IMAGE}
 
-# Install compilers & dependencies for minimap2
+# Install compilers & dependencies for minimap2.
+# Extra apt repos: Kitware (recent CMake) and apt.llvm.org for llvm-22. The
+# ROCm base image ships AMD clang 22 (used by the coverage-clang build) but no
+# llvm-cov/llvm-profdata, and Ubuntu's stock llvm is v18 which cannot read the
+# v22 raw profile format. llvm-22 provides matching llvm-cov-22/llvm-profdata-22
+# (picked up automatically by scripts/coverage.sh).
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         software-properties-common lsb-release gnupg wget ca-certificates && \
@@ -9,6 +14,10 @@ RUN apt-get update && \
         gpg --dearmor | tee /usr/share/keyrings/kitware-archive-keyring.gpg > /dev/null && \
     echo "deb [signed-by=/usr/share/keyrings/kitware-archive-keyring.gpg] https://apt.kitware.com/ubuntu/ $(lsb_release -cs) main" \
         > /etc/apt/sources.list.d/kitware.list && \
+    wget -O- https://apt.llvm.org/llvm-snapshot.gpg.key | \
+        gpg --dearmor | tee /usr/share/keyrings/llvm-archive-keyring.gpg > /dev/null && \
+    echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/$(lsb_release -cs)/ llvm-toolchain-$(lsb_release -cs)-22 main" \
+        > /etc/apt/sources.list.d/llvm-22.list && \
     apt-get update && \
     apt-get install -y --no-install-recommends \
         build-essential git gcc g++ cmake \
@@ -16,6 +25,7 @@ RUN apt-get update && \
         openssh-client sudo \
         zlib1g-dev \
         clang llvm libclang-rt-dev clang-format clang-tidy clang-tools \
+        llvm-22 \
         gcovr samtools && \
     rm -rf /var/lib/apt/lists/*
 
@@ -32,6 +42,24 @@ ENV PIPX_HOME=/opt/pipx \
     PIPX_BIN_DIR=/usr/local/bin
 RUN pipx install gcovr && \
     pipx install lcov_cobertura
+
+# Create a shared Python virtualenv with the project dev/test dependencies
+# (cython, pytest, pytest-cov, coverage, build tooling) plus the helper-script
+# dependencies (numpy, matplotlib, requests, tqdm, zstandard, flatbuffers).
+# Living at /opt/venv it survives the workspace bind-mount (a workspace-local
+# .venv would be shadowed at runtime) and its console scripts (cython, pytest)
+# have correct shebangs. Putting /opt/venv/bin on PATH lets CMake find cython
+# and scripts/coverage.sh + the scripts/ tooling find python/pytest without any
+# per-user setup.
+COPY requirements-dev.txt /tmp/requirements-dev.txt
+COPY scripts/requirements.txt /tmp/scripts-requirements.txt
+RUN python3 -m venv /opt/venv && \
+    /opt/venv/bin/pip install --no-cache-dir --upgrade pip && \
+    /opt/venv/bin/pip install --no-cache-dir \
+        -r /tmp/requirements-dev.txt \
+        -r /tmp/scripts-requirements.txt && \
+    rm -f /tmp/requirements-dev.txt /tmp/scripts-requirements.txt
+ENV PATH="/opt/venv/bin:${PATH}"
 
 COPY certs/* /usr/local/share/ca-certificates/
 RUN update-ca-certificates
@@ -58,6 +86,7 @@ RUN groupadd --gid ${USER_GID} ${USERNAME} || true && \
     echo "${USERNAME} ALL=(root) NOPASSWD:ALL" > /etc/sudoers.d/${USERNAME} && \
     chmod 0440 /etc/sudoers.d/${USERNAME} && \
     passwd -d ${USERNAME} && \
-    chown -R ${USER_UID}:${USER_GID} ${HOME}
+    chown -R ${USER_UID}:${USER_GID} ${HOME} && \
+    chown -R ${USER_UID}:${USER_GID} /opt/venv
 
 USER ${USERNAME}

@@ -33,6 +33,7 @@
 # Options:
 #   --clean       Remove previous build before generating coverage
 #   --skip-build  Skip build and test, only regenerate reports
+#   --skip-pytest Do not run the Python (mappy) pytest suite for coverage
 #   --format FMT  Output format: all, html, xml, json, markdown (default: all)
 #   --compiler CC Use gcc or clang for coverage (default: clang)
 #   --verbose     Show verbose output
@@ -42,13 +43,18 @@
 #   Clang toolchain (default): ROCm clang, llvm-cov/llvm-profdata (>= 19, to match
 #                              the ROCm Clang profile format), lcov_cobertura
 #   GCC toolchain:             gcc, gcov, gcovr >= 8.0 (pipx install gcovr)
+#   Python coverage (optional): pytest-cov + coverage in the test interpreter
+#                              (pip install pytest-cov) for pytest_coverage.json
 #
 # Output directory: out/coverage[-clang]/build/coverage/
-#   html/index.html  - Interactive HTML with annotated source
-#   coverage.xml     - Cobertura XML (CI/CD integration)
-#   coverage.json    - Structured JSON (gcovr or llvm-cov native)
-#   coverage.md      - Markdown summary table
-#   coverage.lcov    - LCOV tracefile (Clang only)
+#   html/index.html       - Interactive HTML with annotated source
+#   coverage.xml          - Cobertura XML (CI/CD integration)
+#   coverage.json         - Structured JSON (gcovr or llvm-cov native, C/C++)
+#   coverage.md           - Markdown summary table
+#   coverage.lcov         - LCOV tracefile (Clang only)
+#   pytest_coverage.json  - Python (coverage.py) JSON for the mappy bindings
+#                           (requires pytest-cov; mappy.pyx covered via Cython
+#                            line tracing, MM_PYTHON_COVERAGE=ON)
 #
 # Key behaviors:
 #   - Selects CMake preset coverage-gcc or coverage-clang automatically
@@ -63,6 +69,7 @@ set -e
 # Default options
 CLEAN=false
 SKIP_BUILD=false
+RUN_PYTEST=true
 FORMAT="all"
 COMPILER="clang"
 VERBOSE=false
@@ -79,6 +86,7 @@ Generate code coverage reports for minimap2
 OPTIONS
   --clean         Remove previous build before generating coverage
   --skip-build    Skip build and test, only regenerate reports
+  --skip-pytest   Do not run the Python (mappy) pytest suite for coverage
   --format FMT    Output format: all, html, xml, json, markdown (default: all)
   --compiler CC   Compiler toolchain: gcc or clang (default: clang)
   --verbose       Show verbose output
@@ -89,11 +97,12 @@ COMPILER TOOLCHAINS
   gcc    gcov/gcovr toolchain (CPU-only)
 
 OUTPUT FILES (in out/coverage[-clang]/build/coverage/)
-  html/index.html   Interactive HTML report with source annotations
-  coverage.xml      Cobertura XML for CI/CD (Jenkins, GitLab, GitHub Actions)
-  coverage.json     JSON data (gcovr format for GCC, llvm-cov native for Clang)
-  coverage.md       Markdown summary table
-  coverage.lcov     LCOV tracefile (Clang only, intermediate for XML)
+  html/index.html       Interactive HTML report with source annotations
+  coverage.xml          Cobertura XML for CI/CD (Jenkins, GitLab, GitHub Actions)
+  coverage.json         JSON data (gcovr format for GCC, llvm-cov native for Clang)
+  coverage.md           Markdown summary table
+  coverage.lcov         LCOV tracefile (Clang only, intermediate for XML)
+  pytest_coverage.json  Python coverage.py JSON for the mappy bindings (needs pytest-cov)
 
 REQUIREMENTS
   Clang (default): ROCm clang, llvm-cov/llvm-profdata (>= 19), lcov_cobertura (pipx install lcov_cobertura)
@@ -118,6 +127,10 @@ EOF
             ;;
         --skip-build)
             SKIP_BUILD=true
+            shift
+            ;;
+        --skip-pytest)
+            RUN_PYTEST=false
             shift
             ;;
         --format)
@@ -162,6 +175,10 @@ esac
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${PROJECT_ROOT}"
+
+# The Python (mappy) coverage path relies on the active environment: python3
+# (and cython, pytest) must already be on PATH, e.g. an activated virtualenv or
+# the devcontainer's /opt/venv. No venv is auto-selected here.
 
 # Set preset based on compiler
 if [[ "$COMPILER" == "clang" ]]; then
@@ -274,7 +291,15 @@ fi
 if [[ "$SKIP_BUILD" == "false" ]]; then
     echo "==> Building minimap2 with coverage instrumentation..."
     START_TIME=$(date +%s)
-    cmake --preset ${PRESET}
+    # When the Python (mappy) suite is part of coverage, build the bindings with
+    # the same instrumentation so the C/Cython glue is counted. MM_PYTHON_COVERAGE
+    # additionally enables Cython line tracing so coverage.py / pytest-cov can
+    # report line-level coverage for mappy.pyx.
+    PY_CMAKE_ARGS=()
+    if [[ "$RUN_PYTEST" == "true" ]]; then
+        PY_CMAKE_ARGS+=(-DBUILD_PYTHON=ON -DMM_PYTHON_COVERAGE=ON)
+    fi
+    cmake --preset ${PRESET} "${PY_CMAKE_ARGS[@]}"
     cmake --build --preset ${PRESET} -j$(nproc)
     BUILD_TIME=$(($(date +%s) - START_TIME))
     echo "    Build completed in ${BUILD_TIME}s"
@@ -295,7 +320,95 @@ if [[ "$SKIP_BUILD" == "false" ]]; then
     
     TEST_TIME=$(($(date +%s) - START_TIME))
     echo "    Tests completed in ${TEST_TIME}s"
-    
+
+    # Run the Python (mappy) test suite against the freshly built, instrumented
+    # module so the C/Cython binding code (cmappy, mm_map_aux_ctx,
+    # mm_map_batch_ctx, ...) is exercised under coverage. For Clang the profile
+    # lands in the same coverage dir as the ctest run and is picked up by the
+    # merge below; for GCC the .gcda files are written into the build tree.
+    if [[ "$RUN_PYTEST" == "true" ]]; then
+        # Use the Python already on PATH (an activated venv or /opt/venv); the
+        # build's cython/pytest come from the same environment.
+        PYTHON_BIN="$(command -v python3 || true)"
+        MAPPY_SO_PATH="$(find "${BUILD_DIR}/python" -name 'mappy*.so' 2>/dev/null | head -1)"
+        if [[ -z "$PYTHON_BIN" ]]; then
+            echo "    WARNING: no Python interpreter found; skipping pytest coverage"
+        elif ! "$PYTHON_BIN" -m pytest --version &> /dev/null; then
+            echo "    WARNING: pytest not available in ${PYTHON_BIN}; skipping pytest coverage"
+            echo "             install with: ${PYTHON_BIN} -m pip install pytest"
+        elif [[ -z "$MAPPY_SO_PATH" ]]; then
+            echo "    WARNING: built mappy module not found under ${BUILD_DIR}/python; skipping pytest coverage"
+        else
+            echo ""
+            echo "==> Running Python (mappy) tests for coverage..."
+            START_PYTEST=$(date +%s)
+
+            # Optionally produce a Python-side coverage JSON (coverage.py) for the
+            # mappy bindings. The module is built with Cython line tracing
+            # (MM_PYTHON_COVERAGE=ON), and the Cython coverage plugin maps the
+            # compiled module back to mappy.pyx source lines. The plugin locates
+            # the generated C file next to the .pyx and resolves the embedded
+            # (relative) "mappy.pyx" filename against the current directory, so we
+            # stage mappy.c beside python/mappy.pyx and run pytest from python/.
+            PYTEST_COV_ARGS=()
+            PYTEST_COV_JSON="${PROJECT_ROOT}/${BUILD_DIR}/coverage/pytest_coverage.json"
+            STAGED_MAPPY_C=""
+            GENERATED_MAPPY_C="$(find "${BUILD_DIR}/python" -name 'mappy.c' 2>/dev/null | head -1)"
+            if "$PYTHON_BIN" -c 'import pytest_cov, coverage, Cython.Coverage' &> /dev/null \
+               && [[ -n "$GENERATED_MAPPY_C" ]]; then
+                COVERAGERC="${PROJECT_ROOT}/${BUILD_DIR}/coverage/.coveragerc"
+                cat > "$COVERAGERC" << 'EOF'
+[run]
+plugins = Cython.Coverage
+
+[json]
+pretty_print = True
+EOF
+                # Stage the Cython-generated C next to the .pyx so the plugin can
+                # build the line map. Don't clobber a pre-existing file.
+                if [[ ! -e "${PROJECT_ROOT}/python/mappy.c" ]]; then
+                    cp "$GENERATED_MAPPY_C" "${PROJECT_ROOT}/python/mappy.c"
+                    STAGED_MAPPY_C="${PROJECT_ROOT}/python/mappy.c"
+                fi
+                PYTEST_COV_ARGS=(
+                    --cov=mappy
+                    --cov-config="${COVERAGERC}"
+                    "--cov-report=json:${PYTEST_COV_JSON}"
+                    --cov-report=term-missing
+                )
+            elif ! "$PYTHON_BIN" -c 'import pytest_cov, coverage, Cython.Coverage' &> /dev/null; then
+                echo "    NOTE: pytest-cov/coverage/Cython.Coverage not available; skipping Python coverage JSON"
+                echo "          install with: ${PYTHON_BIN} -m pip install pytest-cov coverage"
+            fi
+
+            set +e
+            # Run from python/ so the Cython plugin resolves the relative
+            # "mappy.pyx" co_filename and finds the staged mappy.c beside it. The
+            # test suite uses __file__-relative paths, so cwd does not matter to it.
+            if [[ "$COMPILER" == "clang" ]]; then
+                ( cd "${PROJECT_ROOT}/python" && \
+                  MAPPY_SO="${PROJECT_ROOT}/${MAPPY_SO_PATH}" \
+                  LLVM_PROFILE_FILE="${PROJECT_ROOT}/${BUILD_DIR}/coverage/pytest_%p.profraw" \
+                      "$PYTHON_BIN" -m pytest tests -v "${PYTEST_COV_ARGS[@]}" )
+            else
+                ( cd "${PROJECT_ROOT}/python" && \
+                  MAPPY_SO="${PROJECT_ROOT}/${MAPPY_SO_PATH}" \
+                      "$PYTHON_BIN" -m pytest tests -v "${PYTEST_COV_ARGS[@]}" )
+            fi
+            PYTEST_RC=$?
+            set -e
+            # Remove the staged C file (leave a pre-existing one untouched).
+            [[ -n "$STAGED_MAPPY_C" ]] && rm -f "$STAGED_MAPPY_C"
+            if [[ $PYTEST_RC -ne 0 ]]; then
+                echo "    WARNING: pytest exited with code ${PYTEST_RC} (continuing with coverage report)"
+            fi
+            if [[ -f "$PYTEST_COV_JSON" ]]; then
+                echo "    Python coverage JSON: ${BUILD_DIR}/coverage/pytest_coverage.json"
+            fi
+            echo "    Python tests completed in $(($(date +%s) - START_PYTEST))s"
+        fi
+    fi
+
     # For Clang, merge profile data
     if [[ "$COMPILER" == "clang" ]]; then
         echo ""
@@ -338,11 +451,7 @@ if [[ "$COMPILER" == "clang" ]]; then
     PROFDATA="${COVERAGE_DIR}/coverage.profdata"
     TEST_BINARY="tests/core/test_core"
 
-    # Files to exclude from the report: unit tests and third-party/vendored code
-    # under external/ (spdlog, simde, ittapi, cJSON, googletest) and FetchContent
-    # dependencies under _deps/ (flatbuffers). Only first-party minimap2 sources
-    # should appear in coverage.
-    IGNORE_REGEX='tests/|external/|googletest|googlemock|_deps'
+    IGNORE_REGEX='tests/|external/|googletest|googlemock|_deps|python/mappy\.c'
 
     # llvm-cov needs every instrumented binary/shared library passed as -object
     # (unlike gcovr, which reads .gcda files from the build tree). Most of the
@@ -356,6 +465,11 @@ if [[ "$COMPILER" == "clang" ]]; then
     fi
     # Shared library holding the bulk of the instrumented pipeline code.
     for so in $(find . -name 'libminimap2.so' 2>/dev/null); do
+        BINARIES+=(-object "$so")
+    done
+    # Python mappy module (instrumented when BUILD_PYTHON=ON); the pytest suite
+    # exercises the C/Cython binding code through it.
+    for so in $(find . -path '*/python/mappy*.so' 2>/dev/null); do
         BINARIES+=(-object "$so")
     done
     # Main executable (lives under bin/ with CMake presets).
@@ -525,6 +639,7 @@ else
         --exclude ".*/googletest.*"
         --exclude ".*/googlemock.*"
         --exclude ".*/_deps/.*"
+        --exclude ".*/python/mappy\\.c"
         --merge-mode-functions=merge-use-line-0
         --gcov-ignore-parse-errors=negative_hits.warn
     )
@@ -609,6 +724,9 @@ if [[ "$FORMAT" == "all" || "$FORMAT" == "json" ]]; then
 fi
 if [[ "$FORMAT" == "all" || "$FORMAT" == "markdown" ]]; then
     echo "Markdown report: ${COVERAGE_PATH}/coverage.md"
+fi
+if [[ -f "${COVERAGE_PATH}/pytest_coverage.json" ]]; then
+    echo "Python report:   ${COVERAGE_PATH}/pytest_coverage.json (coverage.py)"
 fi
 
 echo ""

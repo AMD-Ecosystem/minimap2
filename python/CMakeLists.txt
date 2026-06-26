@@ -54,9 +54,19 @@ message(STATUS "Cython version: ${CYTHON_VERSION_OUTPUT}")
 set(MAPPY_PYX "${CMAKE_CURRENT_SOURCE_DIR}/mappy.pyx")
 set(MAPPY_C "${CMAKE_CURRENT_BINARY_DIR}/mappy.c")
 
+# When MM_PYTHON_COVERAGE is enabled (used by scripts/coverage.sh), build the
+# Cython module with line tracing so coverage.py / pytest-cov can collect
+# line-level coverage for mappy.pyx. This adds per-line trace callbacks, so it
+# is opt-in and only used for coverage builds.
+set(MAPPY_CYTHON_FLAGS "")
+if(MM_PYTHON_COVERAGE)
+    message(STATUS "mappy: Cython line tracing enabled (MM_PYTHON_COVERAGE=ON)")
+    set(MAPPY_CYTHON_FLAGS -X linetrace=True -X profile=True)
+endif()
+
 add_custom_command(
     OUTPUT ${MAPPY_C}
-    COMMAND ${CYTHON_EXECUTABLE} -3 -o ${MAPPY_C} ${MAPPY_PYX}
+    COMMAND ${CYTHON_EXECUTABLE} -3 ${MAPPY_CYTHON_FLAGS} -o ${MAPPY_C} ${MAPPY_PYX}
     DEPENDS 
         ${MAPPY_PYX}
         ${CMAKE_CURRENT_SOURCE_DIR}/cmappy.pxd
@@ -73,6 +83,13 @@ Python3_add_library(mappy MODULE
     ${CMAKE_SOURCE_DIR}/minimap2/src/splitidx.c
     $<TARGET_OBJECTS:mm2_version>
 )
+
+# Enable the Cython trace macros in the generated C so line tracing is actually
+# compiled in (the -X linetrace directive only emits guarded callbacks).
+if(MM_PYTHON_COVERAGE)
+    set_source_files_properties(${MAPPY_C} PROPERTIES
+        COMPILE_DEFINITIONS "CYTHON_TRACE=1;CYTHON_TRACE_NOGIL=1")
+endif()
 
 # Include directories
 target_include_directories(mappy PRIVATE
@@ -91,12 +108,31 @@ target_link_libraries(mappy PRIVATE
 
 # GPU-specific linking
 if(GPU STREQUAL "AMD")
+    # map_ctx.cpp defines mm_mapctx_* and is HIP-compiled into this object lib
+    # by minimap2/CMakeLists.txt; pull it in so the shared mapping context the
+    # Aligner owns is available. MM_ENABLE_HIP activates the per-read GPU chain
+    # branch in map.c (HAVE_GPU_ALIGNMENT is already PUBLIC from mm2_align).
+    target_sources(mappy PRIVATE $<TARGET_OBJECTS:mm2_map_gpu_objects>)
+    target_compile_definitions(mappy PRIVATE MM_ENABLE_HIP)
+    target_include_directories(mappy PRIVATE
+        ${CMAKE_SOURCE_DIR}/minimap2/core/include
+        ${CMAKE_SOURCE_DIR}/minimap2/seed/include
+        ${CMAKE_SOURCE_DIR}/minimap2/chain/include
+        ${CMAKE_SOURCE_DIR}/minimap2/chain/include/gpu
+        ${CMAKE_SOURCE_DIR}/minimap2/align/include
+        ${CMAKE_SOURCE_DIR}/external/spdlog/include
+        ${ROCM_PATH}/include
+    )
     target_link_libraries(mappy PRIVATE ${GPU_LIBS} stdc++)
     # Set rpath for HIP runtime
     set_target_properties(mappy PROPERTIES
         BUILD_RPATH "${ROCM_PATH}/lib"
         INSTALL_RPATH "${ROCM_PATH}/lib"
     )
+else()
+    # CPU-only build: map_ctx.cpp is not built as a separate object library, so
+    # compile it directly into the module.
+    target_sources(mappy PRIVATE ${CMAKE_SOURCE_DIR}/minimap2/src/map_ctx.cpp)
 endif()
 
 # Set output name (without 'lib' prefix)

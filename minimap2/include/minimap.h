@@ -553,6 +553,23 @@ int mm_map_file_frag_ctx(const mm_idx_t* idx, int n_segs,
     int n_threads,
     mm_mapctx_t* ctx);
 
+/* Ctx-aware per-read mapping. Twins of mm_map / mm_map_frag that thread a
+ * shared mm_mapctx_t (created once via mm_mapctx_create) and a GPU worker
+ * slot through the single-read pipeline. Chaining and alignment run on the
+ * GPU when the corresponding MM_F_GPU_* flag is set and the mapctx carries a
+ * live GPU sub-context; otherwise they run on the CPU. Passing mapctx = NULL
+ * is equivalent to mm_map / mm_map_frag (pure CPU). GPU stages apply to
+ * single-segment reads only; multi-segment reads fall back to the CPU. */
+mm_reg1_t* mm_map_ctx(const mm_idx_t* mi, int l_seq, const char* seq, int* n_regs, mm_tbuf_t* b, const mm_mapopt_t* opt, const char* name, mm_mapctx_t* mapctx, int slot);
+void mm_map_frag_ctx(const mm_idx_t* mi, int n_segs, const int* qlens, const char** seqs, int* n_regs, mm_reg1_t** regs, mm_tbuf_t* b, const mm_mapopt_t* opt, const char* qname, mm_mapctx_t* mapctx, int slot);
+
+/* Batched in-memory mapping. Maps n_seqs single-segment reads through the
+ * shared mapping context, reusing the batch pipeline (GPU chain/align run with
+ * real cross-read batching). out_n_regs[i] / out_regs[i] receive the hit count
+ * and a malloc'd region array for read i; the caller frees them like the array
+ * from mm_map. Returns 0 on success, -1 on error. */
+int mm_map_batch_ctx(const mm_idx_t* mi, int n_seqs, const char* const* names, const char* const* seqs, const mm_mapopt_t* opt, int n_threads, mm_mapctx_t* mapctx, int* out_n_regs, mm_reg1_t** out_regs);
+
 /**
  * Generate the cs tag (new in 2.12)
  *

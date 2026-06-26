@@ -395,13 +395,50 @@ static void mm_timer_stats_record_batch(mm_timer_stats_t* ts,
  * This is the main entry point for mapping a sequence with optional paired-end support.
  * Handles memory management and error checking across all stages.
  */
-/* Single-read path: always CPU seed/chain/align. Per-read GPU chaining is
- * not implemented; library callers that need GPU chaining should use
- * mm_map_file_ctx / mm_map_file_frag_ctx (the multi-read pipeline). */
-static void mm_map_frag_core(const mm_idx_t* mi, int n_segs, const int* qlens, const char** seqs, int* n_regs, mm_reg1_t** regs, mm_tbuf_t* b, const mm_mapopt_t* opt, const char* qname)
+#ifdef MM_ENABLE_HIP
+/* Per-read GPU chaining: drive the double-buffered submit/finish pipeline for a
+ * single, already-seeded read using GPU worker slot `slot`. gpu_chain_submit
+ * launches `read` on the GPU and returns the previously launched batch (NULL on
+ * a fresh slot, which we ignore); gpu_chain_finish then synchronizes and drains
+ * `read` in place, populating read->u / read->n_u for the alignment stage. */
+static void mm_chain_one_gpu(gpu_chain_ctx_t* gctx, const mm_idx_t* mi, const mm_mapopt_t* opt, chain_read_t* read, int slot, void* km)
+{
+	chain_read_t* arr = read;
+	int n = 1;
+	gpu_chain_submit(gctx, mi, opt, &arr, &n, slot, km); // launches `read`; returns prev batch (ignored)
+	chain_read_t* out = NULL;
+	int n_out = 0;
+	gpu_chain_finish(gctx, mi, opt, &out, &n_out, slot, km); // drains `read` in place
+}
+#endif
+
+#ifdef HAVE_GPU_ALIGNMENT
+/* Per-read GPU alignment: acquire a shared accumulator, add the single read,
+ * flush immediately (batch-of-1), then release. mm_gpu_accum_add_read frees
+ * read->a / read->u / read->mini_pos from `km`, matching mm_map_align's
+ * ownership, and internally falls back to the CPU aligner for reads the GPU
+ * kernel cannot handle (multi-segment, splice, SR, or no-CIGAR). */
+static void mm_align_one_gpu(mm_align_ctx_t* actx, const mm_idx_t* mi, const mm_mapopt_t* opt, chain_read_t* read, mm_reg1_t** regs, int* n_regs, mm_stage_timer_t* t_align, void* km, const mm_core_ctx_t* core_ctx)
+{
+	gpu_align_accum_t* accum = mm_gpu_align_ctx_acquire_accum(actx->gpu_align, opt, mi);
+	mm_gpu_accum_add_read(accum, read, regs, n_regs, t_align, km, core_ctx);
+	mm_gpu_accum_flush(accum, t_align, core_ctx);
+	mm_gpu_align_ctx_release_accum(actx->gpu_align, accum);
+}
+#endif
+
+/* Single-read path. When `mapctx` is NULL (the legacy mm_map / mm_map_frag
+ * entry points) every stage runs on the CPU, byte-for-byte as before. When a
+ * mapctx is supplied (mm_map_ctx / mm_map_frag_ctx), chaining and alignment are
+ * toggled to the GPU per the opt flags + available sub-contexts, exactly like
+ * the file pipeline; `slot` selects the per-thread GPU worker slot. GPU stages
+ * apply only to single-segment reads; everything else falls back to CPU. */
+static void mm_map_frag_core(const mm_idx_t* mi, int n_segs, const int* qlens, const char** seqs, int* n_regs, mm_reg1_t** regs, mm_tbuf_t* b, const mm_mapopt_t* opt, const char* qname, mm_mapctx_t* mapctx, int slot)
 {
 	int i, qlen_sum = 0;
 	chain_read_t read;
+	const mm_core_ctx_t* core_ctx = mapctx ? mapctx->core_ctx : NULL;
+	(void)slot;
 
 	// Initialize output (must be done even on early return)
 	for (i = 0; i < n_segs; ++i) {
@@ -442,20 +479,34 @@ static void mm_map_frag_core(const mm_idx_t* mi, int n_segs, const int* qlens, c
 
 	// Stage 1: Seed - Find k-mer matches
 	MM_PROFILE_SEED("mm_map_seed");
-	mm_map_seed(mi, opt, &read, &b->timers.seed, b->km, NULL);
+	mm_map_seed(mi, opt, &read, &b->timers.seed, b->km, core_ctx);
 	MM_PROFILE_RANGE_POP();
 
 	// Stage 2: Chain - Link seeds into chains (if seeds were found)
 	if (read.n > 0) {
 		MM_PROFILE_CHAIN("mm_map_chain");
-		mm_map_chain(mi, opt, &read, &b->timers.chain, b->km, NULL);
+#ifdef MM_ENABLE_HIP
+		if ((opt->flag & MM_F_GPU_CHAIN) && !(opt->flag & MM_F_RMQ) && n_segs == 1 && opt->max_frag_len <= 0 && mapctx && mapctx->chain_ctx && mapctx->chain_ctx->gpu_chain) {
+			mm_chain_one_gpu(mapctx->chain_ctx->gpu_chain, mi, opt, &read, slot, b->km);
+		} else
+#endif
+		{
+			mm_map_chain(mi, opt, &read, &b->timers.chain, b->km, core_ctx);
+		}
 		MM_PROFILE_RANGE_POP();
 	}
 
 	// Stage 3: Align - Perform sequence alignment (if chains were found)
 	if (read.n_u > 0) {
 		MM_PROFILE_ALIGN("mm_map_align");
-		mm_map_align(mi, opt, &read, regs, n_regs, &b->timers.align, b->km, NULL, NULL, 0);
+#ifdef HAVE_GPU_ALIGNMENT
+		if ((opt->flag & MM_F_GPU_ALIGN) && n_segs == 1 && mapctx && mapctx->align_ctx && mapctx->align_ctx->gpu_align) {
+			mm_align_one_gpu(mapctx->align_ctx, mi, opt, &read, regs, n_regs, &b->timers.align, b->km, core_ctx);
+		} else
+#endif
+		{
+			mm_map_align(mi, opt, &read, regs, n_regs, &b->timers.align, b->km, core_ctx, NULL, 0);
+		}
 		MM_PROFILE_RANGE_POP();
 	} else {
 		// mm_map_align normally frees a, u, mini_pos. When it doesn't run,
@@ -490,11 +541,36 @@ void mm_map_frag(const mm_idx_t* mi, int n_segs, const int* qlens, const char** 
 	if ((opt->flag & MM_F_WEAK_PAIRING) && n_segs == 2 && opt->pe_ori >= 0 && (opt->flag & MM_F_CIGAR)) {
 		int i;
 		for (i = 0; i < n_segs; ++i)
-			mm_map_frag_core(mi, 1, &qlens[i], &seqs[i], &n_regs[i], &regs[i], b, opt, qname);
+			mm_map_frag_core(mi, 1, &qlens[i], &seqs[i], &n_regs[i], &regs[i], b, opt, qname, NULL, 0);
 		mm_pair(b->km, opt->max_gap_ref, opt->pe_bonus, opt->a * 2 + opt->b, opt->a, qlens, n_regs, regs);
 	} else {
-		mm_map_frag_core(mi, n_segs, qlens, seqs, n_regs, regs, b, opt, qname);
+		mm_map_frag_core(mi, n_segs, qlens, seqs, n_regs, regs, b, opt, qname, NULL, 0);
 	}
+}
+
+/* Ctx-aware twin of mm_map_frag. Threads a shared mm_mapctx_t (created once by
+ * the caller, e.g. mappy's Aligner) and a GPU worker slot through the per-read
+ * pipeline so chaining/alignment can run on the GPU when enabled. Passing a
+ * NULL mapctx is equivalent to mm_map_frag (pure CPU). */
+void mm_map_frag_ctx(const mm_idx_t* mi, int n_segs, const int* qlens, const char** seqs, int* n_regs, mm_reg1_t** regs, mm_tbuf_t* b, const mm_mapopt_t* opt, const char* qname, mm_mapctx_t* mapctx, int slot)
+{
+	// Bind this thread's logger to the context's logger for the duration of the
+	// call so any logging (incl. GPU debug logs) uses an owned, live logger,
+	// then restore the caller's previous binding on exit. This avoids leaving a
+	// stale thread-local pointer behind and avoids permanently changing the
+	// caller's (e.g. main thread's) logger. See AIOSS-4548.
+	mm_logger_t* prev_tl = mm_tl_logger();
+	if (mapctx && mapctx->core_ctx && mapctx->core_ctx->log)
+		mm_set_tl_logger(mapctx->core_ctx->log);
+	if ((opt->flag & MM_F_WEAK_PAIRING) && n_segs == 2 && opt->pe_ori >= 0 && (opt->flag & MM_F_CIGAR)) {
+		int i;
+		for (i = 0; i < n_segs; ++i)
+			mm_map_frag_core(mi, 1, &qlens[i], &seqs[i], &n_regs[i], &regs[i], b, opt, qname, mapctx, slot);
+		mm_pair(b->km, opt->max_gap_ref, opt->pe_bonus, opt->a * 2 + opt->b, opt->a, qlens, n_regs, regs);
+	} else {
+		mm_map_frag_core(mi, n_segs, qlens, seqs, n_regs, regs, b, opt, qname, mapctx, slot);
+	}
+	mm_set_tl_logger(prev_tl);
 }
 
 /**
@@ -505,6 +581,14 @@ mm_reg1_t* mm_map(const mm_idx_t* mi, int qlen, const char* seq, int* n_regs, mm
 {
 	mm_reg1_t* regs;
 	mm_map_frag(mi, 1, &qlen, &seq, n_regs, &regs, b, opt, qname);
+	return regs;
+}
+
+/* Ctx-aware twin of mm_map. Forwards to mm_map_frag_ctx with n_segs=1. */
+mm_reg1_t* mm_map_ctx(const mm_idx_t* mi, int qlen, const char* seq, int* n_regs, mm_tbuf_t* b, const mm_mapopt_t* opt, const char* qname, mm_mapctx_t* mapctx, int slot)
+{
+	mm_reg1_t* regs;
+	mm_map_frag_ctx(mi, 1, &qlen, &seq, n_regs, &regs, b, opt, qname, mapctx, slot);
 	return regs;
 }
 
@@ -1391,7 +1475,7 @@ static void* worker_pipeline(void* shared, int step, void* in)
 
 #ifdef HAVE_GPU_ALIGNMENT
 		/* Flush all shared pool accumulators once, after all workers finish. */
-		if (p->opt->flag & MM_F_GPU_ALIGN) {
+		if ((p->opt->flag & MM_F_GPU_ALIGN) && s->p->align_ctx && s->p->align_ctx->gpu_align) {
 			step_t* s = (step_t*)in;
 			mm_gpu_align_ctx_flush_all(s->p->align_ctx->gpu_align,
 			    &s->buf[0]->timers.align, s->p->core_ctx);
@@ -1542,6 +1626,133 @@ int mm_map_file_frag_ctx(const mm_idx_t* idx, int n_segs, const char** fn, const
 	for (i = 0; i < pl.n_fp; ++i)
 		mm_bseq_close(pl.fp[i]);
 	free(pl.fp);
+	return 0;
+}
+
+/* Batched in-memory mapping. Maps n_seqs single-segment reads through the
+ * shared mapping context, reusing the same batch machinery (kt_for +
+ * worker_for + the GPU chain/align accumulators) that the file pipeline uses,
+ * so GPU stages run with real cross-read batching rather than one launch per
+ * read. For read i, out_n_regs[i] receives the hit count and out_regs[i] a
+ * malloc'd mm_reg1_t array (each element's ->p is malloc'd); the caller owns
+ * and frees them exactly like the array returned by mm_map. Single-segment
+ * reads only. Returns 0 on success, -1 on error. */
+int mm_map_batch_ctx(const mm_idx_t* mi, int n_seqs, const char* const* names, const char* const* seqs, const mm_mapopt_t* opt, int n_threads, mm_mapctx_t* mapctx, int* out_n_regs, mm_reg1_t** out_regs)
+{
+	int i;
+	pipeline_t pl;
+	step_t* s;
+	if (!mi || !seqs || !opt || !out_n_regs || !out_regs)
+		return -1;
+	for (i = 0; i < n_seqs; ++i) {
+		out_n_regs[i] = 0;
+		out_regs[i] = NULL;
+	}
+	if (n_seqs <= 0)
+		return 0;
+
+	// Bind this thread's logger to the context's logger for the duration of the
+	// call (kt_for work-stealing may leave the calling thread without running
+	// worker_for, so its thread-local logger could otherwise still point at a
+	// previously destroyed context's freed logger), then restore the caller's
+	// previous binding on exit. See AIOSS-4548.
+	mm_logger_t* prev_tl = mm_tl_logger();
+	if (mapctx && mapctx->core_ctx && mapctx->core_ctx->log)
+		mm_set_tl_logger(mapctx->core_ctx->log);
+
+	memset(&pl, 0, sizeof(pipeline_t));
+	pl.opt = opt, pl.mi = mi;
+	pl.n_threads = n_threads > 1 ? n_threads : 1;
+	pl.mini_batch_size = opt->mini_batch_size;
+	pl.chain_ctx = mapctx ? mapctx->chain_ctx : NULL;
+	pl.align_ctx = mapctx ? mapctx->align_ctx : NULL;
+	pl.core_ctx = mapctx ? mapctx->core_ctx : NULL;
+	pl.timer_stats = mapctx ? mapctx->timer_stats : NULL;
+
+	s = (step_t*)calloc(1, sizeof(step_t));
+	if (!s) {
+		mm_set_tl_logger(prev_tl);
+		return -1;
+	}
+	s->p = &pl;
+	s->n_seq = n_seqs;
+
+	s->seq = (mm_bseq1_t*)calloc(n_seqs, sizeof(mm_bseq1_t));
+	for (i = 0; i < n_seqs; ++i) {
+		const char* sq = seqs[i] ? seqs[i] : "";
+		int l = (int)strlen(sq);
+		const char* nm = (names && names[i]) ? names[i] : "";
+		int ln = (int)strlen(nm);
+		s->seq[i].l_seq = l;
+		s->seq[i].rid = pl.n_processed++;
+		s->seq[i].seq = (char*)malloc(l + 1);
+		memcpy(s->seq[i].seq, sq, l + 1);
+		s->seq[i].name = (char*)malloc(ln + 1);
+		memcpy(s->seq[i].name, nm, ln + 1);
+		s->seq[i].qual = NULL;
+		s->seq[i].comment = NULL;
+	}
+
+	s->buf = (mm_tbuf_t**)calloc(pl.n_threads, sizeof(mm_tbuf_t*));
+	for (i = 0; i < pl.n_threads; ++i)
+		s->buf[i] = mm_tbuf_init();
+
+	s->n_reg = (int*)calloc(5 * (size_t)n_seqs, sizeof(int));
+	s->seg_off = s->n_reg + n_seqs;
+	s->n_seg = s->seg_off + n_seqs;
+	s->rep_len = s->n_seg + n_seqs;
+	s->frag_gap = s->rep_len + n_seqs;
+	s->reg = (mm_reg1_t**)calloc(n_seqs, sizeof(mm_reg1_t*));
+
+	// One segment per read (no paired/fragment batching in this entry point).
+	s->n_frag = n_seqs;
+	for (i = 0; i < n_seqs; ++i) {
+		s->n_seg[i] = 1;
+		s->seg_off[i] = i;
+	}
+
+#ifdef MM_ENABLE_HIP
+	if ((opt->flag & MM_F_GPU_CHAIN) && pl.chain_ctx && pl.chain_ctx->gpu_chain) {
+		s->batch_max_anchors = gpu_chain_ctx_target_batch_anchors(pl.chain_ctx->gpu_chain);
+		int gpu_max_reads = gpu_chain_ctx_max_reads(pl.chain_ctx->gpu_chain);
+		size_t computed_max_reads = (s->batch_max_anchors / 10000) + N_ACCUM;
+		s->batch_max_reads = (int)MIN(computed_max_reads, gpu_max_reads);
+	} else
+#endif
+	{
+		s->batch_max_anchors = SIZE_MAX;
+		s->batch_max_reads = N_ACCUM;
+	}
+	s->trbuf = (mm_trbuf_t**)calloc(pl.n_threads, sizeof(mm_trbuf_t*));
+	for (i = 0; i < pl.n_threads; ++i)
+		s->trbuf[i] = mm_trbuf_init(s->batch_max_reads, opt);
+
+	// Run the map stage exactly like worker_pipeline step 1: parallel
+	// seed/chain/align, flush the shared GPU align accumulators, then drain
+	// any GPU chain batches still pending per thread.
+	kt_for(pl.n_threads, worker_for, s, s->n_frag);
+#ifdef HAVE_GPU_ALIGNMENT
+	if ((opt->flag & MM_F_GPU_ALIGN) && pl.align_ctx && pl.align_ctx->gpu_align)
+		mm_gpu_align_ctx_flush_all(pl.align_ctx->gpu_align, &s->buf[0]->timers.align, pl.core_ctx);
+#endif
+	for (i = 0; i < pl.n_threads; ++i)
+		worker_for(s, -1, i);
+#ifdef HAVE_GPU_ALIGNMENT
+	// Flush any reads aligned during the per-thread chain drain above.
+	if ((opt->flag & MM_F_GPU_ALIGN) && pl.align_ctx && pl.align_ctx->gpu_align)
+		mm_gpu_align_ctx_flush_all(pl.align_ctx->gpu_align, &s->buf[0]->timers.align, pl.core_ctx);
+#endif
+
+	// Transfer per-read region ownership to the caller, then tear the step
+	// down (free_step skips the regions we nulled out).
+	for (i = 0; i < n_seqs; ++i) {
+		out_n_regs[i] = s->n_reg[i];
+		out_regs[i] = s->reg[i];
+		s->reg[i] = NULL;
+		s->n_reg[i] = 0;
+	}
+	free_step(s);
+	mm_set_tl_logger(prev_tl);
 	return 0;
 }
 

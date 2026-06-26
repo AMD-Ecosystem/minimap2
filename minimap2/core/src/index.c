@@ -42,6 +42,13 @@
 #include "mm_profiler.h"
 #include <string.h>
 
+// mm_sketch is implemented in the seed module (seed/src/sketch.c, declared in
+// seed/include/seed_priv.h). core sits below seed in the library dependency
+// chain, so it cannot include seed_priv.h without creating a reverse
+// dependency. Declare the prototype locally to satisfy
+// -Werror=implicit-function-declaration under the ROCm Clang coverage build.
+void mm_sketch(void* km, const char* str, int len, int w, int k, uint32_t rid, int is_hpc, mm128_v* p);
+
 #define idx_hash(a) ((a) >> 1)
 #define idx_eq(a, b) ((a) >> 1 == (b) >> 1)
 KHASH_INIT(idx, uint64_t, uint64_t, 1, idx_hash, idx_eq)

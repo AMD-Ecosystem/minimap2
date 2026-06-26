@@ -33,10 +33,30 @@
 #include "gpu/gpu_device_descriptor.h"
 #endif
 
+namespace
+{
+// Scoped thread-local logger binding: sets the calling thread's logger for the
+// duration of a context lifecycle/mapping call and restores the previous one on
+// exit. This lets per-context logging (e.g. GPU device-list discovery) use an
+// owned, live logger without permanently changing the caller's (e.g. the main
+// thread's) logger. See AIOSS-4548.
+struct ScopedTlLogger {
+	mm_logger_t* prev;
+	explicit ScopedTlLogger(mm_logger_t* logger) : prev(mm_tl_logger())
+	{
+		if (logger) mm_set_tl_logger(logger);
+	}
+	~ScopedTlLogger() { mm_set_tl_logger(prev); }
+	ScopedTlLogger(const ScopedTlLogger&) = delete;
+	ScopedTlLogger& operator=(const ScopedTlLogger&) = delete;
+};
+} // namespace
+
 extern "C" {
 
 mm_mapctx_t* mm_mapctx_create(mm_logger_t* logger, const mm_mapopt_t* opt, int n_threads)
 {
+	ScopedTlLogger tl_guard(logger);
 	mm_mapctx_t* ctx = (mm_mapctx_t*)calloc(1, sizeof(mm_mapctx_t));
 	if (!ctx) return nullptr;
 	ctx->core_ctx = mm_core_ctx_create(logger);

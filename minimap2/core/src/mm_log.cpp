@@ -261,14 +261,38 @@ class mm_default_logger : public mm_logger_t
 
 static_assert(std::is_standard_layout_v<mm_logger_t>, "mm_logger_t must be standard-layout");
 
-static mm_default_logger* s_active_logger = nullptr;
+// Process-owned default logger. It is the fallback that every mm_log_* call
+// resolves to when the calling thread has not bound its own logger via
+// mm_set_tl_logger(). It is created lazily on first use and never destroyed:
+// the logging macros dereference the resolved logger without a lock, so the
+// fallback must outlive every thread that might log through it.
+//
+// Crucially, user loggers (mm_logger_create/destroy) are NEVER installed here.
+// Tying the global fallback to a user logger's lifetime would let one context's
+// teardown free the object other threads are still logging through — a
+// use-after-free (jump through a freed vtable). See AIOSS-4548.
+//
+// s_default_logger is written exactly once under s_logger_mtx and never mutated
+// afterwards, so all later reads are plain loads of a stable pointer.
+static std::mutex s_logger_mtx;
+static mm_default_logger* s_default_logger = nullptr;
+
+static mm_default_logger* mm_get_or_create_default_logger()
+{
+	std::lock_guard<std::mutex> lk(s_logger_mtx);
+	if (!s_default_logger) {
+		auto* dl = new (std::nothrow) mm_default_logger();
+		if (dl) dl->init(0, nullptr);
+		s_default_logger = dl;
+	}
+	return s_default_logger;
+}
 
 extern "C" mm_logger_t* mm_logger_create(int async_mode, const char* debug_file)
 {
 	auto* logger = new (std::nothrow) mm_default_logger();
 	if (!logger) return nullptr;
 	logger->init(async_mode, debug_file);
-	if (!s_active_logger) s_active_logger = logger;
 	return static_cast<mm_logger_t*>(logger);
 }
 
@@ -277,40 +301,31 @@ extern "C" void mm_logger_destroy(mm_logger_t* logger)
 	if (!logger) return;
 	auto* dl = static_cast<mm_default_logger*>(logger);
 	dl->shutdown();
-	if (s_active_logger == dl) s_active_logger = nullptr;
 	delete dl;
 }
 
 extern "C" mm_logger_t* mm_get_default_logger(void)
 {
-	return static_cast<mm_logger_t*>(s_active_logger);
+	return static_cast<mm_logger_t*>(mm_get_or_create_default_logger());
 }
 
 static thread_local mm_logger_t* tl_logger = nullptr;
 
 extern "C" void mm_set_tl_logger(mm_logger_t* logger)
 {
-	if (tl_logger && tl_logger != logger)
-		fprintf(stderr, "[mm_set_tl_logger] replacing thread-local logger %p with %p\n",
-		    (void*)tl_logger, (void*)logger);
+	// Multiple mapping contexts may legitimately run on the same thread over
+	// time (e.g. ThreadPoolExecutor reusing workers across Aligners), so
+	// rebinding the thread-local logger is expected and not diagnostic-worthy.
 	tl_logger = logger;
 }
-
-static std::mutex s_fallback_mtx;
 
 extern "C" mm_logger_t* mm_tl_logger(void)
 {
 	if (tl_logger) return tl_logger;
-	if (s_active_logger) return static_cast<mm_logger_t*>(s_active_logger);
-
-	std::lock_guard<std::mutex> lk(s_fallback_mtx);
-	if (s_active_logger) return static_cast<mm_logger_t*>(s_active_logger);
-	auto* fallback = new (std::nothrow) mm_default_logger();
-	if (fallback) {
-		fallback->init(0, nullptr);
-		s_active_logger = fallback;
-	}
-	return static_cast<mm_logger_t*>(s_active_logger);
+	// Stable after first creation; the racy initial read is benign because the
+	// locked getter re-checks under s_logger_mtx.
+	if (s_default_logger) return static_cast<mm_logger_t*>(s_default_logger);
+	return static_cast<mm_logger_t*>(mm_get_or_create_default_logger());
 }
 
 /* ---- mm_log_format: printf-style → thread-local buffer ---- */
@@ -363,8 +378,9 @@ template <typename... Args>
 static void trace_log(spdlog::source_loc loc, fmt::format_string<Args...> fstr, Args&&... args)
 {
 	auto msg = fmt::format(fstr, std::forward<Args>(args)...);
-	if (s_active_logger) {
-		auto& dbg = s_active_logger->get_debug_logger();
+	auto* dl = static_cast<mm_default_logger*>(mm_tl_logger());
+	if (dl) {
+		auto& dbg = dl->get_debug_logger();
 		if (__builtin_expect(dbg != nullptr, 1)) {
 			dbg->log(loc, spdlog::level::trace, msg);
 			return;
@@ -382,8 +398,9 @@ extern "C" uint64_t mm_trace_enter(const char* name, const char* file, int line)
 		static bool warned = false;
 		if (!warned) {
 			warned = true;
-			if (s_active_logger) {
-				auto& dbg = s_active_logger->get_debug_logger();
+			auto* dl = static_cast<mm_default_logger*>(mm_tl_logger());
+			if (dl) {
+				auto& dbg = dl->get_debug_logger();
 				if (dbg)
 					dbg->log(spdlog::level::warn,
 					    "Warning: trace depth exceeded 64, timing data may be incorrect");
