@@ -126,11 +126,12 @@ size_t gpu_query_free_vram(void);
 
 #ifdef __cplusplus
 }
-/* C++ only: take gpu_device_list_t by value. */
-void gpu_chain_init(gpu_chain_ctx_t* ctx, const gpu_stream_config_t* config,
-	int n_threads, int n_gpu_workers, gpu_device_list_t device_list = {});
+/* C++ only: take gpu_device_list_t by value. Returns false if GPU
+ * initialization fails (caller should fall back to CPU chaining). */
+bool gpu_chain_init(gpu_chain_ctx_t* ctx, const gpu_stream_config_t* config,
+    int n_threads, int n_gpu_workers, gpu_device_list_t device_list = {});
 gpu_chain_ctx_t* mm_gpu_chain_ctx_create(const mm_mapopt_t* opt, int n_threads,
-	gpu_device_list_t device_list = {});
+    gpu_device_list_t device_list = {});
 #endif
 
 #endif // _PLCHAIN_H_

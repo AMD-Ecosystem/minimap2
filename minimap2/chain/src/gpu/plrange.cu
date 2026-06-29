@@ -246,14 +246,14 @@ extern "C" {
 // range_kernel_config global has been retired; configs now live on each
 // gpu_chain_ctx_t (ctx->range_config).
 
-void plrange_async_range_selection(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev_mem, cudaStream_t* stream, Misc misc)
+bool plrange_async_range_selection(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev_mem, cudaStream_t* stream, Misc misc)
 {
 	size_t total_n = dev_mem->total_n, cut_num = dev_mem->num_cut;
 	int griddim = dev_mem->griddim;
 
 	// Skip kernel launch if no work to do
 	if (griddim == 0 || total_n == 0) {
-		return;
+		return true;
 	}
 
 	dim3 DimBlock(ctx->range_config.blockdim, 1, 1);
@@ -267,11 +267,13 @@ void plrange_async_range_selection(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev
 	range_selection_kernel_binary<<<DimGrid, DimBlock, 0, *stream>>>(
 	    dev_mem->d_ax, dev_mem->d_xrev, dev_mem->d_start_idx, dev_mem->d_read_end_idx,
 	    dev_mem->d_range, dev_mem->d_cut, dev_mem->d_cut_start_idx, total_n, config);
-	cudaCheck();
+	if (!HIP_OK(hipGetLastError()))
+		return false;
 #ifdef DEBUG_PRINT
-	// fprintf(stderr, "[Info] %s (%s:%d): Batch total_n %lu, Range Kernel Launched, grid %d cut %d\n", __func__, __FILE__, __LINE__, total_n, DimGrid.x, cut_num);
+		// fprintf(stderr, "[Info] %s (%s:%d): Batch total_n %lu, Range Kernel Launched, grid %d cut %d\n", __func__, __FILE__, __LINE__, total_n, DimGrid.x, cut_num);
 #endif
 	(void)cut_num;
+	return true;
 }
 
 // plrange_sync_range_selection has been retired: legacy non-streaming

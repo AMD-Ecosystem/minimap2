@@ -104,21 +104,52 @@
     },
     {
       "name": "asan",
-      "displayName": "AddressSanitizer",
-      "description": "Build with AddressSanitizer",
+      "displayName": "AddressSanitizer (host-only)",
+      "description": "Build with host-side AddressSanitizer (GPU device code not instrumented). Works on any OS/toolchain. Built at -O0 so sanitizer reports are not corrupted by optimizer register reuse.",
       "inherits": "default",
       "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
         "ENABLE_ASAN": "ON",
+        "GPU_ASAN": "OFF",
+        "GPU": "AMD"
+      }
+    },
+    {
+      "name": "asan-gpu",
+      "displayName": "AddressSanitizer (host + GPU device)",
+      "description": "Full host + GPU device AddressSanitizer. Uses the ROCm amdclang toolchain (required) and forces xnack+. Needs the instrumented ROCm runtime (install 'rocm-asan'; Ubuntu 22.04 only). Run tests with: HSA_XNACK=1 LD_LIBRARY_PATH=/opt/rocm/lib/asan:$(/opt/rocm/llvm/bin/amdclang -print-file-name=libclang_rt.asan-x86_64.so | xargs dirname) ASAN_OPTIONS=detect_leaks=0",
+      "inherits": "default",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_COMPILER": "/opt/rocm/llvm/bin/amdclang",
+        "CMAKE_CXX_COMPILER": "/opt/rocm/llvm/bin/amdclang++",
+        "ENABLE_ASAN": "ON",
+        "GPU_ASAN": "ON",
+        "BUILD_TESTING": "ON",
         "GPU": "AMD"
       }
     },
     {
       "name": "tsan",
-      "displayName": "ThreadSanitizer",
-      "description": "Build with ThreadSanitizer",
+      "displayName": "ThreadSanitizer (all-Clang)",
+      "description": "Build with ThreadSanitizer using an all-Clang (amdclang) toolchain so host and HIP-host objects share one libtsan runtime; this allows GPU=AMD (the device pass is ignored, host + GPU-dispatch threading is instrumented). Requires vm.mmap_rnd_bits<=28 (sudo sysctl -w vm.mmap_rnd_bits=28) or run under 'setarch -R'. Run with TSAN_OPTIONS=suppressions=$PWD/tsan.supp.",
       "inherits": "default",
       "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_COMPILER": "/opt/rocm/llvm/bin/amdclang",
+        "CMAKE_CXX_COMPILER": "/opt/rocm/llvm/bin/amdclang++",
         "ENABLE_TSAN": "ON",
+        "GPU": "AMD"
+      }
+    },
+    {
+      "name": "ubsan",
+      "displayName": "UndefinedBehaviorSanitizer (host-only)",
+      "description": "Build with host-side UndefinedBehaviorSanitizer. GPU device code is not instrumented (amdgcn has no UBSan support). Built at -O0 so reports are not corrupted by optimizer register reuse. Run with UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1.",
+      "inherits": "default",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "ENABLE_UBSAN": "ON",
         "GPU": "AMD"
       }
     },
@@ -339,8 +370,18 @@
       "jobs": 0
     },
     {
+      "name": "asan-gpu",
+      "configurePreset": "asan-gpu",
+      "jobs": 0
+    },
+    {
       "name": "tsan",
       "configurePreset": "tsan",
+      "jobs": 0
+    },
+    {
+      "name": "ubsan",
+      "configurePreset": "ubsan",
       "jobs": 0
     },
     {

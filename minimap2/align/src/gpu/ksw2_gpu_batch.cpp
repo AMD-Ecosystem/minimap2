@@ -37,6 +37,7 @@
 #include "gpu/ksw2_gpu_batch.h"
 #include "gpu/hip_raii.h"
 #include "mm_log.h"
+#include "mm_gpu_error.h"
 #include "ksw2.h"
 
 extern "C" void ksw_gen_simple_mat(int m, int8_t* mat, int8_t a, int8_t b, int8_t sc_ambi);
@@ -73,16 +74,6 @@ __global__ void ksw_backtrack_batch_kernel(
     int* reach_end_out,
     int num_align);
 
-static inline bool hip_check_impl(hipError_t err, const char* file, int line, const char* function)
-{
-	if (err == hipSuccess) return true;
-	mm_logger_t* _lg = mm_tl_logger();
-	_lg->log_warn(_lg, file, line, function,
-	    fmt::format("[GPU Batch] HIP error {}: {}", (int)err, hipGetErrorString(err)).c_str());
-	return false;
-}
-
-#define HIP_OK(x) hip_check_impl((x), __FILE__, __LINE__, __FUNCTION__)
 
 /**
  * Per-alignment task stored in the batch
@@ -749,10 +740,15 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 
 			int nc = batch->n_cigar_host[i];
 			if (nc > 0) {
-				ez->n_cigar = nc;
-				ez->m_cigar = nc;
 				ez->cigar = (uint32_t*)malloc(nc * sizeof(uint32_t));
-				memcpy(ez->cigar, &batch->cigar_host.get()[batch->cigar_offsets[i]], nc * sizeof(uint32_t));
+				if (ez->cigar) {
+					ez->n_cigar = nc;
+					ez->m_cigar = nc;
+					memcpy(ez->cigar, &batch->cigar_host.get()[batch->cigar_offsets[i]], nc * sizeof(uint32_t));
+				} else {
+					ez->n_cigar = 0;
+					ez->m_cigar = 0;
+				}
 			} else {
 				ez->n_cigar = 0;
 				ez->m_cigar = 0;

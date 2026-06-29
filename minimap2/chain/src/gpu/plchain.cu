@@ -184,7 +184,7 @@ void plchain_backtracking(hostMemPtr* host_mem, chain_read_t* reads, Misc misc, 
 int plchain_post_gpu_helper(gpu_chain_ctx_t* ctx, int wid, Misc misc, void* km)
 {
 	gpu_worker_t* w = &ctx->workers[wid];
-	hipSetDevice(w->device_id);
+	HIP_OK(hipSetDevice(w->device_id));
 	int n_reads = 0; // Number of reads in the batch
 
 	seg_t* long_segs = w->long_mem.long_segs_og_idx;
@@ -226,7 +226,7 @@ int plchain_post_gpu_helper(gpu_chain_ctx_t* ctx, int wid, Misc misc, void* km)
 void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu_chain_ctx_t* ctx, int wid, void* km)
 {
 	gpu_worker_t* w = &ctx->workers[wid];
-	hipSetDevice(w->device_id);
+	HIP_OK(hipSetDevice(w->device_id));
 
 	chain_read_t* reads = *reads_;
 	*reads_ = NULL;
@@ -238,7 +238,7 @@ void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu
 	/* sync worker and process previous batch */
 	if (w->busy) {
 		double t0 = gpu_chain_wtime();
-		cudaStreamSynchronize(w->cudastream);
+		HIP_OK(cudaStreamSynchronize(w->cudastream));
 		double t1 = gpu_chain_wtime();
 		*n_read_ = plchain_post_gpu_helper(ctx, wid, misc, km);
 		double t2 = gpu_chain_wtime();
@@ -254,9 +254,9 @@ void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu
 	}
 
 	// reset long seg counters
-	cudaMemsetAsync(w->dev_mem.d_long_seg_count, 0, sizeof(unsigned int), w->cudastream);
-	cudaMemsetAsync(w->dev_mem.d_total_n_long, 0, sizeof(size_t), w->cudastream);
-	cudaCheck();
+	HIP_OK(cudaMemsetAsync(w->dev_mem.d_long_seg_count, 0, sizeof(unsigned int), w->cudastream));
+	HIP_OK(cudaMemsetAsync(w->dev_mem.d_total_n_long, 0, sizeof(size_t), w->cudastream));
+	HIP_OK(hipGetLastError());
 	w->long_mem.total_long_segs_num[0] = 0;
 	w->long_mem.total_long_segs_n[0] = 0;
 
@@ -332,7 +332,7 @@ void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu
 	double t_long_queue = gpu_chain_wtime();
 
 	w->busy = true;
-	cudaCheck();
+	HIP_OK(hipGetLastError());
 
 	mm_log_debug("[gpu-chain] cal_score: sync_prev={:.3f}s backtrack={:.3f}s "
 		     "reorg={:.3f}s queue_short={:.3f}s queue_long={:.3f}s | "
@@ -374,7 +374,7 @@ extern "C" void gpu_chain_dealloc(gpu_chain_ctx_t* ctx)
 }
 #endif
 
-void gpu_chain_init(gpu_chain_ctx_t* ctx, const gpu_stream_config_t* config,
+bool gpu_chain_init(gpu_chain_ctx_t* ctx, const gpu_stream_config_t* config,
     int n_threads, int n_gpu_workers, gpu_device_list_t device_list)
 {
 	assert(ctx != NULL);
@@ -382,7 +382,8 @@ void gpu_chain_init(gpu_chain_ctx_t* ctx, const gpu_stream_config_t* config,
 	// No more writes to mm_mapopt_t::gpu_chain_*; the resolved batch sizing is
 	// captured directly on the ctx (max_anchors_per_batch / max_reads_per_batch /
 	// min_n_anchors) and read via the gpu_chain_ctx_* getters.
-	plmem_stream_initialize(ctx, NULL, NULL, NULL, config, n_threads, n_gpu_workers, std::move(device_list));
+	if (!plmem_stream_initialize(ctx, NULL, NULL, NULL, config, n_threads, n_gpu_workers, std::move(device_list)))
+		return false;
 #ifdef DEBUG_PRINT
 	mm_gpu_log_info("gpu initialized for chaining");
 	mm_gpu_log_info("Compile time config:");
@@ -395,6 +396,7 @@ void gpu_chain_init(gpu_chain_ctx_t* ctx, const gpu_stream_config_t* config,
 	mm_gpu_log_info("  MAX MICRO BATCH: {}", MAX_MICRO_BATCH);
 #endif // MAX_MICRO_BATCH
 #endif // DEBUG_PRINT
+	return true;
 }
 
 /**
@@ -570,9 +572,9 @@ void gpu_chain_finish(gpu_chain_ctx_t* ctx, const mm_idx_t* mi, const mm_mapopt_
 
 	chain_read_t* reads;
 	int n_read = 0;
-	hipSetDevice(ctx->workers[wid].device_id);
-	cudaStreamSynchronize(ctx->workers[wid].cudastream);
-	cudaCheck();
+	HIP_OK(hipSetDevice(ctx->workers[wid].device_id));
+	HIP_OK(cudaStreamSynchronize(ctx->workers[wid].cudastream));
+	HIP_OK(hipGetLastError());
 
 	n_read = plchain_post_gpu_helper(ctx, wid, misc, km);
 	reads = ctx->workers[wid].reads;
@@ -604,7 +606,7 @@ void gpu_chain_free(gpu_chain_ctx_t* ctx, int n_threads)
 #ifdef DEBUG_PRINT
 	{
 		size_t gpu_free_mem = 0, gpu_total_mem = 0;
-		cudaMemGetInfo(&gpu_free_mem, &gpu_total_mem);
+		HIP_OK(cudaMemGetInfo(&gpu_free_mem, &gpu_total_mem));
 		mm_gpu_log_info("GPU free mem: {:.2f} GB, total mem: {:.2f} GB (after cleanup)", (float)gpu_free_mem / OneG, (float)gpu_total_mem / OneG);
 	}
 #endif

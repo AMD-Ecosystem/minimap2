@@ -1,0 +1,315 @@
+# Code Analysis Guide for minimap2
+
+This guide is the single home for **code-analysis tooling** in minimap2 —
+both **dynamic analyzers** (sanitizers that instrument the program and find bugs
+at runtime) and **static analyzers** (tools that inspect the source without
+running it). AddressSanitizer is the most fleshed-out today; the other tools are
+documented here too and this guide will grow as they are enabled (tracked under
+**AIOSS-5499**).
+
+## Tooling status
+
+| Category | Tool | Status | Entry point |
+|----------|------|--------|-------------|
+| Dynamic | **AddressSanitizer** (host + GPU device) | ✅ Enabled | `cmake --preset asan` / `asan-gpu` |
+| Dynamic | **UndefinedBehaviorSanitizer** (host) | ✅ Enabled | `cmake --preset ubsan` |
+| Dynamic | **ThreadSanitizer** (host + GPU-dispatch) | ✅ Enabled | `cmake --preset tsan` |
+| Dynamic | **MemorySanitizer** | ⛔ Not viable | — |
+| Dynamic | **LeakSanitizer** | ✅ via ASan | (bundled in `asan`) |
+| Dynamic | GPU memory checking (rocprof / compute-sanitizer-equivalent) | 🟠 Planned | — |
+| Static  | **clang-tidy** (C/C++/HIP) | ✅ Enabled | `-DMM_ENABLE_CLANG_TIDY=ON` |
+| Static  | **Compiler warnings** (narrowing/overflow) | ✅ Enabled | `-DMM_ENABLE_WARNINGS=ON` |
+| Static  | clang static analyzer (`scan-build`) | 🟠 Planned | — |
+| Static  | `cppcheck` | 🟠 Planned | — |
+| Static  | include-what-you-use | 🟠 Planned | — |
+| Coverage | llvm-cov / gcov | ✅ Enabled | [`scripts/coverage.sh`](../scripts/coverage.sh) |
+
+General rule: **build sanitizers at `-O0`** (the presets do). Optimization can
+move/merge accesses and, on the AMDGPU backend, synthesize wild addresses that
+produce false reports — see [Why `-O0` matters](#why--o0-matters).
+
+---
+
+# Dynamic analysis
+
+## AddressSanitizer (ASan)
+
+[AddressSanitizer](https://clang.llvm.org/docs/AddressSanitizer.html) detects
+memory errors: heap/stack/global **buffer overflows**, **use-after-free** and
+use-after-return, and some misuse of `memcpy`/`strlen`/etc. It instruments every
+memory access and keeps a "shadow memory" map of which bytes are addressable.
+minimap2 supports two flavours:
+
+| Flavour | What is instrumented | Where it runs | Requirements |
+|---------|----------------------|---------------|--------------|
+| **Host ASan** | CPU pipeline + the host side of GPU orchestration code | CPU | Any OS / compiler |
+| **Device ASan** | The above **plus** the GPU (amdgcn) kernels | CPU **and** GPU | Ubuntu 22.04, ROCm `rocm-asan`, the ROCm Clang toolchain, an XNACK‑capable GPU |
+
+Host ASan already has high ROI: it found a real `heap-buffer-overflow` in
+`plmem_parse_gpu_config` (cJSON parsing an unterminated buffer) and a latent
+out-of-bounds read in `ksw2_extd2_gpu_multialign.cpp`.
+
+### Quick start
+
+Host-only (works everywhere):
+
+```bash
+cmake --preset asan
+cmake --build out/asan/build -j"$(nproc)"
+./out/asan/build/tests/core/test_core
+```
+
+Device (GPU) ASan (Ubuntu 22.04 + `rocm-asan`):
+
+```bash
+cmake --preset asan-gpu
+cmake --build out/asan-gpu/build -j"$(nproc)"
+
+# Run with the helper, which sets all the required env and captures the full log:
+scripts/run_gpu_asan.sh out/asan-gpu/build/tests/gpu/test_gpu --gtest_filter='GpuAlign*.*'
+```
+
+### How it is wired into CMake
+
+The sanitizer logic lives in the `if(ENABLE_ASAN)` block of the top-level
+[`CMakeLists.txt`](../CMakeLists.txt) and is driven by one cache variable:
+
+```
+GPU_ASAN = AUTO | ON | OFF      (default AUTO)
+```
+
+When `ENABLE_ASAN=ON` on a GPU build, CMake **auto-detects** whether device ASan
+can be supported:
+
+- **Supported** (host compiler is Clang *and* the Clang ASan device runtime is
+  present): instruments both the host and device passes of HIP TUs
+  (`-fsanitize=address -shared-libsan`), forces `xnack+` onto `gfx942`/`gfx950`,
+  adds the ASan runtime to the link rpath, and prints the exact run command.
+- **Unsupported** (e.g. a GCC host toolchain): falls back to **host-only** ASan
+  with a clear message pointing at the `asan-gpu` preset.
+
+`GPU_ASAN=ON` forces device ASan (warns + falls back if unsupported);
+`GPU_ASAN=OFF` keeps it host-only even on a GPU build. CMake also warns if the
+instrumented ROCm runtime (`/opt/rocm/lib/asan`, from `rocm-asan`) is missing.
+
+### Why device ASan needs a specific environment
+
+1. **The ROCm Clang toolchain** (`amdclang`/`amdclang++`). Mixing GCC's
+   `libasan` with Clang's device ASan runtime aborts at startup with
+   *"Shadow memory range interleaves with an existing memory mapping"*.
+2. **The instrumented ROCm runtime** (`rocm-asan` → `/opt/rocm/lib/asan/*`).
+   Without it the device-side report cannot be delivered (*"Hostcall: no handler
+   found for service ID 4"*). **These packages are published for Ubuntu 22.04
+   only** (no 24.04 build exists for any ROCm release through 7.2.x).
+3. **XNACK**: build for `gfx942:xnack+` and run with `HSA_XNACK=1`.
+
+Install the runtime on Ubuntu 22.04 with `sudo apt-get install rocm-asan`. The
+devcontainer can do this at build time on a 22.04 base:
+
+```bash
+--build-arg BASE_IMAGE=rocm/dev-ubuntu-22.04:7.2-complete \
+--build-arg INSTALL_ROCM_ASAN=true
+```
+
+On the default 24.04 base the flag is a safe no-op (logs that device ASan is
+unavailable and continues host-only).
+
+### Running and reading reports
+
+Use the helper so the environment is always correct and the **full log is always
+saved**:
+
+```bash
+scripts/run_gpu_asan.sh <binary> [args...]
+# -> [run_gpu_asan] logging full output to: /tmp/mm_asan_<ts>_<pid>.log
+```
+
+It sets `HSA_XNACK=1`, `LD_LIBRARY_PATH` (instrumented runtime + Clang ASan rtl),
+`ASAN_SYMBOLIZER_PATH` (so frames resolve to `file:line:col` rather than
+`??:0:0`), and a rich `ASAN_OPTIONS`; the complete report is teed to a log file
+whose path is printed.
+
+| Variable | Effect |
+|----------|--------|
+| `MM_ASAN_LOG=path` | Write the full log to a fixed path |
+| `MM_ASAN_KEEP_GOING=1` | Continue past the first error (needs `-fsanitize-recover=address`) |
+| `MM_ASAN_SLOW_UNWIND=1` | Use the accurate (slow) malloc unwinder |
+
+A GPU report starts with `on amdgpu device <id>` and lists the offending
+wavefront lanes:
+
+```
+==1234==ERROR: AddressSanitizer: heap-buffer-overflow on amdgpu device 0 at pc 0x...
+WRITE of size 4 in workgroup id (0,0,0)
+  #0 0x... in oob(int*, int) at /path/to/file.cpp:3:56
+Thread ids and accessed addresses:
+00 : 0x...  01 : 0x...  ...
+0x... is located 0 bytes after 16-byte region [0x...,0x...)
+allocated by thread T0 here:
+    #0 ... hsa_amd_memory_pool_allocate ...
+```
+
+### Why `-O0` matters
+
+The `asan`/`asan-gpu` presets build at `-O0` (`CMAKE_BUILD_TYPE=Debug`) **on
+purpose**. At `-O3`, the AMDGPU optimizer's register reuse can synthesize wild
+intermediate addresses whose shadow lookup lands outside any mapped region,
+producing **non-deterministic false-positive** device reports with garbage
+(billion-scale) workgroup ids. At `-O0` these disappear (a chain DP test that
+reported ~1/8 runs at `-O3` is clean 8/8 at `-O0`).
+
+**Rule of thumb:** if a device report has an implausible workgroup id, fires only
+intermittently, or moves around between runs, treat it as an optimizer artifact —
+reproduce it at `-O0` before believing it.
+
+### Known limitations on AMD GPUs
+
+- **Device ASan is Ubuntu 22.04 only** (`rocm-asan` is not built for 24.04). On
+  24.04 use host-only ASan.
+- **The heavy 1024-thread chain DP kernels cannot be cleanly instrumented.**
+  Fully instrumented, `score_generation_long_map`/`_long_push` fail HSA
+  `INVALID_ISA` (ASan inflates VGPR usage past what a 1024-thread block allows).
+  They are excluded from device instrumentation via `no_sanitize` (gated on
+  `__SANITIZE_ADDRESS__`, zero effect on normal builds) so the suite can load.
+- **The full concurrent GPU suite can still fault intermittently** on the chain
+  path under device ASan even at `-O0`. Device ASan is reliable for the align
+  kernels, lighter kernels, and isolated runs.
+- Device ASan does not instrument GPU **private/stack** address spaces, and
+  **LDS** accesses are modeled as global memory.
+
+## UndefinedBehaviorSanitizer (UBSan)
+
+UBSan catches undefined behaviour — signed integer overflow, invalid shifts,
+misaligned/null pointer use, etc. It is wired **host-only** (the amdgcn device
+pass has no UBSan runtime — `-fsanitize=undefined` is silently ignored for
+`amdgcn-amd-amdhsa` — so the HIP device pass is excluded via `-Xarch_host`).
+
+```bash
+cmake --preset ubsan
+cmake --build out/ubsan/build -j"$(nproc)"
+```
+
+Useful at runtime: `UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1`. Build at
+`-O0` for accurate locations.
+
+> **vptr/function caveat.** This is a mixed-toolchain build (GCC host TUs +
+> Clang HIP host pass), and the RTTI-dependent `vptr`/`function` sub-checks emit
+> compiler-specific runtime symbols (e.g. `__ubsan_vptr_type_cache`) that the
+> *other* linker can't resolve. They are therefore disabled (`-fno-sanitize=vptr`
+> on both passes, plus the Clang-only `function` on the HIP pass). All the
+> high-value checks — integer overflow, bounds, shift, alignment, null — stay on.
+
+## ThreadSanitizer (TSan)
+
+TSan detects data races and threading bugs in the worker-thread pipeline
+(`kt_pipeline` / `kt_for`, the `worker_pipeline` stages, and the GPU-dispatch
+accumulator/batch code). The `tsan` preset uses an **all-Clang** (`amdclang`)
+toolchain so host and HIP-host objects share one `libtsan` runtime; this lifts
+the cpu-only restriction and lets `GPU=AMD` builds instrument the GPU-dispatch
+host threading too. The amdgcn device pass has no TSan support and is excluded.
+
+```bash
+sudo sysctl -w vm.mmap_rnd_bits=28          # see ASLR note below
+cmake --preset tsan
+cmake --build out/tsan/build -j"$(nproc)"
+TSAN_OPTIONS=suppressions=$PWD/tsan.supp ./out/tsan/build/bin/minimap2 ...
+```
+
+> TSan and ASan are mutually exclusive — use separate build directories.
+
+**ASLR.** TSan's fixed shadow layout aborts with `unexpected memory mapping`
+when the container's `vm.mmap_rnd_bits` is too high (ASan tolerates it, TSan does
+not). Lower it with `sudo sysctl -w vm.mmap_rnd_bits=28`, or run any instrumented
+binary under `setarch -R` to disable ASLR per-process.
+
+**Suppressions.** [`tsan.supp`](../tsan.supp) (repo root) suppresses two classes:
+
+- `race:steal_work` — the intentional lock-free work-stealing read in upstream
+  klib (`core/src/kthread.c`); the victim-selection read is unsynchronized by
+  design, the actual claim is an atomic `__sync_fetch_and_add`. Benign.
+- `called_from_lib:libamdhip64.so` / `libhsa-runtime64.so` / `libamd_comgr.so` —
+  the ROCm runtime is **not** TSan-instrumented, so TSan cannot see its internal
+  mutex/condvar/stream synchronization and reports false races on memory the
+  runtime manages on its own threads.
+
+> **GPU TSan caveat.** On a GPU run, a raw (un-suppressed) TSan invocation
+> produces a few hundred reports that *list* first-party frames — but those
+> frames are only the **allocation** stack of heap blocks the HIP runtime later
+> frees/destroys; the *racing instruction* is inside the uninstrumented runtime
+> (verified: 0 of the reports attribute the racing access to `libminimap2.so`).
+> Because the runtime is opaque to TSan, a GPU TSan build is **blind to any real
+> race that flows through HIP data structures** — the trustworthy first-party
+> coverage is the CPU portion. For pure first-party race hunting with zero ROCm
+> noise, override `GPU=NONE`.
+
+## MemorySanitizer (MSan) — not viable
+
+MSan (uninitialized-read detection) is **not usable** here: GCC has no MSan, and
+while Clang does, MSan requires **every** linked TU to be instrumented —
+including libc++ and the HIP/ROCm runtime, none of which are. Linking any
+uninstrumented library produces a false-positive storm, so MSan is impossible on
+a HIP-linked binary without an instrumented libc++/runtime stack.
+
+## LeakSanitizer (LSan) — via ASan
+
+LSan is already bundled into AddressSanitizer. The CPU `asan` preset performs
+leak detection; GPU ASan runs disable it (`ASAN_OPTIONS=detect_leaks=0`) only
+because the ROCm runtime leaks on shutdown. No separate preset is needed.
+
+## GPU memory checking (planned)
+
+Beyond device ASan, AMD's `rocprofv3` and roc-gdb provide additional device
+memory-fault diagnosis. A standard recipe will be added here under AIOSS-5499.
+
+---
+
+# Static analysis
+
+## clang-tidy
+
+clang-tidy runs the Clang static-analysis checks over first-party C/C++ and HIP
+translation units (hipcc is Clang-based, so device code under `minimap2/**/gpu/`
+is covered too). It is opt-in:
+
+```bash
+cmake --preset amd-default -DMM_ENABLE_CLANG_TIDY=ON
+cmake --build out/amd-default/build -j"$(nproc)"   # warnings appear inline
+```
+
+Configuration is the repo-root `.clang-tidy`. To run ad-hoc against the
+compile database without a full build:
+
+```bash
+clang-tidy -p out/amd-default/build \
+    --checks='-*,bugprone-*,clang-analyzer-*,cert-*' \
+    minimap2/src/map.c
+```
+
+## Compiler warnings
+
+`-DMM_ENABLE_WARNINGS=ON` turns on `-Wall -Wextra` plus, on an all-Clang
+toolchain, the narrowing/overflow set (`-Wshorten-64-to-32`,
+`-Wimplicit-int-conversion`, `-Wfloat-conversion`) — the class of bug behind the
+GA-4 32-bit index overflow into a >2 GB device buffer. Warnings only, never
+errors.
+
+## cppcheck / scan-build / IWYU (planned)
+
+`cppcheck`, the Clang static analyzer (`scan-build`), and include-what-you-use
+are planned under AIOSS-5499, with a suppressions file for `external/`. This
+section will document presets/scripts and triage workflow once they land.
+
+---
+
+# Code coverage
+
+Coverage is adjacent to analysis and shares the `-O0` instrumented-build idea.
+See [`scripts/coverage.sh`](../scripts/coverage.sh) (`--compiler clang` includes
+GPU host-side code; `--compiler gcc` is CPU-only).
+
+# See also
+
+- [`scripts/run_gpu_asan.sh`](../scripts/run_gpu_asan.sh) — the device-ASan runner
+- [`tsan.supp`](../tsan.supp) — ThreadSanitizer suppressions (benign klib race + uninstrumented ROCm runtime)
+- [`CMakeLists.txt`](../CMakeLists.txt) — the `ENABLE_ASAN` / `GPU_ASAN` / `ENABLE_UBSAN` / `ENABLE_TSAN` / `MM_ENABLE_CLANG_TIDY` logic
+- ROCm [Using the AddressSanitizer on a GPU](https://rocm.docs.amd.com/projects/llvm-project/en/latest/conceptual/using-gpu-sanitizer.html)

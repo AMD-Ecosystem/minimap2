@@ -121,7 +121,11 @@ mm_gpu_chain_ctx_t* mm_gpu_chain_ctx_create(const mm_mapopt_t* opt, int n_thread
 
 	/* Misc is uploaded lazily on the first gpu_chain_submit (it depends on
 	 * mi + opt and is rebuilt per-batch); init does not need it any more. */
-	gpu_chain_init(ctx, &gpu_config, n_threads, opt->gpu_chain_workers, std::move(device_list));
+	if (!gpu_chain_init(ctx, &gpu_config, n_threads, opt->gpu_chain_workers, std::move(device_list))) {
+		mm_log_error("[gpu-chain] GPU initialization failed; falling back to CPU chaining");
+		gpu_chain_dealloc(ctx);
+		return NULL;
+	}
 	return ctx;
 #else
 	(void)n_threads;

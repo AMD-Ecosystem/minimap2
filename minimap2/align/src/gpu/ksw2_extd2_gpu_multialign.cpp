@@ -454,6 +454,11 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 					int8_t z = s_local;
 
 					int cshmem_idx = curr_off + shmem_idx;
+					// In the !over_shmem path the loop scans a full SEGMENT_SIZE chunk, so for
+					// out-of-band lanes (global_idx > en) cshmem_idx can run one chunk past the
+					// LDS band buffer. Those loads are discarded by the band guards below, so
+					// clamp to a valid slot to avoid the OOB LDS read (flagged by device ASan).
+					if ((unsigned)cshmem_idx >= (unsigned)SHMEM_SIZE) cshmem_idx = SHMEM_SIZE - 1;
 					int8_t ut = u_shmem[cshmem_idx];
 					int8_t v_val = v_shmem[cshmem_idx];
 					int8_t x_val = x_shmem[cshmem_idx];
@@ -600,6 +605,9 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 					int8_t z = s_local;
 
 					int cshmem_idx = curr_off + shmem_idx;
+					// See note at the score-only loop: clamp out-of-band cshmem_idx to a valid
+					// LDS slot (loaded value is discarded by the band guards below).
+					if ((unsigned)cshmem_idx >= (unsigned)SHMEM_SIZE) cshmem_idx = SHMEM_SIZE - 1;
 					int8_t ut = u_shmem[cshmem_idx];
 					int8_t v_val = v_shmem[cshmem_idx];
 					int8_t x_val = x_shmem[cshmem_idx];
@@ -767,6 +775,9 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 					int8_t z = s_local;
 
 					int cshmem_idx = curr_off + shmem_idx;
+					// See note at the score-only loop: clamp out-of-band cshmem_idx to a valid
+					// LDS slot (loaded value is discarded by the band guards below).
+					if ((unsigned)cshmem_idx >= (unsigned)SHMEM_SIZE) cshmem_idx = SHMEM_SIZE - 1;
 					int8_t x_val = x_shmem[cshmem_idx];
 					int8_t x2_val = x2_shmem[cshmem_idx];
 					int8_t v_val = v_shmem[cshmem_idx];

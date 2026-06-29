@@ -92,5 +92,6 @@
 
 #endif
 
+#include "mm_gpu_error.h" // shared graceful HIP_OK (gpu_hip_ok)
 
 #endif // __HIPIFY_CUH__

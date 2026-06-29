@@ -34,6 +34,7 @@ preparing data for the minimap2 aligner.
 | [run_accuracy_eval.py](#run_accuracy_evalpy) | Ground-truth accuracy floor: `mapeval` (simulated ONT/HiFi/PacBio/short reads) + `junceval` (splice vs GENCODE) across one or more minimap2 builds |
 | [run_giab_concordance.py](#run_giab_concordancepy) | GIAB HG002 small-variant concordance (`hap.py` + Clair3) across one or more minimap2 builds/modes |
 | [coverage.sh](#coveragesh) | Generate code coverage reports (HTML, XML, JSON, Markdown) |
+| [run_gpu_asan.sh](#run_gpu_asansh) | Run a GPU binary under device AddressSanitizer with the correct env and full, symbolized reports (logs to a file) |
 
 ### Data Utilities
 

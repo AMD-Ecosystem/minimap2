@@ -1,6 +1,11 @@
 ARG BASE_IMAGE=rocm/dev-ubuntu-24.04:7.2-complete
 FROM ${BASE_IMAGE}
 
+# Run apt non-interactively during build (prevents tzdata and friends from
+# blocking on a console prompt). Scoped as ARG so it does not persist into the
+# final image's runtime environment.
+ARG DEBIAN_FRONTEND=noninteractive
+
 # Install compilers & dependencies for minimap2.
 # Extra apt repos: Kitware (recent CMake) and apt.llvm.org for llvm-22. The
 # ROCm base image ships AMD clang 22 (used by the coverage-clang build) but no
@@ -24,9 +29,14 @@ RUN apt-get update && \
         ninja-build yasm python3-venv python3-pip pipx \
         openssh-client sudo \
         zlib1g-dev \
-        clang llvm libclang-rt-dev clang-format clang-tidy clang-tools \
+        clang llvm clang-format clang-tidy clang-tools \
         llvm-22 \
         gcovr samtools && \
+    for pkg in libclang-rt-dev libclang-rt-22-dev; do \
+        if apt-cache show "$pkg" > /dev/null 2>&1; then \
+            apt-get install -y --no-install-recommends "$pkg"; \
+        fi; \
+    done && \
     rm -rf /var/lib/apt/lists/*
 
 # Install k8 JavaScript shell (required for paftools.js and mmphase.js)
@@ -67,6 +77,35 @@ RUN update-ca-certificates
 # Add ROCm to PATH
 ENV PATH="/opt/rocm/bin:${PATH}"
 
+# Optional: install the ROCm device-AddressSanitizer runtime (rocm-asan).
+#
+# Full device (amdgcn) ASAN needs the instrumented ROCm runtime libraries
+# (libamdhip64 / libhsa-runtime64 / libamd_comgr under /opt/rocm/lib/asan, plus
+# the device report hostcall handler). AMD publishes these `rocm-asan` packages
+# for Ubuntu 22.04 ONLY — there is no 24.04 build for any ROCm release through
+# 7.2.x. This block therefore inspects the base image's Ubuntu version:
+#   * 22.04  -> installs rocm-asan (device ASAN runtime available)
+#   * other  -> prints a notice and skips (host-only ASAN via -DENABLE_ASAN=ON
+#               still works regardless of OS)
+#
+# Enable with:  --build-arg INSTALL_ROCM_ASAN=true
+# (and use a 22.04 base, e.g. --build-arg BASE_IMAGE=rocm/dev-ubuntu-22.04:7.2-complete)
+ARG INSTALL_ROCM_ASAN=false
+RUN if [ "${INSTALL_ROCM_ASAN}" = "true" ]; then \
+        . /etc/os-release; \
+        echo "INSTALL_ROCM_ASAN=true; detected Ubuntu ${VERSION_ID}"; \
+        if [ "${VERSION_ID}" = "22.04" ]; then \
+            echo "Installing ROCm device-ASAN runtime (rocm-asan)..."; \
+            apt-get update && \
+            apt-get install -y --no-install-recommends rocm-asan && \
+            rm -rf /var/lib/apt/lists/*; \
+        else \
+            echo "WARNING: rocm-asan (device ASAN runtime) is published for Ubuntu 22.04 only;"; \
+            echo "         Ubuntu ${VERSION_ID} has no device-ASAN build. Skipping rocm-asan install."; \
+            echo "         Host-only ASAN still works on any OS via 'cmake --preset asan' / -DENABLE_ASAN=ON."; \
+        fi; \
+    fi
+
 ARG USER_UID=1001
 ARG USER_GID=1001
 ARG USERNAME=user
@@ -81,7 +120,7 @@ WORKDIR ${HOME}
 RUN groupadd --gid ${USER_GID} ${USERNAME} || true && \
     groupmod -g ${RENDER_GID} render || true && \
     groupmod -g ${VIDEO_GID} video || true && \
-    useradd --uid ${USER_UID} --gid ${USER_GID} -m ${USERNAME} -s /bin/bash && \
+    useradd --no-log-init --uid ${USER_UID} --gid ${USER_GID} -m ${USERNAME} -s /bin/bash && \
     usermod -aG ${VIDEO_GID},${RENDER_GID} ${USERNAME} && \
     echo "${USERNAME} ALL=(root) NOPASSWD:ALL" > /etc/sudoers.d/${USERNAME} && \
     chmod 0440 /etc/sudoers.d/${USERNAME} && \

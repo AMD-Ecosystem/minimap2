@@ -1039,6 +1039,7 @@ static int32_t mm_idx_jump_get_core(int32_t n, const mm_idx_jjump1_t* a, int32_t
 			s = mid + 1;
 	}
 	assert(0);
+	return -1;
 }
 
 const mm_idx_jjump1_t* mm_idx_jump_get(const mm_idx_t* db, int32_t cid, int32_t st, int32_t en, int32_t* n)
@@ -1152,6 +1153,7 @@ static int32_t mm_idx_find_intv(int32_t n, const uint64_t* a, int64_t x)
 			s = mid + 1;
 	}
 	assert(0);
+	return -1;
 }
 
 int64_t mm_idx_spsc_get(const mm_idx_t* db, int32_t cid, int64_t st, int64_t en, int32_t rev, uint8_t* sc)
