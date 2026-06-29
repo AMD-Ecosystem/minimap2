@@ -905,7 +905,7 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 			}
 		}
 
-		////__syncthreads();
+		__syncthreads();
 
 		// Debug output removed - was causing CIGAR mismatch
 		// if(blockIdx.x == 2) printf("%d ", max_H_local);
@@ -928,8 +928,8 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 				for (int offset = WARP_SIZE / 2; offset > 0; offset /= 2) {
 					int tmp_H = __shfl_down(max_H_local, offset);
 					int tmp_t = __shfl_down(max_t_local, offset);
-					if (tmp_H > max_H_local) max_H_local = tmp_H, max_t_local = tmp_t;
-				}
+					if (tmp_H > max_H_local || (tmp_H == max_H_local && tmp_t < max_t_local))
+						max_H_local = tmp_H, max_t_local = tmp_t;				}
 
 				// Cross-wavefront reduction via shared memory
 				if (lane_id == 0) {
@@ -944,7 +944,7 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 					int32_t best_H = reduce_H[0];
 					int32_t best_t = reduce_t[0];
 					for (int w = 1; w < nwarps; w++) {
-						if (reduce_H[w] > best_H) {
+						if (reduce_H[w] > best_H || (reduce_H[w] == best_H && reduce_t[w] < best_t)) {
 							best_H = reduce_H[w];
 							best_t = reduce_t[w];
 						}

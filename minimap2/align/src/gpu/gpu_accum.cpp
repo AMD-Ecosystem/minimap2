@@ -789,6 +789,42 @@ int mm_batch_add_left_ext(const mm_mapopt_t* opt, const mm_idx_t* mi,
 	qlen_ext = st->qs - st->qs0;
 	tlen_ext = st->rs - st->rs0;
 
+	
+	/* Fall back to CPU SSE when tlen >> qlen + bw: the GPU anti-diagonal kernel's
+	 * effective band is ~half of SSE's for the same bw, so highly asymmetric
+	 * extensions (large indel ratio) zdrop prematurely on GPU. */
+	if (tlen_ext > qlen_ext + st->bw) {
+		uint8_t* tbuf_sse = (uint8_t*)malloc(tlen_ext);
+		if (tbuf_sse) {
+			if (opt->flag & MM_F_QSTRAND) {
+				qseq = &qseq0[0][st->qs0];
+				mm_idx_getseq2(mi, st->rev, st->rid, st->rs0, st->rs, tbuf_sse);
+			} else {
+				qseq = &qseq0[st->rev][st->qs0];
+				mm_idx_getseq(mi, st->rid, st->rs0, st->rs, tbuf_sse);
+			}
+			mm_seq_rev(qlen_ext, qseq);
+			mm_seq_rev(tlen_ext, tbuf_sse);
+			ksw_extz_t ez;
+			memset(&ez, 0, sizeof(ksw_extz_t));
+			int zdrop = st->r->split_inv ? opt->zdrop_inv : opt->zdrop;
+			int flag = st->extra_flag | KSW_EZ_EXTZ_ONLY | KSW_EZ_RIGHT | KSW_EZ_REV_CIGAR;
+			if (opt->q == opt->q2 && opt->e == opt->e2)
+				ksw_extz2_sse(NULL, qlen_ext, qseq, tlen_ext, tbuf_sse, 5, st->mat,
+				    opt->q, opt->e, st->bw, zdrop, opt->end_bonus, flag, &ez);
+			else
+				ksw_extd2_sse(NULL, qlen_ext, qseq, tlen_ext, tbuf_sse, 5, st->mat,
+				    opt->q, opt->e, opt->q2, opt->e2, st->bw, zdrop, opt->end_bonus, flag, &ez);
+			mm_seq_rev(qlen_ext, qseq);
+			free(tbuf_sse);
+			align_task_t fake_t;
+			memset(&fake_t, 0, sizeof(fake_t));
+			fake_t.ez = ez;
+			mm_process_left_ext_result(st, &fake_t);
+			return 0;
+		}
+	}
+
 	uint8_t* qbuf = align_batch_alloc_seq(batch, qlen_ext);
 	uint8_t* tbuf = align_batch_alloc_seq(batch, tlen_ext);
 	if (!qbuf || !tbuf) return -2;
@@ -1071,10 +1107,22 @@ void mm_process_gap_fill_results(void* km, const mm_mapopt_t* opt, const mm_idx_
 			qseq = &qseq0[st->rev][t->qs];
 		}
 
+		int qlen_gap = t->qe - t->qs;
+		int tlen_gap = t->re - t->rs;
+
+		if (opt->max_sw_mat > 0 && (int64_t)tlen_gap * qlen_gap > opt->max_sw_mat) {
+			if (ez->cigar) {
+				free(ez->cigar);
+				ez->cigar = NULL;
+			}
+			ksw_reset_extz(ez);
+			ez->zdropped = 1;
+		}
+
 		/* If GPU kernel failed, redo with CPU SSE */
 		if (ez->n_cigar == 0 && (ez->zdropped || ez->score == (int32_t)0x80000000)) {
-			int qlen_gap = t->qe - t->qs;
-			int tlen_gap = t->re - t->rs;
+			// int qlen_gap = t->qe - t->qs;
+			// int tlen_gap = t->re - t->rs;
 			if (ez->cigar) {
 				free(ez->cigar);
 				ez->cigar = NULL;
@@ -1115,10 +1163,10 @@ void mm_process_gap_fill_results(void* km, const mm_mapopt_t* opt, const mm_idx_
 			} else {
 				if (opt->q == opt->q2 && opt->e == opt->e2)
 					ksw_extz2_sse(NULL, qlen_gap, qseq, tlen_gap, t->tseq, 5, st->mat,
-					    opt->q, opt->e, bw1, zdrop_val, 0, redo_flag, ez);
+					    opt->q, opt->e, bw1, zdrop_val, -1, redo_flag, ez);
 				else
 					ksw_extd2_sse(NULL, qlen_gap, qseq, tlen_gap, t->tseq, 5, st->mat,
-					    opt->q, opt->e, opt->q2, opt->e2, bw1, zdrop_val, 0, redo_flag, ez);
+					    opt->q, opt->e, opt->q2, opt->e2, bw1, zdrop_val, -1, redo_flag, ez);
 			}
 
 			if (ez->score == (int32_t)0x80000000 || ez->score == INT32_MIN) {
