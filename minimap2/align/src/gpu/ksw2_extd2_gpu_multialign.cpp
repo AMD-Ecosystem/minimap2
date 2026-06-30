@@ -557,13 +557,9 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 					/* Prefetch with bounds checking to prevent illegal memory access */
 					int next_id = id + SEGMENT_SIZE;
 					int next_q_idx = q_start + next_id;
-					// if (next_id < (tlen_ << 4)) {
-					t_char_local[i] = target[next_id];
-					if (!(flag & KSW_EZ_APPROX_MAX)) H_local[i] = H[next_id];
-					// }
-					// if (next_q_idx >= 0 && next_q_idx < (qlen_ << 4)) {
-					q_char_local[i] = query[next_q_idx];
-					// }
+					t_char_local[i] = (next_id < (tlen_ << 4)) ? target[next_id] : 0;
+					if (!(flag & KSW_EZ_APPROX_MAX)) H_local[i] = (next_id < (tlen_ << 4)) ? H[next_id] : 0;
+					q_char_local[i] = (next_q_idx >= 0 && next_q_idx < (qlen_ << 4)) ? query[next_q_idx] : 0;
 				}
 
 				if (over_shmem) {
@@ -728,13 +724,9 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 					/* Prefetch with bounds checking to prevent illegal memory access */
 					int next_id = id + SEGMENT_SIZE;
 					int next_q_idx = q_start + next_id;
-					// if (next_id < (tlen_ << 4)) {
-					t_char_local[i] = target[next_id];
-					if (!(flag & KSW_EZ_APPROX_MAX)) H_local[i] = H[next_id];
-					// }
-					// if (next_q_idx >= 0 && next_q_idx < (qlen_ << 4)) {
-					q_char_local[i] = query[next_q_idx];
-					// }
+					t_char_local[i] = (next_id < (tlen_ << 4)) ? target[next_id] : 0;
+					if (!(flag & KSW_EZ_APPROX_MAX)) H_local[i] = (next_id < (tlen_ << 4)) ? H[next_id] : 0;
+					q_char_local[i] = (next_q_idx >= 0 && next_q_idx < (qlen_ << 4)) ? query[next_q_idx] : 0;
 				}
 
 				if (over_shmem) {
@@ -884,13 +876,9 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 					/* Prefetch with bounds checking to prevent illegal memory access */
 					int next_id = id + SEGMENT_SIZE;
 					int next_q_idx = q_start + next_id;
-					// if (next_id < (tlen_ << 4)) {
-					t_char_local[i] = target[next_id];
-					if (!(flag & KSW_EZ_APPROX_MAX)) H_local[i] = H[next_id];
-					// }
-					// if (next_q_idx >= 0 && next_q_idx < (qlen_ << 4)) {
-					q_char_local[i] = query[next_q_idx];
-					// }
+					t_char_local[i] = (next_id < (tlen_ << 4)) ? target[next_id] : 0;
+					if (!(flag & KSW_EZ_APPROX_MAX)) H_local[i] = (next_id < (tlen_ << 4)) ? H[next_id] : 0;
+					q_char_local[i] = (next_q_idx >= 0 && next_q_idx < (qlen_ << 4)) ? query[next_q_idx] : 0;
 				}
 
 				if (over_shmem) {
@@ -929,7 +917,8 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 					int tmp_H = __shfl_down(max_H_local, offset);
 					int tmp_t = __shfl_down(max_t_local, offset);
 					if (tmp_H > max_H_local || (tmp_H == max_H_local && tmp_t < max_t_local))
-						max_H_local = tmp_H, max_t_local = tmp_t;				}
+						max_H_local = tmp_H, max_t_local = tmp_t;
+				}
 
 				// Cross-wavefront reduction via shared memory
 				if (lane_id == 0) {

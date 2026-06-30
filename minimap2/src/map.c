@@ -278,7 +278,7 @@ static step_t* init_step(pipeline_t* p)
 				s->seg_off[s->n_frag++] = j;
 				j = i;
 			}
-		// MM_F_GPU_CHAIN flag indicates --gpu-chain CLI flag was provided
+			// MM_F_GPU_CHAIN flag indicates --gpu-chain CLI flag was provided
 #ifdef MM_ENABLE_HIP
 		if (s->p->opt->flag & MM_F_GPU_CHAIN && s->p->chain_ctx && s->p->chain_ctx->gpu_chain) {
 			// GPU mode: use auto-derived anchor threshold, increase batch size
@@ -1678,6 +1678,8 @@ int mm_map_batch_ctx(const mm_idx_t* mi, int n_seqs, const char* const* names, c
 	s->n_seq = n_seqs;
 
 	s->seq = (mm_bseq1_t*)calloc(n_seqs, sizeof(mm_bseq1_t));
+	if (!s->seq)
+		goto fail;
 	for (i = 0; i < n_seqs; ++i) {
 		const char* sq = seqs[i] ? seqs[i] : "";
 		int l = (int)strlen(sq);
@@ -1686,23 +1688,34 @@ int mm_map_batch_ctx(const mm_idx_t* mi, int n_seqs, const char* const* names, c
 		s->seq[i].l_seq = l;
 		s->seq[i].rid = pl.n_processed++;
 		s->seq[i].seq = (char*)malloc(l + 1);
-		memcpy(s->seq[i].seq, sq, l + 1);
 		s->seq[i].name = (char*)malloc(ln + 1);
+		if (!s->seq[i].seq || !s->seq[i].name)
+			goto fail;
+		memcpy(s->seq[i].seq, sq, l + 1);
 		memcpy(s->seq[i].name, nm, ln + 1);
 		s->seq[i].qual = NULL;
 		s->seq[i].comment = NULL;
 	}
 
 	s->buf = (mm_tbuf_t**)calloc(pl.n_threads, sizeof(mm_tbuf_t*));
-	for (i = 0; i < pl.n_threads; ++i)
+	if (!s->buf)
+		goto fail;
+	for (i = 0; i < pl.n_threads; ++i) {
 		s->buf[i] = mm_tbuf_init();
+		if (!s->buf[i])
+			goto fail;
+	}
 
 	s->n_reg = (int*)calloc(5 * (size_t)n_seqs, sizeof(int));
+	if (!s->n_reg)
+		goto fail;
 	s->seg_off = s->n_reg + n_seqs;
 	s->n_seg = s->seg_off + n_seqs;
 	s->rep_len = s->n_seg + n_seqs;
 	s->frag_gap = s->rep_len + n_seqs;
 	s->reg = (mm_reg1_t**)calloc(n_seqs, sizeof(mm_reg1_t*));
+	if (!s->reg)
+		goto fail;
 
 	// One segment per read (no paired/fragment batching in this entry point).
 	s->n_frag = n_seqs;
@@ -1724,8 +1737,13 @@ int mm_map_batch_ctx(const mm_idx_t* mi, int n_seqs, const char* const* names, c
 		s->batch_max_reads = N_ACCUM;
 	}
 	s->trbuf = (mm_trbuf_t**)calloc(pl.n_threads, sizeof(mm_trbuf_t*));
-	for (i = 0; i < pl.n_threads; ++i)
+	if (!s->trbuf)
+		goto fail;
+	for (i = 0; i < pl.n_threads; ++i) {
 		s->trbuf[i] = mm_trbuf_init(s->batch_max_reads, opt);
+		if (!s->trbuf[i])
+			goto fail;
+	}
 
 	// Run the map stage exactly like worker_pipeline step 1: parallel
 	// seed/chain/align, flush the shared GPU align accumulators, then drain
@@ -1754,6 +1772,37 @@ int mm_map_batch_ctx(const mm_idx_t* mi, int n_seqs, const char* const* names, c
 	free_step(s);
 	mm_set_tl_logger(prev_tl);
 	return 0;
+
+fail:
+	// NULL-safe teardown of a partially constructed step. free_step() assumes a
+	// fully built step (it walks seg_off/n_seg and destroys every buf/trbuf
+	// entry), so it cannot be used here.
+	if (s) {
+		if (s->trbuf) {
+			for (i = 0; i < pl.n_threads; ++i)
+				if (s->trbuf[i])
+					mm_trbuf_destroy(s->trbuf[i], pl.core_ctx);
+			free(s->trbuf);
+		}
+		if (s->buf) {
+			for (i = 0; i < pl.n_threads; ++i)
+				if (s->buf[i])
+					mm_tbuf_destroy(s->buf[i]);
+			free(s->buf);
+		}
+		if (s->seq) {
+			for (i = 0; i < n_seqs; ++i) {
+				free(s->seq[i].seq);
+				free(s->seq[i].name);
+			}
+			free(s->seq);
+		}
+		free(s->reg);
+		free(s->n_reg); // seg_off/n_seg/rep_len/frag_gap alias into this block
+		free(s);
+	}
+	mm_set_tl_logger(prev_tl);
+	return -1;
 }
 
 int mm_map_file_frag(const mm_idx_t* idx, int n_segs, const char** fn, const mm_mapopt_t* opt, int n_threads)

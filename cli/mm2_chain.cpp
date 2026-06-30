@@ -218,7 +218,7 @@ int main(int argc, char* argv[])
 #endif
 		else if (c == 2) {
 			// --max-chain-skip
-			opt.max_chain_skip = atoi(optarg);
+			opt.max_chain_skip = (strcmp(optarg, "infinity") == 0 || strcmp(optarg, "inf") == 0) ? INT32_MAX : atoi(optarg);
 			continue;
 		} else if (c == 3) {
 			// --max-chain-iter

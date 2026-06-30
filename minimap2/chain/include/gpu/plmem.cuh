@@ -123,6 +123,7 @@ typedef struct {
 	int8_t* d_sid_long;
 	uint8_t* d_qspan_long;
 	int32_t* d_range_long;
+	int32_t* d_xrev_long; // rid/strand prefix for long segs (pull-model window)
 	size_t* d_total_n_long;
 	size_t buffer_size_long;
 	int32_t* d_f_long; // score, size: buffer_size_long * sizeof(int32_t)

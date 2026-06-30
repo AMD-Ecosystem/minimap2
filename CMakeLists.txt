@@ -195,8 +195,19 @@ endif()
 
 # Sanitizers
 if(ENABLE_ASAN)
-    add_compile_options(-fsanitize=address)
+    # Host code only. The amdgcn device pass has no usable ASan runtime in this
+    # ROCm (device-instrumented kernels fail to load with INVALID_ISA, and the
+    # device report hostcall has no handler), so HIP device compilation is
+    # excluded — same pattern as the coverage / UBSan blocks. Catches host-side
+    # heap/stack OOB and use-after-free in the CPU pipeline and GPU host
+    # orchestration code.
+    add_compile_options(
+        $<$<NOT:$<COMPILE_LANGUAGE:HIP>>:-fsanitize=address>
+        $<$<NOT:$<COMPILE_LANGUAGE:HIP>>:-fno-omit-frame-pointer>
+        "$<$<COMPILE_LANGUAGE:HIP>:SHELL:-Xarch_host -fsanitize=address>"
+    )
     add_link_options(-fsanitize=address)
+    message(STATUS "AddressSanitizer enabled (host code)")
 endif()
 
 if(ENABLE_TSAN)

@@ -462,6 +462,10 @@ EXAMPLES:
         help="Explicit path to minimap2 binary (overrides auto-detect)",
     )
     parser.add_argument(
+        "--skip-build", action="store_true",
+        help="Skip the prebuild step (use an already-built binary)",
+    )
+    parser.add_argument(
         "--auto-download", action="store_true",
         help="fetch any missing --ref/--query/--query2 input via "
              "download_preset_data.py instead of failing",

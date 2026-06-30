@@ -272,19 +272,19 @@ static_assert(std::is_standard_layout_v<mm_logger_t>, "mm_logger_t must be stand
 // teardown free the object other threads are still logging through — a
 // use-after-free (jump through a freed vtable). See AIOSS-4548.
 //
-// s_default_logger is written exactly once under s_logger_mtx and never mutated
-// afterwards, so all later reads are plain loads of a stable pointer.
-static std::mutex s_logger_mtx;
-static mm_default_logger* s_default_logger = nullptr;
-
+// The default logger lives in a function-local static inside
+// mm_get_or_create_default_logger(). C++11 guarantees its initialization runs
+// exactly once and is thread-safe (the compiler inserts a one-time guard), so no
+// explicit mutex or atomic is needed. After that one-time init the pointer is
+// never mutated, so every later call is just a cheap guard-byte check plus a
+// load — no per-call lock and no data race.
 static mm_default_logger* mm_get_or_create_default_logger()
 {
-	std::lock_guard<std::mutex> lk(s_logger_mtx);
-	if (!s_default_logger) {
+	static mm_default_logger* s_default_logger = []() -> mm_default_logger* {
 		auto* dl = new (std::nothrow) mm_default_logger();
 		if (dl) dl->init(0, nullptr);
-		s_default_logger = dl;
-	}
+		return dl;
+	}();
 	return s_default_logger;
 }
 
@@ -322,9 +322,9 @@ extern "C" void mm_set_tl_logger(mm_logger_t* logger)
 extern "C" mm_logger_t* mm_tl_logger(void)
 {
 	if (tl_logger) return tl_logger;
-	// Stable after first creation; the racy initial read is benign because the
-	// locked getter re-checks under s_logger_mtx.
-	if (s_default_logger) return static_cast<mm_logger_t*>(s_default_logger);
+	// No thread-local logger bound: fall back to the process default. The
+	// getter's function-local static makes this race-free and lock-free after the
+	// one-time init, so there is no per-call mutex on the hot logging path.
 	return static_cast<mm_logger_t*>(mm_get_or_create_default_logger());
 }
 

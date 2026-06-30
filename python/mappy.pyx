@@ -392,8 +392,16 @@ cdef class Aligner:
 			cseqs[i] = <const char*>enc_seqs[i]
 			cnames[i] = <const char*>enc_names[i]
 
+		cdef int ret = 0
 		with nogil:
-			cmappy.mm_map_batch_ctx(idx, n, cnames, cseqs, &map_opt, nt, ctx, out_n, out_regs)
+			ret = cmappy.mm_map_batch_ctx(idx, n, cnames, cseqs, &map_opt, nt, ctx, out_n, out_regs)
+		if ret < 0:
+			# mm_map_batch_ctx left out_regs[i]/out_n[i] zeroed on failure.
+			free(cseqs)
+			free(cnames)
+			free(out_n)
+			free(out_regs)
+			raise RuntimeError("mappy: mm_map_batch_ctx failed (allocation error?)")
 
 		# Only a tag request (cs/ds/MD) needs a thread buffer for km scratch.
 		if cs or ds or MD:

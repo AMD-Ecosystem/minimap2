@@ -134,7 +134,9 @@ void liftrlimit()
 	setrlimit(RLIMIT_AS, &r);
 }
 #else
-void liftrlimit() {}
+void liftrlimit()
+{
+}
 #endif
 
 static ko_longopt_t long_options[] = {
@@ -415,8 +417,9 @@ int main(int argc, char* argv[])
 			mm_dbg_flag |= MM_DBG_PRINT_QNAME; // --print-qname
 		else if (c == 306)
 			mm_dbg_flag |= MM_DBG_PRINT_QNAME | MM_DBG_PRINT_SEED, n_threads = 1; // --print-seed
-		else if (c == 307)
-			max_chain_skip_user_set = 1, opt.max_chain_skip = atoi(o.arg); // --max-chain-skip
+		else if (c == 307) // --max-chain-skip
+			max_chain_skip_user_set = 1,
+			opt.max_chain_skip = (strcmp(o.arg, "infinity") == 0 || strcmp(o.arg, "inf") == 0) ? INT32_MAX : atoi(o.arg);
 		else if (c == 339)
 			opt.max_chain_iter = atoi(o.arg); // --max-chain-iter
 		else if (c == 308)
@@ -670,6 +673,7 @@ int main(int argc, char* argv[])
 	} else if ((opt.flag & MM_F_GPU_CHAIN) && !max_chain_skip_user_set) {
 		// Keep legacy GPU-chaining behavior while preserving CPU parity when GPU is not requested.
 		opt.max_chain_skip = INT32_MAX;
+		mm_log_debug("GPU chaining: defaulting --max-chain-skip to infinity (no early-stop); pass --max-chain-skip N for a finite value.");
 	}
 	if ((opt.flag & (MM_F_GPU_CHAIN | MM_F_GPU_ALIGN)) && !gpu_device_selection_set) {
 		/* CLI default: single-GPU mode on device 0 unless user requests multi-GPU or explicit ids. */

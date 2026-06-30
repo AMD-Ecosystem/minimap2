@@ -196,6 +196,7 @@ void plmem_malloc_device_mem(const gpu_chain_ctx_t* ctx, hipMemPool_t mempool, d
 	size_t sz_sidl = ALIGN_UP(dev_mem->buffer_size_long * sizeof(int8_t));
 	size_t sz_qsl = ALIGN_UP(dev_mem->buffer_size_long * sizeof(uint8_t));
 	size_t sz_rl = ALIGN_UP(dev_mem->buffer_size_long * sizeof(int32_t));
+	size_t sz_xrl = ALIGN_UP(dev_mem->buffer_size_long * sizeof(int32_t));
 	size_t sz_tnl = ALIGN_UP(sizeof(size_t));
 	size_t sz_fl = ALIGN_UP(dev_mem->buffer_size_long * sizeof(int32_t));
 	size_t sz_pl = ALIGN_UP(dev_mem->buffer_size_long * sizeof(uint16_t));
@@ -211,7 +212,7 @@ void plmem_malloc_device_mem(const gpu_chain_ctx_t* ctx, hipMemPool_t mempool, d
 	    sz_start + sz_rend + sz_cstart + sz_cut +
 	    sz_lsc + sz_lseg + sz_lsog + sz_msc + sz_mseg +
 	    sz_map +
-	    sz_axl + sz_ayl + sz_sidl + sz_qsl + sz_rl +
+	    sz_axl + sz_ayl + sz_sidl + sz_qsl + sz_rl + sz_xrl +
 	    sz_tnl + sz_fl + sz_pl + sz_lsid;
 
 	char* base;
@@ -271,6 +272,8 @@ void plmem_malloc_device_mem(const gpu_chain_ctx_t* ctx, hipMemPool_t mempool, d
 	off += sz_qsl;
 	dev_mem->d_range_long = (int32_t*)(base + off);
 	off += sz_rl;
+	dev_mem->d_xrev_long = (int32_t*)(base + off);
+	off += sz_xrl;
 	dev_mem->d_total_n_long = (size_t*)(base + off);
 	off += sz_tnl;
 	dev_mem->d_f_long = (int32_t*)(base + off);
@@ -567,9 +570,10 @@ cJSON* plmem_parse_gpu_config(const char filename[])
 		fseek(f, 0, SEEK_END);
 		length = ftell(f);
 		fseek(f, 0, SEEK_SET);
-		buffer = (char*)malloc(length);
+		buffer = (char*)malloc(length + 1);
 		if (buffer) {
-			fread(buffer, 1, length, f);
+			size_t nread = fread(buffer, 1, length, f);
+			buffer[nread] = '\0';
 		}
 		fclose(f);
 	}
@@ -1033,8 +1037,8 @@ void plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 		size_t total_needed = per_worker_ceil * (size_t)n_workers;
 		if (total_needed > gpu_free_mem) {
 			mm_log_error("[gpu] --gpu-chain-workers {} requires ~{:.2f} GB device "
-			             "memory (≤{:.2f} GB/worker × {} workers) but only {:.2f} GB "
-			             "is free. Lower --gpu-chain-workers or use 0 for auto-detect.",
+				     "memory (≤{:.2f} GB/worker × {} workers) but only {:.2f} GB "
+				     "is free. Lower --gpu-chain-workers or use 0 for auto-detect.",
 			    n_workers,
 			    (double)total_needed / OneG,
 			    (double)per_worker_ceil / OneG,
