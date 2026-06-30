@@ -47,9 +47,11 @@
 # cppcheck, both installed in the devcontainer. A configured build dir, e.g.:
 #   cmake --preset amd-default
 #
-# Scope: fork-only runs are restricted to the minimap2/ module tree. The
-# heavily-rewritten upstream files (map.c, main.c, ksw2_dispatch.c) are
-# intentionally KEPT IN so their fork code is analyzed.
+# Scope: runs over the first-party tree (minimap2/, cli/, tests/, tools/),
+# excluding external/ submodules and FetchContent _deps/. By default the
+# original minimap2-derived .c sources/headers are also excluded; the
+# heavily-rewritten ones (map.c, main.c, ksw2_dispatch.c) are intentionally KEPT
+# IN so their first-party changes are analyzed.
 
 set -euo pipefail
 
@@ -124,12 +126,15 @@ run_clang_tidy() {
 	[[ -n "$CHECKS" ]] && args+=("-checks=$CHECKS")
 
 	local files_regex
+	# Exclude vendored TUs (external/ submodules + FetchContent _deps/) by path;
+	# the compile database otherwise contains only first-party TUs. (Matching is
+	# on the absolute path, so this does not depend on the repo directory name.)
 	if [[ "$INCLUDE_UPSTREAM" -eq 1 ]]; then
-		files_regex='.*/minimap2/.*\.(c|cc|cpp|cu)$'
+		files_regex='^(?!.*/(external|_deps)/).*\.(c|cc|cpp|cu)$'
 	else
-		# Negative-lookahead drops upstream .c sources; -exclude-header-filter
+		# Negative-lookahead also drops the upstream .c sources; -exclude-header-filter
 		# drops the upstream headers (.clang-tidy keeps them by default).
-		files_regex="^(?!.*/($UPSTREAM_SOURCES)\.(c|cc|cpp)$).*/minimap2/.*\.(c|cc|cpp|cu)$"
+		files_regex="^(?!.*/(external|_deps)/)(?!.*/($UPSTREAM_SOURCES)\.(c|cc|cpp)$).*\.(c|cc|cpp|cu)$"
 		args+=("-exclude-header-filter" "$UPSTREAM_HEADERS")
 	fi
 
@@ -146,18 +151,22 @@ run_cppcheck() {
 	fi
 	echo "==> cppcheck (host C/C++ only; HIP .cu covered by clang-tidy)"
 	# cppcheck's -i/--file-filter are unreliable with --project, so restrict to
-	# fork code by post-filtering the output: drop vendored (external/, _deps/)
-	# and non-module lines, then drop upstream-derived basenames.
+	# first-party code by post-filtering the output: keep first-party prefixes
+	# (drops vendored external/ + _deps/), then drop upstream-derived basenames.
 	local log; log="$(mktemp)"
+	# syntaxError is suppressed: cppcheck's parser false-positives on valid C++
+	# the compiler accepts (e.g. GoogleTest TEST_F macros), and on such a parse
+	# failure it skips the TU anyway -- clang-tidy still covers it.
 	cppcheck --project="$BUILD_DIR/compile_commands.json" \
 		--enable=warning,portability -j"$JOBS" --quiet --inline-suppr \
+		--suppress=syntaxError \
 		--template='{file}:{line}: {severity}: {id}: {message}' \
 		2>"$log" 1>/dev/null || true
 
 	if [[ "$INCLUDE_UPSTREAM" -eq 1 ]]; then
-		grep -E '^minimap2/' "$log" | sort -u || true
+		grep -E '^(minimap2|cli|tests|tools)/' "$log" | sort -u || true
 	else
-		grep -E '^minimap2/' "$log" \
+		grep -E '^(minimap2|cli|tests|tools)/' "$log" \
 			| grep -vE "/($UPSTREAM_SOURCES)\.(c|cc|cpp):" | sort -u || true
 	fi
 	rm -f "$log"

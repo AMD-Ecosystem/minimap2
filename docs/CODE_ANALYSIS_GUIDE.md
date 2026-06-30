@@ -328,7 +328,7 @@ The clang-tidy portion is equivalent to:
 UP='align|bseq|esterr|example|format|hit|index|kalloc|ksw2_extd2_sse|ksw2_exts2_sse|ksw2_extz2_sse|ksw2_ll_sse|kthread|lchain|misc|options|pe|sdust|seed|sketch|splitidx'
 run-clang-tidy-22 -p out/amd-default/build \
     -exclude-header-filter '/(bseq|cmappy|emmintrin|kalloc|kdq|ketopt|khash|krmq|kseq|ksort|ksw2|kthread|kvec|minimap|mmpriv|sdust)\.h$' \
-    "^(?!.*/($UP)\.(c|cc|cpp)\$).*/minimap2/.*\.(c|cc|cpp|cu)\$"
+    "^(?!.*/(external|_deps)/)(?!.*/($UP)\.(c|cc|cpp)\$).*\.(c|cc|cpp|cu)\$"
 ```
 
 (Run `set +H` first if your shell does history expansion on the `!`.)
@@ -414,15 +414,13 @@ UP='align|bseq|esterr|example|format|hit|index|kalloc|ksw2_extd2_sse|ksw2_exts2_
 cppcheck --project=out/amd-default/build/compile_commands.json \
     --enable=warning,portability -j"$(nproc)" --quiet \
     --template='{file}:{line}: {severity}: {id}: {message}' 2>&1 \
-  | grep -E '^minimap2/' | grep -vE "/($UP)\.(c|cc|cpp):" | sort -u
+  | grep -E '^(minimap2|cli|tests|tools)/' | grep -vE "/($UP)\.(c|cc|cpp):" | sort -u
 ```
 
-The leading `grep -E '^minimap2/'` drops all vendored (`external/`, `_deps/`) and
-non-module (`cli/`, `tests/`) diagnostics; the second `grep` drops the
-upstream-derived `.c` files. (Run `set +H` first if your shell does history
-expansion on the `!`.) On the current tree this leaves 3 fork findings: one real
-(`map.c` uninitialized `kernel_batch.km` on the GPU-microbatch-overflow fallback
-path) and two benign `memsetClassFloat` (zeroing a struct that contains a float).
+The leading `grep -E '^(minimap2|cli|tests|tools)/'` keeps first-party
+diagnostics (dropping the vendored `external/` + `_deps/` paths); the second
+`grep` drops the original minimap2-derived `.c` sources. (Run `set +H` first if
+your shell does history expansion on the `!`.)
 
 ## scan-build / IWYU (planned)
 
