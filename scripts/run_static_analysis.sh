@@ -22,18 +22,22 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-# Run the standalone static analyzers (clang-tidy and/or cppcheck) over the
-# exported compile database, with the FORK-ONLY upstream exclusion applied here
-# in the script (the repo-root .clang-tidy intentionally does NOT exclude
+# Run the standalone static analyzers (clang-tidy, cppcheck and/or IWYU) over
+# the exported compile database, with the FORK-ONLY upstream exclusion applied
+# here in the script (the repo-root .clang-tidy intentionally does NOT exclude
 # upstream code by default). External/FetchContent code is always excluded.
 #
-# clang-tidy covers host C/C++ AND the HIP .cu kernels; cppcheck is host C/C++
-# only (it does not parse HIP). Together they cover the whole codebase.
+# clang-tidy covers host C/C++ AND the HIP .cu kernels; cppcheck and
+# include-what-you-use are host C/C++ only (cppcheck does not parse HIP; IWYU
+# needs a HIP mapping file to avoid suggesting private impl headers, so the .cu
+# TUs are skipped there too). 'all' runs the bug-finders (clang-tidy +
+# cppcheck); IWYU is an include-hygiene advisor and is opt-in via --tool iwyu.
 #
 # Usage: ./scripts/run_static_analysis.sh [OPTIONS]
 #
 # Options:
-#   --tool {clang-tidy|cppcheck|all}  Which analyzer(s) to run (default: all)
+#   --tool {clang-tidy|cppcheck|iwyu|all}  Analyzer(s) to run (default: all =
+#                                     clang-tidy + cppcheck; iwyu is opt-in)
 #   --build-dir DIR                   Build dir with compile_commands.json
 #                                     (default: autodetect under out/*/build)
 #   --include-upstream                Do NOT exclude upstream-derived sources;
@@ -43,8 +47,9 @@
 #   -j N                              Parallelism (default: nproc)
 #   -h, --help                        Show this help
 #
-# Prerequisites: clang-tidy-22 + run-clang-tidy-22 (apt.llvm.org llvm-22) and
-# cppcheck, both installed in the devcontainer. A configured build dir, e.g.:
+# Prerequisites: clang-tidy-22 + run-clang-tidy-22 (apt.llvm.org llvm-22),
+# cppcheck, and (for --tool iwyu) include-what-you-use + iwyu_tool.py built
+# against the matching clang-22. A configured build dir, e.g.:
 #   cmake --preset amd-default
 #
 # Scope: runs over the first-party tree (minimap2/, cli/, tests/, tools/),
@@ -80,14 +85,14 @@ while [[ $# -gt 0 ]]; do
 		--include-upstream) INCLUDE_UPSTREAM=1; shift ;;
 		--checks) CHECKS="$2"; shift 2 ;;
 		-j) JOBS="$2"; shift 2 ;;
-		-h|--help) sed -n '25,52p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+		-h|--help) sed -n '25,53p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 		*) echo "Unknown option: $1" >&2; exit 2 ;;
 	esac
 done
 
 case "$TOOL" in
-	clang-tidy|cppcheck|all) ;;
-	*) echo "Invalid --tool '$TOOL' (expected clang-tidy|cppcheck|all)" >&2; exit 2 ;;
+	clang-tidy|cppcheck|iwyu|all) ;;
+	*) echo "Invalid --tool '$TOOL' (expected clang-tidy|cppcheck|iwyu|all)" >&2; exit 2 ;;
 esac
 
 # --- locate the compile database ----------------------------------------------
@@ -172,11 +177,58 @@ run_cppcheck() {
 	rm -f "$log"
 }
 
+# --- include-what-you-use -----------------------------------------------------
+
+run_iwyu() {
+	local tool
+	tool="$(command -v iwyu_tool.py || command -v iwyu_tool || true)"
+	if ! command -v include-what-you-use >/dev/null 2>&1 || [[ -z "$tool" ]]; then
+		echo "error: include-what-you-use / iwyu_tool.py not found on PATH" >&2
+		return 1
+	fi
+	echo "==> include-what-you-use (host C/C++ only; HIP .cu needs a mapping file, skipped)"
+	# IWYU runs per-TU, so build the first-party host C/C++ file list from the
+	# compile database here: drop the .cu HIP TUs (IWYU would suggest private
+	# clang/HIP impl headers without a mapping file) and the vendored trees; in
+	# fork-only mode also drop the upstream-derived basenames.
+	local files
+	files="$(python3 - "$BUILD_DIR/compile_commands.json" "$INCLUDE_UPSTREAM" "$UPSTREAM_SOURCES" <<'PY'
+import json, sys, os, re
+db, inc_up, up = sys.argv[1], sys.argv[2] == "1", sys.argv[3]
+upset = set(up.split('|'))
+seen = set()
+for e in json.load(open(db)):
+    f = e['file']
+    if '/external/' in f or '/_deps/' in f:
+        continue
+    if not re.search(r'\.(c|cc|cpp)$', f):  # skip .cu HIP TUs
+        continue
+    base = os.path.basename(f).rsplit('.', 1)[0]
+    if not inc_up and base in upset:
+        continue
+    if f not in seen:
+        seen.add(f)
+        print(f)
+PY
+)"
+	if [[ -z "$files" ]]; then
+		echo "(no first-party host C/C++ TUs found)"
+		return 0
+	fi
+	# -w silences the pass-through compiler warnings (the analysis build enables
+	# -Wshorten-64-to-32 etc.); IWYU's own add/remove advice is unaffected.
+	# shellcheck disable=SC2086
+	"$tool" -p "$BUILD_DIR" -j "$JOBS" $files -- -w
+}
+
 if [[ "$TOOL" == "clang-tidy" || "$TOOL" == "all" ]]; then
 	run_clang_tidy || STATUS=1
 fi
 if [[ "$TOOL" == "cppcheck" || "$TOOL" == "all" ]]; then
 	run_cppcheck || STATUS=1
+fi
+if [[ "$TOOL" == "iwyu" ]]; then
+	run_iwyu || STATUS=1
 fi
 
 exit "$STATUS"

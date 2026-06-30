@@ -21,7 +21,7 @@ documented here too and this guide will grow as they are enabled (tracked under
 | Static  | **Compiler warnings** (narrowing/overflow) | ✅ Enabled | `-DMM_ENABLE_WARNINGS=ON` |
 | Static  | clang static analyzer (`scan-build`) | 🟠 Planned | — |
 | Static  | **cppcheck** (host C/C++) | ✅ Enabled | `-DMM_ENABLE_CPPCHECK=ON` |
-| Static  | include-what-you-use | 🟠 Planned | — |
+| Static  | **include-what-you-use** (host C/C++) | ✅ Enabled | `scripts/run_static_analysis.sh --tool iwyu` |
 | Hardening | **Runtime hardening** (host C/C++) | ✅ Enabled | `-DMM_ENABLE_HARDENING=ON` |
 | Coverage | llvm-cov / gcov | ✅ Enabled | [`scripts/coverage.sh`](../scripts/coverage.sh) |
 
@@ -466,11 +466,62 @@ cmake --preset release                           # hardening OFF
 cmake --build out/amd-default/build -DMM_ENABLE_HARDENING=OFF   # opt out explicitly
 ```
 
-## scan-build / IWYU (planned)
+## include-what-you-use (IWYU)
 
-The Clang static analyzer (`scan-build`) and include-what-you-use are planned
-under AIOSS-5499, with a suppressions file for `external/`. This section will
-document presets/scripts and triage workflow once they land.
+[include-what-you-use](https://include-what-you-use.org/) checks that every
+translation unit `#include`s exactly the headers it uses (no more, no less) and
+suggests forward declarations where a full definition is not needed. It is an
+**include-hygiene advisor**, not a bug-finder, so it is opt-in rather than part
+of the default `all` run.
+
+**Version coupling.** IWYU links against a specific Clang/libclang and misparses
+TUs compiled by a different Clang. The devcontainer therefore builds IWYU from
+the upstream `clang_22` branch against the same llvm-22 used elsewhere (the
+distro `iwyu` package is built against an older Clang and is *not* used). The
+build keeps the runtime `libLLVM.so.22.1` / `libclang-cpp.so.22.1` and purges
+the `-dev` packages afterwards (see [`.devcontainer/Dockerfile`](../.devcontainer/Dockerfile)).
+
+**Opt-in image build.** Building IWYU from source pulls ~1 GB of llvm-22 `-dev`
+packages and compiles the tool, so it is **off by default**. Enable it when
+(re)building the devcontainer image:
+
+```bash
+docker build --build-arg INSTALL_IWYU=true -f .devcontainer/Dockerfile .
+```
+
+If IWYU is not installed, `run_static_analysis.sh --tool iwyu` exits with a clear
+"not found on PATH" error.
+
+**Scope: first-party host C/C++ only.** Run it fork-only via the static-analysis
+script:
+
+```bash
+./scripts/run_static_analysis.sh --tool iwyu                      # fork-only, host C/C++
+./scripts/run_static_analysis.sh --tool iwyu --include-upstream   # whole first-party tree
+```
+
+The runner builds the file list from `compile_commands.json` and **skips the
+HIP `.cu` TUs**: without a HIP mapping file IWYU suggests private clang/HIP impl
+headers (`<__clang_hip_runtime_wrapper.h>`, `<hip/amd_detail/...>`) instead of
+`<hip/hip_runtime.h>`, which is worse than no advice. It also passes `-w` so the
+analysis build's narrowing warnings (`-Wshorten-64-to-32`, …) do not leak into
+the IWYU output. Vendored (`external/`, `_deps/`) and, in fork-only mode, the
+upstream-derived basenames are excluded the same way as for cppcheck/clang-tidy.
+
+IWYU only **reports**; it does not edit files. To apply a reviewed subset of its
+advice, feed its output through the bundled `fix_includes.py` (review the diff
+carefully — IWYU advice on a fork that carries vendored klib/ksw2 headers can be
+noisy):
+
+```bash
+./scripts/run_static_analysis.sh --tool iwyu 2>&1 | fix_includes.py --nosafe_headers
+```
+
+## scan-build (planned)
+
+The Clang static analyzer (`scan-build`) is planned under AIOSS-5499, with a
+suppressions file for `external/`. This section will document presets/scripts
+and triage workflow once it lands.
 
 ---
 

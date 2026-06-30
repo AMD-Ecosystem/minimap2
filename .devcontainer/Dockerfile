@@ -43,6 +43,35 @@ RUN apt-get update && \
     done && \
     rm -rf /var/lib/apt/lists/*
 
+# include-what-you-use (header-hygiene analyzer). IWYU is tightly coupled to the
+# exact Clang it links against, so the distro package (built against an older
+# clang) would misparse the clang-22-compiled TUs. Build the clang_22 branch
+# against the matching llvm-22. The binary links libLLVM.so.22.1 /
+# libclang-cpp.so.22.1 at runtime, so keep those runtime libs (installed first,
+# marked manual) and purge only the heavy -dev packages after the build to keep
+# the image lean. Used by scripts/run_static_analysis.sh --tool iwyu.
+#
+# This is a heavy from-source build (pulls ~1 GB of llvm-22 -dev packages and
+# compiles IWYU), so it is OPT-IN: enable with `--build-arg INSTALL_IWYU=true`.
+# Off by default to keep the normal image build fast.
+ARG INSTALL_IWYU=false
+RUN if [ "${INSTALL_IWYU}" = "true" ]; then \
+    apt-get update && \
+    apt-get install -y --no-install-recommends libllvm22 libclang-cpp22 && \
+    apt-get install -y --no-install-recommends \
+        llvm-22-dev libclang-22-dev libclang-cpp22-dev clang-tools-22 && \
+    git clone --depth 1 --branch clang_22 \
+        https://github.com/include-what-you-use/include-what-you-use.git /tmp/iwyu && \
+    cmake -S /tmp/iwyu -B /tmp/iwyu/build -G Ninja \
+        -DCMAKE_PREFIX_PATH=/usr/lib/llvm-22 \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/usr/local && \
+    cmake --build /tmp/iwyu/build --target install -j"$(nproc)" && \
+    apt-get purge -y llvm-22-dev libclang-22-dev libclang-cpp22-dev clang-tools-22 && \
+    apt-get autoremove -y && \
+    rm -rf /tmp/iwyu /var/lib/apt/lists/*; \
+    fi
+
 # Install k8 JavaScript shell (required for paftools.js and mmphase.js)
 RUN curl -L https://github.com/attractivechaos/k8/releases/download/v1.2/k8-1.2.tar.bz2 | tar -jxf - \
     && cp k8-1.2/k8-x86_64-Linux /usr/local/bin/k8 \
