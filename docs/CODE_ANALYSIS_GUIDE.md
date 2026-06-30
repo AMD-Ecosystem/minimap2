@@ -19,7 +19,7 @@ documented here too and this guide will grow as they are enabled (tracked under
 | Dynamic | GPU memory checking (rocprof / compute-sanitizer-equivalent) | 🟠 Planned | — |
 | Static  | **clang-tidy** (C/C++/HIP) | ✅ Enabled | `-DMM_ENABLE_CLANG_TIDY=ON` |
 | Static  | **Compiler warnings** (narrowing/overflow) | ✅ Enabled | `-DMM_ENABLE_WARNINGS=ON` |
-| Static  | clang static analyzer (`scan-build`) | 🟠 Planned | — |
+| Static  | clang static analyzer (`scan-build`) | ✅ Enabled | `scripts/run_static_analysis.sh --tool scan-build` |
 | Static  | **cppcheck** (host C/C++) | ✅ Enabled | `-DMM_ENABLE_CPPCHECK=ON` |
 | Static  | **include-what-you-use** (host C/C++) | ✅ Enabled | `scripts/run_static_analysis.sh --tool iwyu` |
 | Hardening | **Runtime hardening** (host C/C++) | ✅ Enabled | `-DMM_ENABLE_HARDENING=ON` |
@@ -517,11 +517,39 @@ noisy):
 ./scripts/run_static_analysis.sh --tool iwyu 2>&1 | fix_includes.py --nosafe_headers
 ```
 
-## scan-build (planned)
+## scan-build (Clang static analyzer)
 
-The Clang static analyzer (`scan-build`) is planned under AIOSS-5499, with a
-suppressions file for `external/`. This section will document presets/scripts
-and triage workflow once it lands.
+The Clang static analyzer is a **path-sensitive** engine (it walks feasible
+execution paths to find null derefs, leaks, use-after-free, uninitialised reads,
+bad API use, …). Its checks are the `clang-analyzer-*` family, which **already
+run inline** through the `.clang-tidy` allow-list — so the analyzer's findings
+are covered by `--tool clang-tidy`. `scan-build` adds, on top of that, a browsable
+**HTML report** and a few **opt-in alpha/security checkers** not enabled by
+clang-tidy.
+
+**Scope: host C/C++ only.** Run it fork-only via the static-analysis script:
+
+```bash
+./scripts/run_static_analysis.sh --tool scan-build                      # fork-only
+./scripts/run_static_analysis.sh --tool scan-build --include-upstream   # whole tree
+```
+
+The runner builds a pure-host-C/C++ compile DB from `compile_commands.json` —
+dropping vendored trees, the `.cu` files, and the **HIP-language `.cpp`** TUs
+(the analyzer is host clang and cannot consume `hipcc`/`--offload-arch`
+commands), plus the upstream-derived basenames in fork-only mode. It runs
+`analyze-build` (the `compile_commands.json`-driven driver from
+`clang-tools-22`, version-matched to clang-22) with the on-by-default checkers
+plus a curated set (`optin.portability.UnixAPI`, `alpha.security.ArrayBoundV2`,
+`alpha.unix.cstring.OutOfBounds`, `alpha.core.CastSize`). When there are
+findings, an HTML report is written under `<build-dir>/scan-build-report/`
+(browse with `scan-view <subdir>`); when there are none the empty report dir is
+removed.
+
+As of this writing the host C/C++ tree is **clean** under both the default and
+the curated checker sets (a null-deref positive-control confirms the analyzer is
+engaging). Cross-translation-unit (CTU) analysis and a tuned suppressions
+workflow may be added later under AIOSS-5499.
 
 ---
 

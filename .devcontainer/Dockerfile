@@ -14,7 +14,9 @@ ARG DEBIAN_FRONTEND=noninteractive
 # (picked up automatically by scripts/coverage.sh). clang-tidy-22 (also from
 # llvm-22) is version-matched to the ROCm AMD clang, so it can parse HIP device
 # (.cu) translation units for the -DMM_ENABLE_CLANG_TIDY build (the stock
-# clang-tidy v14 cannot reliably parse the gfx942 HIP TUs).
+# clang-tidy v14 cannot reliably parse the gfx942 HIP TUs). clang-tools-22
+# provides the version-matched scan-build/analyze-build driver for the Clang
+# static analyzer (scripts/run_static_analysis.sh --tool scan-build).
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         software-properties-common lsb-release gnupg wget ca-certificates && \
@@ -33,7 +35,7 @@ RUN apt-get update && \
         openssh-client sudo \
         zlib1g-dev \
         clang llvm clang-format clang-tidy clang-tools \
-        llvm-22 clang-tidy-22 \
+        llvm-22 clang-tidy-22 clang-tools-22 \
         cppcheck \
         gcovr samtools && \
     for pkg in libclang-rt-dev libclang-rt-22-dev; do \
@@ -59,7 +61,7 @@ RUN if [ "${INSTALL_IWYU}" = "true" ]; then \
     apt-get update && \
     apt-get install -y --no-install-recommends libllvm22 libclang-cpp22 && \
     apt-get install -y --no-install-recommends \
-        llvm-22-dev libclang-22-dev libclang-cpp22-dev clang-tools-22 && \
+        llvm-22-dev libclang-22-dev libclang-cpp22-dev && \
     git clone --depth 1 --branch clang_22 \
         https://github.com/include-what-you-use/include-what-you-use.git /tmp/iwyu && \
     cmake -S /tmp/iwyu -B /tmp/iwyu/build -G Ninja \
@@ -67,7 +69,7 @@ RUN if [ "${INSTALL_IWYU}" = "true" ]; then \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_INSTALL_PREFIX=/usr/local && \
     cmake --build /tmp/iwyu/build --target install -j"$(nproc)" && \
-    apt-get purge -y llvm-22-dev libclang-22-dev libclang-cpp22-dev clang-tools-22 && \
+    apt-get purge -y llvm-22-dev libclang-22-dev libclang-cpp22-dev && \
     apt-get autoremove -y && \
     rm -rf /tmp/iwyu /var/lib/apt/lists/*; \
     fi

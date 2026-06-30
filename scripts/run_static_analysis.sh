@@ -22,22 +22,27 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-# Run the standalone static analyzers (clang-tidy, cppcheck and/or IWYU) over
-# the exported compile database, with the FORK-ONLY upstream exclusion applied
-# here in the script (the repo-root .clang-tidy intentionally does NOT exclude
-# upstream code by default). External/FetchContent code is always excluded.
+# Run the standalone static analyzers (clang-tidy, cppcheck, IWYU and/or
+# scan-build) over the exported compile database, with the FORK-ONLY upstream
+# exclusion applied here in the script (the repo-root .clang-tidy intentionally
+# does NOT exclude upstream code by default). External/FetchContent code is
+# always excluded.
 #
 # clang-tidy covers host C/C++ AND the HIP .cu kernels; cppcheck and
 # include-what-you-use are host C/C++ only (cppcheck does not parse HIP; IWYU
 # needs a HIP mapping file to avoid suggesting private impl headers, so the .cu
-# TUs are skipped there too). 'all' runs the bug-finders (clang-tidy +
-# cppcheck); IWYU is an include-hygiene advisor and is opt-in via --tool iwyu.
+# TUs are skipped there too). scan-build runs the Clang static analyzer over the
+# host C/C++ TUs and writes an HTML report (its clang-analyzer-* checks also run
+# inline via clang-tidy, so it mainly adds the report + curated alpha checkers).
+# 'all' runs the bug-finders (clang-tidy + cppcheck); IWYU and scan-build are
+# opt-in via --tool.
 #
 # Usage: ./scripts/run_static_analysis.sh [OPTIONS]
 #
 # Options:
-#   --tool {clang-tidy|cppcheck|iwyu|all}  Analyzer(s) to run (default: all =
-#                                     clang-tidy + cppcheck; iwyu is opt-in)
+#   --tool {clang-tidy|cppcheck|iwyu|scan-build|all}  Analyzer(s) to run
+#                                     (default: all = clang-tidy + cppcheck;
+#                                     iwyu and scan-build are opt-in)
 #   --build-dir DIR                   Build dir with compile_commands.json
 #                                     (default: autodetect under out/*/build)
 #   --include-upstream                Do NOT exclude upstream-derived sources;
@@ -48,8 +53,9 @@
 #   -h, --help                        Show this help
 #
 # Prerequisites: clang-tidy-22 + run-clang-tidy-22 (apt.llvm.org llvm-22),
-# cppcheck, and (for --tool iwyu) include-what-you-use + iwyu_tool.py built
-# against the matching clang-22. A configured build dir, e.g.:
+# cppcheck, clang-tools-22 (scan-build/analyze-build), and (for --tool iwyu)
+# include-what-you-use + iwyu_tool.py built against the matching clang-22. A
+# configured build dir, e.g.:
 #   cmake --preset amd-default
 #
 # Scope: runs over the first-party tree (minimap2/, cli/, tests/, tools/),
@@ -85,14 +91,14 @@ while [[ $# -gt 0 ]]; do
 		--include-upstream) INCLUDE_UPSTREAM=1; shift ;;
 		--checks) CHECKS="$2"; shift 2 ;;
 		-j) JOBS="$2"; shift 2 ;;
-		-h|--help) sed -n '25,53p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+		-h|--help) sed -n '25,59p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 		*) echo "Unknown option: $1" >&2; exit 2 ;;
 	esac
 done
 
 case "$TOOL" in
-	clang-tidy|cppcheck|iwyu|all) ;;
-	*) echo "Invalid --tool '$TOOL' (expected clang-tidy|cppcheck|iwyu|all)" >&2; exit 2 ;;
+	clang-tidy|cppcheck|iwyu|scan-build|all) ;;
+	*) echo "Invalid --tool '$TOOL' (expected clang-tidy|cppcheck|iwyu|scan-build|all)" >&2; exit 2 ;;
 esac
 
 # --- locate the compile database ----------------------------------------------
@@ -221,6 +227,64 @@ PY
 	"$tool" -p "$BUILD_DIR" -j "$JOBS" $files -- -w
 }
 
+# --- scan-build (Clang static analyzer) ---------------------------------------
+
+run_scan_build() {
+	local ab
+	for cand in /usr/lib/llvm-22/bin/analyze-build analyze-build-22 analyze-build; do
+		if command -v "$cand" >/dev/null 2>&1 || [[ -x "$cand" ]]; then ab="$cand"; break; fi
+	done
+	if [[ -z "${ab:-}" ]]; then
+		echo "error: analyze-build not found (install clang-tools-22)" >&2
+		return 1
+	fi
+	local analyzer; analyzer="$(command -v clang-22 || command -v clang)"
+	echo "==> scan-build / Clang static analyzer (host C/C++ only; HIP TUs excluded)"
+	echo "    note: the clang-analyzer-* checks also run inline via clang-tidy; this"
+	echo "    adds the HTML report plus a curated alpha/security checker set."
+	# Build a pure-host-C/C++ compile DB: drop vendored, .cu, and HIP-language TUs
+	# (the analyzer is host-clang and cannot consume hipcc/offload commands), and
+	# in fork-only mode the upstream-derived basenames.
+	local cdb; cdb="$(mktemp --suffix=.json)"
+	python3 - "$BUILD_DIR/compile_commands.json" "$INCLUDE_UPSTREAM" "$UPSTREAM_SOURCES" "$cdb" <<'PY'
+import json, sys, os
+src, inc_up, up, out = sys.argv[1], sys.argv[2] == "1", sys.argv[3], sys.argv[4]
+upset = set(up.split('|'))
+keep = []
+for e in json.load(open(src)):
+    f = e['file']
+    cmd = e.get('command', '') + ' '.join(e.get('arguments', []))
+    if '/external/' in f or '/_deps/' in f:
+        continue
+    if f.endswith('.cu'):
+        continue
+    if 'offload-arch' in cmd or 'hipcc' in cmd or '-x hip' in cmd:  # HIP-language TUs
+        continue
+    base = os.path.basename(f).rsplit('.', 1)[0]
+    if not inc_up and base in upset:
+        continue
+    keep.append(e)
+json.dump(keep, open(out, 'w'))
+print(f"    host C/C++ TUs analyzed: {len(keep)}")
+PY
+	local outdir="${SB_OUTPUT:-$BUILD_DIR/scan-build-report}"
+	rm -rf "$outdir"; mkdir -p "$outdir"
+	# Curated checkers beyond the on-by-default set (validated clean on this tree).
+	"$ab" --cdb "$cdb" --output "$outdir" --use-analyzer "$analyzer" \
+		--enable-checker optin.portability.UnixAPI \
+		--enable-checker alpha.security.ArrayBoundV2 \
+		--enable-checker alpha.unix.cstring.OutOfBounds \
+		--enable-checker alpha.core.CastSize || true
+	local n; n="$(find "$outdir" -name 'report-*.html' 2>/dev/null | wc -l)"
+	if [[ "$n" -eq 0 ]]; then
+		echo "    no analyzer findings."
+		rm -rf "$outdir"
+	else
+		echo "    $n finding(s); open the report under $outdir (run scan-view <subdir>)."
+	fi
+	rm -f "$cdb"
+}
+
 if [[ "$TOOL" == "clang-tidy" || "$TOOL" == "all" ]]; then
 	run_clang_tidy || STATUS=1
 fi
@@ -229,6 +293,9 @@ if [[ "$TOOL" == "cppcheck" || "$TOOL" == "all" ]]; then
 fi
 if [[ "$TOOL" == "iwyu" ]]; then
 	run_iwyu || STATUS=1
+fi
+if [[ "$TOOL" == "scan-build" ]]; then
+	run_scan_build || STATUS=1
 fi
 
 exit "$STATUS"
