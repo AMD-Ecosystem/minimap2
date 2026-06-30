@@ -25,7 +25,8 @@
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
         "BUILD_TESTING": "ON",
         "BUILD_EXTRA": "ON",
-        "GPU": "AMD"
+        "GPU": "AMD",
+        "MM_ENABLE_HARDENING": "ON"
       }
     },
     {

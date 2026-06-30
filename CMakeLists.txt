@@ -45,6 +45,7 @@ set_property(CACHE GPU_ASAN PROPERTY STRINGS AUTO ON OFF)
 option(ENABLE_TSAN "Enable ThreadSanitizer" OFF)
 option(ENABLE_UBSAN "Enable UndefinedBehaviorSanitizer (host code)" OFF)
 option(MM_ENABLE_WARNINGS "Enable an extended compiler warning set (narrowing/overflow checks)" OFF)
+option(MM_ENABLE_HARDENING "Enable runtime hardening (FORTIFY_SOURCE, stack protector, CF protection) on host C/C++ code" OFF)
 option(ENABLE_PROFILING "Enable profiling instrumentation (ITT/NVTX/ROCTX)" OFF)
 option(ENABLE_TRACE "Enable trace logging with timing" OFF)
 option(MM_ENABLE_CLANG_TIDY "Run clang-tidy on first-party C++/HIP sources during the build (requires clang-tidy on PATH)" OFF)
@@ -390,6 +391,40 @@ if(MM_ENABLE_WARNINGS)
         add_compile_options(-Wshorten-64-to-32 -Wimplicit-int-conversion -Wfloat-conversion)
     endif()
     message(STATUS "Extended compiler warnings enabled")
+endif()
+
+# Runtime hardening (opt-in). A cheap "checked" build that complements the
+# sanitizers and can run in far more configs: _FORTIFY_SOURCE adds libc
+# overflow checks (high value for the C code; needs optimization, so skipped in
+# Debug), _GLIBCXX_ASSERTIONS bounds-checks std containers in the C++/GPU-host
+# code, plus standard stack/control-flow exploit mitigations. Applied to host
+# C/C++ only -- on the amdgcn (HIP) device pass these host/glibc/libstdc++
+# mitigations are inert and -fcf-protection is a hard error, so the device pass
+# is excluded the same way the UBSan block scopes its flags. Kept ON for the
+# everyday amd-default preset and OFF for release/profile presets where the
+# small runtime cost matters.
+if(MM_ENABLE_HARDENING)
+    include(CheckCXXCompilerFlag)
+    set(_mm_harden -fstack-protector-strong -D_GLIBCXX_ASSERTIONS)
+    if(NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+        list(APPEND _mm_harden -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3)
+    endif()
+    foreach(_mm_harden_flag -fstack-clash-protection -fcf-protection)
+        string(MAKE_C_IDENTIFIER "MM_HAS_${_mm_harden_flag}" _mm_harden_var)
+        check_cxx_compiler_flag("${_mm_harden_flag}" ${_mm_harden_var})
+        if(${_mm_harden_var})
+            list(APPEND _mm_harden ${_mm_harden_flag})
+        endif()
+    endforeach()
+    foreach(_mm_harden_opt IN LISTS _mm_harden)
+        # Host C/C++ TUs get the flags directly; HIP TUs (incl. the GPU-host .cpp)
+        # get them on the host sub-compilation only via -Xarch_host, mirroring the
+        # UBSan scoping above, so the amdgcn device pass is untouched.
+        add_compile_options($<$<NOT:$<COMPILE_LANGUAGE:HIP>>:${_mm_harden_opt}>)
+        add_compile_options("$<$<COMPILE_LANGUAGE:HIP>:SHELL:-Xarch_host ${_mm_harden_opt}>")
+    endforeach()
+    add_link_options(-fstack-protector-strong)
+    message(STATUS "Hardening enabled (host C/C++): ${_mm_harden}")
 endif()
 
 # Find required packages

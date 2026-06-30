@@ -22,6 +22,7 @@ documented here too and this guide will grow as they are enabled (tracked under
 | Static  | clang static analyzer (`scan-build`) | 🟠 Planned | — |
 | Static  | **cppcheck** (host C/C++) | ✅ Enabled | `-DMM_ENABLE_CPPCHECK=ON` |
 | Static  | include-what-you-use | 🟠 Planned | — |
+| Hardening | **Runtime hardening** (host C/C++) | ✅ Enabled | `-DMM_ENABLE_HARDENING=ON` |
 | Coverage | llvm-cov / gcov | ✅ Enabled | [`scripts/coverage.sh`](../scripts/coverage.sh) |
 
 General rule: **build sanitizers at `-O0`** (the presets do). Optimization can
@@ -422,6 +423,49 @@ diagnostics (dropping the vendored `external/` + `_deps/` paths); the second
 `grep` drops the original minimap2-derived `.c` sources. (Run `set +H` first if
 your shell does history expansion on the `!`.)
 
+## Runtime hardening (`-DMM_ENABLE_HARDENING=ON`)
+
+Hardening turns on the standard GCC/Clang exploit-mitigation set so that
+out-of-bounds writes, stack smashes, and integer/buffer mistakes fault loudly
+instead of corrupting memory silently. It is **on by default for the
+`amd-default` preset** (the everyday dev/CI build) and **off for the release and
+profiling presets**, where the small runtime cost is not wanted — they inherit
+the `default` configure preset, which leaves the option `OFF`.
+
+Flags applied (host C/C++ only):
+
+| Flag | Protects against |
+|------|------------------|
+| `-fstack-protector-strong` | stack-buffer overflows (canary) |
+| `-D_FORTIFY_SOURCE=3` | overflows in `mem*`/`str*`/`sprintf` (skipped in `Debug` — it needs optimization) |
+| `-D_GLIBCXX_ASSERTIONS` | libstdc++ container/iterator precondition checks |
+| `-fstack-clash-protection` | large-allocation stack/heap clash |
+| `-fcf-protection` | ROP/JOP via forward/backward-edge CFI |
+
+The last two are added only if `check_cxx_compiler_flag` confirms the toolchain
+accepts them. `-fstack-protector-strong` is also passed to the linker.
+
+**Host-only by design — the amdgcn device pass is excluded.** Every flag above is
+a CPU/glibc/libstdc++ runtime mitigation with no GPU counterpart, and one of them
+(`-fcf-protection`) is a hard error on the device target
+(`option 'cf-protection=return' cannot be specified on this target`). Verified
+against hipcc 7.2 / gfx942: the other four compile but are inert (e.g. no
+`__stack_chk` guard is emitted into the device ISA). So, mirroring the UBSan
+scoping, the build hands the flags to:
+
+- **pure C/C++ TUs** directly — `$<$<NOT:$<COMPILE_LANGUAGE:HIP>>:flag>`;
+- **HIP TUs** (incl. the GPU-host `.cpp`) only on their host sub-compilation —
+  `-Xarch_host flag` — leaving the device pass untouched.
+
+GPU **device**-code safety is covered separately by the device AddressSanitizer
+(`asan-gpu` preset) and by clang-tidy on the `.cu` files.
+
+```bash
+cmake --preset amd-default                       # hardening ON (see "Hardening enabled" STATUS line)
+cmake --preset release                           # hardening OFF
+cmake --build out/amd-default/build -DMM_ENABLE_HARDENING=OFF   # opt out explicitly
+```
+
 ## scan-build / IWYU (planned)
 
 The Clang static analyzer (`scan-build`) and include-what-you-use are planned
@@ -440,5 +484,5 @@ GPU host-side code; `--compiler gcc` is CPU-only).
 
 - [`scripts/run_gpu_asan.sh`](../scripts/run_gpu_asan.sh) — the device-ASan runner
 - [`tsan.supp`](../tsan.supp) — ThreadSanitizer suppressions (benign klib race + uninstrumented ROCm runtime)
-- [`CMakeLists.txt`](../CMakeLists.txt) — the `ENABLE_ASAN` / `GPU_ASAN` / `ENABLE_UBSAN` / `ENABLE_TSAN` / `MM_ENABLE_CLANG_TIDY` logic
+- [`CMakeLists.txt`](../CMakeLists.txt) — the `ENABLE_ASAN` / `GPU_ASAN` / `ENABLE_UBSAN` / `ENABLE_TSAN` / `MM_ENABLE_CLANG_TIDY` / `MM_ENABLE_HARDENING` logic
 - ROCm [Using the AddressSanitizer on a GPU](https://rocm.docs.amd.com/projects/llvm-project/en/latest/conceptual/using-gpu-sanitizer.html)
