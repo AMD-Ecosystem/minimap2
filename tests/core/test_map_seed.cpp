@@ -174,6 +174,7 @@ TEST_F(MapSeedBehavioralTest, SeedDeterminismAndSubsequence)
 		mm_map_seed(mi, &opt, &read1, &tbuf->timers.seed, km1, NULL);
 
 		std::vector<std::pair<uint64_t, uint64_t>> anchors1;
+		anchors1.reserve(read1.n);
 		for (int64_t i = 0; i < read1.n; i++) {
 			anchors1.push_back({read1.a[i].x, read1.a[i].y});
 		}

@@ -30,6 +30,7 @@
 extern "C" {
 #endif
 
+// NOLINTNEXTLINE(performance-enum-size): C-included header; explicit underlying type is C23
 typedef enum mm_dump_format_e {
 	MM_DUMP_NONE = 0,
 	MM_DUMP_JSON = 1,

@@ -252,7 +252,7 @@ int main(int argc, char* argv[])
 	int opt_zdrop = -1, opt_zdrop_inv = -1;
 	int opt_min_dp_max = -1;
 
-	while ((c = getopt_long(argc, argv, "x:k:w:c:o:A:B:O:E:z:s:Vh", long_options, &option_index)) != -1) {
+	while ((c = getopt_long(argc, argv, "x:k:w:c:o:A:B:O:E:z:s:Vh", long_options, &option_index)) != -1) { // NOLINT(concurrency-mt-unsafe): CLI option parsing is single-threaded
 #ifdef MM_ENABLE_HIP
 		if (c == 0) {
 			use_gpu = true;

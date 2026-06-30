@@ -436,7 +436,7 @@ std::vector<std::string> findAllTestDataJsonFiles(const std::string& test_suite_
 	}
 
 	struct dirent* entry;
-	while ((entry = readdir(dir)) != nullptr) {
+	while ((entry = readdir(dir)) != nullptr) { // NOLINT(concurrency-mt-unsafe): single-threaded test setup
 		std::string subdir_name = entry->d_name;
 
 		// Skip . and ..
@@ -445,7 +445,7 @@ std::vector<std::string> findAllTestDataJsonFiles(const std::string& test_suite_
 		}
 
 		// Check if this is a directory
-		std::string subdir_path = test_suite_dir + "/" + subdir_name;
+		std::string subdir_path = test_suite_dir + "/" + subdir_name; // NOLINT(performance-inefficient-string-concatenation): test path build
 		if (!isDirectory(subdir_path)) {
 			continue;
 		}
@@ -463,10 +463,10 @@ std::vector<std::string> findAllTestDataJsonFiles(const std::string& test_suite_
 		}
 
 		struct dirent* json_entry;
-		while ((json_entry = readdir(expected_dirp)) != nullptr) {
+		while ((json_entry = readdir(expected_dirp)) != nullptr) { // NOLINT(concurrency-mt-unsafe): single-threaded test setup
 			std::string filename = json_entry->d_name;
 			if (hasJsonExtension(filename)) {
-				std::string filepath = expected_dir + "/" + filename;
+				std::string filepath = expected_dir + "/" + filename; // NOLINT(performance-inefficient-string-concatenation): test path build
 				if (isRegularFile(filepath)) {
 					result.push_back(filepath);
 				}
@@ -638,7 +638,7 @@ std::vector<RuntimeTestData> loadTestDataFromJsonInternal(const std::string& jso
 			} else {
 				// Multi-query: append query name/index to dataset name
 				if (!qname.empty()) {
-					data.name = base_name + "_" + qname;
+					data.name = base_name + "_" + qname; // NOLINT(performance-inefficient-string-concatenation): test name build
 					data.query_name = qname;
 				} else {
 					data.name = base_name + "_q" + std::to_string(qi);
@@ -721,10 +721,10 @@ std::vector<RuntimeTestData> loadAllTestDataFromDirectory(const std::string& dir
 
 	std::vector<std::string> json_files;
 	struct dirent* entry;
-	while ((entry = readdir(dir)) != nullptr) {
+	while ((entry = readdir(dir)) != nullptr) { // NOLINT(concurrency-mt-unsafe): single-threaded test setup
 		std::string filename = entry->d_name;
 		if (hasJsonExtension(filename)) {
-			std::string filepath = dirpath + "/" + filename;
+			std::string filepath = dirpath + "/" + filename; // NOLINT(performance-inefficient-string-concatenation): test path build
 			if (isRegularFile(filepath)) {
 				json_files.push_back(filepath);
 			}
@@ -735,6 +735,7 @@ std::vector<RuntimeTestData> loadAllTestDataFromDirectory(const std::string& dir
 	// Sort for consistent ordering
 	std::sort(json_files.begin(), json_files.end());
 
+	result.reserve(json_files.size());
 	for (const auto& filepath : json_files) {
 		result.push_back(loadTestDataFromJson(filepath));
 	}
@@ -744,7 +745,7 @@ std::vector<RuntimeTestData> loadAllTestDataFromDirectory(const std::string& dir
 
 std::string getTestDataDirectory()
 {
-	const char* env_dir = std::getenv("TEST_DATA_DIR");
+	const char* env_dir = std::getenv("TEST_DATA_DIR"); // NOLINT(concurrency-mt-unsafe): single-threaded test setup
 	if (env_dir) {
 		return env_dir;
 	}

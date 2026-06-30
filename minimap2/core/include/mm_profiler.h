@@ -97,6 +97,7 @@ extern "C" {
  * Color definitions (single source of truth)
  * ============================================================================ */
 
+// NOLINTNEXTLINE(performance-enum-size): C-included header; explicit underlying type is C23
 typedef enum {
 	MM_PROFILE_COLOR_RED = 0,
 	MM_PROFILE_COLOR_GREEN = 1,

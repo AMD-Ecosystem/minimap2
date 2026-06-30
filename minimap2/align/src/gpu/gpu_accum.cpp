@@ -960,6 +960,7 @@ void mm_region_gap_fill(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
 				mm_align_pair(km, opt, qe - qs, qseq, re - rs, st->tseq, st->junc, st->mat, bw1, -1, opt->zdrop, st->extra_flag | KSW_EZ_APPROX_MAX, ez, core_ctx, NULL);
 			}
 
+			// NOLINTNEXTLINE(bugprone-assignment-in-if-condition): intentional, matches the CPU align z-drop idiom in align.c
 			if ((zdrop_code = mm_test_zdrop(km, opt, qseq, st->tseq, ez->n_cigar, ez->cigar, st->mat)) != 0) {
 				mm_align_pair(km, opt, qe - qs, qseq, re - rs, st->tseq, st->junc, st->mat, bw1, -1, zdrop_code == 2 ? opt->zdrop_inv : opt->zdrop, st->extra_flag, ez, core_ctx, NULL);
 			}

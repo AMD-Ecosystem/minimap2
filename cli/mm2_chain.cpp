@@ -200,7 +200,7 @@ int main(int argc, char* argv[])
 
 	int c;
 	int option_index = 0;
-	while ((c = getopt_long(argc, argv, "x:k:w:g:G:b:B:n:c:rs:o:Vh", long_options, &option_index)) != -1) {
+	while ((c = getopt_long(argc, argv, "x:k:w:g:G:b:B:n:c:rs:o:Vh", long_options, &option_index)) != -1) { // NOLINT(concurrency-mt-unsafe): CLI option parsing is single-threaded
 		if (c == 'x') {
 			preset = optarg;
 			continue;

@@ -63,7 +63,7 @@ int mm_dump_write_json_file(const std::string& filepath, cJSON* json)
 	}
 	if (fputs(json_str, fp) == EOF) {
 		mm_log_warn("Failed to write JSON to file: {}", filepath.c_str());
-		fclose(fp);
+		(void)fclose(fp); // already failing; close result is irrelevant
 		free(json_str);
 		return -1;
 	}
