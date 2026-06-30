@@ -344,14 +344,14 @@ void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu
 extern "C" {
 #endif // __cplusplus
 
-gpu_stream_config_t parse_gpu_config(const char* gpu_config_file)
+gpu_stream_config_t parse_gpu_config(const char* gpu_config_file, int* err)
 {
 	if (gpu_config_file == NULL || gpu_config_file[0] == '\0') {
 		gpu_stream_config_t empty;
 		memset(&empty, 0, sizeof(empty));
 		return empty;
 	}
-	return plmem_parse_stream_config(gpu_config_file);
+	return plmem_parse_stream_config(gpu_config_file, err);
 }
 
 /* Heap allocator for gpu_chain_ctx_t. Implemented here because C callers

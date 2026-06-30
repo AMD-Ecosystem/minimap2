@@ -1294,7 +1294,7 @@ bool plscore_async_short_mid_forward_dp(const gpu_chain_ctx_t* ctx, deviceMemPtr
 		mm_log_error("Unsupported warpsize: {}. mm2-gb only supports device "
 			     "with a warpsize of 32 / 64. ",
 		    ctx->score_config.short_blockdim);
-		exit(1);
+		return false;
 	}
 	if (!HIP_OK(hipGetLastError()))
 		return false;
@@ -1321,7 +1321,7 @@ bool plscore_async_short_mid_forward_dp(const gpu_chain_ctx_t* ctx, deviceMemPtr
 			     "blockdim of 128/256/512/1024 for mid kernel \n\n"
 			     "Please adjust score_kernel:mid_blockdim in gpu config file. ",
 		    ctx->score_config.mid_blockdim);
-		exit(1);
+		return false;
 	}
 	if (!HIP_OK(hipGetLastError()))
 		return false;
@@ -1392,7 +1392,7 @@ bool plscore_async_long_forward_dp(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev
 	} else {
 		mm_log_error("Unsupported MaxThreadsPerBlock: {}. mm2-gb only supports a blockdim of 1024 for long kernel ",
 		    ctx->score_config.long_blockdim);
-		exit(1);
+		return false;
 	}
 
 	if (!HIP_OK(hipGetLastError()))

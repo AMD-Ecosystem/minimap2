@@ -822,6 +822,11 @@ int main(int argc, char* argv[])
 	}
 #endif
 	mm_mapctx_t* mapctx = mm_mapctx_create(logger, &opt, n_threads);
+	if (mapctx == NULL) {
+		mm_log("[ERROR]\033[1;31m failed to create mapping context\033[0m");
+		mm_idx_reader_close(idx_rdr);
+		return 1;
+	}
 
 	{
 		const char* env_dir = getenv("MM2_EXTRA_OUT_DIR");

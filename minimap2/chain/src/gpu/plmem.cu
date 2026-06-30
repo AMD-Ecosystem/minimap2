@@ -40,19 +40,9 @@
 // Uses formula: ceil(a/b) = 1 + (a-1)/b to avoid overflow
 inline int ceil_div(int numerator, int denominator)
 {
-	// Check for division by zero
-	if (denominator == 0) {
-		mm_log_error("ceil_div: division by zero (denominator=0)");
-		exit(1);
-	}
-
-	// Handle negative values
-	if (numerator <= 0 || denominator < 0) {
-		mm_log_error("ceil_div: expected positive values, got numerator={}, denominator={}",
-		    numerator, denominator);
-		exit(1);
-	}
-
+	// Callers guarantee positive operands: the config divisors (blockdim,
+	// anchor_per_block) are validated in plmem_apply_stream_config and the
+	// per-read anchor counts are > 0 by construction (n <= 0 reads are skipped).
 	return 1 + (numerator - 1) / denominator;
 }
 
@@ -604,7 +594,7 @@ cJSON* plmem_parse_gpu_config(const char filename[])
 
 	if (!buffer) {
 		mm_log_error("fail to open gpu config file {}", filename);
-		exit(1);
+		return NULL;
 	}
 
 	cJSON* json = cJSON_Parse(buffer);
@@ -613,20 +603,12 @@ cJSON* plmem_parse_gpu_config(const char filename[])
 		if (error_ptr != NULL) {
 			mm_log_error("cJSON error before {}", error_ptr);
 		}
-		exit(1);
+		free(buffer);
+		return NULL;
 	}
+	free(buffer);
 
 	return json;
-}
-
-int get_json_int(cJSON* json, const char name[])
-{
-	cJSON* elt = cJSON_GetObjectItem(json, name);
-	if (!cJSON_IsNumber(elt)) {
-		mm_log_error("cJSON error failed to get field {}", name);
-		exit(1);
-	}
-	return elt->valueint;
 }
 
 // Return the integer value of a JSON field, or fallback if absent/not a number.
@@ -639,8 +621,9 @@ static int get_json_int_opt(cJSON* json, const char name[], int fallback)
 }
 
 // plmem_config_stream: caller passes ctx so we read max_range_grid bounds from
-// the cached device_prop instead of querying again.
-void plmem_config_stream(const gpu_chain_ctx_t* ctx,
+// the cached device_prop instead of querying again. Returns false on a config
+// error (required grid exceeds the device limit).
+bool plmem_config_stream(const gpu_chain_ctx_t* ctx,
     size_t* max_range_grid_, size_t* max_num_cut_,
     size_t max_total_n, size_t max_read, [[maybe_unused]] size_t min_n)
 {
@@ -652,9 +635,11 @@ void plmem_config_stream(const gpu_chain_ctx_t* ctx,
 	*max_num_cut_ = max_num_cut;
 
 	if (*max_range_grid_ > (size_t)ctx->device_list[0]->prop.maxGridSize[0]) {
-		mm_log_error("Invalid memory config");
-		exit(1);
+		mm_log_error("[gpu config] required range grid ({}) exceeds device maxGridSize ({})",
+		    *max_range_grid_, (size_t)ctx->device_list[0]->prop.maxGridSize[0]);
+		return false;
 	}
+	return true;
 }
 
 // plmem_initialize / plmem_config_kernels / plmem_config_batch have been
@@ -723,12 +708,16 @@ gpu_stream_config_t plmem_config_defaults(const cudaDeviceProp* prop)
 // Parse a GPU config JSON file into a gpu_stream_config_t struct.
 // Starts from hardware-derived defaults, then overrides with any fields
 // present in the JSON.
-gpu_stream_config_t plmem_parse_stream_config(const char* gpu_config_file)
+gpu_stream_config_t plmem_parse_stream_config(const char* gpu_config_file, int* err)
 {
 	gpu_stream_config_t config;
 	memset(&config, 0, sizeof(config));
 
 	cJSON* json = plmem_parse_gpu_config(gpu_config_file);
+	if (!json) {
+		if (err) *err = 1;
+		return config;
+	}
 
 	// batch config — 0 means "auto-detect from VRAM"
 	config.min_n = get_json_int_opt(json, "min_n", 0);
@@ -767,8 +756,9 @@ gpu_stream_config_t plmem_parse_stream_config(const char* gpu_config_file)
 	return config;
 }
 
-// Apply a gpu_stream_config_t to the per-ctx kernel config fields.
-static void plmem_apply_stream_config(gpu_chain_ctx_t* ctx, const cudaDeviceProp* prop, const gpu_stream_config_t* config)
+// Apply a gpu_stream_config_t to the per-ctx kernel config fields. Returns false
+// on an invalid config value.
+static bool plmem_apply_stream_config(gpu_chain_ctx_t* ctx, const cudaDeviceProp* prop, const gpu_stream_config_t* config)
 {
 	// range kernel
 	ctx->range_config.blockdim = config->range_blockdim;
@@ -779,12 +769,12 @@ static void plmem_apply_stream_config(gpu_chain_ctx_t* ctx, const cudaDeviceProp
 	if (ctx->range_config.blockdim <= 0) {
 		mm_log_error("[gpu config] range_kernel:blockdim must be positive, got {}",
 		    ctx->range_config.blockdim);
-		exit(1);
+		return false;
 	}
 	if (ctx->range_config.anchor_per_block <= 0) {
 		mm_log_error("[gpu config] range_kernel:anchor_per_block must be positive, got {}",
 		    ctx->range_config.anchor_per_block);
-		exit(1);
+		return false;
 	}
 	if (ctx->range_config.anchor_per_block % ctx->range_config.blockdim != 0) {
 		mm_log_warn("[gpu config] anchor_per_block ({}) is not evenly divisible by blockdim ({}). "
@@ -807,8 +797,9 @@ static void plmem_apply_stream_config(gpu_chain_ctx_t* ctx, const cudaDeviceProp
 		mm_log_error("[gpu config] score_kernel:micro_batch should be less than {}"
 			     " or recompile with MAX_MICRO_BATCH=%d",
 		    MAX_MICRO_BATCH, ctx->score_config.micro_batch);
-		exit(1);
+		return false;
 	}
+	return true;
 }
 
 // Per-anchor byte cost for device memory (one set per worker).
@@ -950,7 +941,7 @@ bool plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 	ctx->device_list = std::move(device_list);
 	if (ctx->device_list.empty()) {
 		mm_log_error("[gpu] No GPU devices available for chaining");
-		exit(1);
+		return false;
 	}
 
 	const int selected_device_id = ctx->device_list[0]->device_id;
@@ -967,7 +958,8 @@ bool plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 	ctx->stream_config = merged;
 
 	// Apply kernel configs before deriving batch sizes (range_config needed).
-	plmem_apply_stream_config(ctx, &reference_prop, &merged);
+	if (!plmem_apply_stream_config(ctx, &reference_prop, &merged))
+		return false;
 
 	// --- Determine worker count ---
 	int n_workers;
@@ -1039,8 +1031,9 @@ bool plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 	plmem_derive_batch_from_config(ctx, &merged, n_workers, &min_anchors_local,
 	    &max_anchors_stream, &max_read_local,
 	    &long_seg_buffer_size);
-	plmem_config_stream(ctx, &max_range_grid, &max_num_cut, max_anchors_stream,
-	    max_read_local, min_anchors_local);
+	if (!plmem_config_stream(ctx, &max_range_grid, &max_num_cut, max_anchors_stream,
+		max_read_local, min_anchors_local))
+		return false;
 
 	// If the user explicitly set --gpu-chain-workers N, validate that the
 	// requested worker count fits in available VRAM before allocating.  The
@@ -1070,7 +1063,7 @@ bool plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 			    (double)per_worker_ceil / OneG,
 			    n_workers,
 			    (double)gpu_free_mem / OneG);
-			exit(EXIT_FAILURE);
+			return false;
 		}
 	}
 

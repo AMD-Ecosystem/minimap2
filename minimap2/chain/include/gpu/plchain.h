@@ -99,8 +99,9 @@ void gpu_chain_dealloc(gpu_chain_ctx_t* ctx);
 
 /* Configuration: parse_gpu_config parses a JSON file into sparse overrides
  * (zero-valued fields are filled with hardware-derived defaults at init).
- * Pass NULL or "" to get an all-zero config (pure auto-detection). */
-gpu_stream_config_t parse_gpu_config(const char* gpu_config_file);
+ * Pass NULL or "" to get an all-zero config (pure auto-detection). On a config
+ * parse error, *err (if non-NULL) is set to 1 and an all-zero config returned. */
+gpu_stream_config_t parse_gpu_config(const char* gpu_config_file, int* err);
 
 void gpu_chain_free(gpu_chain_ctx_t* ctx, int n_threads);
 

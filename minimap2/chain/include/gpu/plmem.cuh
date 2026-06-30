@@ -204,7 +204,7 @@ typedef struct mm_gpu_chain_ctx_s {
 gpu_stream_config_t plmem_config_defaults(const cudaDeviceProp* prop);
 
 // configuration parsing (file path -> config struct, sparse overrides)
-gpu_stream_config_t plmem_parse_stream_config(const char* gpu_config_file);
+gpu_stream_config_t plmem_parse_stream_config(const char* gpu_config_file, int* err);
 
 // initialization and cleanup
 //
