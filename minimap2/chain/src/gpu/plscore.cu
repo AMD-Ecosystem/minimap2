@@ -674,7 +674,7 @@ MM_GPU_NO_ASAN inline __device__ void compute_sc_seg_pull(const int32_t* anchors
 				    blk_misc.chn_pen_skip, blk_misc.is_cdna, blk_misc.n_seg);
 				if (tmp != INT32_MIN && r_max_f < tmp + f[max_ii]) {
 					r_max_f = tmp + f[max_ii];
-					r_max_j = max_ii;
+					r_max_j = (int32_t)max_ii;
 				}
 			}
 			f[i] = r_max_f;
@@ -736,7 +736,7 @@ MM_GPU_NO_ASAN inline __device__ void compute_sc_seg_one_wf(const int32_t* ancho
 			int32_t init_score = qspan[idx_ij1];
 			if (sc >= f[idx_ij1] && sc != init_score) {
 				f[idx_ij1] = sc;
-				p[idx_ij1] = j + 1;
+				p[idx_ij1] = (uint16_t)(j + 1);
 			}
 		}
 #ifndef USEHIP
@@ -793,7 +793,7 @@ MM_GPU_NO_ASAN inline __device__ void compute_sc_seg_multi_wf(const int32_t* anc
 			int32_t init_score = qspan[idx_ij1];
 			if (sc >= f[idx_ij1] && sc != init_score) {
 				f[idx_ij1] = sc;
-				p[idx_ij1] = j + 1;
+				p[idx_ij1] = (uint16_t)(j + 1);
 			}
 		}
 		__syncthreads();
@@ -834,7 +834,7 @@ MM_GPU_NO_ASAN inline __device__ void compute_sc_seg_push(const int32_t* anchors
 			const int32_t init_score = qspan[idx_ij1];
 			if (sc >= f[idx_ij1] && sc != init_score) {
 				f[idx_ij1] = sc;
-				p[idx_ij1] = j + 1;
+				p[idx_ij1] = (uint16_t)(j + 1);
 			}
 		}
 		__syncthreads();
@@ -963,13 +963,13 @@ __launch_bounds__(short_block_size)
 	__shared__ size_t long_seg_start_idx_shared;
 #endif
 
-	for (int segid = bid; segid < seg_count; segid += gridDim.x) {
+	for (int segid = bid; (size_t)segid < seg_count; segid += gridDim.x) {
 		size_t start_idx = seg_start_arr[segid];
 		if (start_idx == SIZE_MAX) continue; // start at a failed cut: continue to next iteration
 		size_t end_idx = SIZE_MAX;
 		int end_segid = segid + 1;
 		while (true) {
-			if (end_segid >= seg_count) {
+			if ((size_t)end_segid >= seg_count) {
 				end_idx = total_n;
 				break;
 			}
@@ -986,7 +986,7 @@ __launch_bounds__(short_block_size)
 				bool long_full = long_seg_start_idx + (end_idx - start_idx) >= buffer_size_long; // long anchor buffer is full
 				int long_seg_idx = -1;
 				if (!long_full) {
-					long_seg_idx = atomicAdd((unsigned long long int*)long_seg_count, 1);
+					long_seg_idx = (int)atomicAdd((unsigned long long int*)long_seg_count, 1);
 					if ((size_t)long_seg_idx >= max_segs) {
 						// Segment-metadata array (max_segs entries) is full. The
 						// cut spacing normally keeps long_seg_count < max_segs, so
@@ -1012,7 +1012,7 @@ __launch_bounds__(short_block_size)
 #endif // USEHIP
 					long_seg_start_idx = SIZE_MAX;
 					// fallback to mid kernel
-					int mid_seg_idx = atomicAdd((unsigned long long int*)mid_seg_count, 1);
+					int mid_seg_idx = (int)atomicAdd((unsigned long long int*)mid_seg_count, 1);
 					if ((size_t)mid_seg_idx < mid_segs) {
 						mid_seg[mid_seg_idx].start_idx = start_idx;
 						mid_seg[mid_seg_idx].end_idx = end_idx;
@@ -1037,7 +1037,12 @@ __launch_bounds__(short_block_size)
 			}
 			// broadcast long_seg_start_idx to all scalar registers
 #ifdef USEHIP
-			long_seg_start_idx = __builtin_amdgcn_readfirstlane(long_seg_start_idx);
+			// readfirstlane is a 32-bit intrinsic; broadcast the full 64-bit
+			// size_t as two halves so a large long-anchor buffer offset
+			// (> 2^31) is not silently truncated.
+			long_seg_start_idx =
+			    ((size_t)__builtin_amdgcn_readfirstlane((uint32_t)(long_seg_start_idx >> 32)) << 32) |
+			    (size_t)__builtin_amdgcn_readfirstlane((uint32_t)long_seg_start_idx);
 #else
 			if (tid == 0) long_seg_start_idx_shared = long_seg_start_idx;
 			__syncwarp();
@@ -1082,10 +1087,9 @@ __launch_bounds__(mid_block_size)
 	seg_t* long_seg, unsigned int* long_seg_count,
 	int32_t* f, uint16_t* p, Misc misc)
 {
-	int tid = threadIdx.x;
 	int bid = blockIdx.x;
 
-	for (int segid = bid; segid < *long_seg_count; segid += gridDim.x) {
+	for (int segid = bid; (unsigned int)segid < *long_seg_count; segid += gridDim.x) {
 		seg_t seg = long_seg[segid];
 		compute_sc_seg_multi_wf(anchors_x, anchors_y, sid, qspan, xrev, range, seg.start_idx, seg.end_idx, f, p, misc);
 	}
@@ -1097,10 +1101,9 @@ __launch_bounds__(long_block_size)
 	seg_t* long_seg, unsigned int* long_seg_count,
 	int32_t* f, uint16_t* p, Misc misc)
 {
-	int tid = threadIdx.x;
 	int bid = blockIdx.x;
 
-	for (int segid = bid; segid < *long_seg_count; segid += gridDim.x) {
+	for (int segid = bid; (unsigned int)segid < *long_seg_count; segid += gridDim.x) {
 		seg_t seg = long_seg[segid];
 		compute_sc_seg_multi_wf(anchors_x, anchors_y, sid, qspan, xrev, range, seg.start_idx, seg.end_idx, f, p, misc);
 	}
@@ -1116,7 +1119,6 @@ __launch_bounds__(long_block_size)
 {
 	int tid = threadIdx.x;
 	int bid = blockIdx.x;
-	unsigned int seg_count = 0;
 
 	// #ifdef DEBUG_CHECK
 	// auto start = clock64();
@@ -1138,7 +1140,6 @@ __launch_bounds__(long_block_size)
 		// seg_t seg = long_seg[segid]; // unsorted
 		if (seg.end_idx - seg.start_idx > min_seg_n)
 			compute_sc_seg_multi_wf(anchors_x, anchors_y, sid, qspan, xrev, range, seg.start_idx, seg.end_idx, f, p, misc);
-		seg_count++;
 		if (tid == 0) segid = atomicAdd(d_long_segid, 1) + gridDim.x;
 		__syncthreads();
 	}
@@ -1166,6 +1167,7 @@ __launch_bounds__(block_size, 2)
 	int32_t* f, uint16_t* p, unsigned int* map,
 	unsigned int* d_long_segid, Misc misc)
 {
+	(void)xrev;
 	const int tid = threadIdx.x;
 	__shared__ unsigned int segid;
 	if (tid == 0) segid = blockIdx.x;
@@ -1189,6 +1191,7 @@ __launch_bounds__(block_size)
 	int32_t* f, uint16_t* p, unsigned int* map,
 	unsigned int* d_long_segid, Misc misc)
 {
+	(void)range;
 	const int lane = threadIdx.x & (PULL_WARP - 1);
 	const int warpId = threadIdx.x >> 6;
 	const int nwarp = block_size >> 6;
@@ -1215,16 +1218,15 @@ __global__ void score_generation_naive(int32_t* anchors_x, int32_t* anchors_y, i
 	// n = end_idx_arr - start_idx_arr
 	// iter = (range[i] - 1) / num_threads + 1
 
-	int tid = threadIdx.x;
 	int bid = blockIdx.x;
-	for (int segid = bid; segid < seg_count; segid += gridDim.x) {
+	for (int segid = bid; (size_t)segid < seg_count; segid += gridDim.x) {
 		/* calculate the segement for current block */
 		size_t start_idx = seg_start_arr[segid];
 		if (start_idx == SIZE_MAX) continue; // start at a failed cut: continue to next iteration
 		size_t end_idx = SIZE_MAX;
 		int end_segid = segid + 1;
 		while (true) {
-			if (end_segid >= seg_count) {
+			if ((size_t)end_segid >= seg_count) {
 				end_idx = total_n;
 				break;
 			}

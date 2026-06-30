@@ -365,8 +365,8 @@ int main(int argc, char* argv[])
 	/* Load index */
 	mm_idxopt_t iopt;
 	mm_idxopt_init(&iopt);
-	iopt.k = k;
-	iopt.w = w;
+	iopt.k = (short)k;
+	iopt.w = (short)w;
 
 	mm_idx_t* mi = load_index(ref_path, &iopt);
 	if (!mi) {
@@ -388,8 +388,7 @@ int main(int argc, char* argv[])
 	}
 #endif
 	mm_chain_ctx_t* chain_ctx = mm_chain_ctx_create(&opt, /*n_threads=*/1,
-	    std::move(device_list)
-	);
+	    std::move(device_list));
 	if (chain_ctx && chain_ctx->gpu_chain) {
 		mm_log_info("GPU initialized for chaining");
 	} else if (opt.flag & MM_F_GPU_CHAIN) {
@@ -449,7 +448,7 @@ int main(int argc, char* argv[])
 
 		/* Run chaining using mm_map_chain */
 		if (read.n > 0) {
-			mm_stage_timer_t t_chain = {0};
+			mm_stage_timer_t t_chain = {};
 			mm_map_chain(mi, &opt, &read, &t_chain, km.get(), NULL);
 			n_chains_total += read.n_u;
 		}

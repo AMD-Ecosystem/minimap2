@@ -305,16 +305,16 @@ int main(int argc, char* argv[])
 			opt_b = atoi(optarg);
 			break;
 		case 'O':
-			opt_q = opt_q2 = strtol(optarg, &s, 10);
-			if (*s == ',') opt_q2 = strtol(s + 1, &s, 10);
+			opt_q = opt_q2 = (int)strtol(optarg, &s, 10);
+			if (*s == ',') opt_q2 = (int)strtol(s + 1, &s, 10);
 			break;
 		case 'E':
-			opt_e = opt_e2 = strtol(optarg, &s, 10);
-			if (*s == ',') opt_e2 = strtol(s + 1, &s, 10);
+			opt_e = opt_e2 = (int)strtol(optarg, &s, 10);
+			if (*s == ',') opt_e2 = (int)strtol(s + 1, &s, 10);
 			break;
 		case 'z':
-			opt_zdrop = opt_zdrop_inv = strtol(optarg, &s, 10);
-			if (*s == ',') opt_zdrop_inv = strtol(s + 1, &s, 10);
+			opt_zdrop = opt_zdrop_inv = (int)strtol(optarg, &s, 10);
+			if (*s == ',') opt_zdrop_inv = (int)strtol(s + 1, &s, 10);
 			break;
 		case 's':
 			opt_min_dp_max = atoi(optarg);

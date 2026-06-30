@@ -263,6 +263,7 @@ int mm_flatbuf_dump_alignments(mm_flatbuf_state_t* st, const char* qname,
     const mm_idx_t* mi, int dump_chained_seeds)
 {
 	(void)dump_chained_seeds; // use st->dump_chained_seeds instead
+	(void)qlen_sum;
 	if (!st || !st->initialized || !qname || !n_regs || !regs) return 0;
 
 	std::string key(qname);

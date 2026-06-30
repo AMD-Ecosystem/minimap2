@@ -418,7 +418,7 @@ bool isDirectory(const std::string& path)
 }
 
 /**
- * Scan test_suite subdirectories for expected/*.json files.
+ * Scan test_suite subdirectories for JSON files under each expected/ folder.
  */
 std::vector<std::string> findAllTestDataJsonFiles(const std::string& test_suite_dir)
 {

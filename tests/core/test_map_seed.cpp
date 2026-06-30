@@ -230,7 +230,7 @@ TEST_F(MapSeedBehavioralTest, SeedEdgeCases)
 		}
 	}
 
-	chain_read_t read_ns = createRead("query_with_ns", seq_with_ns.c_str(), km, seq_with_ns.length());
+	chain_read_t read_ns = createRead("query_with_ns", seq_with_ns.c_str(), km, (int)seq_with_ns.length());
 	mm_map_seed(mi, &opt, &read_ns, &tbuf->timers.seed, km, NULL);
 
 	// Ambiguous bases (N) should not crash, may reduce anchor count
@@ -239,7 +239,7 @@ TEST_F(MapSeedBehavioralTest, SeedEdgeCases)
 
 	// Test 2: Homopolymer sequence (low information content)
 	std::string homopolymer(1000, 'A');
-	chain_read_t read_homo = createRead("homopolymer", homopolymer.c_str(), km, homopolymer.length());
+	chain_read_t read_homo = createRead("homopolymer", homopolymer.c_str(), km, (int)homopolymer.length());
 	mm_map_seed(mi, &opt, &read_homo, &tbuf->timers.seed, km, NULL);
 
 	EXPECT_GE(read_homo.n, 0) << "Homopolymer should not crash";
@@ -252,7 +252,7 @@ TEST_F(MapSeedBehavioralTest, SeedEdgeCases)
 		low_complexity += "AT";
 	}
 
-	chain_read_t read_lowcplx = createRead("low_complexity", low_complexity.c_str(), km, low_complexity.length());
+	chain_read_t read_lowcplx = createRead("low_complexity", low_complexity.c_str(), km, (int)low_complexity.length());
 	mm_map_seed(mi, &opt, &read_lowcplx, &tbuf->timers.seed, km, NULL);
 
 	EXPECT_GE(read_lowcplx.n, 0) << "Low complexity should not crash";
@@ -262,7 +262,7 @@ TEST_F(MapSeedBehavioralTest, SeedEdgeCases)
 // and seed skipping modes (MM_F_NO_DIAG and MM_F_NO_DUAL flags)
 TEST_F(MapSeedBehavioralTest, SeedFlagEffects)
 {
-	const MappingTestData& tc = getTestData();
+	[[maybe_unused]] const MappingTestData& tc = getTestData();
 	ASSERT_NE(mi, nullptr);
 	ScopedMemPool km;
 

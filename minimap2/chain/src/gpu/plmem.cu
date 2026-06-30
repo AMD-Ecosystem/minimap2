@@ -350,7 +350,7 @@ void plmem_reorg_input_arr(const gpu_chain_ctx_t* ctx,
 
 	size_t idx = 0;
 	for (int i = 0; i < n_read; i++) {
-		int n = reads[i].n;
+		int n = (int)reads[i].n;
 		// Skip reads with no anchors (can occur if no seeds found or filtering removed all anchors)
 		if (n <= 0) continue;
 
@@ -387,7 +387,7 @@ void plmem_reorg_input_arr(const gpu_chain_ctx_t* ctx,
 		idx += n;
 	}
 	host_mem->cut_num = cut_num;
-	host_mem->griddim = griddim;
+	host_mem->griddim = (int)griddim;
 
 #ifdef DEBUG_VERBOSE
 	mm_log_debug("plmem_reorg_input_arr: FINAL cut_num={}, griddim={}", cut_num, griddim);
@@ -637,7 +637,7 @@ static int get_json_int_opt(cJSON* json, const char name[], int fallback)
 // the cached device_prop instead of querying again.
 void plmem_config_stream(const gpu_chain_ctx_t* ctx,
     size_t* max_range_grid_, size_t* max_num_cut_,
-    size_t max_total_n, size_t max_read, size_t min_n)
+    size_t max_total_n, size_t max_read, [[maybe_unused]] size_t min_n)
 {
 	size_t max_range_grid, max_num_cut;
 	max_range_grid =
@@ -1099,13 +1099,13 @@ bool plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 
 		for (int j = 0; j < ctx->score_config.micro_batch; j++) {
 			if (!plmem_malloc_host_mem(&w->host_mems[j], max_anchors_stream,
-				max_range_grid))
+				(int)max_range_grid))
 				return false;
 		}
 		if (!plmem_malloc_long_mem(ctx, &w->long_mem, long_seg_buffer_size))
 			return false;
 		if (!plmem_malloc_device_mem(ctx, w->device_mempool, &w->dev_mem, max_anchors_stream,
-			max_range_grid, max_num_cut, w->cudastream))
+			(int)max_range_grid, (int)max_num_cut, w->cudastream))
 			return false;
 		mm_log_debug("[gpu] Worker {}: device={}, stream+memory initialized", i, w->device_id);
 		// Pre-compute max long segment count for sort buffer sizing
@@ -1140,7 +1140,7 @@ bool plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 	const int resolved_max_read = max_read_local * ctx->score_config.micro_batch;
 
 	ctx->max_anchors_per_worker = max_anchors_stream;
-	ctx->max_range_grid = max_range_grid;
+	ctx->max_range_grid = (int)max_range_grid;
 	ctx->max_num_cut = max_num_cut;
 	ctx->long_seg_buffer_size = long_seg_buffer_size;
 

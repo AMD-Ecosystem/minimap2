@@ -31,6 +31,8 @@
 
 static int32_t mm_jump_check(void* km, const mm_idx_t* mi, int32_t qlen, const uint8_t* qseq0, const mm_reg1_t* r, int32_t ext, int32_t is_left) // TODO: check close N
 {
+	(void)km;
+	(void)qseq0;
 	int32_t clip, clen, e = !r->rev ^ !is_left; // 0 for left of the alignment; 1 for right
 	uint32_t cigar;
 	if (!r->p || r->p->n_cigar <= 0) return -1; // only working with CIGAR
@@ -41,13 +43,14 @@ static int32_t mm_jump_check(void* km, const mm_idx_t* mi, int32_t qlen, const u
 	if (is_left) {
 		if (clip >= r->rs) return -1; // no space to jump
 	} else {
-		if (clip >= mi->seq[r->rid].len - r->re) return -1; // no space to jump
+		if ((uint32_t)clip >= mi->seq[r->rid].len - r->re) return -1; // no space to jump
 	}
 	return 0;
 }
 
 static uint8_t* mm_jump_get_qseq_seq(void* km, int32_t qlen, const uint8_t* qseq0, const mm_reg1_t* r, int32_t is_left, int32_t ql0, uint8_t* qseq)
 {
+	(void)km;
 	extern unsigned char seq_nt4_table[256];
 	int32_t i, k = 0;
 	if (!r->rev) {
@@ -104,6 +107,7 @@ static void mm_jump_split_left(void* km, const mm_idx_t* mi, const mm_mapopt_t* 
 		assert(tlen == r->rs + ext - ai->off);
 		tlen = mm_idx_getseq2(mi, 0, r->rid, ai->off2 - tl1, ai->off2, tseq);
 		assert(tlen == tl1);
+		(void)tlen; // used only in assert()
 		for (j = 0, mm1 = 0; j < tl1; ++j)
 			if (qseq[j] != tseq[j] || qseq[j] > 3 || tseq[j] > 3)
 				++mm1;
@@ -171,7 +175,7 @@ static void mm_jump_split_right(void* km, const mm_idx_t* mi, const mm_mapopt_t*
 		if (ts_strand * ai->strand < 0) continue; // wrong strand
 		if (ai->off2 <= ai->off) continue; // wrong direction
 		if (ai->off2 - ai->off < 6) continue; // intron too small
-		if (ai->off2 + clip + ext > mi->seq[r->rid].len) continue; // not long enough
+		if ((uint32_t)(ai->off2 + clip + ext) > mi->seq[r->rid].len) continue; // not long enough
 		if (tseq == 0) {
 			tseq = Kcalloc(km, uint8_t, (clip + ext) * 2); // tseq and qseq are allocated together
 			qseq = tseq + clip + ext;
@@ -182,6 +186,7 @@ static void mm_jump_split_right(void* km, const mm_idx_t* mi, const mm_mapopt_t*
 		assert(tlen == ai->off - (r->re - ext));
 		tlen = mm_idx_getseq2(mi, 0, r->rid, ai->off2, ai->off2 + tl1, &tseq[clip + ext - tl1]);
 		assert(tlen == tl1);
+		(void)tlen; // used only in assert()
 		for (j = 0, mm2 = 0; j < clip + ext - tl1; ++j)
 			if (qseq[j] != tseq[j] || qseq[j] > 3 || tseq[j] > 3)
 				++mm2;

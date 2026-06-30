@@ -62,7 +62,11 @@ typedef struct {
  * It is populated progressively: seeding fills anchor data, chaining fills
  * chain scores, and alignment produces final mappings.
  */
-typedef struct chain_read_s {
+#ifndef MM_CHAIN_READ_T_DEFINED
+#define MM_CHAIN_READ_T_DEFINED
+typedef struct chain_read_s chain_read_t;
+#endif
+struct chain_read_s {
 	mm_seq_meta_t seq; /**< Sequence metadata */
 
 	/* Input data */
@@ -87,8 +91,7 @@ typedef struct chain_read_s {
 	/* Chaining outputs */
 	uint64_t* u; /**< Chain scores and lengths (upper 32: score, lower 32: length) */
 	int n_u; /**< Number of chains (n_regs0) */
-} chain_read_t;
-
+};
 #ifdef __cplusplus
 }
 #endif

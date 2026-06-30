@@ -75,9 +75,9 @@ typedef struct mm_gpu_align_ctx_s mm_gpu_align_ctx_t;
 struct gpu_align_accum_s;
 typedef struct gpu_align_accum_s gpu_align_accum_t;
 
-typedef struct mm_align_ctx_s {
+struct mm_align_ctx_s {
 	mm_gpu_align_ctx_t* gpu_align;
-} mm_align_ctx_t;
+};
 
 MM_ALIGN_API void mm_align_ctx_destroy(mm_align_ctx_t* ctx);
 

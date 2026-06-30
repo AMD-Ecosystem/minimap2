@@ -145,9 +145,9 @@ typedef struct mm_gpu_chain_ctx_s mm_gpu_chain_ctx_t;
  * Lifecycle is managed by mm_chain_ctx_create / mm_chain_ctx_destroy.
  * mm_mapctx_create calls these automatically; callers that bypass mapctx
  * can use the chain ctx directly. */
-typedef struct mm_chain_ctx_s {
+struct mm_chain_ctx_s {
 	mm_gpu_chain_ctx_t* gpu_chain;
-} mm_chain_ctx_t;
+};
 
 void mm_chain_ctx_destroy(mm_chain_ctx_t* ctx);
 

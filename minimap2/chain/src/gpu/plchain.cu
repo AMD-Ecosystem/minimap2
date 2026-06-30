@@ -61,7 +61,7 @@ static inline double gpu_chain_wtime(void)
  */
 void p_rel2idx(const uint16_t* rel, int64_t* p, size_t n)
 {
-	for (int i = 0; i < n; ++i) {
+	for (int i = 0; (size_t)i < n; ++i) {
 		if (rel[i] == 0)
 			p[i] = -1;
 		else
@@ -97,7 +97,7 @@ static int64_t mg_chain_bk_end(int32_t max_drop, const mm128_t* z,
 		int32_t s;
 		t[i] = 2;
 		end_i = i = p[i];
-		s = i < 0 ? z[k].x : (int32_t)z[k].x - f[i];
+		s = i < 0 ? (int32_t)z[k].x : (int32_t)z[k].x - f[i];
 		if (s > max_s)
 			max_s = s, max_i = i;
 		else if (max_s - s > max_drop)
@@ -119,7 +119,7 @@ void plchain_backtracking(hostMemPtr* host_mem, chain_read_t* reads, Misc misc, 
 
 	uint16_t* p_hostmem = host_mem->p;
 	int32_t* f = host_mem->f;
-	for (int i = 0; i < n_read; i++) {
+	for (int i = 0; (size_t)i < n_read; i++) {
 		int64_t* p;
 		KMALLOC(km, p, reads[i].n);
 		p_rel2idx(p_hostmem, p, reads[i].n);
@@ -195,7 +195,6 @@ int plchain_post_gpu_helper(gpu_chain_ctx_t* ctx, int wid, Misc misc, void* km)
 		// reorg long to each host mem ptr
 		// NOTE: this is the number of long segs till this microbatch
 		unsigned int long_segs_num = w->host_mems[uid].long_segs_num[0];
-		size_t total_n_long_segs = 0;
 		for (; long_seg_idx < long_segs_num; long_seg_idx++) {
 			const size_t seg_len = long_segs[long_seg_idx].end_idx -
 			    long_segs[long_seg_idx].start_idx;
@@ -205,7 +204,6 @@ int plchain_post_gpu_helper(gpu_chain_ctx_t* ctx, int wid, Misc misc, void* km)
 			    seg_len * sizeof(int32_t));
 			memcpy(&w->host_mems[uid].p[dst], &w->long_mem.p_long[src],
 			    seg_len * sizeof(uint16_t));
-			total_n_long_segs += seg_len;
 		}
 
 		// backtrack after p/f is copied
@@ -281,8 +279,8 @@ void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu
 		// decide the size of micro batch
 		size_t batch_n = 0;
 		int read_end = 0;
-		size_t cut_num = 0;
-		int griddim = 0;
+		[[maybe_unused]] size_t cut_num = 0;
+		[[maybe_unused]] int griddim = 0;
 		for (read_end = read_start; read_end < n_read; read_end++) {
 			if (batch_n + reads[read_end].n > ctx->max_anchors_per_worker) {
 				break;
@@ -290,7 +288,7 @@ void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu
 			batch_n += reads[read_end].n;
 			int an_p_block = ctx->range_config.anchor_per_block;
 			int an_p_cut = ctx->range_config.blockdim;
-			int block_num = (reads[read_end].n - 1) / an_p_block + 1;
+			int block_num = (int)((reads[read_end].n - 1) / an_p_block + 1);
 			griddim += block_num;
 			cut_num += (reads[read_end].n - 1) / an_p_cut + 1;
 		}
@@ -326,7 +324,7 @@ void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu
 
 	// step6: sort long segments on device and launch long kernel (all on-stream, no CPU sync)
 	double t_long0 = gpu_chain_wtime();
-	plmem_async_sort_long_segs(w, w->max_long_segs);
+	plmem_async_sort_long_segs(w, (unsigned int)w->max_long_segs);
 	plscore_async_long_forward_dp(ctx, &w->dev_mem, &w->cudastream, misc);
 	plmem_async_d2h_long_memcpy(w);
 	double t_long_queue = gpu_chain_wtime();

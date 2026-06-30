@@ -57,7 +57,7 @@ inline __device__ int64_t range_binary_search(const int32_t* ax, const int32_t* 
  * cut reads into segements where successor range = 0. 
 */
 __global__ void range_selection_kernel_binary(const int32_t* ax, const int32_t* rev, size_t* start_idx_arr, size_t* read_end_idx_arr,
-    int32_t* range, size_t* cut, size_t* cut_start_idx, size_t total_n, range_kernel_config_t config)
+    int32_t* range, size_t* cut, size_t* cut_start_idx, [[maybe_unused]] size_t total_n, range_kernel_config_t config)
 {
 	int tid = threadIdx.x;
 	int bid = blockIdx.x;
@@ -87,9 +87,9 @@ __global__ void range_selection_kernel_binary(const int32_t* ax, const int32_t* 
 			}
 		}
 		st = range_binary_search(ax, rev, i, st, config.max_dist_x);
-		range[i] = st - i;
+		range[i] = (int32_t)(st - i);
 
-		if (tid >= blockDim.x - config.cut_check_anchors &&
+		if ((unsigned int)tid >= blockDim.x - config.cut_check_anchors &&
 		    blockDim.x - tid + i <= end_idx) {
 			if (st == i) cut[cut_idx] = i + 1;
 		}
@@ -102,7 +102,7 @@ __global__ void range_selection_kernel_binary(const int32_t* ax, const int32_t* 
  * cut reads into segements where successor range = 0.
  */
 __global__ void range_selection_kernel_naive(const int32_t* ax, const int32_t* rev, size_t* start_idx_arr, size_t* read_end_idx_arr,
-    int32_t* range, size_t* cut, size_t* cut_start_idx, size_t total_n, range_kernel_config_t config)
+    int32_t* range, size_t* cut, size_t* cut_start_idx, [[maybe_unused]] size_t total_n, range_kernel_config_t config)
 {
 	int tid = threadIdx.x;
 	int bid = blockIdx.x;
@@ -136,9 +136,9 @@ __global__ void range_selection_kernel_naive(const int32_t* ax, const int32_t* r
 			|| ax[st] > ax[i] + config.max_dist_x)) { // NOTE: same prefix compare the value
 			--st;
 		}
-		range[i] = st - i;
+		range[i] = (int32_t)(st - i);
 
-		if (tid >= blockDim.x - config.cut_check_anchors && blockDim.x - tid + i <= end_idx) {
+		if ((unsigned int)tid >= blockDim.x - config.cut_check_anchors && blockDim.x - tid + i <= end_idx) {
 			if (st == i) cut[cut_idx] = i + 1;
 		}
 		cut_idx++;

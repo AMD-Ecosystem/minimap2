@@ -34,6 +34,7 @@
 #include "khash.h"
 #include "mm_dump.h"
 #include "mm_log.h"
+#include "mm_gpu_error.h"
 #include "mm_timer.h"
 
 #ifdef HAVE_GPU_ALIGNMENT
@@ -78,8 +79,8 @@ void mm_region_gap_fill(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
     ksw_extz_t* ez, int n_a, const mm_core_ctx_t* core_ctx);
 
 gpu_align_accum_t* mm_gpu_accum_init(const mm_mapopt_t* opt, const mm_idx_t* mi, void* mem_pool,
-	int64_t batch_max_mem, int batch_max_align, int flush_threshold,
-	int device_id)
+    int64_t batch_max_mem, int batch_max_align, int flush_threshold,
+    int device_id)
 {
 	gpu_align_accum_t* accum = (gpu_align_accum_t*)calloc(1, sizeof(*accum));
 	if (!accum) return NULL;
@@ -102,11 +103,11 @@ gpu_align_accum_t* mm_gpu_accum_init(const mm_mapopt_t* opt, const mm_idx_t* mi,
 	accum->is_splice = !!(opt->flag & MM_F_SPLICE);
 	accum->flush_threshold = flush_threshold;
 
-	hipSetDevice(device_id);
+	HIP_OK(hipSetDevice(device_id));
 	accum->gpu_batch = ksw_extd2_gpu_batch_init(
 	    batch_max_mem, batch_max_align,
-	    opt->q, opt->e, opt->q2, opt->e2,
-	    opt->bw, opt->zdrop, opt->a, opt->b, opt->transition, opt->sc_ambi, NULL, mem_pool);
+	    (int8_t)opt->q, (int8_t)opt->e, (int8_t)opt->q2, (int8_t)opt->e2,
+	    opt->bw, opt->zdrop, (int8_t)opt->a, (int8_t)opt->b, (int8_t)opt->transition, (int8_t)opt->sc_ambi, NULL, mem_pool);
 	return accum;
 }
 
@@ -247,7 +248,7 @@ void mm_gpu_accum_flush(gpu_align_accum_t* accum, mm_stage_timer_t* t_align, con
 	if (!accum || accum->n_ctxs == 0) return;
 	/* Multi-GPU: set device context to ensure all HIP calls (kernels, hipFree,
 	 * hipDeviceSynchronize, etc.) target the correct GPU device. */
-	hipSetDevice(accum->device_id);
+	HIP_OK(hipSetDevice(accum->device_id));
 	mm_log_debug("mm_gpu_accum_flush n_ctxs={}", accum->n_ctxs);
 
 	double t1 = t_align ? realtime() : 0;
@@ -493,7 +494,7 @@ void mm_gpu_accum_destroy(gpu_align_accum_t* accum)
 	if (!accum) return;
 	/* Multi-GPU: set device context before cleanup to ensure hipFree and
 	 * hipDeviceSynchronize target the device where memory was allocated. */
-	hipSetDevice(accum->device_id);
+	HIP_OK(hipSetDevice(accum->device_id));
 	if (accum->n_ctxs > 0) {
 		for (int r = 0; r < accum->n_ctxs; r++) {
 			if (accum->ctxs[r].regs0) free(accum->ctxs[r].regs0);
@@ -783,13 +784,14 @@ int mm_batch_add_left_ext(const mm_mapopt_t* opt, const mm_idx_t* mi,
 	int32_t qlen_ext, tlen_ext;
 
 	(void)qlen;
+	(void)a;
 
 	if (st->qs <= 0 || st->rs <= 0) return -1;
 
 	qlen_ext = st->qs - st->qs0;
 	tlen_ext = st->rs - st->rs0;
 
-	
+
 	/* Fall back to CPU SSE when tlen >> qlen + bw: the GPU anti-diagonal kernel's
 	 * effective band is ~half of SSE's for the same bw, so highly asymmetric
 	 * extensions (large indel ratio) zdrop prematurely on GPU. */

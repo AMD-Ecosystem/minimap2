@@ -123,8 +123,8 @@ class MapTestFixture : public ::testing::Test
 		}
 
 		// Apply explicit k/w overrides from test data (takes precedence over preset)
-		if (tc.k > 0) iopt.k = tc.k;
-		if (tc.w > 0) iopt.w = tc.w;
+		if (tc.k > 0) iopt.k = (short)tc.k;
+		if (tc.w > 0) iopt.w = (short)tc.w;
 
 		// Build index from reference FASTA file (supports large sequences)
 		mm_idx_reader_t* idx_rdr = mm_idx_reader_open(tc.ref_path, &iopt, nullptr);
@@ -211,7 +211,7 @@ class MapTestFixture : public ::testing::Test
 
 		read.n_seg = 1;
 		read.qlens = (int*)kmalloc(km, sizeof(int));
-		read.qlens[0] = (qlen >= 0) ? qlen : strlen(seq);
+		read.qlens[0] = (qlen >= 0) ? qlen : (int)strlen(seq);
 
 		read.qseqs = (const char**)kmalloc(km, sizeof(char*));
 		read.qseqs[0] = seq;
@@ -281,7 +281,7 @@ class MapTestFixture : public ::testing::Test
 			read.a[i].y = ((uint64_t)q_span << 32) | tc.expected_anchors[i].y;
 		}
 
-		read.n_mini_pos = tc.n_expected_anchors;
+		read.n_mini_pos = (int)tc.n_expected_anchors;
 		read.rep_len = 0;
 		read.frag_gap = 0; // Will be set by mm_map_chain
 	}
@@ -316,7 +316,7 @@ class MapTestFixture : public ::testing::Test
 		// Some anchors at the beginning may be outside the main chain range
 		int chain_start = 0;
 		if (chain) {
-			for (int i = 0; i < tc.n_expected_anchors; i++) {
+			for (int i = 0; (size_t)i < tc.n_expected_anchors; i++) {
 				const ExpectedAnchor* anchor = tc.getAnchor(i);
 				if (anchor && anchor->y == chain->first_qpos) {
 					chain_start = i;
@@ -326,7 +326,7 @@ class MapTestFixture : public ::testing::Test
 		}
 
 		// Determine how many anchors are actually available from chain_start
-		int n_available_anchors = tc.n_expected_anchors - chain_start;
+		int n_available_anchors = (int)(tc.n_expected_anchors - chain_start);
 		int actual_chain_len = std::min(chain_len, n_available_anchors);
 
 		read.n = actual_chain_len;
