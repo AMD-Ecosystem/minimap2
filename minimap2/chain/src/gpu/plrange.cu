@@ -26,7 +26,6 @@
 #include <assert.h>
 #include "plrange.cuh"
 #include "hipify.cuh"
-#include "mm_log.h"
 
 
 /* 

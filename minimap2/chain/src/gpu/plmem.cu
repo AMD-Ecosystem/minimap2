@@ -29,10 +29,6 @@
 #include <assert.h>
 #include <unistd.h>
 #include "plmem.cuh"
-#include "plrange.cuh"
-#include "plscore.cuh"
-#include <time.h>
-#include <limits.h>
 #include "mm_log.h"
 #include "gpu_device_descriptor.h"
 

@@ -29,7 +29,6 @@
 
 
 #include "chain_priv.h"
-#include "gpu_device_descriptor.h"
 #include "plutils.h"
 #include "plmem.cuh"
 #include "plrange.cuh"

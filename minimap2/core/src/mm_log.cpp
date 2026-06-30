@@ -31,7 +31,6 @@
 #include <type_traits>
 #include <atomic>
 #include <thread>
-#include <mutex>
 #include <sstream>
 
 // Format a printf-style va_list into a std::string without truncation.
