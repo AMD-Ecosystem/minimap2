@@ -82,7 +82,7 @@ mm_gpu_chain_ctx_t* mm_gpu_chain_ctx_create(const mm_mapopt_t* opt, int n_thread
 			    cfg_path);
 			has_config_file = 0;
 		} else {
-			fclose(probe);
+			(void)fclose(probe); // existence probe only; close result is irrelevant
 		}
 	}
 

@@ -65,7 +65,7 @@ static int apply_preset(const char* preset, int* k, int* w)
 	} else if (strcmp(preset, "sr") == 0 || strcmp(preset, "short") == 0) {
 		*k = 21;
 		*w = 11;
-	} else if (strncmp(preset, "splice", 6) == 0 || strcmp(preset, "cdna") == 0) {
+	} else if (strncmp(preset, "splice", 6) == 0 || strcmp(preset, "cdna") == 0) { // NOLINT(bugprone-branch-clone): distinct presets that intentionally share k/w
 		*k = 15;
 		*w = 5;
 	} else if (strcmp(preset, "ava-ont") == 0) {

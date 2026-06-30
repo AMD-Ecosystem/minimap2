@@ -122,9 +122,12 @@ uint64_t getRequiredUint64(cJSON* obj, const char* key, const std::string& conte
 	if (cJSON_IsString(item)) {
 		// Parse string as uint64_t
 		const char* str = item->valuestring;
+		if (!str) {
+			throw TestDataLoadError("Invalid uint64 string value for '" + std::string(key) + "' in " + context);
+		}
 		char* endptr = nullptr;
 		uint64_t val = strtoull(str, &endptr, 10);
-		if (!str || !endptr || *endptr != '\0') {
+		if (*endptr != '\0') {
 			throw TestDataLoadError("Invalid uint64 string value for '" + std::string(key) + "' in " + context);
 		}
 		return val;
@@ -148,9 +151,12 @@ uint32_t getRequiredUint32(cJSON* obj, const char* key, const std::string& conte
 	if (cJSON_IsString(item)) {
 		// Parse string as uint32_t
 		const char* str = item->valuestring;
+		if (!str) {
+			throw TestDataLoadError("Invalid uint32 string value for '" + std::string(key) + "' in " + context);
+		}
 		char* endptr = nullptr;
 		unsigned long val = strtoul(str, &endptr, 10);
-		if (!str || !endptr || *endptr != '\0') {
+		if (*endptr != '\0') {
 			throw TestDataLoadError("Invalid uint32 string value for '" + std::string(key) + "' in " + context);
 		}
 		return static_cast<uint32_t>(val);

@@ -371,11 +371,15 @@ int mm_flatbuf_dump_alignments(mm_flatbuf_state_t* st, const char* qname,
 	}
 
 	size_t written = fwrite(fbb.GetBufferPointer(), 1, fbb.GetSize(), f);
-	fclose(f);
+	int close_rc = fclose(f);
 	tl_qbufs.erase(key);
 
 	if (written != fbb.GetSize()) {
 		mm_log_warn("Incomplete write to FlatBuffers dump file: {}", filepath.c_str());
+		return -1;
+	}
+	if (close_rc != 0) {
+		mm_log_warn("Failed to flush/close FlatBuffers dump file: {}", filepath.c_str());
 		return -1;
 	}
 

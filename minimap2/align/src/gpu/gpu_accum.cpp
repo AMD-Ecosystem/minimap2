@@ -472,6 +472,7 @@ void mm_gpu_accum_flush(gpu_align_accum_t* accum, mm_stage_timer_t* t_align, con
 			mm_set_sam_pri(ctx->n_regs0, ctx->regs0);
 		}
 
+		// NOLINTNEXTLINE(bugprone-suspicious-realloc-usage): shrink realloc matching the CPU align path in align.c; minimap2 treats allocation failure as fatal
 		ctx->regs0 = (mm_reg1_t*)realloc(ctx->regs0, sizeof(mm_reg1_t) * ctx->n_regs0);
 		mm_set_mapq2(km, ctx->n_regs0, ctx->regs0, opt->min_chain_score, opt->a,
 		    ctx->rep_len, is_sr, is_splice);

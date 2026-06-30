@@ -41,7 +41,7 @@
  * counts, and architecture-specific tuning.
  */
 static int gpu_devices_homogeneous(const hipDeviceProp_t* prop1, const char* name1,
-                                   const hipDeviceProp_t* prop2, const char* name2)
+    const hipDeviceProp_t* prop2, const char* name2)
 {
 	/* Compare device name (product model) */
 	if (strcmp(name1, name2) != 0) {
@@ -71,7 +71,8 @@ static void gpu_get_device_name(int device_id, char* name_buf, size_t buf_size)
 		strncpy(name_buf, prop.name, buf_size - 1);
 		name_buf[buf_size - 1] = '\0';
 	} else {
-		snprintf(name_buf, buf_size, "unknown_device_%d", device_id);
+		// Fixed short string into a device-name buffer; cannot truncate.
+		(void)snprintf(name_buf, buf_size, "unknown_device_%d", device_id);
 	}
 }
 
@@ -167,7 +168,7 @@ gpu_device_list_t mm_gpu_create_device_list(const int* device_ids, int num_devic
 
 		if (i > 0 && !gpu_devices_homogeneous(&baseline_prop, baseline_name, &prop, dev_name)) {
 			mm_log_error("[GPU] Heterogeneous GPU list not supported. "
-			             "Use --gpu-devices or HIP_VISIBLE_DEVICES to select a homogeneous set.");
+				     "Use --gpu-devices or HIP_VISIBLE_DEVICES to select a homogeneous set.");
 			if (should_free_devices) free(devices_to_use);
 			return {};
 		}

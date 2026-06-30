@@ -46,9 +46,19 @@ static std::string vformat(const char* fmt, va_list args)
 	if (static_cast<size_t>(n) < sizeof(stack_buf))
 		return std::string(stack_buf, static_cast<size_t>(n));
 	std::string result(static_cast<size_t>(n) + 1, '\0');
-	vsnprintf(&result[0], static_cast<size_t>(n) + 1, fmt, args);
+	// Length already computed above and the buffer is exactly sized, so the
+	// (identical) return value carries no new information.
+	(void)vsnprintf(&result[0], static_cast<size_t>(n) + 1, fmt, args);
 	result.resize(static_cast<size_t>(n));
 	return result;
+}
+
+// Best-effort console output used only when no spdlog logger is configured. A
+// failed write to stdout/stderr is unrecoverable here (we cannot log a logging
+// failure), so the return value is intentionally ignored.
+static void mm_log_console_fallback(FILE* stream, const char* msg)
+{
+	(void)fprintf(stream, "%s\n", msg);
 }
 
 /* ============================================================================
@@ -68,7 +78,7 @@ class mm_default_logger : public mm_logger_t
 		if (dl->print_logger_)
 			dl->print_logger_->log(spdlog::level::info, msg);
 		else
-			fprintf(stdout, "%s\n", msg);
+			mm_log_console_fallback(stdout, msg);
 	}
 
 	static void log_impl(mm_logger_t* self, const char* msg)
@@ -78,7 +88,7 @@ class mm_default_logger : public mm_logger_t
 			if (!dl->log_logger_->should_log(spdlog::level::info)) return;
 			dl->log_logger_->log(spdlog::level::info, msg);
 		} else {
-			fprintf(stderr, "%s\n", msg);
+			mm_log_console_fallback(stderr, msg);
 		}
 	}
 
@@ -90,7 +100,7 @@ class mm_default_logger : public mm_logger_t
 			if (!dl->debug_logger_->should_log(spdlog::level::trace)) return;
 			dl->debug_logger_->log({file, line, func}, spdlog::level::trace, msg);
 		} else {
-			fprintf(stderr, "%s\n", msg);
+			mm_log_console_fallback(stderr, msg);
 		}
 	}
 
@@ -102,7 +112,7 @@ class mm_default_logger : public mm_logger_t
 			if (!dl->debug_logger_->should_log(spdlog::level::debug)) return;
 			dl->debug_logger_->log({file, line, func}, spdlog::level::debug, msg);
 		} else {
-			fprintf(stderr, "%s\n", msg);
+			mm_log_console_fallback(stderr, msg);
 		}
 	}
 
@@ -114,7 +124,7 @@ class mm_default_logger : public mm_logger_t
 			if (!dl->info_logger_->should_log(spdlog::level::info)) return;
 			dl->info_logger_->log({file, line, func}, spdlog::level::info, msg);
 		} else {
-			fprintf(stdout, "%s\n", msg);
+			mm_log_console_fallback(stdout, msg);
 		}
 	}
 
@@ -126,7 +136,7 @@ class mm_default_logger : public mm_logger_t
 			if (!dl->debug_logger_->should_log(spdlog::level::warn)) return;
 			dl->debug_logger_->log({file, line, func}, spdlog::level::warn, msg);
 		} else {
-			fprintf(stderr, "%s\n", msg);
+			mm_log_console_fallback(stderr, msg);
 		}
 	}
 
@@ -138,7 +148,7 @@ class mm_default_logger : public mm_logger_t
 			if (!dl->debug_logger_->should_log(spdlog::level::err)) return;
 			dl->debug_logger_->log({file, line, func}, spdlog::level::err, msg);
 		} else {
-			fprintf(stderr, "%s\n", msg);
+			mm_log_console_fallback(stderr, msg);
 		}
 	}
 
@@ -239,7 +249,7 @@ class mm_default_logger : public mm_logger_t
 			spdlog::register_logger(info_logger_);
 
 		} catch (const spdlog::spdlog_ex& ex) {
-			fprintf(stderr, "Log initialization failed: %s\n", ex.what());
+			(void)fprintf(stderr, "Log initialization failed: %s\n", ex.what());
 		}
 	}
 

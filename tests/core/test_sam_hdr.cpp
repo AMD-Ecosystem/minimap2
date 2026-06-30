@@ -51,7 +51,7 @@
 TEST(SamHeaderTest, HdLinePresent)
 {
 	std::string suite_dir = TEST_SUITE_DIR;
-	std::string ref_path  = suite_dir + "/original/MT-human.fa";
+	std::string ref_path = suite_dir + "/original/MT-human.fa";
 
 	mm_idxopt_t iopt;
 	mm_mapopt_t opt;
@@ -73,7 +73,7 @@ TEST(SamHeaderTest, HdLinePresent)
 	close(pipe_fds[1]);
 
 	mm_write_sam_hdr(mi, nullptr, "2.24-test", 0, nullptr);
-	fflush(stdout);
+	(void)fflush(stdout);
 
 	dup2(saved_stdout, STDOUT_FILENO);
 	close(saved_stdout);
@@ -128,8 +128,8 @@ TEST(SamHeaderTest, HdLinePresent)
 // not drop to 0 (which would indicate the AIOSS-4486 regression is back).
 TEST(SamHitOnlyTest, SrPresetProducesMappedReadsWithHitOnlyEquivalent)
 {
-	std::string suite_dir  = TEST_SUITE_DIR;
-	std::string ref_path   = suite_dir + "/original/MT-human.fa";
+	std::string suite_dir = TEST_SUITE_DIR;
+	std::string ref_path = suite_dir + "/original/MT-human.fa";
 	std::string query_path = suite_dir + "/original/MT-orang.fa";
 
 	mm_idxopt_t iopt;
@@ -157,7 +157,7 @@ TEST(SamHitOnlyTest, SrPresetProducesMappedReadsWithHitOnlyEquivalent)
 	mm_bseq_close(fp);
 	ASSERT_GT(n_seqs, 0);
 
-	int mapped_reads   = 0;
+	int mapped_reads = 0;
 	int unmapped_reads = 0;
 
 	for (int i = 0; i < n_seqs; i++) {
@@ -203,8 +203,6 @@ TEST(SamHitOnlyTest, SrPresetProducesMappedReadsWithHitOnlyEquivalent)
 
 TEST(MetagenomicsTest, MultiSeqReferenceMapPb)
 {
-	std::string suite_dir = TEST_SUITE_DIR;
-
 	// Build an in-memory multi-sequence reference using mm_idx_str.
 	// Two distinct reference sequences (simulates a small MAG database).
 	// Sequences derived from existing test FASTA to stay self-contained.
@@ -215,7 +213,7 @@ TEST(MetagenomicsTest, MultiSeqReferenceMapPb)
 	    "GCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGC",
 	};
 	const char* ref_names[] = {"MAG_001", "MAG_002"};
-	const int   n_refs      = 2;
+	const int n_refs = 2;
 
 	// Query reads: short PacBio-like reads overlapping MAG_001
 	const char* query_seqs[] = {
@@ -223,7 +221,7 @@ TEST(MetagenomicsTest, MultiSeqReferenceMapPb)
 	    "GCACATGGCCTTACATCATCCATATTATTCTGTCTAGCAAACT",
 	};
 	const char* query_names[] = {"read_001", "read_002"};
-	const int   n_queries     = 2;
+	const int n_queries = 2;
 
 	mm_idxopt_t iopt;
 	mm_mapopt_t opt;
@@ -244,9 +242,9 @@ TEST(MetagenomicsTest, MultiSeqReferenceMapPb)
 
 	int total_mapped = 0;
 	for (int i = 0; i < n_queries; i++) {
-		int         n_regs = 0;
-		int         qlen   = (int)strlen(query_seqs[i]);
-		mm_reg1_t*  regs   = mm_map(mi, qlen, query_seqs[i],
+		int n_regs = 0;
+		int qlen = (int)strlen(query_seqs[i]);
+		mm_reg1_t* regs = mm_map(mi, qlen, query_seqs[i],
 		    &n_regs, tbuf, &opt, query_names[i]);
 
 		if (n_regs > 0) {

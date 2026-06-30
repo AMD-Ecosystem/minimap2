@@ -54,6 +54,7 @@ static int apply_preset(const char* preset, int* a, int* b, int* q, int* e,
 	*zdrop_inv = 200;
 	*min_dp_max = 80; // default: min_chain_score (40) * a (2)
 
+	// NOLINTNEXTLINE(bugprone-branch-clone): presets are enumerated separately; coincidentally-equal scoring rows are intentional
 	if (strcmp(preset, "map-ont") == 0 || strcmp(preset, "map-pb") == 0 || strcmp(preset, "map10k") == 0) {
 		// Use defaults
 	} else if (strcmp(preset, "map-hifi") == 0 || strcmp(preset, "map-ccs") == 0) {
@@ -373,19 +374,19 @@ int main(int argc, char* argv[])
 	}
 
 	// Validate alignment scoring parameters
-	if (opt_a >= 0 && opt_a > 255) {
+	if (opt_a > 255) {
 		mm_log_error("Matching score (-A) must be <= 255");
 		return 1;
 	}
-	if (opt_b >= 0 && opt_b > 255) {
+	if (opt_b > 255) {
 		mm_log_error("Mismatch penalty (-B) must be <= 255");
 		return 1;
 	}
-	if (opt_q >= 0 && opt_q > 255) {
+	if (opt_q > 255) {
 		mm_log_error("Gap open penalty (-O) must be <= 255");
 		return 1;
 	}
-	if (opt_e >= 0 && opt_e > 255) {
+	if (opt_e > 255) {
 		mm_log_error("Gap extension penalty (-E) must be <= 255");
 		return 1;
 	}

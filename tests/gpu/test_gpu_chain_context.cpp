@@ -137,7 +137,7 @@ TEST(GpuChainContextNullPath, NullCtxIsSafe)
 	chain_read_t* batch = nullptr;
 	int batch_size = 99;
 	gpu_chain_submit(nullptr, /*mi=*/nullptr, /*opt=*/nullptr,
-	    &batch, &batch_size, /*tid=*/0, /*km=*/nullptr);
+	    &batch, &batch_size, /*thread_id=*/0, /*km=*/nullptr);
 	EXPECT_EQ(batch, nullptr);
 	EXPECT_EQ(batch_size, 0);
 
@@ -145,7 +145,7 @@ TEST(GpuChainContextNullPath, NullCtxIsSafe)
 	chain_read_t* out_reads = (chain_read_t*)0xdeadbeef;
 	int out_n = 99;
 	gpu_chain_finish(nullptr, /*mi=*/nullptr, /*opt=*/nullptr,
-	    &out_reads, &out_n, /*tid=*/0, /*km=*/nullptr);
+	    &out_reads, &out_n, /*thread_id=*/0, /*km=*/nullptr);
 	EXPECT_EQ(out_reads, nullptr);
 	EXPECT_EQ(out_n, 0);
 

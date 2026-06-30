@@ -110,7 +110,7 @@ void gpu_chain_submit(gpu_chain_ctx_t* ctx, const mm_idx_t* mi,
     int* n_read_ptr, int thread_id, void* km);
 void gpu_chain_finish(gpu_chain_ctx_t* ctx, const mm_idx_t* mi,
     const mm_mapopt_t* opt, chain_read_t** batches,
-    int* num_reads, int num_batch, void* km);
+    int* num_reads, int thread_id, void* km);
 
 /* Getters -- NULL ctx returns 0 for integer getters, SIZE_MAX for size_t getters (CPU-only fast path). */
 size_t gpu_chain_ctx_max_anchors(const gpu_chain_ctx_t* ctx);

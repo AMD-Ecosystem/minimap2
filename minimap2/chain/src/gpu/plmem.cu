@@ -586,19 +586,20 @@ cJSON* plmem_parse_gpu_config(const char filename[])
 	FILE* f = fopen(filename, "rb");
 
 	if (f) {
-		fseek(f, 0, SEEK_END);
-		length = ftell(f);
-		fseek(f, 0, SEEK_SET);
-		// Guard against ftell failure (-1): malloc(length+1) would become
-		// malloc(0) and the fread/buffer[nread] below would write out of bounds.
-		if (length >= 0) {
-			buffer = (char*)malloc(length + 1);
-			if (buffer) {
-				size_t nread = fread(buffer, 1, length, f);
-				buffer[nread] = '\0';
+		if (fseek(f, 0, SEEK_END) == 0) {
+			length = ftell(f);
+			// Guard against ftell failure (-1): malloc(length+1) would become
+			// malloc(0) and the fread/buffer[nread] below would write out of
+			// bounds. Also require the rewind to succeed before reading.
+			if (length >= 0 && fseek(f, 0, SEEK_SET) == 0) {
+				buffer = (char*)malloc(length + 1);
+				if (buffer) {
+					size_t nread = fread(buffer, 1, length, f);
+					buffer[nread] = '\0';
+				}
 			}
 		}
-		fclose(f);
+		(void)fclose(f); // read-only handle: nothing to flush, close result is irrelevant
 	}
 
 	if (!buffer) {
