@@ -1,4 +1,4 @@
-# clang-tidy configuration for the minimap2 AMD fork.
+# clang-tidy configuration for minimap2.
 #
 # High-signal, bug-finding baseline. We allow-list the language-agnostic
 # correctness/security/concurrency families and drop the opinionated style
@@ -16,8 +16,8 @@
 #
 # Run against the exported compile database (covers host C++ AND HIP .cu):
 #   run-clang-tidy-22 -p out/<preset>/build minimap2/
-# To analyze fork code only (skip upstream-derived .c sources), filter the run --
-# see docs/CODE_ANALYSIS_GUIDE.md.
+# This config diagnoses all first-party code by default; scripts/run_static_analysis.sh
+# offers a scoped run -- see docs/CODE_ANALYSIS_GUIDE.md.
 ---
 Checks: >
   -*,
@@ -45,12 +45,10 @@ Checks: >
   -misc-use-internal-linkage,
   -misc-non-private-member-variables-in-classes
 WarningsAsErrors: ''
-# Diagnose first-party headers only (HeaderFilterRegex), then subtract the
-# upstream-derived headers (ExcludeHeaderFilterRegex) so the report is fork-only.
-# Upstream .c *source* files are excluded at the runner (see docs); header
-# filters do not apply to main files.
+# Diagnose first-party headers only (HeaderFilterRegex) so system/vendored
+# headers stay silent. scripts/run_static_analysis.sh can narrow the header set
+# further via -exclude-header-filter -- see docs/CODE_ANALYSIS_GUIDE.md.
 HeaderFilterRegex: 'minimap2/(align|chain|seed|core|src|include)/'
-ExcludeHeaderFilterRegex: '/(bseq|cmappy|emmintrin|kalloc|kdq|ketopt|khash|krmq|kseq|ksort|ksw2|kthread|kvec|minimap|mmpriv|sdust)\.h$'
 FormatStyle:     file
 
 

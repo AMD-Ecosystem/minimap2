@@ -20,7 +20,7 @@ documented here too and this guide will grow as they are enabled (tracked under
 | Static  | **clang-tidy** (C/C++/HIP) | ✅ Enabled | `-DMM_ENABLE_CLANG_TIDY=ON` |
 | Static  | **Compiler warnings** (narrowing/overflow) | ✅ Enabled | `-DMM_ENABLE_WARNINGS=ON` |
 | Static  | clang static analyzer (`scan-build`) | 🟠 Planned | — |
-| Static  | `cppcheck` | 🟠 Planned | — |
+| Static  | **cppcheck** (host C/C++) | ✅ Enabled | `-DMM_ENABLE_CPPCHECK=ON` |
 | Static  | include-what-you-use | 🟠 Planned | — |
 | Coverage | llvm-cov / gcov | ✅ Enabled | [`scripts/coverage.sh`](../scripts/coverage.sh) |
 
@@ -301,21 +301,34 @@ The repo-root `.clang-tidy` is a **high-signal bug-finding** allow-list:
 `performance-*`, `portability-*` — minus a few individually-noisy checks. The
 opinionated style families (`readability-*`, `cppcoreguidelines-*`, `hicpp-*`,
 `modernize-*`) are intentionally **off**: they encode C++ idioms that are pure
-noise on this mostly-C / HIP codebase. `HeaderFilterRegex` +
-`ExcludeHeaderFilterRegex` restrict header diagnostics to **fork** headers
-(upstream `kalloc.h`/`khash.h`/`ksw2.h`/… are excluded).
+noise on this mostly-C / HIP codebase. `HeaderFilterRegex` restricts header
+diagnostics to **first-party** headers (system/vendored headers stay silent). By
+default it does **not** exclude upstream-derived sources or headers — a plain
+`run-clang-tidy -p` / inline build analyzes the whole first-party tree, upstream
+included. The fork-only exclusion lives in the script below.
 
-### Fork-only runs (skip upstream-derived sources)
+### Fork-only runs — `scripts/run_static_analysis.sh`
 
-Header filters cannot exclude upstream `.c` *main* files, so filter those at the
-runner with a negative-lookahead. The list is the upstream-v2.24 sources that are
-**still mostly unchanged** in the fork; heavily-rewritten ones (`map.c` ~33 %,
-`main.c` ~42 %, `ksw2_dispatch.c` ~55 % of upstream lines retained) are
-intentionally **kept in** so their fork code is analyzed:
+To analyze **fork code only**, use the script — it applies the upstream exclusion
+at the runner (a negative-lookahead file regex for upstream `.c` sources plus
+`-exclude-header-filter` for upstream headers) and always excludes
+`external/`+`_deps/`. The heavily-rewritten upstream files (`map.c` ~33 %,
+`main.c` ~42 %, `ksw2_dispatch.c` ~55 % of upstream lines retained) are
+intentionally **kept in** so their fork code is analyzed.
+
+```bash
+./scripts/run_static_analysis.sh                       # clang-tidy + cppcheck, fork-only
+./scripts/run_static_analysis.sh --tool clang-tidy     # just clang-tidy
+./scripts/run_static_analysis.sh --include-upstream    # full first-party tree
+```
+
+The clang-tidy portion is equivalent to:
 
 ```bash
 UP='align|bseq|esterr|example|format|hit|index|kalloc|ksw2_extd2_sse|ksw2_exts2_sse|ksw2_extz2_sse|ksw2_ll_sse|kthread|lchain|misc|options|pe|sdust|seed|sketch|splitidx'
-run-clang-tidy-22 -p out/amd-default/build "^(?!.*/($UP)\.(c|cc|cpp)\$).*/minimap2/.*\.(c|cc|cpp|cu)\$"
+run-clang-tidy-22 -p out/amd-default/build \
+    -exclude-header-filter '/(bseq|cmappy|emmintrin|kalloc|kdq|ketopt|khash|krmq|kseq|ksort|ksw2|kthread|kvec|minimap|mmpriv|sdust)\.h$' \
+    "^(?!.*/($UP)\.(c|cc|cpp)\$).*/minimap2/.*\.(c|cc|cpp|cu)\$"
 ```
 
 (Run `set +H` first if your shell does history expansion on the `!`.)
@@ -328,11 +341,94 @@ toolchain, the narrowing/overflow set (`-Wshorten-64-to-32`,
 GA-4 32-bit index overflow into a >2 GB device buffer. Warnings only, never
 errors.
 
-## cppcheck / scan-build / IWYU (planned)
+## cppcheck
 
-`cppcheck`, the Clang static analyzer (`scan-build`), and include-what-you-use
-are planned under AIOSS-5499, with a suppressions file for `external/`. This
-section will document presets/scripts and triage workflow once they land.
+[cppcheck](https://cppcheck.sourceforge.io/) is a pattern/data-flow analyzer
+that **complements** clang-tidy — it has checks the Clang tooling lacks. It
+found the upstream `incorrectCharBooleanError` in `mm_idx_spsc_read2`
+(`*q == '+' ? 1 : '-' ? -1 : 0` — the bare `'-'` is a constant always-true
+condition) that clang-tidy, `gcc -Wall -Wextra`, and `clang -Weverything` all
+miss, plus a real fork bug (`map.c` uninitialized `kernel_batch.km`).
+
+**Scope: host C/C++ only.** Driven by `--project`, cppcheck checks the `.c`/`.cpp`
+TUs and skips the `.cu` files (it does not parse HIP). The GPU device kernels
+stay covered by **clang-tidy-22** (above); the two tools together cover the whole
+codebase.
+
+cppcheck is installed in the devcontainer (`cppcheck`, apt). Point it at the same
+`compile_commands.json` clang-tidy uses so it inherits the project include paths
+and defines (without them it silently skips functions it cannot parse and misses
+bugs):
+
+```bash
+cmake --preset amd-default                      # generates compile_commands.json
+cppcheck --project=out/amd-default/build/compile_commands.json \
+    --enable=warning,portability -j"$(nproc)" --quiet \
+    --template='{file}:{line}: {severity}: {id}: {message}'
+```
+
+`--enable=warning,portability` is the high-signal, bug-finding set (the same
+spirit as the `.clang-tidy` allow-list); `style`/`performance` are left off as
+noise. Diagnostics that surface inside vendored headers (`external/`, the
+`_deps/` FetchContent trees) are reported against those paths and filtered out
+below.
+
+### Build-integrated (`-DMM_ENABLE_CPPCHECK=ON`)
+
+Like clang-tidy, cppcheck can run **inline during the build** — CMake invokes it
+per TU with that TU's exact compile flags (via `CMAKE_C_CPPCHECK` /
+`CMAKE_CXX_CPPCHECK`), so includes/defines are always correct. Both C and C++ are
+wired (minimap2 is mostly C); the `.cu` HIP TUs are a different language and are
+not reached (use clang-tidy for those). Default OFF so normal builds are
+unaffected:
+
+```bash
+cmake --preset amd-default -DMM_ENABLE_CPPCHECK=ON
+cmake --build out/amd-default/build -j"$(nproc)"   # cppcheck warnings print inline
+```
+
+The inline path checks the **whole first-party repo** — upstream-derived sources
+**included** — and excludes only vendored code: a CMake post-pass
+(`mm_exclude_vendored_from_inline_analyzers`) clears the analyzer properties on
+every `external/` submodule and FetchContent `_deps/` target, so they are not
+scanned at all (not merely suppressed). The same exclusion applies to the
+view that also drops the upstream-derived `.c` sources, use
+[`scripts/run_static_analysis.sh`](../scripts/run_static_analysis.sh) (see
+clang-tidy § *Fork-only runs* above).
+
+### Fork-only runs — `scripts/run_static_analysis.sh`
+
+The same script runs cppcheck fork-only. cppcheck 2.7's `-i`/`--file-filter` are
+**not honored reliably with `--project`**, so it restricts to fork code by
+**post-filtering the output** (drop vendored + non-module lines, then the
+upstream-derived basenames):
+
+```bash
+./scripts/run_static_analysis.sh --tool cppcheck
+```
+
+which is equivalent to:
+
+```bash
+UP='align|bseq|esterr|example|format|hit|index|kalloc|ksw2_extd2_sse|ksw2_exts2_sse|ksw2_extz2_sse|ksw2_ll_sse|kthread|lchain|misc|options|pe|sdust|seed|sketch|splitidx'
+cppcheck --project=out/amd-default/build/compile_commands.json \
+    --enable=warning,portability -j"$(nproc)" --quiet \
+    --template='{file}:{line}: {severity}: {id}: {message}' 2>&1 \
+  | grep -E '^minimap2/' | grep -vE "/($UP)\.(c|cc|cpp):" | sort -u
+```
+
+The leading `grep -E '^minimap2/'` drops all vendored (`external/`, `_deps/`) and
+non-module (`cli/`, `tests/`) diagnostics; the second `grep` drops the
+upstream-derived `.c` files. (Run `set +H` first if your shell does history
+expansion on the `!`.) On the current tree this leaves 3 fork findings: one real
+(`map.c` uninitialized `kernel_batch.km` on the GPU-microbatch-overflow fallback
+path) and two benign `memsetClassFloat` (zeroing a struct that contains a float).
+
+## scan-build / IWYU (planned)
+
+The Clang static analyzer (`scan-build`) and include-what-you-use are planned
+under AIOSS-5499, with a suppressions file for `external/`. This section will
+document presets/scripts and triage workflow once they land.
 
 ---
 

@@ -654,6 +654,7 @@ int mm_align1_prepare_state(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi
 	if (r->cnt == 0) return -1;
 
 	st->r = r;
+	// cppcheck-suppress memsetClassFloat // zero-initializing a POD struct
 	memset(&st->r2, 0, sizeof(mm_reg1_t));
 	st->rid = a[r->as].x << 1 >> 33;
 	st->rev = a[r->as].x >> 63;

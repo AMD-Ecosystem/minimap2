@@ -49,6 +49,7 @@ option(ENABLE_PROFILING "Enable profiling instrumentation (ITT/NVTX/ROCTX)" OFF)
 option(ENABLE_TRACE "Enable trace logging with timing" OFF)
 option(MM_ENABLE_CLANG_TIDY "Run clang-tidy on first-party C++/HIP sources during the build (requires clang-tidy on PATH)" OFF)
 set(MM_CLANG_TIDY_CHECKS "" CACHE STRING "Optional clang-tidy -checks override (e.g. '-*,bugprone-implicit-widening-of-multiplication-result'); empty uses .clang-tidy")
+option(MM_ENABLE_CPPCHECK "Run cppcheck on first-party C/C++ sources during the build (requires cppcheck on PATH)" OFF)
 option(MM_DEBUG_SEED_VERBOSE "Enable verbose debug output for mm_map_seed" OFF)
 option(MM_DEBUG_CHAIN_VERBOSE "Enable verbose debug output for mm_map_chain" OFF)
 option(MM_DEBUG_ALIGN_VERBOSE "Enable verbose debug output for mm_map_align" OFF)
@@ -118,6 +119,56 @@ if(MM_ENABLE_CLANG_TIDY)
         message(WARNING "MM_ENABLE_CLANG_TIDY=ON but clang-tidy was not found on PATH; skipping")
     endif()
 endif()
+
+# cppcheck integration (opt-in; default OFF). When ON, CMake runs cppcheck inline
+# on every first-party C and C++ TU, reusing each TU's real compile flags. It
+# complements clang-tidy with data-flow/pattern checks the Clang tooling lacks.
+# The .cu HIP TUs are not reached (cppcheck does not parse HIP) -- clang-tidy
+# covers those. See docs/CODE_ANALYSIS_GUIDE.md.
+if(MM_ENABLE_CPPCHECK)
+    find_program(MM_CPPCHECK_EXE NAMES cppcheck)
+    if(MM_CPPCHECK_EXE)
+        # High-signal set (style/performance left off as noise). Vendored trees
+        # are suppressed; unmatchedSuppression tolerates per-TU non-matches.
+        set(_mm_cppcheck_cmd
+            "${MM_CPPCHECK_EXE}"
+            "--template=gcc"
+            "--enable=warning,portability"
+            "--quiet"
+            "--inline-suppr"
+            "--suppress=unmatchedSuppression"
+            "--suppress=*:${CMAKE_BINARY_DIR}/_deps/*"
+            "--suppress=*:${CMAKE_SOURCE_DIR}/external/*")
+        set(CMAKE_C_CPPCHECK ${_mm_cppcheck_cmd})
+        set(CMAKE_CXX_CPPCHECK ${_mm_cppcheck_cmd})
+        message(STATUS "cppcheck enabled (inline, C and C++; HIP .cu via clang-tidy): ${MM_CPPCHECK_EXE}")
+    else()
+        message(WARNING "MM_ENABLE_CPPCHECK=ON but cppcheck was not found on PATH; skipping")
+    endif()
+endif()
+
+# The inline analyzers (CMAKE_<LANG>_CLANG_TIDY / _CPPCHECK) are global, so they
+# would also scan the in-tree third-party code added later. Run them on the whole
+# first-party repo (upstream included) but exclude vendored code: this walks the
+# build system after all targets exist and clears the analyzer properties on every
+# target whose sources live under external/ or _deps/, plus named vendored targets
+# (e.g. cjson). Invoked near the end of configuration.
+function(mm_exclude_vendored_from_inline_analyzers _root)
+    get_property(_subs DIRECTORY "${_root}" PROPERTY SUBDIRECTORIES)
+    foreach(_sub IN LISTS _subs)
+        mm_exclude_vendored_from_inline_analyzers("${_sub}")
+    endforeach()
+    get_property(_tgts DIRECTORY "${_root}" PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(_tgt IN LISTS _tgts)
+        get_target_property(_tgt_src ${_tgt} SOURCE_DIR)
+        if(_tgt_src MATCHES "/external/" OR _tgt_src MATCHES "/_deps/" OR _tgt STREQUAL "cjson")
+            set_target_properties(${_tgt} PROPERTIES
+                C_CPPCHECK "" CXX_CPPCHECK ""
+                C_CLANG_TIDY "" CXX_CLANG_TIDY "")
+        endif()
+    endforeach()
+endfunction()
+
 
 # Base definitions
 add_compile_definitions(HAVE_KALLOC)
@@ -721,6 +772,13 @@ endif()
 # Python bindings
 if(BUILD_PYTHON)
     add_subdirectory(python)
+endif()
+
+# Now that every subdirectory/target exists, strip the inline analyzers from the
+# vendored (external/ + FetchContent _deps) targets so they run on first-party
+# code only (upstream-derived sources still included).
+if(MM_ENABLE_CLANG_TIDY OR MM_ENABLE_CPPCHECK)
+    mm_exclude_vendored_from_inline_analyzers("${CMAKE_SOURCE_DIR}")
 endif()
 
 # =============================================================================

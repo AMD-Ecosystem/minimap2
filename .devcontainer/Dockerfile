@@ -34,6 +34,7 @@ RUN apt-get update && \
         zlib1g-dev \
         clang llvm clang-format clang-tidy clang-tools \
         llvm-22 clang-tidy-22 \
+        cppcheck \
         gcovr samtools && \
     for pkg in libclang-rt-dev libclang-rt-22-dev; do \
         if apt-cache show "$pkg" > /dev/null 2>&1; then \
