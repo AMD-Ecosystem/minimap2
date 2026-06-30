@@ -1,38 +1,58 @@
 # clang-tidy configuration for the minimap2 AMD fork.
 #
-# Broad, community-standard baseline: enable everything, then disable the
-# framework-specific and noisiest style families. The codebase does not satisfy
-# all of these yet — that is intentional. WarningsAsErrors is empty so tidy never
-# breaks the build; we adopt the rules incrementally and tighten over time.
+# High-signal, bug-finding baseline. We allow-list the language-agnostic
+# correctness/security/concurrency families and drop the opinionated style
+# families (readability-*, cppcoreguidelines-*, hicpp-*, modernize-*): those
+# encode C++ idioms that are pure noise on this mostly-C / HIP codebase (C-style
+# casts, C arrays, pointer arithmetic, magic numbers, identifier length, ...).
+# WarningsAsErrors is empty so tidy never breaks the build.
 #
-# Opt-in: only runs when configured with -DMM_ENABLE_CLANG_TIDY=ON (default OFF).
-# Because hipcc is clang-based, these checks also cover HIP device code under
-# minimap2/**/gpu/. The high-value check for our past GPU illegal-memory-access
-# faults (a 32-bit index multiplied into a >2 GB device buffer) is
-# bugprone-implicit-widening-of-multiplication-result, which this set enables.
+# Highest-value check for our past GPU illegal-memory-access faults (a 32-bit
+# index multiplied into a >2 GB device buffer) is
+# bugprone-implicit-widening-of-multiplication-result, kept via bugprone-*.
+#
+# NOTE: misc-const-correctness is temporarily disabled below (it is a large
+# const-cleanup backlog, not a bug class); re-enable when we tackle that cleanup.
+#
+# Run against the exported compile database (covers host C++ AND HIP .cu):
+#   run-clang-tidy-22 -p out/<preset>/build minimap2/
+# To analyze fork code only (skip upstream-derived .c sources), filter the run --
+# see docs/CODE_ANALYSIS_GUIDE.md.
 ---
-Checks: "*,
-        -abseil-*,
-        -altera-*,
-        -android-*,
-        -fuchsia-*,
-        -google-*,
-        -llvm*,
-        -modernize-use-trailing-return-type,
-        -zircon-*,
-        -readability-else-after-return,
-        -readability-static-accessed-through-instance,
-        -readability-avoid-const-params-in-decls,
-        -cppcoreguidelines-non-private-member-variables-in-classes,
-        -misc-non-private-member-variables-in-classes,
-        -misc-no-recursion,
-        -misc-use-anonymous-namespace,
-        -misc-use-internal-linkage
-"
+Checks: >
+  -*,
+  bugprone-*,
+  cert-*,
+  clang-analyzer-*,
+  concurrency-*,
+  misc-*,
+  performance-*,
+  portability-*,
+  -bugprone-narrowing-conversions,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-reserved-identifier,
+  -bugprone-signed-char-misuse,
+  -bugprone-unchecked-string-to-number-conversion,
+  -cert-dcl37-c,
+  -cert-dcl51-cpp,
+  -cert-err34-c,
+  -cert-str34-c,
+  -clang-analyzer-deadcode.DeadStores,
+  -misc-const-correctness,
+  -misc-include-cleaner,
+  -misc-no-recursion,
+  -misc-use-anonymous-namespace,
+  -misc-use-internal-linkage,
+  -misc-non-private-member-variables-in-classes
 WarningsAsErrors: ''
-# Only diagnose first-party headers, not external/ or system headers.
+# Diagnose first-party headers only (HeaderFilterRegex), then subtract the
+# upstream-derived headers (ExcludeHeaderFilterRegex) so the report is fork-only.
+# Upstream .c *source* files are excluded at the runner (see docs); header
+# filters do not apply to main files.
 HeaderFilterRegex: 'minimap2/(align|chain|seed|core|src|include)/'
+ExcludeHeaderFilterRegex: '/(bseq|cmappy|emmintrin|kalloc|kdq|ketopt|khash|krmq|kseq|ksort|ksw2|kthread|kvec|minimap|mmpriv|sdust)\.h$'
 FormatStyle:     file
+
 
 CheckOptions:
   - key: readability-identifier-length.IgnoredVariableNames

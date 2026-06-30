@@ -268,22 +268,57 @@ memory-fault diagnosis. A standard recipe will be added here under AIOSS-5499.
 ## clang-tidy
 
 clang-tidy runs the Clang static-analysis checks over first-party C/C++ and HIP
-translation units (hipcc is Clang-based, so device code under `minimap2/**/gpu/`
-is covered too). It is opt-in:
+translation units. Use **clang-tidy-22** (installed in the devcontainer, from the
+apt.llvm.org `llvm-22` repo) — it is version-matched to the ROCm AMD clang and so
+parses the gfx942 HIP device kernels cleanly; the stock clang-tidy v14 cannot
+find `hip/hip_runtime.h`.
+
+The build always exports `compile_commands.json` (`CMAKE_EXPORT_COMPILE_COMMANDS`
+is forced ON), and that database includes **every** first-party TU — the `.cu`
+device kernels and the `-x hip` host `.cpp` included. So the standard
+`run-clang-tidy` covers the whole codebase, GPU code and all, using the repo-root
+`.clang-tidy` config by default:
 
 ```bash
-cmake --preset amd-default -DMM_ENABLE_CLANG_TIDY=ON
-cmake --build out/amd-default/build -j"$(nproc)"   # warnings appear inline
+cmake --preset amd-default                      # generates out/amd-default/build/compile_commands.json
+# Whole first-party tree, default .clang-tidy checks:
+run-clang-tidy-22 -p out/amd-default/build minimap2/
+# Just the GPU sources, one focused check:
+run-clang-tidy-22 -p out/amd-default/build -checks='-*,bugprone-implicit-widening-of-multiplication-result' /gpu/
+# A single file:
+clang-tidy-22 -p out/amd-default/build minimap2/chain/src/gpu/plscore.cu
 ```
 
-Configuration is the repo-root `.clang-tidy`. To run ad-hoc against the
-compile database without a full build:
+Optionally, `-DMM_ENABLE_CLANG_TIDY=ON` runs clang-tidy **inline during the
+build**, but only for host-C++ targets (CMake has no `CMAKE_HIP_CLANG_TIDY`, so
+the GPU/HIP TUs are not reached that way — use `run-clang-tidy -p` above for those).
+`MM_CLANG_TIDY_CHECKS` overrides the check set for that inline path.
+
+### What `.clang-tidy` enables
+
+The repo-root `.clang-tidy` is a **high-signal bug-finding** allow-list:
+`bugprone-*`, `clang-analyzer-*`, `cert-*`, `concurrency-*`, `misc-*`,
+`performance-*`, `portability-*` — minus a few individually-noisy checks. The
+opinionated style families (`readability-*`, `cppcoreguidelines-*`, `hicpp-*`,
+`modernize-*`) are intentionally **off**: they encode C++ idioms that are pure
+noise on this mostly-C / HIP codebase. `HeaderFilterRegex` +
+`ExcludeHeaderFilterRegex` restrict header diagnostics to **fork** headers
+(upstream `kalloc.h`/`khash.h`/`ksw2.h`/… are excluded).
+
+### Fork-only runs (skip upstream-derived sources)
+
+Header filters cannot exclude upstream `.c` *main* files, so filter those at the
+runner with a negative-lookahead. The list is the upstream-v2.24 sources that are
+**still mostly unchanged** in the fork; heavily-rewritten ones (`map.c` ~33 %,
+`main.c` ~42 %, `ksw2_dispatch.c` ~55 % of upstream lines retained) are
+intentionally **kept in** so their fork code is analyzed:
 
 ```bash
-clang-tidy -p out/amd-default/build \
-    --checks='-*,bugprone-*,clang-analyzer-*,cert-*' \
-    minimap2/src/map.c
+UP='align|bseq|esterr|example|format|hit|index|kalloc|ksw2_extd2_sse|ksw2_exts2_sse|ksw2_extz2_sse|ksw2_ll_sse|kthread|lchain|misc|options|pe|sdust|seed|sketch|splitidx'
+run-clang-tidy-22 -p out/amd-default/build "^(?!.*/($UP)\.(c|cc|cpp)\$).*/minimap2/.*\.(c|cc|cpp|cu)\$"
 ```
+
+(Run `set +H` first if your shell does history expansion on the `!`.)
 
 ## Compiler warnings
 

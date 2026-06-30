@@ -48,6 +48,7 @@ option(MM_ENABLE_WARNINGS "Enable an extended compiler warning set (narrowing/ov
 option(ENABLE_PROFILING "Enable profiling instrumentation (ITT/NVTX/ROCTX)" OFF)
 option(ENABLE_TRACE "Enable trace logging with timing" OFF)
 option(MM_ENABLE_CLANG_TIDY "Run clang-tidy on first-party C++/HIP sources during the build (requires clang-tidy on PATH)" OFF)
+set(MM_CLANG_TIDY_CHECKS "" CACHE STRING "Optional clang-tidy -checks override (e.g. '-*,bugprone-implicit-widening-of-multiplication-result'); empty uses .clang-tidy")
 option(MM_DEBUG_SEED_VERBOSE "Enable verbose debug output for mm_map_seed" OFF)
 option(MM_DEBUG_CHAIN_VERBOSE "Enable verbose debug output for mm_map_chain" OFF)
 option(MM_DEBUG_ALIGN_VERBOSE "Enable verbose debug output for mm_map_align" OFF)
@@ -80,26 +81,39 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 # Set C++ standard
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# Always export compile_commands.json. It includes every first-party translation
+# unit, INCLUDING the HIP ones (.cu kernels and the -x hip host .cpp), so the
+# standard `run-clang-tidy -p <build>` / clangd / clang-tidy can analyze the GPU
+# code using the repo-root .clang-tidy. (CMake has no CMAKE_HIP_CLANG_TIDY, so the
+# build-time integration below cannot reach HIP TUs; the compile database can.)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # clang-tidy integration (opt-in; default OFF so normal builds are unaffected).
-# When ON, CMake runs clang-tidy on every first-party C++ translation unit using
-# the repo-root .clang-tidy config. hipcc is clang-based, so the checks also
-# cover HIP device code under minimap2/**/gpu/. Applied to CXX only — the C
-# translation units are left untouched.
+# When ON, CMake runs clang-tidy inline on every first-party C++ translation unit
+# using the repo-root .clang-tidy config. This is host-C++ only (CXX language);
+# the GPU/HIP sources are not reached this way -- analyze those with
+# `run-clang-tidy -p <build> /gpu/` against the exported compile_commands.json.
 if(MM_ENABLE_CLANG_TIDY)
-    find_program(MM_CLANG_TIDY_EXE NAMES clang-tidy
+    find_program(MM_CLANG_TIDY_EXE NAMES clang-tidy-22 clang-tidy
         HINTS /opt/rocm/llvm/bin /opt/rocm/bin)
     if(MM_CLANG_TIDY_EXE)
         # The -extra-arg flags make clang-tidy tolerant of the hipcc/clang
         # compile flags it re-parses each TU with (HIP offload flags etc. it
         # would otherwise report as unknown/unused), and pin the C++ standard.
-        set(CMAKE_CXX_CLANG_TIDY
+        set(_mm_clang_tidy_cmd
             "${MM_CLANG_TIDY_EXE}"
             "-extra-arg=-Wno-unknown-warning-option"
             "-extra-arg=-Wno-ignored-optimization-argument"
             "-extra-arg=-Wno-unused-command-line-argument"
             "-extra-arg=-std=c++${CMAKE_CXX_STANDARD}")
-        message(STATUS "clang-tidy enabled: ${MM_CLANG_TIDY_EXE}")
+        # Optional focused run: override .clang-tidy's check set from the cache.
+        if(MM_CLANG_TIDY_CHECKS)
+            list(APPEND _mm_clang_tidy_cmd "-checks=${MM_CLANG_TIDY_CHECKS}")
+        endif()
+        # Host C++ inline checking only. The GPU/HIP TUs are covered separately
+        # via run-clang-tidy against compile_commands.json (see note above).
+        set(CMAKE_CXX_CLANG_TIDY ${_mm_clang_tidy_cmd})
+        message(STATUS "clang-tidy enabled (inline, host C++ only; GPU/HIP via run-clang-tidy -p): ${MM_CLANG_TIDY_EXE}")
     else()
         message(WARNING "MM_ENABLE_CLANG_TIDY=ON but clang-tidy was not found on PATH; skipping")
     endif()

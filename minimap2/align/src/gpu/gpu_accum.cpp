@@ -230,8 +230,15 @@ void mm_gpu_accum_add_read(gpu_align_accum_t* accum, chain_read_t* rd,
 
 	if (accum->n_ctxs >= accum->cap_ctxs) {
 		accum->cap_ctxs *= 2;
-		accum->ctxs = (read_align_ctx_t*)realloc(accum->ctxs,
+		read_align_ctx_t* new_ctxs = (read_align_ctx_t*)realloc(accum->ctxs,
 		    accum->cap_ctxs * sizeof(read_align_ctx_t));
+		if (!new_ctxs) {
+			// realloc failure leaves accum->ctxs valid; fail loudly rather than
+			// leak it and NULL-deref below (no recovery path in this void add).
+			mm_log_error("GPU align: out of memory growing accumulator to {} contexts", accum->cap_ctxs);
+			abort();
+		}
+		accum->ctxs = new_ctxs;
 	}
 
 	accum->ctxs[accum->n_ctxs++] = ctx;

@@ -589,10 +589,14 @@ cJSON* plmem_parse_gpu_config(const char filename[])
 		fseek(f, 0, SEEK_END);
 		length = ftell(f);
 		fseek(f, 0, SEEK_SET);
-		buffer = (char*)malloc(length + 1);
-		if (buffer) {
-			size_t nread = fread(buffer, 1, length, f);
-			buffer[nread] = '\0';
+		// Guard against ftell failure (-1): malloc(length+1) would become
+		// malloc(0) and the fread/buffer[nread] below would write out of bounds.
+		if (length >= 0) {
+			buffer = (char*)malloc(length + 1);
+			if (buffer) {
+				size_t nread = fread(buffer, 1, length, f);
+				buffer[nread] = '\0';
+			}
 		}
 		fclose(f);
 	}

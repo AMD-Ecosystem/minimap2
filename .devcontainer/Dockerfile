@@ -11,7 +11,10 @@ ARG DEBIAN_FRONTEND=noninteractive
 # ROCm base image ships AMD clang 22 (used by the coverage-clang build) but no
 # llvm-cov/llvm-profdata, and Ubuntu's stock llvm is v18 which cannot read the
 # v22 raw profile format. llvm-22 provides matching llvm-cov-22/llvm-profdata-22
-# (picked up automatically by scripts/coverage.sh).
+# (picked up automatically by scripts/coverage.sh). clang-tidy-22 (also from
+# llvm-22) is version-matched to the ROCm AMD clang, so it can parse HIP device
+# (.cu) translation units for the -DMM_ENABLE_CLANG_TIDY build (the stock
+# clang-tidy v14 cannot reliably parse the gfx942 HIP TUs).
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         software-properties-common lsb-release gnupg wget ca-certificates && \
@@ -30,7 +33,7 @@ RUN apt-get update && \
         openssh-client sudo \
         zlib1g-dev \
         clang llvm clang-format clang-tidy clang-tools \
-        llvm-22 \
+        llvm-22 clang-tidy-22 \
         gcovr samtools && \
     for pkg in libclang-rt-dev libclang-rt-22-dev; do \
         if apt-cache show "$pkg" > /dev/null 2>&1; then \
