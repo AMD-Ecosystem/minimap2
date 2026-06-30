@@ -192,11 +192,13 @@ run_iwyu() {
 		echo "error: include-what-you-use / iwyu_tool.py not found on PATH" >&2
 		return 1
 	fi
-	echo "==> include-what-you-use (host C/C++ only; HIP .cu needs a mapping file, skipped)"
-	# IWYU runs per-TU, so build the first-party host C/C++ file list from the
-	# compile database here: drop the .cu HIP TUs (IWYU would suggest private
-	# clang/HIP impl headers without a mapping file) and the vendored trees; in
-	# fork-only mode also drop the upstream-derived basenames.
+	local mapping="$REPO_ROOT/scripts/iwyu/hip.imp"
+	echo "==> include-what-you-use (host C/C++ + HIP .cu via $mapping)"
+	# IWYU runs per-TU, so build the first-party file list from the compile
+	# database here: drop only the vendored trees; in fork-only mode also drop
+	# the upstream-derived basenames. The HIP mapping file (below) maps the
+	# private clang/HIP impl headers to <hip/hip_runtime.h>, so the .cu and
+	# HIP-language .cpp TUs now get usable advice and are included.
 	local files
 	files="$(python3 - "$BUILD_DIR/compile_commands.json" "$INCLUDE_UPSTREAM" "$UPSTREAM_SOURCES" <<'PY'
 import json, sys, os, re
@@ -207,7 +209,7 @@ for e in json.load(open(db)):
     f = e['file']
     if '/external/' in f or '/_deps/' in f:
         continue
-    if not re.search(r'\.(c|cc|cpp)$', f):  # skip .cu HIP TUs
+    if not re.search(r'\.(c|cc|cpp|cu)$', f):
         continue
     base = os.path.basename(f).rsplit('.', 1)[0]
     if not inc_up and base in upset:
@@ -218,13 +220,15 @@ for e in json.load(open(db)):
 PY
 )"
 	if [[ -z "$files" ]]; then
-		echo "(no first-party host C/C++ TUs found)"
+		echo "(no first-party TUs found)"
 		return 0
 	fi
 	# -w silences the pass-through compiler warnings (the analysis build enables
 	# -Wshorten-64-to-32 etc.); IWYU's own add/remove advice is unaffected.
+	# --mapping_file collapses the HIP/clang private headers onto the public
+	# <hip/hip_runtime.h> umbrella so GPU TUs get advice that compiles.
 	# shellcheck disable=SC2086
-	"$tool" -p "$BUILD_DIR" -j "$JOBS" $files -- -w
+	"$tool" -p "$BUILD_DIR" -j "$JOBS" $files -- -w -Xiwyu --mapping_file="$mapping"
 }
 
 # --- scan-build (Clang static analyzer) ---------------------------------------

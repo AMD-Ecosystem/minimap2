@@ -1,0 +1,22 @@
+# include-what-you-use mapping file for HIP/ROCm.
+#
+# Without this, IWYU points the GPU translation units at private clang/HIP
+# implementation headers (<__clang_hip_runtime_wrapper.h>,
+# <hip/amd_detail/...>, <hip/hip_runtime_api.h>, ...) instead of the public
+# umbrella <hip/hip_runtime.h>, producing advice that would not compile. Map
+# every HIP/clang-HIP internal header to the public umbrella so IWYU keeps the
+# single <hip/hip_runtime.h> include the code already uses.
+#
+# Pass via: include-what-you-use -Xiwyu --mapping_file=scripts/iwyu/hip.imp
+[
+  { "include": ["@<hip/amd_detail/.*>", "private", "<hip/hip_runtime.h>", "public"] },
+  { "include": ["<hip/hip_runtime_api.h>", "private", "<hip/hip_runtime.h>", "public"] },
+  { "include": ["<hip/driver_types.h>", "private", "<hip/hip_runtime.h>", "public"] },
+  { "include": ["<hip/hip_common.h>", "private", "<hip/hip_runtime.h>", "public"] },
+  { "include": ["<hip/channel_descriptor.h>", "private", "<hip/hip_runtime.h>", "public"] },
+  { "include": ["<hip/texture_types.h>", "private", "<hip/hip_runtime.h>", "public"] },
+  { "include": ["<hip/surface_types.h>", "private", "<hip/hip_runtime.h>", "public"] },
+  { "include": ["<__clang_hip_runtime_wrapper.h>", "private", "<hip/hip_runtime.h>", "public"] },
+  { "include": ["@<__clang_hip_.*>", "private", "<hip/hip_runtime.h>", "public"] },
+  { "include": ["@<__clang_cuda_.*>", "private", "<hip/hip_runtime.h>", "public"] }
+]

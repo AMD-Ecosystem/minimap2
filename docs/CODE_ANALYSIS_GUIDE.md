@@ -21,7 +21,7 @@ documented here too and this guide will grow as they are enabled (tracked under
 | Static  | **Compiler warnings** (narrowing/overflow) | ✅ Enabled | `-DMM_ENABLE_WARNINGS=ON` |
 | Static  | clang static analyzer (`scan-build`) | ✅ Enabled | `scripts/run_static_analysis.sh --tool scan-build` |
 | Static  | **cppcheck** (host C/C++) | ✅ Enabled | `-DMM_ENABLE_CPPCHECK=ON` |
-| Static  | **include-what-you-use** (host C/C++) | ✅ Enabled | `scripts/run_static_analysis.sh --tool iwyu` |
+| Static  | **include-what-you-use** (host C/C++ + HIP) | ✅ Enabled | `scripts/run_static_analysis.sh --tool iwyu` |
 | Hardening | **Runtime hardening** (host C/C++) | ✅ Enabled | `-DMM_ENABLE_HARDENING=ON` |
 | Coverage | llvm-cov / gcov | ✅ Enabled | [`scripts/coverage.sh`](../scripts/coverage.sh) |
 
@@ -492,26 +492,34 @@ docker build --build-arg INSTALL_IWYU=true -f .devcontainer/Dockerfile .
 If IWYU is not installed, `run_static_analysis.sh --tool iwyu` exits with a clear
 "not found on PATH" error.
 
-**Scope: first-party host C/C++ only.** Run it fork-only via the static-analysis
-script:
+**Scope: first-party host C/C++ *and* HIP.** Run it fork-only via the
+static-analysis script:
 
 ```bash
-./scripts/run_static_analysis.sh --tool iwyu                      # fork-only, host C/C++
+./scripts/run_static_analysis.sh --tool iwyu                      # fork-only
 ./scripts/run_static_analysis.sh --tool iwyu --include-upstream   # whole first-party tree
 ```
 
-The runner builds the file list from `compile_commands.json` and **skips the
-HIP `.cu` TUs**: without a HIP mapping file IWYU suggests private clang/HIP impl
-headers (`<__clang_hip_runtime_wrapper.h>`, `<hip/amd_detail/...>`) instead of
-`<hip/hip_runtime.h>`, which is worse than no advice. It also passes `-w` so the
-analysis build's narrowing warnings (`-Wshorten-64-to-32`, …) do not leak into
-the IWYU output. Vendored (`external/`, `_deps/`) and, in fork-only mode, the
-upstream-derived basenames are excluded the same way as for cppcheck/clang-tidy.
+The runner builds the file list from `compile_commands.json` (vendored
+`external/`/`_deps/` excluded, and in fork-only mode the upstream-derived
+basenames, the same way as cppcheck/clang-tidy) and passes a **HIP mapping
+file**, [`scripts/iwyu/hip.imp`](../scripts/iwyu/hip.imp), via
+`-Xiwyu --mapping_file=`. That mapping collapses the private clang/HIP impl
+headers (`<__clang_hip_runtime_wrapper.h>`, `<hip/amd_detail/...>`,
+`<hip/hip_runtime_api.h>`, …) onto the public `<hip/hip_runtime.h>` umbrella, so
+the `.cu` and HIP-language `.cpp` TUs get advice that compiles (without it IWYU
+tells the GPU files to include private headers — worse than no advice). It also
+passes `-w` so the analysis build's narrowing warnings (`-Wshorten-64-to-32`, …)
+do not leak into the IWYU output.
 
-IWYU only **reports**; it does not edit files. To apply a reviewed subset of its
-advice, feed its output through the bundled `fix_includes.py` (review the diff
-carefully — IWYU advice on a fork that carries vendored klib/ksw2 headers can be
-noisy):
+IWYU only **reports**; it does not edit files. The advice is a mix of genuine
+dead includes (e.g. `plmem.cu` carrying unused `plrange.cuh`/`plscore.cuh`) and
+*false positives* — notably "remove" suggestions for **macro-only** headers
+(`map.c`'s `khash.h`/`kvec.h`, the GPU files' `<hip/hip_runtime.h>`) which IWYU
+misjudges because it under-counts macro usage, and umbrella headers other TUs
+depend on transitively (`core_ctx.h`'s `mm_log.h`). **Review every change** —
+do not bulk-apply. To apply a vetted subset, feed the output through the bundled
+`fix_includes.py`:
 
 ```bash
 ./scripts/run_static_analysis.sh --tool iwyu 2>&1 | fix_includes.py --nosafe_headers
