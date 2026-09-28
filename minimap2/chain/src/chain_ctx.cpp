@@ -78,11 +78,11 @@ mm_gpu_chain_ctx_t* mm_gpu_chain_ctx_create(const mm_mapopt_t* opt, int n_thread
 		FILE* probe = fopen(cfg_path, "rb");
 		if (probe == NULL) {
 			mm_log_warn("mm_gpu_chain_ctx_create: cannot open --gpu-cfg "
-				    "'%s'; ignoring config file, using auto-detected defaults",
+				    "'{}'; ignoring config file, using auto-detected defaults",
 			    cfg_path);
 			has_config_file = 0;
 		} else {
-			fclose(probe);
+			(void)fclose(probe); // existence probe only; close result is irrelevant
 		}
 	}
 
@@ -92,7 +92,13 @@ mm_gpu_chain_ctx_t* mm_gpu_chain_ctx_create(const mm_mapopt_t* opt, int n_thread
 	gpu_chain_ctx_t* ctx = gpu_chain_alloc();
 	if (!ctx) return NULL;
 
-	gpu_stream_config_t gpu_config = parse_gpu_config(has_config_file ? cfg_path : NULL);
+	int cfg_err = 0;
+	gpu_stream_config_t gpu_config = parse_gpu_config(has_config_file ? cfg_path : NULL, &cfg_err);
+	if (cfg_err) {
+		mm_log_error("[gpu-chain] failed to parse GPU config file '{}'", cfg_path);
+		gpu_chain_dealloc(ctx);
+		return NULL;
+	}
 
 	/* When GPU alignment is also enabled, reserve its VRAM budget so the
 	 * chaining auto-detect does not over-allocate device memory.
@@ -121,7 +127,11 @@ mm_gpu_chain_ctx_t* mm_gpu_chain_ctx_create(const mm_mapopt_t* opt, int n_thread
 
 	/* Misc is uploaded lazily on the first gpu_chain_submit (it depends on
 	 * mi + opt and is rebuilt per-batch); init does not need it any more. */
-	gpu_chain_init(ctx, &gpu_config, n_threads, opt->gpu_chain_workers, std::move(device_list));
+	if (!gpu_chain_init(ctx, &gpu_config, n_threads, opt->gpu_chain_workers, std::move(device_list))) {
+		mm_log_error("[gpu-chain] GPU initialization failed");
+		gpu_chain_dealloc(ctx);
+		return NULL;
+	}
 	return ctx;
 #else
 	(void)n_threads;

@@ -456,7 +456,7 @@ TEST_F(MapChainBehavioralTest, ChainConstraintsAndParameters)
 // Test chain parameter sensitivity (gap thresholds) and chain score validity
 TEST_F(MapChainBehavioralTest, ChainParametersAndScores)
 {
-	const MappingTestData& tc = getTestData();
+	[[maybe_unused]] const MappingTestData& tc = getTestData();
 	ASSERT_NE(mi, nullptr);
 
 	ScopedMemPool km;

@@ -1,12 +1,22 @@
 ARG BASE_IMAGE=rocm/dev-ubuntu-24.04:7.2-complete
 FROM ${BASE_IMAGE}
 
+# Run apt non-interactively during build (prevents tzdata and friends from
+# blocking on a console prompt). Scoped as ARG so it does not persist into the
+# final image's runtime environment.
+ARG DEBIAN_FRONTEND=noninteractive
+
 # Install compilers & dependencies for minimap2.
 # Extra apt repos: Kitware (recent CMake) and apt.llvm.org for llvm-22. The
 # ROCm base image ships AMD clang 22 (used by the coverage-clang build) but no
 # llvm-cov/llvm-profdata, and Ubuntu's stock llvm is v18 which cannot read the
 # v22 raw profile format. llvm-22 provides matching llvm-cov-22/llvm-profdata-22
-# (picked up automatically by scripts/coverage.sh).
+# (picked up automatically by scripts/coverage.sh). clang-tidy-22 (also from
+# llvm-22) is version-matched to the ROCm AMD clang, so it can parse HIP device
+# (.cu) translation units for the -DMM_ENABLE_CLANG_TIDY build (the stock
+# clang-tidy v14 cannot reliably parse the gfx942 HIP TUs). clang-tools-22
+# provides the version-matched scan-build/analyze-build driver for the Clang
+# static analyzer (scripts/run_static_analysis.sh --tool scan-build).
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         software-properties-common lsb-release gnupg wget ca-certificates && \
@@ -24,10 +34,45 @@ RUN apt-get update && \
         ninja-build yasm python3-venv python3-pip pipx \
         openssh-client sudo \
         zlib1g-dev \
-        clang llvm libclang-rt-dev clang-format clang-tidy clang-tools \
-        llvm-22 \
+        clang llvm clang-format clang-tidy clang-tools \
+        llvm-22 clang-tidy-22 clang-tools-22 \
+        cppcheck \
         gcovr samtools && \
+    for pkg in libclang-rt-dev libclang-rt-22-dev; do \
+        if apt-cache show "$pkg" > /dev/null 2>&1; then \
+            apt-get install -y --no-install-recommends "$pkg"; \
+        fi; \
+    done && \
     rm -rf /var/lib/apt/lists/*
+
+# include-what-you-use (header-hygiene analyzer). IWYU is tightly coupled to the
+# exact Clang it links against, so the distro package (built against an older
+# clang) would misparse the clang-22-compiled TUs. Build the clang_22 branch
+# against the matching llvm-22. The binary links libLLVM.so.22.1 /
+# libclang-cpp.so.22.1 at runtime, so keep those runtime libs (installed first,
+# marked manual) and purge only the heavy -dev packages after the build to keep
+# the image lean. Used by scripts/run_static_analysis.sh --tool iwyu.
+#
+# This is a heavy from-source build (pulls ~1 GB of llvm-22 -dev packages and
+# compiles IWYU), so it is OPT-IN: enable with `--build-arg INSTALL_IWYU=true`.
+# Off by default to keep the normal image build fast.
+ARG INSTALL_IWYU=false
+RUN if [ "${INSTALL_IWYU}" = "true" ]; then \
+    apt-get update && \
+    apt-get install -y --no-install-recommends libllvm22 libclang-cpp22 && \
+    apt-get install -y --no-install-recommends \
+        llvm-22-dev libclang-22-dev libclang-cpp22-dev && \
+    git clone --depth 1 --branch clang_22 \
+        https://github.com/include-what-you-use/include-what-you-use.git /tmp/iwyu && \
+    cmake -S /tmp/iwyu -B /tmp/iwyu/build -G Ninja \
+        -DCMAKE_PREFIX_PATH=/usr/lib/llvm-22 \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/usr/local && \
+    cmake --build /tmp/iwyu/build --target install -j"$(nproc)" && \
+    apt-get purge -y llvm-22-dev libclang-22-dev libclang-cpp22-dev && \
+    apt-get autoremove -y && \
+    rm -rf /tmp/iwyu /var/lib/apt/lists/*; \
+    fi
 
 # Install k8 JavaScript shell (required for paftools.js and mmphase.js)
 RUN curl -L https://github.com/attractivechaos/k8/releases/download/v1.2/k8-1.2.tar.bz2 | tar -jxf - \
@@ -67,6 +112,35 @@ RUN update-ca-certificates
 # Add ROCm to PATH
 ENV PATH="/opt/rocm/bin:${PATH}"
 
+# Optional: install the ROCm device-AddressSanitizer runtime (rocm-asan).
+#
+# Full device (amdgcn) ASAN needs the instrumented ROCm runtime libraries
+# (libamdhip64 / libhsa-runtime64 / libamd_comgr under /opt/rocm/lib/asan, plus
+# the device report hostcall handler). AMD publishes these `rocm-asan` packages
+# for Ubuntu 22.04 ONLY — there is no 24.04 build for any ROCm release through
+# 7.2.x. This block therefore inspects the base image's Ubuntu version:
+#   * 22.04  -> installs rocm-asan (device ASAN runtime available)
+#   * other  -> prints a notice and skips (host-only ASAN via -DENABLE_ASAN=ON
+#               still works regardless of OS)
+#
+# Enable with:  --build-arg INSTALL_ROCM_ASAN=true
+# (and use a 22.04 base, e.g. --build-arg BASE_IMAGE=rocm/dev-ubuntu-22.04:7.2-complete)
+ARG INSTALL_ROCM_ASAN=false
+RUN if [ "${INSTALL_ROCM_ASAN}" = "true" ]; then \
+        . /etc/os-release; \
+        echo "INSTALL_ROCM_ASAN=true; detected Ubuntu ${VERSION_ID}"; \
+        if [ "${VERSION_ID}" = "22.04" ]; then \
+            echo "Installing ROCm device-ASAN runtime (rocm-asan)..."; \
+            apt-get update && \
+            apt-get install -y --no-install-recommends rocm-asan && \
+            rm -rf /var/lib/apt/lists/*; \
+        else \
+            echo "WARNING: rocm-asan (device ASAN runtime) is published for Ubuntu 22.04 only;"; \
+            echo "         Ubuntu ${VERSION_ID} has no device-ASAN build. Skipping rocm-asan install."; \
+            echo "         Host-only ASAN still works on any OS via 'cmake --preset asan' / -DENABLE_ASAN=ON."; \
+        fi; \
+    fi
+
 ARG USER_UID=1001
 ARG USER_GID=1001
 ARG USERNAME=user
@@ -81,7 +155,7 @@ WORKDIR ${HOME}
 RUN groupadd --gid ${USER_GID} ${USERNAME} || true && \
     groupmod -g ${RENDER_GID} render || true && \
     groupmod -g ${VIDEO_GID} video || true && \
-    useradd --uid ${USER_UID} --gid ${USER_GID} -m ${USERNAME} -s /bin/bash && \
+    useradd --no-log-init --uid ${USER_UID} --gid ${USER_GID} -m ${USERNAME} -s /bin/bash && \
     usermod -aG ${VIDEO_GID},${RENDER_GID} ${USERNAME} && \
     echo "${USERNAME} ALL=(root) NOPASSWD:ALL" > /etc/sudoers.d/${USERNAME} && \
     chmod 0440 /etc/sudoers.d/${USERNAME} && \

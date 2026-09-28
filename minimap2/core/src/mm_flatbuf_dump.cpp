@@ -263,6 +263,7 @@ int mm_flatbuf_dump_alignments(mm_flatbuf_state_t* st, const char* qname,
     const mm_idx_t* mi, int dump_chained_seeds)
 {
 	(void)dump_chained_seeds; // use st->dump_chained_seeds instead
+	(void)qlen_sum;
 	if (!st || !st->initialized || !qname || !n_regs || !regs) return 0;
 
 	std::string key(qname);
@@ -370,11 +371,15 @@ int mm_flatbuf_dump_alignments(mm_flatbuf_state_t* st, const char* qname,
 	}
 
 	size_t written = fwrite(fbb.GetBufferPointer(), 1, fbb.GetSize(), f);
-	fclose(f);
+	int close_rc = fclose(f);
 	tl_qbufs.erase(key);
 
 	if (written != fbb.GetSize()) {
 		mm_log_warn("Incomplete write to FlatBuffers dump file: {}", filepath.c_str());
+		return -1;
+	}
+	if (close_rc != 0) {
+		mm_log_warn("Failed to flush/close FlatBuffers dump file: {}", filepath.c_str());
 		return -1;
 	}
 

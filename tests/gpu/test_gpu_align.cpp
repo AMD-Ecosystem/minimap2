@@ -550,7 +550,7 @@ TEST_F(GpuAlignRegressionTest, ScNWildcardMaskMatchesCpu)
 	// CPU alignment
 	ScopedMemPool km_cpu;
 	chain_read_t cpu_read = createRead("scn_cpu", query_with_n.c_str(), km_cpu,
-	    query_with_n.size());
+	    (int)query_with_n.size());
 	mm_reg1_t* cpu_regs = nullptr;
 	int cpu_n = 0;
 	runAlignWithOpt(cpu_opt, cpu_read, &cpu_regs, &cpu_n, km_cpu);
@@ -558,7 +558,7 @@ TEST_F(GpuAlignRegressionTest, ScNWildcardMaskMatchesCpu)
 	// GPU alignment
 	ScopedMemPool km_gpu;
 	chain_read_t gpu_read = createRead("scn_gpu", query_with_n.c_str(), km_gpu,
-	    query_with_n.size());
+	    (int)query_with_n.size());
 	mm_reg1_t* gpu_regs = nullptr;
 	int gpu_n = 0;
 	runAlignWithOpt(opt, gpu_read, &gpu_regs, &gpu_n, km_gpu);
@@ -607,7 +607,7 @@ TEST_F(GpuAlignRegressionTest, PBufferReuseDoesNotCorruptSubsequentAlignment)
 	int cpu_long_score = 0, cpu_short_score = 0;
 	{
 		ScopedMemPool km;
-		chain_read_t r = createRead("pbuf_long_cpu", long_q.c_str(), km, long_q.size());
+		chain_read_t r = createRead("pbuf_long_cpu", long_q.c_str(), km, (int)long_q.size());
 		mm_reg1_t* regs = nullptr;
 		int n = 0;
 		runAlignWithOpt(cpu_opt, r, &regs, &n, km);
@@ -616,7 +616,7 @@ TEST_F(GpuAlignRegressionTest, PBufferReuseDoesNotCorruptSubsequentAlignment)
 	}
 	{
 		ScopedMemPool km;
-		chain_read_t r = createRead("pbuf_short_cpu", short_q.c_str(), km, short_q.size());
+		chain_read_t r = createRead("pbuf_short_cpu", short_q.c_str(), km, (int)short_q.size());
 		mm_reg1_t* regs = nullptr;
 		int n = 0;
 		runAlignWithOpt(cpu_opt, r, &regs, &n, km);
@@ -631,7 +631,7 @@ TEST_F(GpuAlignRegressionTest, PBufferReuseDoesNotCorruptSubsequentAlignment)
 	for (int rep = 0; rep < 5; rep++) {
 		{
 			ScopedMemPool km;
-			chain_read_t r = createRead("pbuf_long_gpu", long_q.c_str(), km, long_q.size());
+			chain_read_t r = createRead("pbuf_long_gpu", long_q.c_str(), km, (int)long_q.size());
 			mm_reg1_t* regs = nullptr;
 			int n = 0;
 			runAlignWithOpt(opt, r, &regs, &n, km);
@@ -640,7 +640,7 @@ TEST_F(GpuAlignRegressionTest, PBufferReuseDoesNotCorruptSubsequentAlignment)
 		}
 		{
 			ScopedMemPool km;
-			chain_read_t r = createRead("pbuf_short_gpu", short_q.c_str(), km, short_q.size());
+			chain_read_t r = createRead("pbuf_short_gpu", short_q.c_str(), km, (int)short_q.size());
 			mm_reg1_t* regs = nullptr;
 			int n = 0;
 			runAlignWithOpt(opt, r, &regs, &n, km);

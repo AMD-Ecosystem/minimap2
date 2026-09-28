@@ -65,7 +65,7 @@ static int apply_preset(const char* preset, int* k, int* w)
 	} else if (strcmp(preset, "sr") == 0 || strcmp(preset, "short") == 0) {
 		*k = 21;
 		*w = 11;
-	} else if (strncmp(preset, "splice", 6) == 0 || strcmp(preset, "cdna") == 0) {
+	} else if (strncmp(preset, "splice", 6) == 0 || strcmp(preset, "cdna") == 0) { // NOLINT(bugprone-branch-clone): distinct presets that intentionally share k/w
 		*k = 15;
 		*w = 5;
 	} else if (strcmp(preset, "ava-ont") == 0) {
@@ -122,7 +122,7 @@ int main(int argc, char* argv[])
 
 	int c;
 	int option_index = 0;
-	while ((c = getopt_long(argc, argv, "x:k:w:d:m:M:D:o:Vh", long_options, &option_index)) != -1) {
+	while ((c = getopt_long(argc, argv, "x:k:w:d:m:M:D:o:Vh", long_options, &option_index)) != -1) { // NOLINT(concurrency-mt-unsafe): CLI option parsing is single-threaded
 		switch (c) {
 		case 'x':
 			preset = optarg;
@@ -191,8 +191,8 @@ int main(int argc, char* argv[])
 	// Load index
 	mm_idxopt_t iopt;
 	mm_idxopt_init(&iopt);
-	iopt.k = k;
-	iopt.w = w;
+	iopt.k = (short)k;
+	iopt.w = (short)w;
 
 	mm_idx_t* mi = load_index(ref_path, &iopt);
 	if (!mi) return 1;
@@ -264,7 +264,7 @@ int main(int argc, char* argv[])
 		read.seq.name[sizeof(read.seq.name) - 1] = '\0';
 
 		// Call mm_map_seed
-		mm_stage_timer_t t_seed = {0};
+		mm_stage_timer_t t_seed = {};
 		mm_map_seed(mi, &opt, &read, &t_seed, km.get(), NULL);
 
 		// Create query JSON

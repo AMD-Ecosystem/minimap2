@@ -299,7 +299,7 @@ TEST_F(MapAlignBehavioralTest, AlignQualityMetrics)
 		const mm_bseq1_t& seq = getPrimaryQuery();
 		std::string rc_seq = reverseComplement(seq.seq);
 		ScopedMemPool km;
-		chain_read_t read = createRead("query_revcomp", rc_seq.c_str(), km, rc_seq.length());
+		chain_read_t read = createRead("query_revcomp", rc_seq.c_str(), km, (int)rc_seq.length());
 		mm_reg1_t* regs[1] = {nullptr};
 		int n_regs[1] = {0};
 		runAlignPipeline(read, regs, n_regs, km);

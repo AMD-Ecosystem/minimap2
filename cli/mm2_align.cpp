@@ -54,6 +54,7 @@ static int apply_preset(const char* preset, int* a, int* b, int* q, int* e,
 	*zdrop_inv = 200;
 	*min_dp_max = 80; // default: min_chain_score (40) * a (2)
 
+	// NOLINTNEXTLINE(bugprone-branch-clone): presets are enumerated separately; coincidentally-equal scoring rows are intentional
 	if (strcmp(preset, "map-ont") == 0 || strcmp(preset, "map-pb") == 0 || strcmp(preset, "map10k") == 0) {
 		// Use defaults
 	} else if (strcmp(preset, "map-hifi") == 0 || strcmp(preset, "map-ccs") == 0) {
@@ -251,7 +252,7 @@ int main(int argc, char* argv[])
 	int opt_zdrop = -1, opt_zdrop_inv = -1;
 	int opt_min_dp_max = -1;
 
-	while ((c = getopt_long(argc, argv, "x:k:w:c:o:A:B:O:E:z:s:Vh", long_options, &option_index)) != -1) {
+	while ((c = getopt_long(argc, argv, "x:k:w:c:o:A:B:O:E:z:s:Vh", long_options, &option_index)) != -1) { // NOLINT(concurrency-mt-unsafe): CLI option parsing is single-threaded
 #ifdef MM_ENABLE_HIP
 		if (c == 0) {
 			use_gpu = true;
@@ -305,16 +306,16 @@ int main(int argc, char* argv[])
 			opt_b = atoi(optarg);
 			break;
 		case 'O':
-			opt_q = opt_q2 = strtol(optarg, &s, 10);
-			if (*s == ',') opt_q2 = strtol(s + 1, &s, 10);
+			opt_q = opt_q2 = (int)strtol(optarg, &s, 10);
+			if (*s == ',') opt_q2 = (int)strtol(s + 1, &s, 10);
 			break;
 		case 'E':
-			opt_e = opt_e2 = strtol(optarg, &s, 10);
-			if (*s == ',') opt_e2 = strtol(s + 1, &s, 10);
+			opt_e = opt_e2 = (int)strtol(optarg, &s, 10);
+			if (*s == ',') opt_e2 = (int)strtol(s + 1, &s, 10);
 			break;
 		case 'z':
-			opt_zdrop = opt_zdrop_inv = strtol(optarg, &s, 10);
-			if (*s == ',') opt_zdrop_inv = strtol(s + 1, &s, 10);
+			opt_zdrop = opt_zdrop_inv = (int)strtol(optarg, &s, 10);
+			if (*s == ',') opt_zdrop_inv = (int)strtol(s + 1, &s, 10);
 			break;
 		case 's':
 			opt_min_dp_max = atoi(optarg);
@@ -373,19 +374,19 @@ int main(int argc, char* argv[])
 	}
 
 	// Validate alignment scoring parameters
-	if (opt_a >= 0 && opt_a > 255) {
+	if (opt_a > 255) {
 		mm_log_error("Matching score (-A) must be <= 255");
 		return 1;
 	}
-	if (opt_b >= 0 && opt_b > 255) {
+	if (opt_b > 255) {
 		mm_log_error("Mismatch penalty (-B) must be <= 255");
 		return 1;
 	}
-	if (opt_q >= 0 && opt_q > 255) {
+	if (opt_q > 255) {
 		mm_log_error("Gap open penalty (-O) must be <= 255");
 		return 1;
 	}
-	if (opt_e >= 0 && opt_e > 255) {
+	if (opt_e > 255) {
 		mm_log_error("Gap extension penalty (-E) must be <= 255");
 		return 1;
 	}

@@ -43,16 +43,8 @@
 #include "gpu/gpu_device_descriptor.h"
 #include "mm2_align.h"
 #include "mm_log.h"
+#include "mm_gpu_error.h"
 #include "option.h"
-
-static inline bool hip_ok_impl(hipError_t err, const char* file, int line, const char* func)
-{
-	if (err == hipSuccess) return true;
-	mm_log_error("[GPU align] HIP error {} ({}) at {}:{}:{}", (int)err,
-	    hipGetErrorString(err), file, line, func);
-	return false;
-}
-#define HIP_OK(x) hip_ok_impl((x), __FILE__, __LINE__, __FUNCTION__)
 
 struct mm_gpu_align_ctx_s {
 	struct accum_slot_t {
@@ -221,7 +213,6 @@ int mm_gpu_check_available(void)
 	hipError_t err = hipGetDeviceCount(&count);
 	return (err == hipSuccess && count > 0) ? 1 : 0;
 }
-
 }
 
 mm_gpu_align_ctx_t* mm_gpu_align_ctx_create(int n_threads,

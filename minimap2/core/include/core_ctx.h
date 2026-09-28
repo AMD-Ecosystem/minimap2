@@ -30,6 +30,7 @@
 extern "C" {
 #endif
 
+// NOLINTNEXTLINE(performance-enum-size): C-included header; explicit underlying type is C23
 typedef enum mm_dump_format_e {
 	MM_DUMP_NONE = 0,
 	MM_DUMP_JSON = 1,
@@ -49,12 +50,12 @@ typedef struct mm_dump_cfg_s {
 // mm_dbg_flag) at creation time, but thereafter belong to this context
 // and may diverge from the globals.  Pipeline code should read these
 // fields instead of the globals.
-typedef struct mm_core_ctx_s {
+struct mm_core_ctx_s {
 	mm_logger_t* log;
 	int verbose; // context-level verbosity (seeded from mm_verbose)
 	int dbg_flag; // context-level debug flags (seeded from mm_dbg_flag)
 	mm_dump_cfg_t dump_cfg;
-} mm_core_ctx_t;
+};
 
 // Read verbose/dbg_flag from context when available, falling back to the
 // application-level globals when ctx is NULL (legacy callers).

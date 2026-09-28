@@ -69,7 +69,7 @@ typedef struct pipeline_s pipeline_t;
 typedef struct step_s step_t;
 
 // Pipeline structure - global state for multi-threaded mapping
-typedef struct pipeline_s {
+struct pipeline_s {
 	int n_processed; // number of sequences processed
 	int n_threads; // number of worker threads
 	int n_fp; // number of input files
@@ -104,8 +104,7 @@ typedef struct pipeline_s {
 	// NULL when called from legacy non-_ctx wrappers or when timing is
 	// not requested.
 	mm_timer_stats_t* timer_stats;
-} pipeline_t;
-
+};
 
 // Batch buffer - holds multiple reads for GPU/CPU processing
 typedef struct {
@@ -131,7 +130,7 @@ typedef struct {
 } mm_trbuf_t;
 
 // Pipeline step structure - data for one batch of sequences
-typedef struct step_s {
+struct step_s {
 	const pipeline_t* p; // parent pipeline
 	int n_seq; // number of sequences
 	int n_frag; // number of fragments
@@ -146,8 +145,7 @@ typedef struct step_s {
 	int batch_max_reads; // maximum reads per batch
 	size_t batch_max_anchors; // maximum anchors per batch
 	mm_trbuf_t** trbuf; // thread read buffers
-} step_t;
-
+};
 // mm_map_seed is declared in mm2_seed.h
 // mm_map_chain is declared in mm2_chain.h
 // mm_map_align is declared in align_priv.h

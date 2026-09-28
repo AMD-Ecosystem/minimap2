@@ -34,6 +34,8 @@ preparing data for the minimap2 aligner.
 | [run_accuracy_eval.py](#run_accuracy_evalpy) | Ground-truth accuracy floor: `mapeval` (simulated ONT/HiFi/PacBio/short reads) + `junceval` (splice vs GENCODE) across one or more minimap2 builds |
 | [run_giab_concordance.py](#run_giab_concordancepy) | GIAB HG002 small-variant concordance (`hap.py` + Clair3) across one or more minimap2 builds/modes |
 | [coverage.sh](#coveragesh) | Generate code coverage reports (HTML, XML, JSON, Markdown) |
+| [run_static_analysis.sh](#run_static_analysissh) | Run clang-tidy and/or cppcheck over the compile database, fork-only (upstream excluded) by default |
+| [run_gpu_asan.sh](#run_gpu_asansh) | Run a GPU binary under device AddressSanitizer with the correct env and full, symbolized reports (logs to a file) |
 
 ### Data Utilities
 
@@ -1009,6 +1011,53 @@ Reports are written to `out/coverage[-clang]/build/coverage/`:
 > **Note:** Clang (default) includes host-side GPU/HIP code; device kernel code is
 > not instrumented (ROCm provides no device-side profile runtime). GCC is CPU-only
 > — gcov cannot instrument HIP/ROCm output.
+
+---
+
+## run_static_analysis.sh
+
+Run the standalone static analyzers over a build's `compile_commands.json`, with
+the **fork-only** upstream exclusion applied in the script (the repo-root
+`.clang-tidy` intentionally does **not** exclude upstream code by default).
+`external/` + FetchContent `_deps/` are always excluded. clang-tidy covers host
+C/C++ **and** the HIP `.cu` kernels; cppcheck is host C/C++ only. See
+[`docs/CODE_ANALYSIS_GUIDE.md`](../docs/CODE_ANALYSIS_GUIDE.md) for the analyzer
+configuration rationale.
+
+### Usage
+
+```bash
+./scripts/run_static_analysis.sh [OPTIONS]
+```
+
+### Arguments
+
+| Argument | Default | Description |
+|----------|---------|-------------|
+| `--tool` | `all` | Which analyzer(s): `clang-tidy`, `cppcheck`, or `all` |
+| `--build-dir` | autodetect | Build dir with `compile_commands.json` (else first `out/*/build`) |
+| `--include-upstream` | off | Do **not** exclude upstream-derived sources; scan the full first-party tree |
+| `--checks` | — | clang-tidy `-checks` override |
+| `-j` | `nproc` | Parallelism |
+
+### Examples
+
+```bash
+cmake --preset amd-default                 # generate compile_commands.json first
+
+# Both analyzers, fork-only (upstream excluded):
+./scripts/run_static_analysis.sh
+
+# Just clang-tidy (covers the HIP .cu kernels too):
+./scripts/run_static_analysis.sh --tool clang-tidy
+
+# Full first-party tree, upstream included:
+./scripts/run_static_analysis.sh --include-upstream
+
+# Focused clang-tidy check against a specific build dir:
+./scripts/run_static_analysis.sh --tool clang-tidy --build-dir out/warnings \
+    --checks='-*,bugprone-implicit-widening-of-multiplication-result'
+```
 
 ---
 

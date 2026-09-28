@@ -20,44 +20,36 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-/**
- * GPU kernel for reversing CIGAR array
- * This file is compiled with hipcc and provides a C-callable wrapper
- */
+// Shared graceful GPU error-check helper used by both the chain (via
+// hipify.cuh) and align GPU modules so they follow one consistent pattern.
+// Include this header (not a per-file copy) and use:
+//   if (!HIP_OK(hipCall(...))) { ...handle / return false... }
+// It logs the exact failing call site (file:line:func) via mm_log_error and
+// returns false on error, true on success.
 
+#ifndef MM_GPU_ERROR_H
+#define MM_GPU_ERROR_H
+
+#include "mm_log.h"
+
+#ifdef USEHIP
 #include <hip/hip_runtime.h>
-#include <stdint.h>
-
-// GPU kernel to reverse CIGAR array in parallel
-__global__ void backtrack_cigar_gpu_kernel(uint32_t* cigar, int n_cigar)
+static inline bool gpu_hip_ok(hipError_t err, const char* file, int line, const char* func)
 {
-	int idx = blockIdx.x * blockDim.x + threadIdx.x;
-	if (idx < n_cigar / 2) {
-		uint32_t tmp = cigar[idx];
-		cigar[idx] = cigar[n_cigar - 1 - idx];
-		cigar[n_cigar - 1 - idx] = tmp;
-	}
+	if (err == hipSuccess) return true;
+	mm_log_error("GPU error {} ({}) at {}:{}:{}", (int)err, hipGetErrorString(err), file, line, func);
+	return false;
 }
-
-// C-callable wrapper function
-extern "C" void reverse_cigar_gpu(uint32_t* cigar, int n_cigar)
+#else
+#include <cuda_runtime.h>
+static inline bool gpu_hip_ok(cudaError_t err, const char* file, int line, const char* func)
 {
-	uint32_t* d_cigar = nullptr;
-
-	// Allocate device memory
-	hipMalloc(&d_cigar, n_cigar * sizeof(uint32_t));
-
-	// Copy CIGAR to device
-	hipMemcpy(d_cigar, cigar, n_cigar * sizeof(uint32_t), hipMemcpyHostToDevice);
-
-	// Launch kernel
-	int blockSize = 256;
-	int gridSize = (n_cigar + blockSize - 1) / blockSize;
-	backtrack_cigar_gpu_kernel<<<gridSize, blockSize>>>(d_cigar, n_cigar);
-
-	// Copy result back to host
-	hipMemcpy(cigar, d_cigar, n_cigar * sizeof(uint32_t), hipMemcpyDeviceToHost);
-
-	// Free device memory
-	hipFree(d_cigar);
+	if (err == cudaSuccess) return true;
+	mm_log_error("GPU error {} ({}) at {}:{}:{}", (int)err, cudaGetErrorString(err), file, line, func);
+	return false;
 }
+#endif
+
+#define HIP_OK(x) gpu_hip_ok((x), __FILE__, __LINE__, __func__)
+
+#endif // MM_GPU_ERROR_H

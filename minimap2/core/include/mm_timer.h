@@ -88,6 +88,7 @@ static inline void mm_stage_timer_merge_calls(mm_stage_timer_t* dst, const mm_st
 
 static inline void mm_timer_stats_init(mm_timer_stats_t* ts)
 {
+	// cppcheck-suppress memsetClassFloat // zero-initializing a POD struct
 	if (ts) memset(ts, 0, sizeof(mm_timer_stats_t));
 }
 

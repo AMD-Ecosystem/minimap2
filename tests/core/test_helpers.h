@@ -351,7 +351,7 @@ inline void validateAlignmentCoordinates(const mm_reg1_t* r, int qlen, const mm_
 	EXPECT_GT(r->re, r->rs) << context << " Reference end should be > start";
 
 	EXPECT_GE(r->rid, 0) << context << " Reference ID should be >= 0";
-	if (mi && r->rid >= 0 && r->rid < mi->n_seq) {
+	if (mi && r->rid >= 0 && (uint32_t)r->rid < mi->n_seq) {
 		EXPECT_LE(r->re, (int32_t)mi->seq[r->rid].len)
 		    << context << " Reference end should be <= reference length";
 	}
@@ -497,11 +497,10 @@ inline bool validateChainCoverageInAlignment(const mm128_t* anchors, int n_ancho
 	// Anchors should fit within alignment bounds
 	for (int i = 0; i < n_anchors; i++) {
 		uint32_t q_pos = getAnchorQPos(anchors[i].y);
-		uint32_t ref_pos = (uint32_t)anchors[i].x;
 
 		// Query position should be within or near alignment bounds
 		// (slightly outside is OK due to clipping)
-		if (q_pos < align->qs - 100 || q_pos > align->qe + 100) {
+		if (q_pos < (uint32_t)(align->qs - 100) || q_pos > (uint32_t)(align->qe + 100)) {
 			return false;
 		}
 	}

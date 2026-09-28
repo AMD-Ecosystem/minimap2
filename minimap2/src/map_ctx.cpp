@@ -75,6 +75,17 @@ mm_mapctx_t* mm_mapctx_create(mm_logger_t* logger, const mm_mapopt_t* opt, int n
 #endif
 
 	ctx->chain_ctx = mm_chain_ctx_create(opt, n_threads, device_list); // copy
+#ifdef MM_ENABLE_HIP
+	// A config/init error during GPU-chain setup is fatal: the user explicitly
+	// requested --gpu-chain, so we must not silently fall back to CPU.
+	if ((opt->flag & MM_F_GPU_CHAIN) && (ctx->chain_ctx == nullptr || ctx->chain_ctx->gpu_chain == nullptr)) {
+		mm_log_error("[GPU] GPU chain context creation failed; aborting (requested via --gpu-chain)");
+		mm_chain_ctx_destroy(ctx->chain_ctx);
+		mm_core_ctx_destroy(ctx->core_ctx);
+		free(ctx);
+		return nullptr;
+	}
+#endif
 	ctx->align_ctx = mm_align_ctx_create(opt, n_threads, std::move(device_list));
 	if ((opt->flag & MM_F_GPU_ALIGN) && ctx->align_ctx == nullptr) {
 		mm_log_warn("GPU alignment context could not be created; falling back to CPU alignment");

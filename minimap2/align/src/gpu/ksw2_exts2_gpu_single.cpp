@@ -139,6 +139,7 @@ __global__ void ksw_exts2_gpu_single( // void *km,
 	long_diff = long_thres * e - (q2 - q);
 
 	// mem = (uint8_t*)kcalloc(km, tlen_ * 9 + qlen_ + 1, 16);
+	// NOLINTNEXTLINE(performance-no-int-to-ptr): 16-byte pointer-alignment idiom from ksw2 SSE
 	u = (int8_t*)(((size_t)mem + 15) >> 4 << 4); // u = (__m128i*)(((size_t)mem + 15) >> 4 << 4); // 16-byte aligned
 	v = (u + tlen_ * 16), x = (v + tlen_ * 16), y = (x + tlen_ * 16), x2 = y + tlen_ * 16, y2 = x2 + tlen_ * 16; // v = u + tlen_, x = v + tlen_, y = x + tlen_, x2 = y + tlen_;
 	donor = x2 + tlen_ * 16, acceptor = donor + tlen_ * 16; // donor = x2 + tlen_, acceptor = donor + tlen_;
@@ -153,6 +154,7 @@ __global__ void ksw_exts2_gpu_single( // void *km,
 
 	if (with_cigar) {
 		// mem2 = (uint8_t*)kmalloc(km, ((size_t)(qlen + tlen - 1) * n_col_ + 1) * 16);
+		// NOLINTNEXTLINE(performance-no-int-to-ptr): 16-byte pointer-alignment idiom from ksw2 SSE
 		p = (int8_t*)(((size_t)mem2 + 15) >> 4 << 4); // p = (__m128i*)(((size_t)mem2 + 15) >> 4 << 4);
 		// off = (int*)kmalloc(km, (qlen + tlen - 1) * sizeof(int) * 2);
 		off_end = off + qlen + tlen - 1;

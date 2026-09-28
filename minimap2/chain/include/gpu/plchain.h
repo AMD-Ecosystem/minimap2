@@ -99,8 +99,9 @@ void gpu_chain_dealloc(gpu_chain_ctx_t* ctx);
 
 /* Configuration: parse_gpu_config parses a JSON file into sparse overrides
  * (zero-valued fields are filled with hardware-derived defaults at init).
- * Pass NULL or "" to get an all-zero config (pure auto-detection). */
-gpu_stream_config_t parse_gpu_config(const char* gpu_config_file);
+ * Pass NULL or "" to get an all-zero config (pure auto-detection). On a config
+ * parse error, *err (if non-NULL) is set to 1 and an all-zero config returned. */
+gpu_stream_config_t parse_gpu_config(const char* gpu_config_file, int* err);
 
 void gpu_chain_free(gpu_chain_ctx_t* ctx, int n_threads);
 
@@ -110,7 +111,7 @@ void gpu_chain_submit(gpu_chain_ctx_t* ctx, const mm_idx_t* mi,
     int* n_read_ptr, int thread_id, void* km);
 void gpu_chain_finish(gpu_chain_ctx_t* ctx, const mm_idx_t* mi,
     const mm_mapopt_t* opt, chain_read_t** batches,
-    int* num_reads, int num_batch, void* km);
+    int* num_reads, int thread_id, void* km);
 
 /* Getters -- NULL ctx returns 0 for integer getters, SIZE_MAX for size_t getters (CPU-only fast path). */
 size_t gpu_chain_ctx_max_anchors(const gpu_chain_ctx_t* ctx);
@@ -126,11 +127,12 @@ size_t gpu_query_free_vram(void);
 
 #ifdef __cplusplus
 }
-/* C++ only: take gpu_device_list_t by value. */
-void gpu_chain_init(gpu_chain_ctx_t* ctx, const gpu_stream_config_t* config,
-	int n_threads, int n_gpu_workers, gpu_device_list_t device_list = {});
+/* C++ only: take gpu_device_list_t by value. Returns false if GPU
+ * initialization fails (caller should fall back to CPU chaining). */
+bool gpu_chain_init(gpu_chain_ctx_t* ctx, const gpu_stream_config_t* config,
+    int n_threads, int n_gpu_workers, gpu_device_list_t device_list = {});
 gpu_chain_ctx_t* mm_gpu_chain_ctx_create(const mm_mapopt_t* opt, int n_threads,
-	gpu_device_list_t device_list = {});
+    gpu_device_list_t device_list = {});
 #endif
 
 #endif // _PLCHAIN_H_

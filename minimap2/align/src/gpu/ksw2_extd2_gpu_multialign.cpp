@@ -189,6 +189,7 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 
 	const int32_t bid = blockIdx.x;
 	const int32_t tid = threadIdx.x;
+	(void)end_bonus; // not used by the GPU extd2 kernel
 
 	const uint32_t offset_t_ps = tlen_ps_d[bid];
 	const uint32_t offset_q_ps = qlen_ps_d[bid];
@@ -270,7 +271,7 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 	const int8_t qe2 = q2 + e2;
 	const int8_t sc_mch = mat[0];
 	const int8_t sc_mis = mat[1];
-	const int8_t sc_N = mat[24] == 0 ? -e2 : mat[24];
+	const int8_t sc_N = (int8_t)(mat[24] == 0 ? -e2 : mat[24]);
 
 	/* Mark as zdropped on early exit to prevent backtracking with uninitialized off[] */
 	if (-min_sc > 2 * (qe)) {
@@ -288,23 +289,23 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 	// // OLD: byte-wide LDS init (6 ds_write_b8 per element)
 	for (int i = 0; i < SHMEM_SIZE; i += blockDim.x) {
 		if (tid + i < SHMEM_SIZE) {
-			u_shmem[tid + i] = -qe;
-			v_shmem[tid + i] = -qe;
-			x_shmem[tid + i] = -qe;
-			y_shmem[tid + i] = -qe;
-			x2_shmem[tid + i] = -(qe2);
-			y2_shmem[tid + i] = -(qe2);
+			u_shmem[tid + i] = (int8_t)-qe;
+			v_shmem[tid + i] = (int8_t)-qe;
+			x_shmem[tid + i] = (int8_t)-qe;
+			y_shmem[tid + i] = (int8_t)-qe;
+			x2_shmem[tid + i] = (int8_t)(-(qe2));
+			y2_shmem[tid + i] = (int8_t)(-(qe2));
 		}
 	}
 
 	for (int i = 0; i < tlen_ << 4; i += blockDim.x) {
 		if (tid + i < tlen_ << 4) {
-			u[tid + i] = -qe;
-			v[tid + i] = -qe;
-			x[tid + i] = -qe;
-			y[tid + i] = -qe;
-			x2[tid + i] = -(qe2);
-			y2[tid + i] = -(qe2);
+			u[tid + i] = (int8_t)-qe;
+			v[tid + i] = (int8_t)-qe;
+			x[tid + i] = (int8_t)-qe;
+			y[tid + i] = (int8_t)-qe;
+			x2[tid + i] = (int8_t)(-(qe2));
+			y2[tid + i] = (int8_t)(-(qe2));
 			if (!(flag & KSW_EZ_APPROX_MAX)) H[tid + i] = KSW_NEG_INF;
 		}
 	}
@@ -337,8 +338,8 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 		st0 = st, en0 = en;
 		st = (st >> 4) << 4, en = (((en + 16) >> 4) << 4) - 1;
 
-		int8_t x1 = -qe, x21 = -qe2;
-		int8_t v1 = -qe;
+		int8_t x1 = (int8_t)-qe, x21 = (int8_t)-qe2;
+		int8_t v1 = (int8_t)-qe;
 
 		bool over_shmem = en >= SHMEM_SIZE;
 
@@ -370,21 +371,21 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 			v1 = !over_shmem ? v_shmem[st - 1] : v[st - 1]; /* (r-1,s-1) calculated in the last round */
 		}
 
-		int8_t tmp_val = r == 0 ? -qe : r < long_thres ? -e
-		    : r == long_thres			       ? (long_thres * (e - e2) + q - qe2)
-							       : -e2;
+		int8_t tmp_val = (int8_t)(r == 0 ? -qe : r < long_thres ? -e
+			: r == long_thres				? (long_thres * (e - e2) + q - qe2)
+									: -e2);
 
 		if (st == 0)
 			v1 = tmp_val; // r == 0? -qe : r < long_thres? -e : r == long_thres? (long_thres * (e - e2) + q - qe2) : -e2;
 
 		if (en >= r) {
 			if (!over_shmem) {
-				y_shmem[r] = -qe;
-				y2_shmem[r] = -qe2; // ((int8_t*)y)[r] = -q - e, ((int8_t*)y2)[r] = -q2 - e2;
+				y_shmem[r] = (int8_t)-qe;
+				y2_shmem[r] = (int8_t)-qe2; // ((int8_t*)y)[r] = -q - e, ((int8_t*)y2)[r] = -q2 - e2;
 				u_shmem[r] = tmp_val; // r == 0? -(qe) : r < long_thres? -e : r == long_thres? (long_thres * (e - e2) + q - qe2) : -e2;
 			} else {
-				y[r] = -qe;
-				y2[r] = -qe2; // ((int8_t*)y)[r] = -q - e, ((int8_t*)y2)[r] = -q2 - e2;
+				y[r] = (int8_t)-qe;
+				y2[r] = (int8_t)-qe2; // ((int8_t*)y)[r] = -q - e, ((int8_t*)y2)[r] = -q2 - e2;
 				u[r] = tmp_val; // r == 0? -(qe) : r < long_thres? -e : r == long_thres? (long_thres * (e - e2) + q - qe2) : -e2;
 			}
 		}
@@ -451,9 +452,14 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 					int8_t t_char = t_char_local[idx];
 					int32_t H_val = H_local[idx];
 
-					int8_t z = s_local;
+					int8_t z = (int8_t)s_local;
 
 					int cshmem_idx = curr_off + shmem_idx;
+					// In the !over_shmem path the loop scans a full SEGMENT_SIZE chunk, so for
+					// out-of-band lanes (global_idx > en) cshmem_idx can run one chunk past the
+					// LDS band buffer. Those loads are discarded by the band guards below, so
+					// clamp to a valid slot to avoid the OOB LDS read (flagged by device ASan).
+					if ((unsigned)cshmem_idx >= (unsigned)SHMEM_SIZE) cshmem_idx = SHMEM_SIZE - 1;
 					int8_t ut = u_shmem[cshmem_idx];
 					int8_t v_val = v_shmem[cshmem_idx];
 					int8_t x_val = x_shmem[cshmem_idx];
@@ -481,9 +487,9 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 					__syncthreads();
 
 					// Step 2: intra-wavefront shift
-					int8_t xt1 = __shfl_up(x_val, 1);
-					int8_t vt1 = __shfl_up(v_val, 1);
-					int8_t x2t1 = __shfl_up(x2_val, 1);
+					int8_t xt1 = (int8_t)__shfl_up(x_val, 1);
+					int8_t vt1 = (int8_t)__shfl_up(v_val, 1);
+					int8_t x2t1 = (int8_t)__shfl_up(x2_val, 1);
 
 					// Step 3: fix lane 0 of each wavefront
 					if (lane_id == 0) {
@@ -597,9 +603,12 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 					int8_t t_char = t_char_local[idx];
 					int32_t H_val = H_local[idx];
 
-					int8_t z = s_local;
+					int8_t z = (int8_t)s_local;
 
 					int cshmem_idx = curr_off + shmem_idx;
+					// See note at the score-only loop: clamp out-of-band cshmem_idx to a valid
+					// LDS slot (loaded value is discarded by the band guards below).
+					if ((unsigned)cshmem_idx >= (unsigned)SHMEM_SIZE) cshmem_idx = SHMEM_SIZE - 1;
 					int8_t ut = u_shmem[cshmem_idx];
 					int8_t v_val = v_shmem[cshmem_idx];
 					int8_t x_val = x_shmem[cshmem_idx];
@@ -627,9 +636,9 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 					__syncthreads();
 
 					// Step 2: intra-wavefront shift
-					int8_t xt1 = __shfl_up(x_val, 1);
-					int8_t vt1 = __shfl_up(v_val, 1);
-					int8_t x2t1 = __shfl_up(x2_val, 1);
+					int8_t xt1 = (int8_t)__shfl_up(x_val, 1);
+					int8_t vt1 = (int8_t)__shfl_up(v_val, 1);
+					int8_t x2t1 = (int8_t)__shfl_up(x2_val, 1);
 
 					// Step 3: fix lane 0 of each wavefront
 					if (lane_id == 0) {
@@ -764,9 +773,12 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 					int8_t t_char = t_char_local[idx];
 					int32_t H_val = H_local[idx];
 
-					int8_t z = s_local;
+					int8_t z = (int8_t)s_local;
 
 					int cshmem_idx = curr_off + shmem_idx;
+					// See note at the score-only loop: clamp out-of-band cshmem_idx to a valid
+					// LDS slot (loaded value is discarded by the band guards below).
+					if ((unsigned)cshmem_idx >= (unsigned)SHMEM_SIZE) cshmem_idx = SHMEM_SIZE - 1;
 					int8_t x_val = x_shmem[cshmem_idx];
 					int8_t x2_val = x2_shmem[cshmem_idx];
 					int8_t v_val = v_shmem[cshmem_idx];
@@ -794,9 +806,9 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 					__syncthreads();
 
 					// Step 2: intra-wavefront shift
-					int8_t xt1 = __shfl_up(x_val, 1);
-					int8_t vt1 = __shfl_up(v_val, 1);
-					int8_t x2t1 = __shfl_up(x2_val, 1);
+					int8_t xt1 = (int8_t)__shfl_up(x_val, 1);
+					int8_t vt1 = (int8_t)__shfl_up(v_val, 1);
+					int8_t x2t1 = (int8_t)__shfl_up(x2_val, 1);
 
 					// Step 3: fix lane 0 of each wavefront
 					if (lane_id == 0) {

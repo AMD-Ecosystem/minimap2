@@ -36,6 +36,7 @@ For architecture details, see [`docs/ARCHITECTURE_GUIDE.md`](./docs/ARCHITECTURE
 | Build & install | [`BUILD_GUIDE.md`](./BUILD_GUIDE.md) |
 | Pipeline architecture | [`docs/ARCHITECTURE_GUIDE.md`](./docs/ARCHITECTURE_GUIDE.md) |
 | Profiling | [`docs/PROFILING_GUIDE.md`](./docs/PROFILING_GUIDE.md) |
+| Code analysis (sanitizers + static analyzers) | [`docs/CODE_ANALYSIS_GUIDE.md`](./docs/CODE_ANALYSIS_GUIDE.md) |
 | Tests | [`tests/README.md`](./tests/README.md) |
 | Scripts | [`scripts/README.md`](./scripts/README.md) |
 | Staged CLI tools | [`cli/README.md`](./cli/README.md) |

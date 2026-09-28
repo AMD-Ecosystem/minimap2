@@ -126,6 +126,12 @@ typedef struct {
 	int32_t* d_xrev_long; // rid/strand prefix for long segs (pull-model window)
 	size_t* d_total_n_long;
 	size_t buffer_size_long;
+	// Capacities of the segment metadata arrays (number of seg_t entries),
+	// used by score_generation_short to bound its atomicAdd-indexed writes.
+	// d_long_seg / d_long_seg_og / d_map hold max_segs entries; d_mid_seg holds
+	// mid_segs entries. See plmem_malloc_device_mem.
+	size_t max_segs;
+	size_t mid_segs;
 	int32_t* d_f_long; // score, size: buffer_size_long * sizeof(int32_t)
 	uint16_t* d_p_long; // predecessor, size: buffer_size_long * sizeof(uint16_t)
 } deviceMemPtr;
@@ -198,7 +204,7 @@ typedef struct mm_gpu_chain_ctx_s {
 gpu_stream_config_t plmem_config_defaults(const cudaDeviceProp* prop);
 
 // configuration parsing (file path -> config struct, sparse overrides)
-gpu_stream_config_t plmem_parse_stream_config(const char* gpu_config_file);
+gpu_stream_config_t plmem_parse_stream_config(const char* gpu_config_file, int* err);
 
 // initialization and cleanup
 //
@@ -207,7 +213,7 @@ gpu_stream_config_t plmem_parse_stream_config(const char* gpu_config_file);
 // the post-derivation batch sizing without going through the ctx getters.
 // The same values are written to ctx->max_anchors_per_batch / max_reads_per_batch
 // / min_n_anchors regardless.
-void plmem_stream_initialize(gpu_chain_ctx_t* ctx, size_t* max_total_n, int* max_read, int* min_n, const gpu_stream_config_t* config, int n_threads, int n_gpu_workers, gpu_device_list_t device_list);
+bool plmem_stream_initialize(gpu_chain_ctx_t* ctx, size_t* max_total_n, int* max_read, int* min_n, const gpu_stream_config_t* config, int n_threads, int n_gpu_workers, gpu_device_list_t device_list);
 void plmem_stream_cleanup(gpu_chain_ctx_t* ctx);
 
 // Worker pool acquire/release
@@ -218,12 +224,12 @@ void plmem_pool_release(gpu_chain_ctx_t* ctx, int tid);
 //
 // Helpers that size buffers from score_kernel_config / range_kernel_config
 // now read those values via ctx->score_config / ctx->range_config.
-void plmem_malloc_host_mem(hostMemPtr* host_mem, size_t anchor_per_batch,
+bool plmem_malloc_host_mem(hostMemPtr* host_mem, size_t anchor_per_batch,
     int range_grid_size);
-void plmem_malloc_long_mem(const gpu_chain_ctx_t* ctx, longMemPtr* long_mem, size_t buffer_size_long);
+bool plmem_malloc_long_mem(const gpu_chain_ctx_t* ctx, longMemPtr* long_mem, size_t buffer_size_long);
 void plmem_free_host_mem(hostMemPtr* host_mem);
 void plmem_free_long_mem(longMemPtr* long_mem);
-void plmem_malloc_device_mem(const gpu_chain_ctx_t* ctx, hipMemPool_t mempool, deviceMemPtr* dev_mem, size_t anchor_per_batch,
+bool plmem_malloc_device_mem(const gpu_chain_ctx_t* ctx, hipMemPool_t mempool, deviceMemPtr* dev_mem, size_t anchor_per_batch,
     int range_grid_size, int num_cut, cudaStream_t stream);
 void plmem_free_device_mem(deviceMemPtr* dev_mem, cudaStream_t stream);
 
@@ -231,9 +237,9 @@ void plmem_free_device_mem(deviceMemPtr* dev_mem, cudaStream_t stream);
 void plmem_reorg_input_arr(const gpu_chain_ctx_t* ctx,
     chain_read_t* reads, int n_read,
     hostMemPtr* host_mem, uint64_t* staging_raw);
-void plmem_async_h2d_short_memcpy(gpu_worker_t* worker, size_t uid);
-void plmem_async_soa_extract(gpu_worker_t* worker, size_t uid);
-void plmem_async_d2h_short_memcpy(gpu_worker_t* worker, size_t uid);
-void plmem_async_d2h_long_memcpy(gpu_worker_t* worker);
-void plmem_async_sort_long_segs(gpu_worker_t* worker, unsigned int num_long_seg);
+bool plmem_async_h2d_short_memcpy(gpu_worker_t* worker, size_t uid);
+bool plmem_async_soa_extract(gpu_worker_t* worker, size_t uid);
+bool plmem_async_d2h_short_memcpy(gpu_worker_t* worker, size_t uid);
+bool plmem_async_d2h_long_memcpy(gpu_worker_t* worker);
+bool plmem_async_sort_long_segs(gpu_worker_t* worker, unsigned int num_long_seg);
 #endif // _PLMEM_CUH_

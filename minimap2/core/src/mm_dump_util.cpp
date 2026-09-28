@@ -61,16 +61,26 @@ int mm_dump_write_json_file(const std::string& filepath, cJSON* json)
 		free(json_str);
 		return -1;
 	}
-	fputs(json_str, fp);
-	fclose(fp);
+	if (fputs(json_str, fp) == EOF) {
+		mm_log_warn("Failed to write JSON to file: {}", filepath.c_str());
+		(void)fclose(fp); // already failing; close result is irrelevant
+		free(json_str);
+		return -1;
+	}
+	int close_rc = fclose(fp);
 	free(json_str);
+	if (close_rc != 0) {
+		mm_log_warn("Failed to flush/close file after writing: {}", filepath.c_str());
+		return -1;
+	}
 	return 0;
 }
 
 void mm_dump_json_add_uint64(cJSON* obj, const char* name, uint64_t value)
 {
 	char buf[32];
-	snprintf(buf, sizeof(buf), "%" PRIu64, value);
+	// buf is sized for the longest uint64 decimal (20 digits); cannot truncate.
+	(void)snprintf(buf, sizeof(buf), "%" PRIu64, value);
 	cJSON_AddStringToObject(obj, name, buf);
 }
 
@@ -86,7 +96,8 @@ std::string mm_dump_build_cigar(const uint32_t* cigar, uint32_t n_cigar)
 		int len = cigar[i] >> 4;
 		if (op >= n_ops) op = 0;
 		char buf[16];
-		snprintf(buf, sizeof(buf), "%d%c", len, ops[op]);
+		// buf is sized for "<int><op>" (<= 12 chars); cannot truncate.
+		(void)snprintf(buf, sizeof(buf), "%d%c", len, ops[op]);
 		result += buf;
 	}
 	return result;

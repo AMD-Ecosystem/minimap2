@@ -64,13 +64,13 @@ static inline Misc build_misc(const mm_idx_t* mi, const mm_mapopt_t* opt, const 
 
 	// set max chaining gap on the query and the reference sequence
 	if (is_sr)
-		max_chain_gap_qry = qlen_sum > opt->max_gap ? qlen_sum : opt->max_gap;
+		max_chain_gap_qry = (int)(qlen_sum > opt->max_gap ? qlen_sum : opt->max_gap);
 	else
 		max_chain_gap_qry = opt->max_gap;
 	if (opt->max_gap_ref > 0) {
 		max_chain_gap_ref = opt->max_gap_ref; // always honor mm_mapopt_t::max_gap_ref if set
 	} else if (opt->max_frag_len > 0) {
-		max_chain_gap_ref = opt->max_frag_len - qlen_sum;
+		max_chain_gap_ref = (int)(opt->max_frag_len - qlen_sum);
 		if (max_chain_gap_ref < opt->max_gap) max_chain_gap_ref = opt->max_gap;
 	} else
 		max_chain_gap_ref = opt->max_gap;

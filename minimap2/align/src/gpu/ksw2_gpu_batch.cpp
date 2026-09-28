@@ -37,6 +37,7 @@
 #include "gpu/ksw2_gpu_batch.h"
 #include "gpu/hip_raii.h"
 #include "mm_log.h"
+#include "mm_gpu_error.h"
 #include "ksw2.h"
 
 extern "C" void ksw_gen_simple_mat(int m, int8_t* mat, int8_t a, int8_t b, int8_t sc_ambi);
@@ -73,16 +74,6 @@ __global__ void ksw_backtrack_batch_kernel(
     int* reach_end_out,
     int num_align);
 
-static inline bool hip_check_impl(hipError_t err, const char* file, int line, const char* function)
-{
-	if (err == hipSuccess) return true;
-	mm_logger_t* _lg = mm_tl_logger();
-	_lg->log_warn(_lg, file, line, function,
-	    fmt::format("[GPU Batch] HIP error {}: {}", (int)err, hipGetErrorString(err)).c_str());
-	return false;
-}
-
-#define HIP_OK(x) hip_check_impl((x), __FILE__, __LINE__, __FUNCTION__)
 
 /**
  * Per-alignment task stored in the batch
@@ -251,7 +242,7 @@ gpu_batch_t* ksw_extd2_gpu_batch_init(size_t avail_mem, int max_alignments,
 	}
 
 	if (!batch->mem_pool)
-		hipDeviceGetDefaultMemPool(&batch->mem_pool, 0);
+		HIP_OK(hipDeviceGetDefaultMemPool(&batch->mem_pool, 0));
 
 	batch->bind_all();
 	batch->tasks.reserve(1024);
@@ -365,14 +356,13 @@ static void log_batch_failure_diag(gpu_batch_t* batch)
 		return;
 	}
 	int max_q = 0, max_t = 0, max_w = 0;
-	uint64_t sum_qt = 0, max_p = 0, sum_p = 0;
+	uint64_t max_p = 0, sum_p = 0;
 	uint32_t big_i = 0;
 	for (uint32_t i = 0; i < n; i++) {
 		const batch_task_t& tk = batch->tasks[i];
 		if (tk.qlen > max_q) max_q = tk.qlen;
 		if (tk.tlen > max_t) max_t = tk.tlen;
 		if (tk.w > max_w) max_w = tk.w;
-		sum_qt += (uint64_t)tk.qlen + (uint64_t)tk.tlen;
 		int wi = tk.w;
 		if (wi < 0) wi = (tk.tlen > tk.qlen) ? tk.tlen : tk.qlen;
 		int n_col = (tk.qlen < tk.tlen) ? tk.qlen : tk.tlen;
@@ -401,7 +391,7 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 		return 0;
 	}
 
-	uint32_t num_align = batch->tasks.size();
+	uint32_t num_align = (uint32_t)batch->tasks.size();
 	int unified_flag = batch->tasks[0].flag;
 	int unified_end_bonus = batch->tasks[0].end_bonus;
 	int unified_zdrop = batch->tasks[0].zdrop;
@@ -749,10 +739,15 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 
 			int nc = batch->n_cigar_host[i];
 			if (nc > 0) {
-				ez->n_cigar = nc;
-				ez->m_cigar = nc;
 				ez->cigar = (uint32_t*)malloc(nc * sizeof(uint32_t));
-				memcpy(ez->cigar, &batch->cigar_host.get()[batch->cigar_offsets[i]], nc * sizeof(uint32_t));
+				if (ez->cigar) {
+					ez->n_cigar = nc;
+					ez->m_cigar = nc;
+					memcpy(ez->cigar, &batch->cigar_host.get()[batch->cigar_offsets[i]], nc * sizeof(uint32_t));
+				} else {
+					ez->n_cigar = 0;
+					ez->m_cigar = 0;
+				}
 			} else {
 				ez->n_cigar = 0;
 				ez->m_cigar = 0;
@@ -821,5 +816,5 @@ extern "C" void ksw_gpu_warmup(void)
 {
 	void* dummy = NULL;
 	if (hipMalloc(&dummy, 1) == hipSuccess)
-		hipFree(dummy);
+		HIP_OK(hipFree(dummy));
 }

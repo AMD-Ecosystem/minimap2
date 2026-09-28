@@ -50,7 +50,7 @@ __device__ __inline__ int ksw_apply_zdrop_gpu(ksw_extz_t* const ez, const int is
 
 __global__ void ksw_extz2_gpu( //void *km,
     int8_t* const u, int8_t* const v, int8_t* const x, int8_t* const y, int8_t* const s, int8_t* p, int32_t* H, int* off, int* const off_end,
-    int qlen, const uint8_t* query, int tlen, const uint8_t* target, int8_t m, const int8_t* mat, int8_t q, int8_t e, int w, int zdrop, int end_bonus, int flag, ksw_extz_t* ez)
+    int qlen, const uint8_t* query, int tlen, const uint8_t* target, int8_t m, const int8_t* mat, int8_t q, int8_t e, int w, int zdrop, [[maybe_unused]] int end_bonus, int flag, ksw_extz_t* ez)
 // ~KSW_CPU_DISPATCH
 {
 	// printf("in extz2_gpu kernel\n");

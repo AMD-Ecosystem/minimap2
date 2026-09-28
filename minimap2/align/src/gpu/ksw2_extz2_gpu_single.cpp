@@ -62,7 +62,7 @@ __device__ __inline__ int ksw_apply_zdrop_gpu(ksw_extz_t* ez, int is_rot, int32_
 
 __global__ void ksw_extz2_gpu_single( //void *km,
     uint8_t* mem, uint8_t* mem2, int32_t* H, int* off,
-    int qlen, const uint8_t* query, int tlen, const uint8_t* target, int8_t m, const int8_t* mat, int8_t q, int8_t e, int w, int zdrop, int end_bonus, int flag, ksw_extz_t* ez)
+    int qlen, const uint8_t* query, int tlen, const uint8_t* target, int8_t m, const int8_t* mat, int8_t q, int8_t e, int w, int zdrop, [[maybe_unused]] int end_bonus, int flag, ksw_extz_t* ez)
 // ~KSW_CPU_DISPATCH
 {
 #define __dp_code_block1 \
@@ -133,6 +133,7 @@ __global__ void ksw_extz2_gpu_single( //void *km,
 	if (-min_sc > 2 * (q + e)) return; // otherwise, we won't see any mismatches
 
 	// mem = (uint8_t*)kcalloc(km, tlen_ * 6 + qlen_ + 1, 16); // calloc an array of (tlen_ * 8 + qlen_ + 1) elements, each of 16 bytes
+	// NOLINTNEXTLINE(performance-no-int-to-ptr): 16-byte pointer-alignment idiom from ksw2 SSE
 	u = (int8_t*)(((size_t)mem + 15) >> 4 << 4); // u = (__m128i*)(((size_t)mem + 15) >> 4 << 4); /* 16-byte aligned */
 
 	// v = u + tlen_,   x = v + tlen_,      y = x + tlen_,      s = y + tlen_,      sf = (uint8_t*)(s + tlen_),    qr = sf + tlen_ * 16;
@@ -146,6 +147,7 @@ __global__ void ksw_extz2_gpu_single( //void *km,
 	if (with_cigar) {
 		// mem2 = (uint8_t*)kmalloc(km, ((size_t)(qlen + tlen - 1) * n_col_ + 1) * 16);
 		// p = (__m128i*)(((size_t)mem2 + 15) >> 4 << 4);
+		// NOLINTNEXTLINE(performance-no-int-to-ptr): 16-byte pointer-alignment idiom from ksw2 SSE
 		p = (int8_t*)(((size_t)mem2 + 15) >> 4 << 4);
 		// off = (int*)kmalloc(km, (qlen + tlen - 1) * sizeof(int) * 2);
 		off_end = off + qlen + tlen - 1;

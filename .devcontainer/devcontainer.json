@@ -5,7 +5,8 @@
         "dockerfile": "Dockerfile",
         "args": {
             "BASE_IMAGE": "rocm/dev-ubuntu-24.04:7.2-complete",
-            "USERNAME": "${localEnv:USER}"
+            "USERNAME": "${localEnv:USER}",
+            "INSTALL_ROCM_ASAN": "false"
         }
     },
     "runArgs": [

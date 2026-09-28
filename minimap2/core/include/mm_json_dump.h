@@ -41,7 +41,10 @@ extern "C" {
 
 /* Forward declarations */
 struct chain_read_s;
+#ifndef MM_CHAIN_READ_T_DEFINED
+#define MM_CHAIN_READ_T_DEFINED
 typedef struct chain_read_s chain_read_t;
+#endif
 
 typedef struct mm_json_state_s mm_json_state_t;
 

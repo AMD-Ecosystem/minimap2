@@ -29,7 +29,6 @@
 
 
 #include "chain_priv.h"
-#include "gpu_device_descriptor.h"
 #include "plutils.h"
 #include "plmem.cuh"
 #include "plrange.cuh"
@@ -61,7 +60,7 @@ static inline double gpu_chain_wtime(void)
  */
 void p_rel2idx(const uint16_t* rel, int64_t* p, size_t n)
 {
-	for (int i = 0; i < n; ++i) {
+	for (int i = 0; (size_t)i < n; ++i) {
 		if (rel[i] == 0)
 			p[i] = -1;
 		else
@@ -97,7 +96,7 @@ static int64_t mg_chain_bk_end(int32_t max_drop, const mm128_t* z,
 		int32_t s;
 		t[i] = 2;
 		end_i = i = p[i];
-		s = i < 0 ? z[k].x : (int32_t)z[k].x - f[i];
+		s = i < 0 ? (int32_t)z[k].x : (int32_t)z[k].x - f[i];
 		if (s > max_s)
 			max_s = s, max_i = i;
 		else if (max_s - s > max_drop)
@@ -119,7 +118,7 @@ void plchain_backtracking(hostMemPtr* host_mem, chain_read_t* reads, Misc misc, 
 
 	uint16_t* p_hostmem = host_mem->p;
 	int32_t* f = host_mem->f;
-	for (int i = 0; i < n_read; i++) {
+	for (int i = 0; (size_t)i < n_read; i++) {
 		int64_t* p;
 		KMALLOC(km, p, reads[i].n);
 		p_rel2idx(p_hostmem, p, reads[i].n);
@@ -184,7 +183,7 @@ void plchain_backtracking(hostMemPtr* host_mem, chain_read_t* reads, Misc misc, 
 int plchain_post_gpu_helper(gpu_chain_ctx_t* ctx, int wid, Misc misc, void* km)
 {
 	gpu_worker_t* w = &ctx->workers[wid];
-	hipSetDevice(w->device_id);
+	HIP_OK(hipSetDevice(w->device_id));
 	int n_reads = 0; // Number of reads in the batch
 
 	seg_t* long_segs = w->long_mem.long_segs_og_idx;
@@ -195,7 +194,6 @@ int plchain_post_gpu_helper(gpu_chain_ctx_t* ctx, int wid, Misc misc, void* km)
 		// reorg long to each host mem ptr
 		// NOTE: this is the number of long segs till this microbatch
 		unsigned int long_segs_num = w->host_mems[uid].long_segs_num[0];
-		size_t total_n_long_segs = 0;
 		for (; long_seg_idx < long_segs_num; long_seg_idx++) {
 			const size_t seg_len = long_segs[long_seg_idx].end_idx -
 			    long_segs[long_seg_idx].start_idx;
@@ -205,7 +203,6 @@ int plchain_post_gpu_helper(gpu_chain_ctx_t* ctx, int wid, Misc misc, void* km)
 			    seg_len * sizeof(int32_t));
 			memcpy(&w->host_mems[uid].p[dst], &w->long_mem.p_long[src],
 			    seg_len * sizeof(uint16_t));
-			total_n_long_segs += seg_len;
 		}
 
 		// backtrack after p/f is copied
@@ -226,7 +223,7 @@ int plchain_post_gpu_helper(gpu_chain_ctx_t* ctx, int wid, Misc misc, void* km)
 void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu_chain_ctx_t* ctx, int wid, void* km)
 {
 	gpu_worker_t* w = &ctx->workers[wid];
-	hipSetDevice(w->device_id);
+	HIP_OK(hipSetDevice(w->device_id));
 
 	chain_read_t* reads = *reads_;
 	*reads_ = NULL;
@@ -238,7 +235,7 @@ void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu
 	/* sync worker and process previous batch */
 	if (w->busy) {
 		double t0 = gpu_chain_wtime();
-		cudaStreamSynchronize(w->cudastream);
+		HIP_OK(cudaStreamSynchronize(w->cudastream));
 		double t1 = gpu_chain_wtime();
 		*n_read_ = plchain_post_gpu_helper(ctx, wid, misc, km);
 		double t2 = gpu_chain_wtime();
@@ -254,9 +251,9 @@ void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu
 	}
 
 	// reset long seg counters
-	cudaMemsetAsync(w->dev_mem.d_long_seg_count, 0, sizeof(unsigned int), w->cudastream);
-	cudaMemsetAsync(w->dev_mem.d_total_n_long, 0, sizeof(size_t), w->cudastream);
-	cudaCheck();
+	HIP_OK(cudaMemsetAsync(w->dev_mem.d_long_seg_count, 0, sizeof(unsigned int), w->cudastream));
+	HIP_OK(cudaMemsetAsync(w->dev_mem.d_total_n_long, 0, sizeof(size_t), w->cudastream));
+	HIP_OK(hipGetLastError());
 	w->long_mem.total_long_segs_num[0] = 0;
 	w->long_mem.total_long_segs_n[0] = 0;
 
@@ -281,8 +278,8 @@ void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu
 		// decide the size of micro batch
 		size_t batch_n = 0;
 		int read_end = 0;
-		size_t cut_num = 0;
-		int griddim = 0;
+		[[maybe_unused]] size_t cut_num = 0;
+		[[maybe_unused]] int griddim = 0;
 		for (read_end = read_start; read_end < n_read; read_end++) {
 			if (batch_n + reads[read_end].n > ctx->max_anchors_per_worker) {
 				break;
@@ -290,7 +287,7 @@ void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu
 			batch_n += reads[read_end].n;
 			int an_p_block = ctx->range_config.anchor_per_block;
 			int an_p_cut = ctx->range_config.blockdim;
-			int block_num = (reads[read_end].n - 1) / an_p_block + 1;
+			int block_num = (int)((reads[read_end].n - 1) / an_p_block + 1);
 			griddim += block_num;
 			cut_num += (reads[read_end].n - 1) / an_p_cut + 1;
 		}
@@ -326,13 +323,13 @@ void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu
 
 	// step6: sort long segments on device and launch long kernel (all on-stream, no CPU sync)
 	double t_long0 = gpu_chain_wtime();
-	plmem_async_sort_long_segs(w, w->max_long_segs);
+	plmem_async_sort_long_segs(w, (unsigned int)w->max_long_segs);
 	plscore_async_long_forward_dp(ctx, &w->dev_mem, &w->cudastream, misc);
 	plmem_async_d2h_long_memcpy(w);
 	double t_long_queue = gpu_chain_wtime();
 
 	w->busy = true;
-	cudaCheck();
+	HIP_OK(hipGetLastError());
 
 	mm_log_debug("[gpu-chain] cal_score: sync_prev={:.3f}s backtrack={:.3f}s "
 		     "reorg={:.3f}s queue_short={:.3f}s queue_long={:.3f}s | "
@@ -346,14 +343,14 @@ void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu
 extern "C" {
 #endif // __cplusplus
 
-gpu_stream_config_t parse_gpu_config(const char* gpu_config_file)
+gpu_stream_config_t parse_gpu_config(const char* gpu_config_file, int* err)
 {
 	if (gpu_config_file == NULL || gpu_config_file[0] == '\0') {
 		gpu_stream_config_t empty;
 		memset(&empty, 0, sizeof(empty));
 		return empty;
 	}
-	return plmem_parse_stream_config(gpu_config_file);
+	return plmem_parse_stream_config(gpu_config_file, err);
 }
 
 /* Heap allocator for gpu_chain_ctx_t. Implemented here because C callers
@@ -374,7 +371,7 @@ extern "C" void gpu_chain_dealloc(gpu_chain_ctx_t* ctx)
 }
 #endif
 
-void gpu_chain_init(gpu_chain_ctx_t* ctx, const gpu_stream_config_t* config,
+bool gpu_chain_init(gpu_chain_ctx_t* ctx, const gpu_stream_config_t* config,
     int n_threads, int n_gpu_workers, gpu_device_list_t device_list)
 {
 	assert(ctx != NULL);
@@ -382,7 +379,8 @@ void gpu_chain_init(gpu_chain_ctx_t* ctx, const gpu_stream_config_t* config,
 	// No more writes to mm_mapopt_t::gpu_chain_*; the resolved batch sizing is
 	// captured directly on the ctx (max_anchors_per_batch / max_reads_per_batch /
 	// min_n_anchors) and read via the gpu_chain_ctx_* getters.
-	plmem_stream_initialize(ctx, NULL, NULL, NULL, config, n_threads, n_gpu_workers, std::move(device_list));
+	if (!plmem_stream_initialize(ctx, NULL, NULL, NULL, config, n_threads, n_gpu_workers, std::move(device_list)))
+		return false;
 #ifdef DEBUG_PRINT
 	mm_gpu_log_info("gpu initialized for chaining");
 	mm_gpu_log_info("Compile time config:");
@@ -395,6 +393,7 @@ void gpu_chain_init(gpu_chain_ctx_t* ctx, const gpu_stream_config_t* config,
 	mm_gpu_log_info("  MAX MICRO BATCH: {}", MAX_MICRO_BATCH);
 #endif // MAX_MICRO_BATCH
 #endif // DEBUG_PRINT
+	return true;
 }
 
 /**
@@ -570,9 +569,9 @@ void gpu_chain_finish(gpu_chain_ctx_t* ctx, const mm_idx_t* mi, const mm_mapopt_
 
 	chain_read_t* reads;
 	int n_read = 0;
-	hipSetDevice(ctx->workers[wid].device_id);
-	cudaStreamSynchronize(ctx->workers[wid].cudastream);
-	cudaCheck();
+	HIP_OK(hipSetDevice(ctx->workers[wid].device_id));
+	HIP_OK(cudaStreamSynchronize(ctx->workers[wid].cudastream));
+	HIP_OK(hipGetLastError());
 
 	n_read = plchain_post_gpu_helper(ctx, wid, misc, km);
 	reads = ctx->workers[wid].reads;
@@ -604,7 +603,7 @@ void gpu_chain_free(gpu_chain_ctx_t* ctx, int n_threads)
 #ifdef DEBUG_PRINT
 	{
 		size_t gpu_free_mem = 0, gpu_total_mem = 0;
-		cudaMemGetInfo(&gpu_free_mem, &gpu_total_mem);
+		HIP_OK(cudaMemGetInfo(&gpu_free_mem, &gpu_total_mem));
 		mm_gpu_log_info("GPU free mem: {:.2f} GB, total mem: {:.2f} GB (after cleanup)", (float)gpu_free_mem / OneG, (float)gpu_total_mem / OneG);
 	}
 #endif

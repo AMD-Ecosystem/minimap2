@@ -35,12 +35,22 @@ option(BUILD_PYTHON "Build Python bindings (mappy module)" OFF)
 option(BUILD_PYTHON_ONLY "Build only Python module (skip shared lib and executables)" OFF)
 option(ENABLE_COVERAGE "Enable code coverage" OFF)
 option(ENABLE_ASAN "Enable AddressSanitizer" OFF)
+# Device (GPU) ASan policy when ENABLE_ASAN=ON on a GPU build:
+#   AUTO - enable device-side ASan automatically if the toolchain supports it,
+#          otherwise fall back to host-only ASan (default)
+#   ON   - force device ASan; warn and fall back to host-only if unsupported
+#   OFF  - host-only ASan even on a GPU build
+set(GPU_ASAN "AUTO" CACHE STRING "Device (GPU) AddressSanitizer policy: AUTO, ON, or OFF")
+set_property(CACHE GPU_ASAN PROPERTY STRINGS AUTO ON OFF)
 option(ENABLE_TSAN "Enable ThreadSanitizer" OFF)
 option(ENABLE_UBSAN "Enable UndefinedBehaviorSanitizer (host code)" OFF)
 option(MM_ENABLE_WARNINGS "Enable an extended compiler warning set (narrowing/overflow checks)" OFF)
+option(MM_ENABLE_HARDENING "Enable runtime hardening (FORTIFY_SOURCE, stack protector, CF protection) on host C/C++ code" OFF)
 option(ENABLE_PROFILING "Enable profiling instrumentation (ITT/NVTX/ROCTX)" OFF)
 option(ENABLE_TRACE "Enable trace logging with timing" OFF)
 option(MM_ENABLE_CLANG_TIDY "Run clang-tidy on first-party C++/HIP sources during the build (requires clang-tidy on PATH)" OFF)
+set(MM_CLANG_TIDY_CHECKS "" CACHE STRING "Optional clang-tidy -checks override (e.g. '-*,bugprone-implicit-widening-of-multiplication-result'); empty uses .clang-tidy")
+option(MM_ENABLE_CPPCHECK "Run cppcheck on first-party C/C++ sources during the build (requires cppcheck on PATH)" OFF)
 option(MM_DEBUG_SEED_VERBOSE "Enable verbose debug output for mm_map_seed" OFF)
 option(MM_DEBUG_CHAIN_VERBOSE "Enable verbose debug output for mm_map_chain" OFF)
 option(MM_DEBUG_ALIGN_VERBOSE "Enable verbose debug output for mm_map_align" OFF)
@@ -73,30 +83,93 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 # Set C++ standard
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# Always export compile_commands.json. It includes every first-party translation
+# unit, INCLUDING the HIP ones (.cu kernels and the -x hip host .cpp), so the
+# standard `run-clang-tidy -p <build>` / clangd / clang-tidy can analyze the GPU
+# code using the repo-root .clang-tidy. (CMake has no CMAKE_HIP_CLANG_TIDY, so the
+# build-time integration below cannot reach HIP TUs; the compile database can.)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # clang-tidy integration (opt-in; default OFF so normal builds are unaffected).
-# When ON, CMake runs clang-tidy on every first-party C++ translation unit using
-# the repo-root .clang-tidy config. hipcc is clang-based, so the checks also
-# cover HIP device code under minimap2/**/gpu/. Applied to CXX only — the C
-# translation units are left untouched.
+# When ON, CMake runs clang-tidy inline on every first-party C++ translation unit
+# using the repo-root .clang-tidy config. This is host-C++ only (CXX language);
+# the GPU/HIP sources are not reached this way -- analyze those with
+# `run-clang-tidy -p <build> /gpu/` against the exported compile_commands.json.
 if(MM_ENABLE_CLANG_TIDY)
-    find_program(MM_CLANG_TIDY_EXE NAMES clang-tidy
+    find_program(MM_CLANG_TIDY_EXE NAMES clang-tidy-22 clang-tidy
         HINTS /opt/rocm/llvm/bin /opt/rocm/bin)
     if(MM_CLANG_TIDY_EXE)
         # The -extra-arg flags make clang-tidy tolerant of the hipcc/clang
         # compile flags it re-parses each TU with (HIP offload flags etc. it
         # would otherwise report as unknown/unused), and pin the C++ standard.
-        set(CMAKE_CXX_CLANG_TIDY
+        set(_mm_clang_tidy_cmd
             "${MM_CLANG_TIDY_EXE}"
             "-extra-arg=-Wno-unknown-warning-option"
             "-extra-arg=-Wno-ignored-optimization-argument"
             "-extra-arg=-Wno-unused-command-line-argument"
             "-extra-arg=-std=c++${CMAKE_CXX_STANDARD}")
-        message(STATUS "clang-tidy enabled: ${MM_CLANG_TIDY_EXE}")
+        # Optional focused run: override .clang-tidy's check set from the cache.
+        if(MM_CLANG_TIDY_CHECKS)
+            list(APPEND _mm_clang_tidy_cmd "-checks=${MM_CLANG_TIDY_CHECKS}")
+        endif()
+        # Host C++ inline checking only. The GPU/HIP TUs are covered separately
+        # via run-clang-tidy against compile_commands.json (see note above).
+        set(CMAKE_CXX_CLANG_TIDY ${_mm_clang_tidy_cmd})
+        message(STATUS "clang-tidy enabled (inline, host C++ only; GPU/HIP via run-clang-tidy -p): ${MM_CLANG_TIDY_EXE}")
     else()
         message(WARNING "MM_ENABLE_CLANG_TIDY=ON but clang-tidy was not found on PATH; skipping")
     endif()
 endif()
+
+# cppcheck integration (opt-in; default OFF). When ON, CMake runs cppcheck inline
+# on every first-party C and C++ TU, reusing each TU's real compile flags. It
+# complements clang-tidy with data-flow/pattern checks the Clang tooling lacks.
+# The .cu HIP TUs are not reached (cppcheck does not parse HIP) -- clang-tidy
+# covers those. See docs/CODE_ANALYSIS_GUIDE.md.
+if(MM_ENABLE_CPPCHECK)
+    find_program(MM_CPPCHECK_EXE NAMES cppcheck)
+    if(MM_CPPCHECK_EXE)
+        # High-signal set (style/performance left off as noise). Vendored trees
+        # are suppressed; unmatchedSuppression tolerates per-TU non-matches.
+        set(_mm_cppcheck_cmd
+            "${MM_CPPCHECK_EXE}"
+            "--template=gcc"
+            "--enable=warning,portability"
+            "--quiet"
+            "--inline-suppr"
+            "--suppress=unmatchedSuppression"
+            "--suppress=*:${CMAKE_BINARY_DIR}/_deps/*"
+            "--suppress=*:${CMAKE_SOURCE_DIR}/external/*")
+        set(CMAKE_C_CPPCHECK ${_mm_cppcheck_cmd})
+        set(CMAKE_CXX_CPPCHECK ${_mm_cppcheck_cmd})
+        message(STATUS "cppcheck enabled (inline, C and C++; HIP .cu via clang-tidy): ${MM_CPPCHECK_EXE}")
+    else()
+        message(WARNING "MM_ENABLE_CPPCHECK=ON but cppcheck was not found on PATH; skipping")
+    endif()
+endif()
+
+# The inline analyzers (CMAKE_<LANG>_CLANG_TIDY / _CPPCHECK) are global, so they
+# would also scan the in-tree third-party code added later. Run them on the whole
+# first-party repo (upstream included) but exclude vendored code: this walks the
+# build system after all targets exist and clears the analyzer properties on every
+# target whose sources live under external/ or _deps/, plus named vendored targets
+# (e.g. cjson). Invoked near the end of configuration.
+function(mm_exclude_vendored_from_inline_analyzers _root)
+    get_property(_subs DIRECTORY "${_root}" PROPERTY SUBDIRECTORIES)
+    foreach(_sub IN LISTS _subs)
+        mm_exclude_vendored_from_inline_analyzers("${_sub}")
+    endforeach()
+    get_property(_tgts DIRECTORY "${_root}" PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(_tgt IN LISTS _tgts)
+        get_target_property(_tgt_src ${_tgt} SOURCE_DIR)
+        if(_tgt_src MATCHES "/external/" OR _tgt_src MATCHES "/_deps/" OR _tgt STREQUAL "cjson")
+            set_target_properties(${_tgt} PROPERTIES
+                C_CPPCHECK "" CXX_CPPCHECK ""
+                C_CLANG_TIDY "" CXX_CLANG_TIDY "")
+        endif()
+    endforeach()
+endfunction()
+
 
 # Base definitions
 add_compile_definitions(HAVE_KALLOC)
@@ -195,23 +268,90 @@ endif()
 
 # Sanitizers
 if(ENABLE_ASAN)
-    # Host code only. The amdgcn device pass has no usable ASan runtime in this
-    # ROCm (device-instrumented kernels fail to load with INVALID_ISA, and the
-    # device report hostcall has no handler), so HIP device compilation is
-    # excluded — same pattern as the coverage / UBSan blocks. Catches host-side
-    # heap/stack OOB and use-after-free in the CPU pipeline and GPU host
-    # orchestration code.
+    # Auto-detect whether full device (GPU) ASan can be enabled. Requirements:
+    #   * GPU=AMD (there is HIP device code to instrument),
+    #   * an all-Clang host toolchain (amdclang/clang) — mixing GCC's libasan
+    #     with Clang's device ASan runtime aborts at startup with a shadow-memory
+    #     conflict, so the host C/C++ TUs must use the same Clang runtime, and
+    #   * the Clang ASan device runtime (libclang_rt.asan) shipped with the
+    #     compiler.
+    # The instrumented ROCm runtime (rocm-asan: ${ROCM_PATH}/lib/asan/*) is
+    # needed at RUN time and is currently only published for Ubuntu 22.04; we
+    # warn if it is absent. Set GPU_ASAN=OFF to force host-only on a GPU build.
+    set(_mm_gpu_asan OFF)
+    if(GPU STREQUAL "AMD" AND NOT GPU_ASAN STREQUAL "OFF")
+        set(_mm_gpu_asan_reason "")
+        if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+            set(_mm_gpu_asan_reason "host C/C++ compiler is '${CMAKE_CXX_COMPILER_ID}', not Clang (use the ROCm amdclang/amdclang++ toolchain, e.g. the 'asan-gpu' preset)")
+        else()
+            execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-file-name=libclang_rt.asan-x86_64.so
+                OUTPUT_VARIABLE _mm_asan_rtl OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+            if(NOT _mm_asan_rtl OR NOT EXISTS "${_mm_asan_rtl}")
+                set(_mm_gpu_asan_reason "Clang AddressSanitizer runtime (libclang_rt.asan-x86_64.so) not found for ${CMAKE_CXX_COMPILER}")
+            endif()
+        endif()
+        if(_mm_gpu_asan_reason STREQUAL "")
+            set(_mm_gpu_asan ON)
+        elseif(GPU_ASAN STREQUAL "ON")
+            message(WARNING "GPU_ASAN=ON but device ASan is unavailable: ${_mm_gpu_asan_reason}. Falling back to host-only ASan.")
+        else()
+            message(STATUS "Device ASan not available (${_mm_gpu_asan_reason}); using host-only ASan.")
+        endif()
+    endif()
+
+    # Host instrumentation (always applied to non-HIP TUs and the host pass).
     add_compile_options(
         $<$<NOT:$<COMPILE_LANGUAGE:HIP>>:-fsanitize=address>
         $<$<NOT:$<COMPILE_LANGUAGE:HIP>>:-fno-omit-frame-pointer>
-        "$<$<COMPILE_LANGUAGE:HIP>:SHELL:-Xarch_host -fsanitize=address>"
     )
     add_link_options(-fsanitize=address)
-    message(STATUS "AddressSanitizer enabled (host code)")
+
+    if(_mm_gpu_asan)
+        # Instrument both host and device passes of HIP TUs. -shared-libsan links
+        # the shared ASan runtime so host and device share one runtime. xnack+ is
+        # forced onto the GPU arch in the GPU setup block below (device ASan
+        # requires XNACK; run with HSA_XNACK=1).
+        get_filename_component(_mm_asan_rtl_dir "${_mm_asan_rtl}" DIRECTORY)
+        add_compile_options(
+            "$<$<COMPILE_LANGUAGE:HIP>:SHELL:-fsanitize=address -shared-libsan -fno-omit-frame-pointer>"
+        )
+        add_link_options(-shared-libsan "-Wl,-rpath,${_mm_asan_rtl_dir}")
+        set(MM_GPU_ASAN_ACTIVE ON)   # consumed by the GPU arch block (xnack+)
+        set(_mm_rocm_dir "$ENV{ROCM_PATH}")
+        if(NOT _mm_rocm_dir)
+            set(_mm_rocm_dir "/opt/rocm")
+        endif()
+        if(NOT EXISTS "${_mm_rocm_dir}/lib/asan/libamdhip64.so")
+            message(WARNING "Device ASan enabled but the instrumented ROCm runtime '${_mm_rocm_dir}/lib/asan/libamdhip64.so' is missing. Install 'rocm-asan' (Ubuntu 22.04 only) to run; build will still complete.")
+        endif()
+        message(STATUS "AddressSanitizer enabled (host + GPU device code)")
+        message(STATUS "  Run GPU binaries with: HSA_XNACK=1 LD_LIBRARY_PATH=${_mm_rocm_dir}/lib/asan:${_mm_asan_rtl_dir} ASAN_OPTIONS=detect_leaks=0")
+    else()
+        # Host-only: leave the HIP device pass uninstrumented (host pass only).
+        add_compile_options(
+            "$<$<COMPILE_LANGUAGE:HIP>:SHELL:-Xarch_host -fsanitize=address>"
+        )
+        message(STATUS "AddressSanitizer enabled (host code only)")
+    endif()
 endif()
 
 if(ENABLE_TSAN)
-    add_compile_options(-fsanitize=thread)
+    # TSan needs ONE consistent runtime in the process. A mixed GCC-host /
+    # Clang-HIP build links two incompatible libtsan runtimes (the Clang HIP
+    # objects emit __tsan_memcpy/memset/memmove that GCC's libtsan lacks), so on
+    # a GPU build TSan requires an all-Clang toolchain — the 'tsan' preset uses
+    # amdclang for both host and HIP. The amdgcn device pass has no TSan support,
+    # so only the host pass of HIP TUs is instrumented (-Xarch_host); this also
+    # covers the GPU-dispatch worker threading. NOTE: TSan needs
+    # vm.mmap_rnd_bits<=28 (sudo sysctl -w vm.mmap_rnd_bits=28) or 'setarch -R';
+    # run with TSAN_OPTIONS=suppressions=$PWD/tsan.supp.
+    if(GPU STREQUAL "AMD" AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        message(WARNING "ENABLE_TSAN on a GPU build requires an all-Clang toolchain (use the 'tsan' preset). Mixing a GCC host with the Clang HIP pass links incompatible TSan runtimes.")
+    endif()
+    add_compile_options(
+        $<$<NOT:$<COMPILE_LANGUAGE:HIP>>:-fsanitize=thread>
+        "$<$<COMPILE_LANGUAGE:HIP>:SHELL:-Xarch_host -fsanitize=thread>"
+    )
     add_link_options(-fsanitize=thread)
 endif()
 
@@ -220,10 +360,21 @@ endif()
 # coverage block). This keeps ENABLE_UBSAN usable on GPU builds to catch
 # host-side integer-overflow / UB in the CPU pipeline at runtime.
 if(ENABLE_UBSAN)
+    # The vptr/function sub-checks are RTTI-dependent and emit toolchain-specific
+    # runtime symbols (e.g. __ubsan_vptr_type_cache). This is a mixed-toolchain
+    # build (GCC host TUs + Clang HIP host pass), and HIP executables are linked
+    # by Clang while plain C/C++ executables are linked by GCC — so each linker
+    # sees the other compiler's vptr symbols as undefined. We therefore disable
+    # vptr on both passes (GCC accepts -fno-sanitize=vptr) and additionally the
+    # Clang-only 'function' check on the HIP host pass. This keeps the build
+    # linkable while retaining the valuable integer-overflow / bounds / shift /
+    # alignment / null checks. The amdgcn device pass has no UBSan runtime at all,
+    # so HIP device code is excluded.
     add_compile_options(
         $<$<NOT:$<COMPILE_LANGUAGE:HIP>>:-fsanitize=undefined>
+        $<$<NOT:$<COMPILE_LANGUAGE:HIP>>:-fno-sanitize=vptr>
         $<$<NOT:$<COMPILE_LANGUAGE:HIP>>:-fno-omit-frame-pointer>
-        "$<$<COMPILE_LANGUAGE:HIP>:SHELL:-Xarch_host -fsanitize=undefined>"
+        "$<$<COMPILE_LANGUAGE:HIP>:SHELL:-Xarch_host -fsanitize=undefined -Xarch_host -fno-sanitize=vptr,function>"
     )
     add_link_options(-fsanitize=undefined)
     message(STATUS "UndefinedBehaviorSanitizer enabled (host code)")
@@ -240,6 +391,40 @@ if(MM_ENABLE_WARNINGS)
         add_compile_options(-Wshorten-64-to-32 -Wimplicit-int-conversion -Wfloat-conversion)
     endif()
     message(STATUS "Extended compiler warnings enabled")
+endif()
+
+# Runtime hardening (opt-in). A cheap "checked" build that complements the
+# sanitizers and can run in far more configs: _FORTIFY_SOURCE adds libc
+# overflow checks (high value for the C code; needs optimization, so skipped in
+# Debug), _GLIBCXX_ASSERTIONS bounds-checks std containers in the C++/GPU-host
+# code, plus standard stack/control-flow exploit mitigations. Applied to host
+# C/C++ only -- on the amdgcn (HIP) device pass these host/glibc/libstdc++
+# mitigations are inert and -fcf-protection is a hard error, so the device pass
+# is excluded the same way the UBSan block scopes its flags. Kept ON for the
+# everyday amd-default preset and OFF for release/profile presets where the
+# small runtime cost matters.
+if(MM_ENABLE_HARDENING)
+    include(CheckCXXCompilerFlag)
+    set(_mm_harden -fstack-protector-strong -D_GLIBCXX_ASSERTIONS)
+    if(NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+        list(APPEND _mm_harden -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3)
+    endif()
+    foreach(_mm_harden_flag -fstack-clash-protection -fcf-protection)
+        string(MAKE_C_IDENTIFIER "MM_HAS_${_mm_harden_flag}" _mm_harden_var)
+        check_cxx_compiler_flag("${_mm_harden_flag}" ${_mm_harden_var})
+        if(${_mm_harden_var})
+            list(APPEND _mm_harden ${_mm_harden_flag})
+        endif()
+    endforeach()
+    foreach(_mm_harden_opt IN LISTS _mm_harden)
+        # Host C/C++ TUs get the flags directly; HIP TUs (incl. the GPU-host .cpp)
+        # get them on the host sub-compilation only via -Xarch_host, mirroring the
+        # UBSan scoping above, so the amdgcn device pass is untouched.
+        add_compile_options($<$<NOT:$<COMPILE_LANGUAGE:HIP>>:${_mm_harden_opt}>)
+        add_compile_options("$<$<COMPILE_LANGUAGE:HIP>:SHELL:-Xarch_host ${_mm_harden_opt}>")
+    endforeach()
+    add_link_options(-fstack-protector-strong)
+    message(STATUS "Hardening enabled (host C/C++): ${_mm_harden}")
 endif()
 
 # Find required packages
@@ -273,6 +458,12 @@ if(GPU STREQUAL "AMD")
         endif()
         # Cache the detected architecture
         set(GPUARCH "${GPUARCH}" CACHE STRING "GPU architecture" FORCE)
+    endif()
+    # Device ASan requires XNACK: append xnack+ to the base arch (see the
+    # Sanitizers block). Only gfx942/gfx950 support it; skip if already suffixed.
+    if(MM_GPU_ASAN_ACTIVE AND GPUARCH MATCHES "^(gfx942|gfx950)$")
+        set(GPUARCH "${GPUARCH}:xnack+" CACHE STRING "GPU architecture" FORCE)
+        message(STATUS "Device ASan: GPU architecture set to ${GPUARCH}")
     endif()
     message(STATUS "GPU Architecture: ${GPUARCH}")
     
@@ -568,6 +759,7 @@ message(STATUS "Debug Mode: ${DEBUG_MODE}")
 message(STATUS "SSE2 Only: ${SSE2_ONLY}")
 message(STATUS "AddressSanitizer: ${ENABLE_ASAN}")
 message(STATUS "ThreadSanitizer: ${ENABLE_TSAN}")
+message(STATUS "UndefinedBehaviorSanitizer: ${ENABLE_UBSAN}")
 message(STATUS "Build Extra: ${BUILD_EXTRA}")
 message(STATUS "Build Testing: ${BUILD_TESTING}")
 message(STATUS "Build CLI Tools: ${BUILD_CLI_TOOLS}")
@@ -615,6 +807,13 @@ endif()
 # Python bindings
 if(BUILD_PYTHON)
     add_subdirectory(python)
+endif()
+
+# Now that every subdirectory/target exists, strip the inline analyzers from the
+# vendored (external/ + FetchContent _deps) targets so they run on first-party
+# code only (upstream-derived sources still included).
+if(MM_ENABLE_CLANG_TIDY OR MM_ENABLE_CPPCHECK)
+    mm_exclude_vendored_from_inline_analyzers("${CMAKE_SOURCE_DIR}")
 endif()
 
 # =============================================================================

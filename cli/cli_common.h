@@ -143,6 +143,7 @@ static inline void free_queries(mm_bseq1_t* seqs, int n_seqs)
 /** Initialize a chain_read_t structure from a mm_bseq1_t sequence. */
 static inline void init_chain_read(chain_read_t* read, const mm_bseq1_t* seq, void* km)
 {
+	(void)km;
 	memset(read, 0, sizeof(*read));
 	if (seq) {
 		strncpy(read->seq.name, seq->name ? seq->name : "", sizeof(read->seq.name) - 1);
@@ -333,8 +334,8 @@ struct mm2_context {
 	{
 		mm_idxopt_t iopt;
 		mm_idxopt_init(&iopt);
-		iopt.k = k;
-		iopt.w = w;
+		iopt.k = (short)k;
+		iopt.w = (short)w;
 
 		mi = load_index(ref_path, &iopt);
 		if (!mi) return false;

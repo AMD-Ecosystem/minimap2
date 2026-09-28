@@ -1,0 +1,21 @@
+# ThreadSanitizer suppressions for minimap2 (AIOSS-5499)
+#
+# Use at runtime with:
+#   TSAN_OPTIONS=suppressions=$PWD/tsan.supp ./out/tsan/build/bin/minimap2 ...
+#
+# Each entry documents WHY the report is suppressed. Only known-benign or
+# not-our-code reports belong here; never suppress a real first-party race.
+
+# steal_work(): intentional lock-free work-stealing in upstream klib
+# (core/src/kthread.c). The unsynchronized read of t->w[i].i only *selects* a
+# victim thread; the actual work item is claimed atomically via
+# __sync_fetch_and_add. A stale read at worst picks a slightly different victim
+# and is harmless by design. This is unmodified upstream code.
+race:steal_work
+
+# Uninstrumented AMD ROCm / HIP runtime. On a GPU TSan build the runtime's own
+# worker threads are not TSan-instrumented, so any race report originating
+# inside these libraries is a false positive (not first-party code).
+called_from_lib:libamdhip64.so
+called_from_lib:libhsa-runtime64.so
+called_from_lib:libamd_comgr.so
