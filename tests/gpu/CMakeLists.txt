@@ -51,7 +51,8 @@ target_include_directories(test_gpu
 # Define test data and GPU config paths
 target_compile_definitions(test_gpu PRIVATE
     TEST_SUITE_DIR="${CMAKE_SOURCE_DIR}/test_suite"
-    TEST_GPU_CONFIG_FILE="${CMAKE_SOURCE_DIR}/configs/gpu_config.json"
+    TEST_GPU_CONFIG_FILE="${CMAKE_CURRENT_SOURCE_DIR}/test_gpu_config.json"
+    PROD_GPU_CONFIG_FILE="${CMAKE_SOURCE_DIR}/configs/gpu_config.json"
 )
 
 # GPU-specific compile definitions

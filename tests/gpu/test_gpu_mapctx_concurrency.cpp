@@ -56,6 +56,9 @@ static void makeGpuOpt(mm_mapopt_t* opt, int* dev, bool gpu_chain, bool gpu_alig
 	opt->flag |= MM_F_CIGAR;
 	if (gpu_chain) opt->flag |= MM_F_GPU_CHAIN;
 	if (gpu_align) opt->flag |= MM_F_GPU_ALIGN;
+	// Without a config file the chain batch capacities are auto-derived from
+	// total VRAM, which pins tens of GB per ctx; these tests build several.
+	opt->gpu_config_file = TEST_GPU_CONFIG_FILE;
 	*dev = 0;
 	opt->gpu_device_ids = dev;
 	opt->gpu_num_devices = 1;

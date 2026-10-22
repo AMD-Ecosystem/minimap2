@@ -54,15 +54,21 @@
 /**
  * Hardcoded GPU config for tests (mirrors configs/gpu_config.json).
  * Constructed directly as a struct — no file I/O or JSON parsing needed.
+ *
+ * The batch-capacity knobs are deliberately far below the production values:
+ * they only bound how much pinned/device memory a context reserves, not any
+ * chaining result. Production sizing pins ~12 GB per context, which OOMs a
+ * test process that builds several contexts; test queries have at most a few
+ * thousand anchors, so these limits are still generous.
  */
 inline gpu_stream_config_t make_gpu_config()
 {
 	gpu_stream_config_t c = {};
 	// batch config
 	c.min_n = 512;
-	c.max_total_n = 500000000;
-	c.max_read = 500000;
-	c.long_seg_buffer_size = 100000000;
+	c.max_total_n = 5000000;
+	c.max_read = 5000;
+	c.long_seg_buffer_size = 1000000;
 	c.avg_read_n = 0; // not used when max_total_n/max_read are set
 	// range kernel
 	c.range_blockdim = 512;
