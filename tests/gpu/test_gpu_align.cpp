@@ -409,9 +409,9 @@ TEST_P(GpuChainCpuAlignParamTest, VerifyGpuChainCpuAlignVsBaseline)
 	chain_read_t read = createReadFromSeq(km, seq);
 	mm_map_seed(mi, &opt, &read, &tbuf->timers.seed, km, NULL);
 
-	if (read.n < GpuEnvironment::s_min_n) {
-		GTEST_SKIP() << "Too few anchors (" << read.n << ") for GPU chaining (min: " << GpuEnvironment::s_min_n << ")";
-	}
+	ASSERT_GE(read.n, GpuEnvironment::s_min_n)
+	    << "dataset is parameterized for GPU chaining but seeded only " << read.n
+	    << " anchors (min: " << GpuEnvironment::s_min_n << ")";
 
 	// Step 2: Chain (GPU)
 	runGpuChaining(mi, &opt, &read, 1, km);
@@ -427,11 +427,12 @@ TEST_P(GpuChainCpuAlignParamTest, VerifyGpuChainCpuAlignVsBaseline)
 }
 
 // GPU chain + CPU align needs both expected anchors (to seed through the GPU
-// chaining path) and expected alignments (as the final baseline).
+// chaining path) and expected alignments (as the final baseline), plus enough
+// anchors to reach the GPU path at all.
 INSTANTIATE_TEST_SUITE_P(
     AllTestData,
     GpuChainCpuAlignParamTest,
-    ::testing::ValuesIn(getTestDataWithAlignmentsAndAnchors()),
+    ::testing::ValuesIn(getTestDataForGpuChainPipeline()),
     testDataNameGenerator);
 
 // ============================================================================
@@ -458,9 +459,9 @@ TEST_P(GpuFullPipelineParamTest, VerifyFullGpuPipelineVsCpuBaseline)
 	chain_read_t read = createReadFromSeq(km, seq);
 	mm_map_seed(mi, &opt, &read, &tbuf->timers.seed, km, NULL);
 
-	if (read.n < GpuEnvironment::s_min_n) {
-		GTEST_SKIP() << "Too few anchors (" << read.n << ") for GPU chaining (min: " << GpuEnvironment::s_min_n << ")";
-	}
+	ASSERT_GE(read.n, GpuEnvironment::s_min_n)
+	    << "dataset is parameterized for GPU chaining but seeded only " << read.n
+	    << " anchors (min: " << GpuEnvironment::s_min_n << ")";
 
 	// Step 2: Chain (GPU)
 	runGpuChaining(mi, &opt, &read, 1, km);
@@ -480,7 +481,7 @@ TEST_P(GpuFullPipelineParamTest, VerifyFullGpuPipelineVsCpuBaseline)
 INSTANTIATE_TEST_SUITE_P(
     AllTestData,
     GpuFullPipelineParamTest,
-    ::testing::ValuesIn(getTestDataWithAlignmentsAndAnchors()),
+    ::testing::ValuesIn(getTestDataForGpuChainPipeline()),
     testDataNameGenerator);
 
 // ============================================================================
@@ -514,6 +515,62 @@ class GpuAlignRegressionTest : public GpuAlignBehavioralTest
 		mm_mapopt_t o = opt;
 		o.flag &= ~MM_F_GPU_ALIGN;
 		return o;
+	}
+
+	// Shared CPU-vs-GPU parity body for the batched DP kernels (extd2 / extz2 /
+	// exts2). Compares every region field the GPU path can perturb, including
+	// dp_score and the full CIGAR: comparing only mm_reg1_t::score (the chain
+	// score) hides DP divergence such as an extension ending a base short.
+	// qlen_cap <= 0 uses the whole query.
+	void verifyModeMatchesCpu(const mm_mapopt_t& gpu_opt, int qlen_cap, const char* label)
+	{
+		const mm_bseq1_t& seq = getPrimaryQuery();
+		int qlen = qlen_cap > 0 ? std::min(qlen_cap, seq.l_seq) : seq.l_seq;
+		std::string query(seq.seq, qlen);
+
+		mm_mapopt_t cpu_opt = gpu_opt;
+		cpu_opt.flag &= ~MM_F_GPU_ALIGN;
+
+		ScopedMemPool cpu_km;
+		chain_read_t cpu_read = createRead("parity_cpu", query.c_str(), cpu_km, qlen);
+		mm_reg1_t* cpu_regs = nullptr;
+		int cpu_n = 0;
+		runAlignWithOpt(cpu_opt, cpu_read, &cpu_regs, &cpu_n, cpu_km);
+		ASSERT_GT(cpu_n, 0) << label << ": CPU alignment should produce a result";
+
+		ScopedMemPool gpu_km;
+		chain_read_t gpu_read = createRead("parity_gpu", query.c_str(), gpu_km, qlen);
+		mm_reg1_t* gpu_regs = nullptr;
+		int gpu_n = 0;
+		runAlignWithOpt(gpu_opt, gpu_read, &gpu_regs, &gpu_n, gpu_km);
+
+		ASSERT_EQ(gpu_n, cpu_n) << label << ": GPU alignment count should match CPU";
+		for (int i = 0; i < gpu_n; i++) {
+			EXPECT_EQ(gpu_regs[i].score, cpu_regs[i].score) << label << " region " << i;
+			EXPECT_EQ(gpu_regs[i].qs, cpu_regs[i].qs) << label << " region " << i;
+			EXPECT_EQ(gpu_regs[i].qe, cpu_regs[i].qe) << label << " region " << i;
+			EXPECT_EQ(gpu_regs[i].rs, cpu_regs[i].rs) << label << " region " << i;
+			EXPECT_EQ(gpu_regs[i].re, cpu_regs[i].re) << label << " region " << i;
+			ASSERT_NE(cpu_regs[i].p, nullptr) << label << " region " << i;
+			ASSERT_NE(gpu_regs[i].p, nullptr) << label << " region " << i;
+			EXPECT_EQ(gpu_regs[i].p->dp_score, cpu_regs[i].p->dp_score) << label << " region " << i;
+			EXPECT_EQ(gpu_regs[i].p->dp_max, cpu_regs[i].p->dp_max) << label << " region " << i;
+			EXPECT_EQ(gpu_regs[i].p->trans_strand, cpu_regs[i].p->trans_strand) << label << " region " << i;
+			ASSERT_EQ(gpu_regs[i].p->n_cigar, cpu_regs[i].p->n_cigar) << label << " region " << i;
+			for (uint32_t c = 0; c < gpu_regs[i].p->n_cigar; c++)
+				EXPECT_EQ(gpu_regs[i].p->cigar[c], cpu_regs[i].p->cigar[c])
+				    << label << " region " << i << " cigar op " << c;
+		}
+
+		freeAlignmentResults(cpu_regs, cpu_n);
+		freeAlignmentResults(gpu_regs, gpu_n);
+	}
+
+	void verifySpliceMatchesCpu(int64_t splice_flags, const char* label)
+	{
+		mm_mapopt_t gpu_opt = opt;
+		gpu_opt.flag |= splice_flags;
+		verifyModeMatchesCpu(gpu_opt, 0, label);
 	}
 };
 
@@ -708,4 +765,33 @@ TEST_F(GpuAlignRegressionTest, MultiGapBatchMatchesCpuAndIsDeterministic)
 		EXPECT_EQ(gpu_qs[1], gpu_qs[0]) << "GPU query start must be deterministic";
 		EXPECT_EQ(gpu_qe[1], gpu_qe[0]) << "GPU query end must be deterministic";
 	}
+}
+
+TEST_F(GpuAlignRegressionTest, DualAffineGapBatchMatchesCpu)
+{
+	verifyModeMatchesCpu(opt, 0, "dual affine (extd2)");
+}
+
+TEST_F(GpuAlignRegressionTest, AffineGapBatchMatchesCpu)
+{
+	mm_mapopt_t affine_opt = opt;
+	affine_opt.q2 = affine_opt.q;
+	affine_opt.e2 = affine_opt.e;
+	verifyModeMatchesCpu(affine_opt, 0, "affine (extz2)");
+}
+
+// Shared body for the spliced (exts2) GPU kernel parity tests lives on the
+// fixture; see GpuAlignRegressionTest::verifySpliceMatchesCpu.
+TEST_F(GpuAlignRegressionTest, SpliceForwardStrandMatchesCpu)
+{
+	verifySpliceMatchesCpu(MM_F_SPLICE | MM_F_SPLICE_FOR, "splice -u f");
+}
+
+// Default `-x splice` sets both strands, so each region is aligned twice and
+// the better-scoring strand wins (trans_strand must agree with the CPU).
+TEST_F(GpuAlignRegressionTest, SpliceBothStrandsMatchesCpu)
+{
+	verifySpliceMatchesCpu(
+	    MM_F_SPLICE | MM_F_SPLICE_FOR | MM_F_SPLICE_REV | MM_F_SPLICE_FLANK,
+	    "splice -u b");
 }

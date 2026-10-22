@@ -67,10 +67,9 @@ TEST_P(GpuChainParamTest, GpuChainFromConstantAnchors)
 	ASSERT_EQ(read.n, (int64_t)tc.n_expected_anchors)
 	    << "Should have expected number of anchors";
 
-	// Skip if too few anchors for GPU
-	if (read.n < GpuEnvironment::s_min_n) {
-		GTEST_SKIP() << "Too few anchors (" << read.n << ") for GPU chaining (min: " << GpuEnvironment::s_min_n << ")";
-	}
+	ASSERT_GE(read.n, GpuEnvironment::s_min_n)
+	    << "dataset is parameterized for GPU chaining but has only " << read.n
+	    << " anchors (min: " << GpuEnvironment::s_min_n << ")";
 
 	runGpuChaining(mi, &opt, &read, 1, km);
 
@@ -104,23 +103,23 @@ TEST_P(GpuChainParamTest, VerifyAllChainsVsCpuBaseline)
 	chain_read_t read = createReadFromSeq(km, getPrimaryQuery());
 	mm_map_seed(mi, &opt, &read, &tbuf->timers.seed, km, NULL);
 
-	if (read.n < GpuEnvironment::s_min_n) {
-		GTEST_SKIP() << "Too few anchors (" << read.n << ") for GPU chaining (min: " << GpuEnvironment::s_min_n << ")";
-	}
+	ASSERT_GE(read.n, GpuEnvironment::s_min_n)
+	    << "dataset is parameterized for GPU chaining but seeded only " << read.n
+	    << " anchors (min: " << GpuEnvironment::s_min_n << ")";
 
 	runGpuChaining(mi, &opt, &read, 1, km);
 
 	verifyChains(read, tc, "GPU chain vs CPU baseline");
 }
 
-// Both GPU chain TEST_P cases compare against expected chains and anchors;
-// only instantiate for datasets that provide that baseline. Datasets that
-// have too few anchors for the GPU are still skipped at runtime since the
-// threshold comes from GpuEnvironment after initialization.
+// Both GPU chain TEST_P cases compare against expected chains and anchors, and
+// both need enough anchors to reach the GPU path, so only instantiate for
+// datasets that satisfy all three. Filtering here (rather than skipping at run
+// time) keeps CPU-routed queries out of the report entirely.
 INSTANTIATE_TEST_SUITE_P(
     AllTestData,
     GpuChainParamTest,
-    ::testing::ValuesIn(getTestDataWithChains()),
+    ::testing::ValuesIn(getTestDataForGpuChain()),
     testDataNameGenerator);
 
 // ============================================================================
