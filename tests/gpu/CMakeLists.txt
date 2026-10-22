@@ -70,3 +70,19 @@ set_tests_properties(gpu_tests PROPERTIES
     TIMEOUT 600
     RESOURCE_LOCK gpu    # Prevent parallel execution with other GPU tests
 )
+
+# End-to-end CPU/GPU SAM parity for the three KSW2 DP kernels (extd2/extz2/exts2).
+# The in-process tests above drive mm_map_align() directly and do not reproduce
+# the extension boundaries the full pipeline produces, so they can pass while the
+# binary emits divergent SAM. This runs the real binary and diffs the output.
+add_test(NAME gpu_align_parity
+    COMMAND ${CMAKE_SOURCE_DIR}/scripts/check_gpu_align_parity.sh
+            $<TARGET_FILE:minimap2_tool>
+            ${CMAKE_SOURCE_DIR}/test_suite/original/MT-human.fa
+            ${CMAKE_SOURCE_DIR}/test_suite/original/MT-orang.fa
+            ${CMAKE_CURRENT_BINARY_DIR}/gpu_align_parity
+)
+set_tests_properties(gpu_align_parity PROPERTIES
+    TIMEOUT 300
+    RESOURCE_LOCK gpu
+)

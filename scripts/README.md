@@ -31,6 +31,7 @@ preparing data for the minimap2 aligner.
 | [flatbuf_to_json.py](#flatbuf_to_jsonpy) | Convert a FlatBuffers intermediate dump (`.bin`) to JSON (single file or batch) |
 | [test_output_formats.py](#test_output_formatspy) | Validate SAM/PAF output across CPU and GPU modes using samtools and paftools.js |
 | [compare_sam.py](#compare_sampy) | Compare SAM alignment correctness (primary, supplementary set, AS) between a baseline and test run(s) |
+| [check_gpu_align_parity.sh](#check_gpu_align_paritysh) | End-to-end CPU vs `--gpu-align` SAM parity for all three KSW2 DP kernels (extd2/extz2/exts2) |
 | [run_accuracy_eval.py](#run_accuracy_evalpy) | Ground-truth accuracy floor: `mapeval` (simulated ONT/HiFi/PacBio/short reads) + `junceval` (splice vs GENCODE) across one or more minimap2 builds |
 | [run_giab_concordance.py](#run_giab_concordancepy) | GIAB HG002 small-variant concordance (`hap.py` + Clair3) across one or more minimap2 builds/modes |
 | [coverage.sh](#coveragesh) | Generate code coverage reports (HTML, XML, JSON, Markdown) |
@@ -946,6 +947,49 @@ gpu_align:
   Supp/secondary set diff:   154
       <read>: baseline=612032, test=288758 (delta=-323274)
 ```
+
+---
+
+## check_gpu_align_parity.sh
+
+Runs the minimap2 binary with and without `--gpu-align` and asserts the SAM
+output is **byte-identical**, once for each of the three KSW2 DP kernels that
+`mm_align_pair()` can select:
+
+| Mode | Flags used | Kernel selected |
+|------|-----------|-----------------|
+| `extd2` | `-ax map-ont` | dual-affine (default) |
+| `extz2` | `-ax map-ont -O4,4 -E2,2` | affine (`q == q2 && e == e2`) |
+| `exts2` | `-ax splice` | spliced (`MM_F_SPLICE`) |
+
+The `@PG` header line is stripped before comparison because it records the
+command line, which necessarily differs between the two runs.
+
+### Usage
+
+```bash
+scripts/check_gpu_align_parity.sh \
+    out/amd-default/build/bin/minimap2 \
+    test_suite/original/MT-human.fa \
+    test_suite/original/MT-orang.fa
+```
+
+Exits non-zero and prints the first 20 diff lines for any mode that diverges.
+Also registered as the `gpu_align_parity` CTest, so `ctest` covers it:
+
+```bash
+ctest --test-dir out/amd-default/build -R gpu_align_parity --output-on-failure
+```
+
+### Why this exists in addition to the in-process GPU tests
+
+The Google Test cases in `tests/gpu/test_gpu_align.cpp` drive `mm_map_align()`
+directly on a single read. They do not reproduce the extension boundaries the
+full pipeline produces, so they can pass while the binary emits divergent SAM.
+A real defect was caught this way: the `extz2`/`exts2` kernels discarded the
+row maximum when it sat at the last DP column, which cost one base at the end
+of an extension (`38M474S` → `37M475S`). The in-process tests passed; only the
+end-to-end diff failed.
 
 ---
 
