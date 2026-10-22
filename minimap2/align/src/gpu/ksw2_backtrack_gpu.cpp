@@ -29,6 +29,7 @@
  *   w          - bandwidth parameter
  *   flag       - unified alignment flags for this batch
  *   end_bonus  - unified end bonus for this batch
+ *   min_intron_len - splice intron threshold (ksw2 long_thres); 0 for non-spliced batches
  *   cigar_buf  - output: contiguous CIGAR buffer (pre-allocated)
  *   cigar_off  - per-alignment offsets into cigar_buf
  *   n_cigar_out- output: actual number of CIGAR ops per alignment
@@ -47,6 +48,7 @@ __global__ void ksw_backtrack_batch_kernel(
     const int* w,
     int flag,
     int end_bonus,
+    int min_intron_len,
     uint32_t* cigar_buf,
     const uint32_t* cigar_off,
     int* n_cigar_out,
@@ -120,7 +122,7 @@ __global__ void ksw_backtrack_batch_kernel(
 	int n_cigar = 0;
 	int max_cigar = (int)(cigar_off[tid + 1] - cigar_off[tid]); /* available space */
 
-	/* Backtracking loop (is_rot=1, min_intron_len=0) */
+	/* Backtracking loop (is_rot=1) */
 	int i = i0, j = j0;
 	int state = 0;
 
@@ -146,8 +148,11 @@ __global__ void ksw_backtrack_batch_kernel(
 			op = KSW_CIGAR_MATCH;
 			--i;
 			--j;
-		} else if (state == 1 || state == 3) {
-			op = KSW_CIGAR_DEL; /* min_intron_len=0, so state 3 is also DEL */
+		} else if (state == 1 || (state == 3 && min_intron_len <= 0)) {
+			op = KSW_CIGAR_DEL;
+			--i;
+		} else if (state == 3) {
+			op = KSW_CIGAR_N_SKIP;
 			--i;
 		} else {
 			op = KSW_CIGAR_INS;
@@ -166,7 +171,7 @@ __global__ void ksw_backtrack_batch_kernel(
 
 	/* Handle remaining i or j */
 	if (i >= 0) {
-		uint32_t op = KSW_CIGAR_DEL;
+		uint32_t op = (min_intron_len > 0 && i >= min_intron_len) ? KSW_CIGAR_N_SKIP : KSW_CIGAR_DEL;
 		int len = i + 1;
 		if (n_cigar > 0 && op == (my_cigar[n_cigar - 1] & 0xf)) {
 			my_cigar[n_cigar - 1] += (len << 4);

@@ -78,6 +78,45 @@ void mm_region_gap_fill(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
     int qlen, uint8_t* qseq0[2], mm128_t* a, align_state_t* st,
     ksw_extz_t* ez, int n_a, const mm_core_ctx_t* core_ctx);
 
+static inline int mm_splice_both(const mm_mapopt_t* opt)
+{
+	return (opt->flag & MM_F_SPLICE) && (opt->flag & MM_F_SPLICE_FOR) && (opt->flag & MM_F_SPLICE_REV);
+}
+
+/* Pick the better-scoring strand of a FOR/REV region pair; mirrors the
+ * two-round selection in mm_align_skeleton(). Returns the winning index. */
+static int mm_collapse_splice_pair(const mm_mapopt_t* opt, int qlen,
+    const mm_reg1_t* pair, mm_reg1_t* out)
+{
+	mm_reg1_t s0 = pair[0], s1 = pair[1];
+	int d0 = s0.p ? s0.p->dp_score : INT32_MIN;
+	int d1 = s1.p ? s1.p->dp_score : INT32_MIN;
+	int which, trans_strand;
+
+	if (d0 > d1)
+		which = 0, trans_strand = 1;
+	else if (d0 < d1)
+		which = 1, trans_strand = 2;
+	else
+		trans_strand = 3, which = (qlen + d0) & 1;
+
+	mm_reg1_t win = which ? s1 : s0;
+	mm_reg1_t lose = which ? s0 : s1;
+	if (lose.p) free(lose.p);
+
+	if (win.p) {
+		win.p->trans_strand = trans_strand;
+		if (win.is_spliced) {
+			if (trans_strand == 1 || trans_strand == 2)
+				win.p->dp_max += (opt->a + opt->b) + ((opt->a + opt->b) >> 1);
+			else if (trans_strand == 3)
+				win.p->dp_max -= opt->a + opt->b;
+		}
+	}
+	*out = win;
+	return which;
+}
+
 gpu_align_accum_t* mm_gpu_accum_init(const mm_mapopt_t* opt, const mm_idx_t* mi, void* mem_pool,
     int64_t batch_max_mem, int batch_max_align, int flush_threshold,
     int device_id)
@@ -96,10 +135,9 @@ gpu_align_accum_t* mm_gpu_accum_init(const mm_mapopt_t* opt, const mm_idx_t* mi,
 	 * on the device, no host-device transfer) and ensures all subsequent
 	 * hipMalloc, kernel launches, and HIP calls target the correct GPU. */
 	accum->is_sr = !!(opt->flag & MM_F_SR);
-	/* Route any splice mode to the CPU path. The GPU aligner does not implement
-	 * spliced alignment; gating on the plain MM_F_SPLICE flag (rather than the
-	 * both-strand FOR+REV combination) ensures single-strand splice modes
-	 * (e.g. --splice -u f) and spsc/jump features also fall back to CPU. */
+	/* Splice mode selects the exts2 GPU kernel; gate on the plain MM_F_SPLICE
+	 * flag so single-strand splice modes (e.g. --splice -u f) and spsc/jump
+	 * features pick the same kernel the CPU path would. */
 	accum->is_splice = !!(opt->flag & MM_F_SPLICE);
 	accum->flush_threshold = flush_threshold;
 
@@ -107,7 +145,9 @@ gpu_align_accum_t* mm_gpu_accum_init(const mm_mapopt_t* opt, const mm_idx_t* mi,
 	accum->gpu_batch = ksw_extd2_gpu_batch_init(
 	    batch_max_mem, batch_max_align,
 	    (int8_t)opt->q, (int8_t)opt->e, (int8_t)opt->q2, (int8_t)opt->e2,
-	    opt->bw, opt->zdrop, (int8_t)opt->a, (int8_t)opt->b, (int8_t)opt->transition, (int8_t)opt->sc_ambi, NULL, mem_pool);
+	    opt->bw, opt->zdrop, (int8_t)opt->a, (int8_t)opt->b, (int8_t)opt->transition, (int8_t)opt->sc_ambi,
+	    accum->is_splice, (int8_t)opt->noncan, (int8_t)opt->junc_bonus, (int8_t)opt->junc_pen,
+	    NULL, mem_pool);
 	return accum;
 }
 
@@ -121,17 +161,16 @@ void mm_gpu_accum_add_read(gpu_align_accum_t* accum, chain_read_t* rd,
 	void* akm = accum->km;
 	int i;
 
-	/* Route to the CPU aligner unless this is a single-segment, non-splice,
-	 * CIGAR read that the GPU kernel can handle. Short-read (MM_F_SR) reads use
-	 * the CPU ungapped/SR scoring path the GPU kernel does not implement; they
-	 * are normally n_seg==2 (paired) and caught by the n_seg test, but weak/no
-	 * pairing makes them n_seg==1, so gate on is_sr explicitly too. */
-	if (rd->n_seg != 1 || accum->is_splice || accum->is_sr || !(opt->flag & MM_F_CIGAR)) {
+	/* Route to the CPU aligner unless this is a single-segment CIGAR read that
+	 * the GPU kernels can handle. Short-read (MM_F_SR) reads use the CPU
+	 * ungapped/SR scoring path no GPU kernel implements; they are normally
+	 * n_seg==2 (paired) and caught by the n_seg test, but weak/no pairing makes
+	 * them n_seg==1, so gate on is_sr explicitly too. */
+	if (rd->n_seg != 1 || accum->is_sr || !(opt->flag & MM_F_CIGAR)) {
 		mm_log_debug("[gpu-align] read '{}' aligned on CPU ({})", rd->seq.name,
-		    rd->n_seg != 1	   ? "multi-segment read"
-			: accum->is_splice ? "splice mode: no GPU spliced kernel"
-			: accum->is_sr	   ? "short-read/SR mode: no GPU SR kernel"
-					   : "CIGAR output not requested");
+		    rd->n_seg != 1     ? "multi-segment read"
+			: accum->is_sr ? "short-read/SR mode: no GPU SR kernel"
+				       : "CIGAR output not requested");
 		mm_map_align(mi, opt, rd, out_regs, out_n_regs, t_align, batch_km, core_ctx, NULL, 0);
 		return;
 	}
@@ -216,12 +255,29 @@ void mm_gpu_accum_add_read(gpu_align_accum_t* accum, chain_read_t* rd,
 	kfree(batch_km, rd->a);
 	rd->a = 0;
 
+	/* Both-strand splice aligns every region twice, mirroring the two rounds
+	 * mm_align_skeleton() runs on the CPU; the pair is collapsed at finalize. */
+	ctx.n_pairs = 0;
+	if (mm_splice_both(opt) && ctx.n_regs0 > 0) {
+		mm_reg1_t* dup = (mm_reg1_t*)realloc(ctx.regs0, sizeof(mm_reg1_t) * (size_t)ctx.n_regs0 * 2);
+		if (!dup) {
+			mm_log_error("GPU align: out of memory duplicating {} regions for both-strand splice", ctx.n_regs0);
+			abort();
+		}
+		ctx.regs0 = dup;
+		for (i = ctx.n_regs0 - 1; i >= 0; --i)
+			ctx.regs0[2 * i] = ctx.regs0[2 * i + 1] = ctx.regs0[i];
+		ctx.n_pairs = ctx.n_regs0;
+		ctx.n_regs0 *= 2;
+	}
+
 	ctx.states = (align_state_t*)kcalloc(akm, ctx.n_regs0, sizeof(align_state_t));
 	ctx.n_prepared = 0;
 	for (i = 0; i < ctx.n_regs0; i++) {
+		int splice_flag = ctx.n_pairs ? ((i & 1) ? MM_F_SPLICE_REV : MM_F_SPLICE_FOR) : opt->flag;
 		if (mm_align1_prepare_state(akm, opt, mi, ctx.qlen, ctx.qseq0,
 			&ctx.regs0[i], ctx.n_a, ctx.a,
-			opt->flag, &ctx.states[i]) < 0) {
+			splice_flag, &ctx.states[i]) < 0) {
 			ctx.states[i].completed = 1;
 		} else {
 			ctx.n_prepared++;
@@ -419,10 +475,22 @@ void mm_gpu_accum_flush(gpu_align_accum_t* accum, mm_stage_timer_t* t_align, con
 		}
 
 		int n_states = ctx->n_regs0;
-		for (i = ctx->n_regs0 - 1; i >= 0; --i) {
-			if (ctx->states[i].r2.cnt > 0)
-				ctx->regs0 = mm_insert_reg(&ctx->states[i].r2, i, &ctx->n_regs0, ctx->regs0);
+		mm_reg1_t* pair_r2 = NULL;
+		if (ctx->n_pairs) {
+			pair_r2 = (mm_reg1_t*)kcalloc(km, ctx->n_pairs, sizeof(mm_reg1_t));
+			for (i = 0; i < ctx->n_pairs; i++) {
+				int which = mm_collapse_splice_pair(opt, ctx->qlen,
+				    &ctx->regs0[2 * i], &ctx->regs0[i]);
+				pair_r2[i] = ctx->states[2 * i + which].r2;
+			}
+			ctx->n_regs0 = ctx->n_pairs;
 		}
+		for (i = ctx->n_regs0 - 1; i >= 0; --i) {
+			mm_reg1_t* r2 = pair_r2 ? &pair_r2[i] : &ctx->states[i].r2;
+			if (r2->cnt > 0)
+				ctx->regs0 = mm_insert_reg(r2, i, &ctx->n_regs0, ctx->regs0);
+		}
+		if (pair_r2) kfree(km, pair_r2);
 
 		{
 			mm_mapopt_t opt_cpu = *opt;
@@ -432,12 +500,28 @@ void mm_gpu_accum_flush(gpu_align_accum_t* accum, mm_stage_timer_t* t_align, con
 			for (i = 0; i < ctx->n_regs0; ++i) {
 				if (ctx->regs0[i].p == NULL && ctx->regs0[i].cnt > 0 && (ctx->regs0[i].split & 2)) {
 					mm_reg1_t r2_of_r2;
-					mm_align1(km, &opt_cpu, mi, ctx->qlen, ctx->qseq0, &ctx->regs0[i], &r2_of_r2, ctx->n_a, ctx->a, &ez, opt->flag, core_ctx, NULL, 0);
+					if (ctx->n_pairs) {
+						mm_reg1_t s[2], s2[2];
+						s[0] = s[1] = ctx->regs0[i];
+						mm_align1(km, &opt_cpu, mi, ctx->qlen, ctx->qseq0, &s[0], &s2[0], ctx->n_a, ctx->a, &ez, MM_F_SPLICE_FOR, core_ctx, NULL, 0);
+						mm_align1(km, &opt_cpu, mi, ctx->qlen, ctx->qseq0, &s[1], &s2[1], ctx->n_a, ctx->a, &ez, MM_F_SPLICE_REV, core_ctx, NULL, 0);
+						r2_of_r2 = s2[mm_collapse_splice_pair(opt, ctx->qlen, s, &ctx->regs0[i])];
+					} else {
+						mm_align1(km, &opt_cpu, mi, ctx->qlen, ctx->qseq0, &ctx->regs0[i], &r2_of_r2, ctx->n_a, ctx->a, &ez, opt->flag, core_ctx, NULL, 0);
+					}
 					if (r2_of_r2.cnt > 0)
 						ctx->regs0 = mm_insert_reg(&r2_of_r2, i, &ctx->n_regs0, ctx->regs0);
 				}
 			}
 			kfree(km, ez.cigar);
+		}
+
+		/* One-round splice: the strand is fixed by the option, matching the
+		 * non-two-round branch of mm_align_skeleton(). */
+		if ((opt->flag & MM_F_SPLICE) && !ctx->n_pairs) {
+			int8_t ts = (opt->flag & MM_F_SPLICE_FOR) ? 1 : 2;
+			for (i = 0; i < ctx->n_regs0; ++i)
+				if (ctx->regs0[i].p) ctx->regs0[i].p->trans_strand = ts;
 		}
 
 		for (i = 0; i < n_states; i++)
@@ -566,9 +650,19 @@ static void align_batch_cpu_fallback_range(const mm_mapopt_t* opt,
 	for (int i = start; i < end; i++) {
 		align_task_t* t = &batch->tasks[i];
 		memset(&t->ez, 0, sizeof(ksw_extz_t));
-		ksw_extd2_sse(NULL, t->qlen, t->qseq, t->tlen, t->tseq,
-		    5, mat, opt->q, opt->e, opt->q2, opt->e2,
-		    t->w, t->zdrop, t->end_bonus, t->flag, &t->ez);
+		if (opt->flag & MM_F_SPLICE)
+			ksw_exts2_sse(NULL, t->qlen, t->qseq, t->tlen, t->tseq,
+			    5, mat, opt->q, opt->e, opt->q2, opt->noncan,
+			    t->zdrop, t->end_bonus, opt->junc_bonus, opt->junc_pen,
+			    t->flag, t->junc, &t->ez);
+		else if (opt->q == opt->q2 && opt->e == opt->e2)
+			ksw_extz2_sse(NULL, t->qlen, t->qseq, t->tlen, t->tseq,
+			    5, mat, opt->q, opt->e, t->w, t->zdrop,
+			    t->end_bonus, t->flag, &t->ez);
+		else
+			ksw_extd2_sse(NULL, t->qlen, t->qseq, t->tlen, t->tseq,
+			    5, mat, opt->q, opt->e, opt->q2, opt->e2,
+			    t->w, t->zdrop, t->end_bonus, t->flag, &t->ez);
 	}
 }
 
@@ -585,7 +679,7 @@ static int gpu_try_range(gpu_batch_t* gpu_batch, align_batch_t* batch,
 	for (int i = start; i < end; i++) {
 		align_task_t* t = &batch->tasks[i];
 		int ret = ksw_extd2_gpu_batch_add(gpu_batch, t->qlen, t->qseq,
-		    t->tlen, t->tseq, t->w, t->end_bonus, t->zdrop,
+		    t->tlen, t->tseq, t->junc, t->w, t->end_bonus, t->zdrop,
 		    t->flag, &t->ez);
 		if (ret < 0) return batch_start;
 		if (ret == 1) batch_start = i;
@@ -645,6 +739,26 @@ int align_batch_execute(const mm_mapopt_t* opt, gpu_batch_t* gpu_batch, align_ba
 /* Forward declaration */
 mm_reg1_t* mm_insert_reg(const mm_reg1_t* r, int i, int* n_regs, mm_reg1_t* regs);
 
+/* Mirrors mm_get_junc() in align.c: annotation source depends on the index. */
+static void mm_gpu_get_junc(const mm_idx_t* mi, int32_t rid, int32_t start,
+    int32_t end, int32_t rev, uint8_t* junc)
+{
+	if (mi->spsc)
+		mm_idx_spsc_get(mi, rid, start, end, rev, junc);
+	else if (mi->I)
+		mm_idx_bed_junc(mi, rid, start, end, junc);
+	else
+		memset(junc, 0, end - start);
+}
+
+/* exts2 is unbanded, so splice tasks must carry w<0 for the host-side p/off
+ * layout and the GPU backtracker to match the kernel's full-width n_col. */
+static inline int mm_gpu_task_bw(const mm_mapopt_t* opt, int bw)
+{
+	return (opt->flag & MM_F_SPLICE) ? -1 : bw;
+}
+
+
 int mm_align1_prepare_state(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
     int qlen, uint8_t* qseq0[2], mm_reg1_t* r,
     int n_a, mm128_t* a, int splice_flag, align_state_t* st)
@@ -694,6 +808,7 @@ int mm_align1_prepare_state(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi
 		if (splice_flag & MM_F_SPLICE_REV) st->extra_flag |= st->rev ? KSW_EZ_SPLICE_FOR : KSW_EZ_SPLICE_REV;
 		if (opt->flag & MM_F_SPLICE_FLANK) st->extra_flag |= KSW_EZ_SPLICE_FLANK;
 		if (!(opt->flag & MM_F_SPLICE_OLD)) st->extra_flag |= KSW_EZ_SPLICE_CMPLX;
+		if (mi->spsc) st->extra_flag |= KSW_EZ_SPLICE_SCORE;
 	}
 	// Transition scoring (-b, e.g. map-iclr) requires matrix-based DP; mirrors mm_align_pair in align.c.
 	if (opt->transition != 0 && opt->b != opt->transition) st->extra_flag |= KSW_EZ_GENERIC_SC;
@@ -803,8 +918,9 @@ int mm_batch_add_left_ext(const mm_mapopt_t* opt, const mm_idx_t* mi,
 
 	/* Fall back to CPU SSE when tlen >> qlen + bw: the GPU anti-diagonal kernel's
 	 * effective band is ~half of SSE's for the same bw, so highly asymmetric
-	 * extensions (large indel ratio) zdrop prematurely on GPU. */
-	if (tlen_ext > qlen_ext + st->bw) {
+	 * extensions (large indel ratio) zdrop prematurely on GPU. Splice DP is
+	 * unbanded on both sides, so the heuristic does not apply there. */
+	if (!(opt->flag & MM_F_SPLICE) && tlen_ext > qlen_ext + st->bw) {
 		uint8_t* tbuf_sse = (uint8_t*)malloc(tlen_ext);
 		if (tbuf_sse) {
 			if (opt->flag & MM_F_QSTRAND) {
@@ -834,11 +950,13 @@ int mm_batch_add_left_ext(const mm_mapopt_t* opt, const mm_idx_t* mi,
 			mm_process_left_ext_result(st, &fake_t);
 			return 0;
 		}
+		free(tbuf_sse);
 	}
 
 	uint8_t* qbuf = align_batch_alloc_seq(batch, qlen_ext);
 	uint8_t* tbuf = align_batch_alloc_seq(batch, tlen_ext);
-	if (!qbuf || !tbuf) return -2;
+	uint8_t* jbuf = (opt->flag & MM_F_SPLICE) ? align_batch_alloc_seq(batch, tlen_ext) : NULL;
+	if (!qbuf || !tbuf || ((opt->flag & MM_F_SPLICE) && !jbuf)) return -2;
 
 	if (opt->flag & MM_F_QSTRAND) {
 		qseq = &qseq0[0][st->qs0];
@@ -850,6 +968,11 @@ int mm_batch_add_left_ext(const mm_mapopt_t* opt, const mm_idx_t* mi,
 	memcpy(qbuf, qseq, qlen_ext);
 
 	mm_seq_rev(tlen_ext, tbuf);
+	if (jbuf) {
+		mm_gpu_get_junc(mi, st->rid, st->rs0, st->rs,
+		    !!(st->extra_flag & KSW_EZ_SPLICE_REV), jbuf);
+		mm_seq_rev(tlen_ext, jbuf);
+	}
 
 	if (batch->n_tasks >= batch->max_tasks) return -2;
 	align_task_t* t = &batch->tasks[batch->n_tasks++];
@@ -859,7 +982,8 @@ int mm_batch_add_left_ext(const mm_mapopt_t* opt, const mm_idx_t* mi,
 	t->tlen = tlen_ext;
 	t->qseq = qbuf;
 	t->tseq = tbuf;
-	t->w = st->bw;
+	t->junc = jbuf;
+	t->w = mm_gpu_task_bw(opt, st->bw);
 	t->end_bonus = opt->end_bonus;
 	t->zdrop = st->r->split_inv ? opt->zdrop_inv : opt->zdrop;
 	t->flag = st->extra_flag | KSW_EZ_EXTZ_ONLY | KSW_EZ_RIGHT | KSW_EZ_REV_CIGAR;
@@ -940,7 +1064,8 @@ void mm_region_gap_fill(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
 				qseq = &qseq0[st->rev][qs];
 				mm_idx_getseq(mi, st->rid, rs, re, st->tseq);
 			}
-			mm_idx_bed_junc(mi, st->rid, rs, re, st->junc);
+			mm_gpu_get_junc(mi, st->rid, rs, re,
+			    !!(st->extra_flag & KSW_EZ_SPLICE_REV), st->junc);
 
 			if (is_sr) {
 				if (qe - qs != re - rs) continue;
@@ -1043,7 +1168,8 @@ int mm_batch_collect_gaps(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
 
 			uint8_t* qbuf = align_batch_alloc_seq(batch, qlen_gap);
 			uint8_t* tbuf = align_batch_alloc_seq(batch, tlen_gap);
-			if (!qbuf || !tbuf) return -1;
+			uint8_t* jbuf = (opt->flag & MM_F_SPLICE) ? align_batch_alloc_seq(batch, tlen_gap) : NULL;
+			if (!qbuf || !tbuf || ((opt->flag & MM_F_SPLICE) && !jbuf)) return -1;
 
 			if (opt->flag & MM_F_QSTRAND) {
 				qseq = &qseq0[0][qs];
@@ -1053,6 +1179,9 @@ int mm_batch_collect_gaps(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
 				mm_idx_getseq(mi, st->rid, rs, re, tbuf);
 			}
 			memcpy(qbuf, qseq, qlen_gap);
+			if (jbuf)
+				mm_gpu_get_junc(mi, st->rid, rs, re,
+				    !!(st->extra_flag & KSW_EZ_SPLICE_REV), jbuf);
 
 			mm_seq_rev(qlen_gap, qbuf);
 
@@ -1063,7 +1192,8 @@ int mm_batch_collect_gaps(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
 			t->tlen = tlen_gap;
 			t->qseq = qbuf;
 			t->tseq = tbuf;
-			t->w = bw1;
+			t->junc = jbuf;
+			t->w = mm_gpu_task_bw(opt, bw1);
 			t->end_bonus = -1;
 			t->zdrop = opt->zdrop;
 			t->flag = st->extra_flag | KSW_EZ_APPROX_MAX;
@@ -1143,7 +1273,12 @@ void mm_process_gap_fill_results(void* km, const mm_mapopt_t* opt, const mm_idx_
 			if (opt->max_sw_mat > 0 && (int64_t)tlen_gap * qlen_gap > opt->max_sw_mat) {
 				ez->zdropped = 1;
 			} else {
-				if (opt->q == opt->q2 && opt->e == opt->e2)
+				if ((opt->flag & MM_F_SPLICE) && t->junc)
+					ksw_exts2_sse(NULL, qlen_gap, qseq, tlen_gap, t->tseq,
+					    5, st->mat, opt->q, opt->e, opt->q2, opt->noncan,
+					    opt->zdrop, -1, opt->junc_bonus, opt->junc_pen,
+					    st->extra_flag | KSW_EZ_APPROX_MAX, t->junc, ez);
+				else if (opt->q == opt->q2 && opt->e == opt->e2)
 					ksw_extz2_sse(NULL, qlen_gap, qseq, tlen_gap, t->tseq, 5, st->mat,
 					    opt->q, opt->e, st->bw_long, opt->zdrop, -1, st->extra_flag | KSW_EZ_APPROX_MAX, ez);
 				else
@@ -1173,7 +1308,12 @@ void mm_process_gap_fill_results(void* km, const mm_mapopt_t* opt, const mm_idx_
 				ksw_reset_extz(ez);
 				ez->zdropped = 1;
 			} else {
-				if (opt->q == opt->q2 && opt->e == opt->e2)
+				if ((opt->flag & MM_F_SPLICE) && t->junc)
+					ksw_exts2_sse(NULL, qlen_gap, qseq, tlen_gap, t->tseq,
+					    5, st->mat, opt->q, opt->e, opt->q2, opt->noncan,
+					    zdrop_val, -1, opt->junc_bonus, opt->junc_pen,
+					    redo_flag, t->junc, ez);
+				else if (opt->q == opt->q2 && opt->e == opt->e2)
 					ksw_extz2_sse(NULL, qlen_gap, qseq, tlen_gap, t->tseq, 5, st->mat,
 					    opt->q, opt->e, bw1, zdrop_val, -1, redo_flag, ez);
 				else
@@ -1259,7 +1399,8 @@ int mm_batch_add_right_ext(const mm_mapopt_t* opt, const mm_idx_t* mi,
 
 	uint8_t* qbuf = align_batch_alloc_seq(batch, qlen_ext);
 	uint8_t* tbuf = align_batch_alloc_seq(batch, tlen_ext);
-	if (!qbuf || !tbuf) return -2;
+	uint8_t* jbuf = (opt->flag & MM_F_SPLICE) ? align_batch_alloc_seq(batch, tlen_ext) : NULL;
+	if (!qbuf || !tbuf || ((opt->flag & MM_F_SPLICE) && !jbuf)) return -2;
 
 	if (opt->flag & MM_F_QSTRAND) {
 		qseq = &qseq0[0][qe];
@@ -1269,6 +1410,9 @@ int mm_batch_add_right_ext(const mm_mapopt_t* opt, const mm_idx_t* mi,
 		mm_idx_getseq(mi, st->rid, re, st->re0, tbuf);
 	}
 	memcpy(qbuf, qseq, qlen_ext);
+	if (jbuf)
+		mm_gpu_get_junc(mi, st->rid, re, st->re0,
+		    !!(st->extra_flag & KSW_EZ_SPLICE_REV), jbuf);
 
 	mm_seq_rev(qlen_ext, qbuf);
 
@@ -1280,7 +1424,8 @@ int mm_batch_add_right_ext(const mm_mapopt_t* opt, const mm_idx_t* mi,
 	t->tlen = tlen_ext;
 	t->qseq = qbuf;
 	t->tseq = tbuf;
-	t->w = st->bw;
+	t->junc = jbuf;
+	t->w = mm_gpu_task_bw(opt, st->bw);
 	t->end_bonus = opt->end_bonus;
 	t->zdrop = opt->zdrop;
 	t->flag = st->extra_flag | KSW_EZ_EXTZ_ONLY;

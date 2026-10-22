@@ -60,6 +60,10 @@ typedef struct gpu_batch_s gpu_batch_t;
  * @param b              Mismatch penalty for scoring matrix generation
  * @param transition     Transition mismatch penalty (A:G, C:T); 0 disables transition scoring
  * @param sc_ambi        Ambiguity score for scoring matrix generation
+ * @param is_splice      Non-zero selects the spliced (exts2) kernel for this batch
+ * @param noncan         Non-canonical splice-site penalty (splice only)
+ * @param junc_bonus     Annotated-junction bonus (splice only)
+ * @param junc_pen       Junction-score penalty (splice only)
  * @param stream         HIP stream to use for all GPU operations (caller-owned).
  *                       If NULL, the batch creates its own stream.
  * @param mem_pool       HIP memory pool handle (from hipDeviceGetDefaultMemPool).
@@ -69,6 +73,7 @@ typedef struct gpu_batch_s gpu_batch_t;
 gpu_batch_t* ksw_extd2_gpu_batch_init(size_t avail_mem, int max_alignments,
     int8_t q, int8_t e, int8_t q2, int8_t e2,
     int w, int zdrop, int8_t a, int8_t b, int8_t transition, int8_t sc_ambi,
+    int is_splice, int8_t noncan, int8_t junc_bonus, int8_t junc_pen,
     void* stream, void* mem_pool);
 
 /**
@@ -82,6 +87,7 @@ gpu_batch_t* ksw_extd2_gpu_batch_init(size_t avail_mem, int max_alignments,
  * @param qseq       Query sequence (will be copied; caller can free after call)
  * @param tlen       Target sequence length
  * @param tseq       Target sequence (will be copied; caller can free after call)
+ * @param junc       Junction annotation over tseq (splice batches only; may be NULL)
  * @param w          Alignment bandwidth for this task (may differ from batch default for long-join gaps)
  * @param end_bonus  End bonus for scoring
  * @param zdrop      Z-drop threshold for this alignment (may differ from batch default,
@@ -93,7 +99,7 @@ gpu_batch_t* ksw_extd2_gpu_batch_init(size_t avail_mem, int max_alignments,
  */
 int ksw_extd2_gpu_batch_add(gpu_batch_t* batch,
     int qlen, const uint8_t* qseq,
-    int tlen, const uint8_t* tseq,
+    int tlen, const uint8_t* tseq, const uint8_t* junc,
     int w, int end_bonus, int zdrop, int flag,
     ksw_extz_t* ez);
 
