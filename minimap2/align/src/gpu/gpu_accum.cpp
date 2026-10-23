@@ -393,9 +393,24 @@ void mm_gpu_accum_flush(gpu_align_accum_t* accum, mm_stage_timer_t* t_align, con
 					}
 				}
 				align_batch_reset(batch);
-				mm_batch_collect_gaps(km, opt, mi, ctx->qlen, ctx->qseq0,
+				ret = mm_batch_collect_gaps(km, opt, mi, ctx->qlen, ctx->qseq0,
 				    ctx->a, &ctx->states[i], batch,
 				    i | (r << 16));
+				if (ret == -1) {
+					/* The region needs more task slots than an empty batch
+					 * holds, so batching can never satisfy it. Drop the
+					 * partial tasks and fill this region's gaps on the CPU;
+					 * otherwise gap_task_count stays 0 and every gap is
+					 * silently discarded, truncating the alignment. */
+					ksw_extz_t ez_cap;
+					memset(&ez_cap, 0, sizeof(ksw_extz_t));
+					align_batch_reset(batch);
+					ctx->states[i].re1 = ctx->states[i].rs;
+					ctx->states[i].qe1 = ctx->states[i].qs;
+					mm_region_gap_fill(km, opt, mi, ctx->qlen, ctx->qseq0,
+					    ctx->a, &ctx->states[i], &ez_cap, 0, core_ctx);
+					ctx->states[i].gap_task_count = 0;
+				}
 			}
 		}
 	}
