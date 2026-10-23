@@ -665,6 +665,9 @@ static void align_batch_cpu_fallback_range(const mm_mapopt_t* opt,
 	for (int i = start; i < end; i++) {
 		align_task_t* t = &batch->tasks[i];
 		memset(&t->ez, 0, sizeof(ksw_extz_t));
+		/* Tasks are staged in the GPU kernel's query orientation, which is the
+		 * reverse of what the SSE kernels expect for every task type. */
+		mm_seq_rev(t->qlen, t->qseq);
 		if (opt->flag & MM_F_SPLICE)
 			ksw_exts2_sse(NULL, t->qlen, t->qseq, t->tlen, t->tseq,
 			    5, mat, opt->q, opt->e, opt->q2, opt->noncan,
@@ -678,6 +681,7 @@ static void align_batch_cpu_fallback_range(const mm_mapopt_t* opt,
 			ksw_extd2_sse(NULL, t->qlen, t->qseq, t->tlen, t->tseq,
 			    5, mat, opt->q, opt->e, opt->q2, opt->e2,
 			    t->w, t->zdrop, t->end_bonus, t->flag, &t->ez);
+		mm_seq_rev(t->qlen, t->qseq);
 	}
 }
 
