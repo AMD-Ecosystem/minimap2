@@ -41,21 +41,50 @@
 #include "mm_gpu_error.h"
 #include "ksw2.h"
 
+/* Reports the wavefront width the device code was actually compiled with, so it
+ * can be checked against the hardware rather than trusted. */
+__global__ void mm_gpu_wave_probe(int* out)
+{
+	if (threadIdx.x == 0) {
+		out[0] = MM_GPU_WAVE_SIZE;
+		out[1] = warpSize;
+	}
+}
+
 /* Wavefront width of the current device. The compile-time MM_GPU_WAVE_SIZE is
- * device-pass only, so host launch geometry has to come from the runtime. */
+ * device-pass only, so host launch geometry has to come from the runtime.
+ * Returns 0 if this device's code object was built for a different width, which
+ * happens when a new architecture family is not in gpu_wave.h's list. */
 static int gpu_wave_size(void)
 {
 	static thread_local int cached_dev = -1;
-	static thread_local int cached_wave = 0;
+	static thread_local int cached_wave = -1;
 	int dev = 0;
-	if (hipGetDevice(&dev) != hipSuccess) return MM_GPU_MIN_WAVE_SIZE * 2;
-	if (dev != cached_dev) {
-		int w = 0;
-		if (hipDeviceGetAttribute(&w, hipDeviceAttributeWarpSize, dev) != hipSuccess || w <= 0)
-			w = MM_GPU_MIN_WAVE_SIZE * 2;
-		cached_wave = w;
-		cached_dev = dev;
+	if (hipGetDevice(&dev) != hipSuccess) return 0;
+	if (dev == cached_dev) return cached_wave;
+
+	int hw = 0;
+	if (hipDeviceGetAttribute(&hw, hipDeviceAttributeWarpSize, dev) != hipSuccess || hw <= 0)
+		hw = 0;
+
+	int probe[2] = {0, 0};
+	int* d_probe = NULL;
+	if (hw > 0 && hipMalloc(&d_probe, sizeof(probe)) == hipSuccess) {
+		mm_gpu_wave_probe<<<1, 1>>>(d_probe);
+		if (hipDeviceSynchronize() != hipSuccess || hipMemcpy(probe, d_probe, sizeof(probe), hipMemcpyDeviceToHost) != hipSuccess)
+			probe[0] = probe[1] = 0;
+		(void)hipFree(d_probe);
 	}
+
+	if (probe[0] != hw || probe[1] != hw) {
+		mm_log_error("[GPU align] device reports a {}-lane wavefront but the kernels were "
+			     "built for {} (device warpSize {}); this architecture is missing from "
+			     "gpu_wave.h, so GPU alignment is disabled to avoid wrong output",
+		    hw, probe[0], probe[1]);
+		hw = 0;
+	}
+	cached_wave = hw;
+	cached_dev = dev;
 	return cached_wave;
 }
 
@@ -740,6 +769,7 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 		/* exts2/extz2 carry the DP recurrence across lanes with __shfl_up and patch
 		 * only threadIdx.x == 0, so the block must be exactly one wavefront. */
 		const int wave = gpu_wave_size();
+		if (wave <= 0) FAIL_FLUSH();
 		if (batch->mode == GPU_KSW_EXTS2) {
 			ksw_exts2_gpu_multialign<<<num_align, wave, 0, stream>>>(
 			    batch->u_d.get(), batch->v_d.get(), batch->x_d.get(),
