@@ -36,7 +36,7 @@
 
 #include "gpu/ksw2_gpu_batch.h"
 #include "gpu/hip_raii.h"
-#include "gpu/gpu_wave.h"
+#include "gpu_wave.h"
 #include "mm_log.h"
 #include "mm_gpu_error.h"
 #include "ksw2.h"

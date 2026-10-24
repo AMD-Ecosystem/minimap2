@@ -27,6 +27,7 @@
 #include "plscore.cuh"
 #include "hipify.cuh"
 #include "mm_log.h"
+#include "gpu_wave.h"
 
 /* 
 
@@ -108,8 +109,15 @@ inline __device__ int32_t comput_sc(const int32_t ai_x, const int32_t ai_y, cons
 // --max-chain-iter values are clamped to it.
 #define PULL_MAX_WIN 8192
 
-// Wave size on gfx942.
-#define PULL_WARP 64
+// Lanes per wavefront on the target: 64 on CDNA, 32 on RDNA and under nvcc.
+#define PULL_WARP MM_GPU_WAVE_SIZE
+
+/* Wavefronts in the widest block these kernels launch (1024 threads). The
+ * block-level scan stages reduce this many entries with one wavefront, so it
+ * must also fit in PULL_WARP lanes. */
+#define MM_GPU_MAX_WAVES_PER_BLOCK (1024 / MM_GPU_MIN_WAVE_SIZE)
+static_assert(MM_GPU_MAX_WAVES_PER_BLOCK <= PULL_WARP,
+    "block-level warp scan cannot cover this many wavefronts in one wavefront");
 
 // Device AddressSanitizer cannot ISA-validate the 1024-thread giant-segment
 // long kernels: their instrumented bodies exceed the agent's per-dispatch
@@ -144,7 +152,7 @@ __device__ __forceinline__ void warp_incl_max(int32_t& v, int32_t& k)
 // Fused inclusive scan over delta producing both the prefix sum P and the
 // prefix-min of the prefix sum M (the (sum, min-prefix) monoid: combining left
 // (sL,mL) before right (sR,mR) gives (sL+sR, min(mL, sL+mR))). Block totals are
-// left in wss[(blockDim>>6)-1] (sum) and wsm[...] (min-prefix).
+// left in wss[(blockDim/PULL_WARP)-1] (sum) and wsm[...] (min-prefix).
 __device__ __forceinline__ void warp_incl_summin(int32_t& s, int32_t& m)
 {
 	const int lane = threadIdx.x & (PULL_WARP - 1);
@@ -161,7 +169,7 @@ __device__ __forceinline__ void warp_incl_summin(int32_t& s, int32_t& m)
 }
 __device__ __forceinline__ void block_incl_summin(int32_t& s, int32_t& m, int32_t* wss, int32_t* wsm)
 {
-	const int lane = threadIdx.x & (PULL_WARP - 1), wid = threadIdx.x >> 6;
+	const int lane = threadIdx.x & (PULL_WARP - 1), wid = threadIdx.x / PULL_WARP;
 	warp_incl_summin(s, m);
 	if (lane == PULL_WARP - 1) {
 		wss[wid] = s;
@@ -169,7 +177,7 @@ __device__ __forceinline__ void block_incl_summin(int32_t& s, int32_t& m, int32_
 	}
 	__syncthreads();
 	if (wid == 0) {
-		const int nw = blockDim.x >> 6;
+		const int nw = blockDim.x / PULL_WARP;
 		int32_t ts = (lane < nw) ? wss[lane] : 0;
 		int32_t tm = (lane < nw) ? wsm[lane] : INT32_MAX;
 		warp_incl_summin(ts, tm);
@@ -189,7 +197,7 @@ __device__ __forceinline__ void block_incl_summin(int32_t& s, int32_t& m, int32_
 // Block min reduce, broadcast to all lanes via ws[0].
 __device__ __forceinline__ int32_t block_reduce_min(int32_t v, int32_t* ws)
 {
-	const int lane = threadIdx.x & (PULL_WARP - 1), wid = threadIdx.x >> 6;
+	const int lane = threadIdx.x & (PULL_WARP - 1), wid = threadIdx.x / PULL_WARP;
 #pragma unroll
 	for (int d = PULL_WARP >> 1; d >= 1; d >>= 1) {
 		const int32_t n = __shfl_xor(v, d);
@@ -198,7 +206,7 @@ __device__ __forceinline__ int32_t block_reduce_min(int32_t v, int32_t* ws)
 	if (lane == 0) ws[wid] = v;
 	__syncthreads();
 	if (wid == 0) {
-		const int nw = blockDim.x >> 6;
+		const int nw = blockDim.x / PULL_WARP;
 		int32_t t = (lane < nw) ? ws[lane] : INT32_MAX;
 #pragma unroll
 		for (int d = PULL_WARP >> 1; d >= 1; d >>= 1) {
@@ -219,7 +227,7 @@ __device__ __forceinline__ int32_t block_reduce_min(int32_t v, int32_t* ws)
 __device__ __forceinline__ void block_excl_max(int32_t v0, int32_t k0, int32_t& pmv, int32_t& pmk,
     int32_t& totv, int32_t& totk, int32_t* wsv, int32_t* wsi)
 {
-	const int lane = threadIdx.x & (PULL_WARP - 1), wid = threadIdx.x >> 6;
+	const int lane = threadIdx.x & (PULL_WARP - 1), wid = threadIdx.x / PULL_WARP;
 	int32_t iv = v0, ik = k0;
 	warp_incl_max(iv, ik); // inclusive within warp
 	int32_t ev = __shfl_up(iv, 1), ek = __shfl_up(ik, 1); // exclusive within warp
@@ -233,7 +241,7 @@ __device__ __forceinline__ void block_excl_max(int32_t v0, int32_t k0, int32_t& 
 	}
 	__syncthreads();
 	if (wid == 0) {
-		const int nw = blockDim.x >> 6;
+		const int nw = blockDim.x / PULL_WARP;
 		int32_t tv = (lane < nw) ? wsv[lane] : INT32_MIN, tk = (lane < nw) ? wsi[lane] : -1;
 		warp_incl_max(tv, tk);
 		if (lane < nw) {
@@ -249,7 +257,7 @@ __device__ __forceinline__ void block_excl_max(int32_t v0, int32_t k0, int32_t& 
 		pmv = ev;
 		pmk = ek;
 	}
-	const int nw = blockDim.x >> 6;
+	const int nw = blockDim.x / PULL_WARP;
 	totv = wsv[nw - 1];
 	totk = wsi[nw - 1];
 }
@@ -258,7 +266,7 @@ __device__ __forceinline__ void block_excl_max(int32_t v0, int32_t k0, int32_t& 
 __device__ __forceinline__ void block_reduce_argmax(int32_t v, int32_t idx, int32_t& ov, int32_t& oi,
     int32_t* wsv, int32_t* wsi)
 {
-	const int lane = threadIdx.x & (PULL_WARP - 1), wid = threadIdx.x >> 6;
+	const int lane = threadIdx.x & (PULL_WARP - 1), wid = threadIdx.x / PULL_WARP;
 #pragma unroll
 	for (int d = PULL_WARP >> 1; d >= 1; d >>= 1) {
 		const int32_t nv = __shfl_xor(v, d), ni = __shfl_xor(idx, d);
@@ -273,7 +281,7 @@ __device__ __forceinline__ void block_reduce_argmax(int32_t v, int32_t idx, int3
 	}
 	__syncthreads();
 	if (wid == 0) {
-		const int nw = blockDim.x >> 6;
+		const int nw = blockDim.x / PULL_WARP;
 		int32_t tv = (lane < nw) ? wsv[lane] : INT32_MIN, ti = (lane < nw) ? wsi[lane] : -1;
 #pragma unroll
 		for (int d = PULL_WARP >> 1; d >= 1; d >>= 1) {
@@ -497,7 +505,11 @@ MM_GPU_NO_ASAN inline __device__ void compute_sc_seg_pull(const int32_t* anchors
 	}
 	__syncthreads();
 
-	__shared__ int32_t ws_a[32], ws_b[32], ws_c[32]; // warp-scan scratch (<= blockDim/64 warps)
+	/* One slot per wavefront in the block; the count is largest on the narrowest
+	 * wavefront. The block-level stage then scans these with a single wavefront,
+	 * so the count must also not exceed PULL_WARP. */
+	__shared__ int32_t ws_a[MM_GPU_MAX_WAVES_PER_BLOCK], ws_b[MM_GPU_MAX_WAVES_PER_BLOCK],
+	    ws_c[MM_GPU_MAX_WAVES_PER_BLOCK];
 	__shared__ uint8_t markbuf[PULL_MAX_WIN]; // window-local t[] markers (LDS, not global)
 	__shared__ int64_t sh_st;
 	__shared__ int64_t sh_max_ii;
@@ -600,7 +612,7 @@ MM_GPU_NO_ASAN inline __device__ void compute_sc_seg_pull(const int32_t* anchors
 			// (2+3) fused prefix-sum (Q) and prefix-min-of-prefix-sum in one scan.
 			int32_t P = delta, M = delta;
 			block_incl_summin(P, M, ws_a, ws_b);
-			const int32_t nw = blockDim.x >> 6;
+			const int32_t nw = blockDim.x / PULL_WARP;
 			const int32_t Q = sh_cQ + P;
 			const int32_t mp = sh_cQ + M; // min prefix of Q over [start..k]
 			const int32_t runminQ = sh_cminQ < mp ? sh_cminQ : mp;
@@ -1193,9 +1205,12 @@ __launch_bounds__(block_size)
 {
 	(void)range;
 	const int lane = threadIdx.x & (PULL_WARP - 1);
-	const int warpId = threadIdx.x >> 6;
-	const int nwarp = block_size >> 6;
-	__shared__ uint8_t markbuf[(block_size >> 6) * WARP_MARK_WIN];
+	const int warpId = threadIdx.x / PULL_WARP;
+	const int nwarp = block_size / PULL_WARP;
+	/* One window per wavefront. Sized from PULL_WARP rather than the narrowest
+	 * wavefront because warpId divides by the same constant, and each window is
+	 * WARP_MARK_WIN bytes, so over-sizing here costs real LDS. */
+	__shared__ uint8_t markbuf[(block_size / PULL_WARP) * WARP_MARK_WIN];
 	uint8_t* mymark = markbuf + warpId * WARP_MARK_WIN;
 	unsigned int segid = blockIdx.x * nwarp + warpId;
 	while (segid < *long_seg_count) {

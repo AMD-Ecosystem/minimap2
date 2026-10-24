@@ -25,7 +25,7 @@
 #include <stdio.h>
 // #include <assert.h>
 #include "ksw2.h"
-#include "gpu/gpu_wave.h"
+#include "gpu_wave.h"
 
 // __constant__ int8_t mat[25] = {2, -4, -4, -4, 0, -4, 2, -4, -4, 0, -4, -4, 2, -4, 0, -4, -4, -4, 2, 0, 0, 0, 0, 0, 0};
 
