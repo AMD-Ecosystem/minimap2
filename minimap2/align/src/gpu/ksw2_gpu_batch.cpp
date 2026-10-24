@@ -36,9 +36,28 @@
 
 #include "gpu/ksw2_gpu_batch.h"
 #include "gpu/hip_raii.h"
+#include "gpu/gpu_wave.h"
 #include "mm_log.h"
 #include "mm_gpu_error.h"
 #include "ksw2.h"
+
+/* Wavefront width of the current device. The compile-time MM_GPU_WAVE_SIZE is
+ * device-pass only, so host launch geometry has to come from the runtime. */
+static int gpu_wave_size(void)
+{
+	static thread_local int cached_dev = -1;
+	static thread_local int cached_wave = 0;
+	int dev = 0;
+	if (hipGetDevice(&dev) != hipSuccess) return MM_GPU_MIN_WAVE_SIZE * 2;
+	if (dev != cached_dev) {
+		int w = 0;
+		if (hipDeviceGetAttribute(&w, hipDeviceAttributeWarpSize, dev) != hipSuccess || w <= 0)
+			w = MM_GPU_MIN_WAVE_SIZE * 2;
+		cached_wave = w;
+		cached_dev = dev;
+	}
+	return cached_wave;
+}
 
 extern "C" void ksw_gen_simple_mat(int m, int8_t* mat, int8_t a, int8_t b, int8_t sc_ambi);
 extern "C" void ksw_gen_ts_mat(int m, int8_t* mat, int8_t a, int8_t b, int8_t transition, int8_t sc_ambi);
@@ -718,8 +737,11 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 		for (int mk = 0; mk < 25; mk++) {
 			if (batch->mat[mk] < min_sc) min_sc = batch->mat[mk];
 		}
+		/* exts2/extz2 carry the DP recurrence across lanes with __shfl_up and patch
+		 * only threadIdx.x == 0, so the block must be exactly one wavefront. */
+		const int wave = gpu_wave_size();
 		if (batch->mode == GPU_KSW_EXTS2) {
-			ksw_exts2_gpu_multialign<<<num_align, 64, 0, stream>>>(
+			ksw_exts2_gpu_multialign<<<num_align, wave, 0, stream>>>(
 			    batch->u_d.get(), batch->v_d.get(), batch->x_d.get(),
 			    batch->y_d.get(), batch->x2_d.get(), batch->s_d.get(),
 			    batch->p_d.get(), batch->H_d.get(),
@@ -733,7 +755,7 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 			    batch->tlen_ps_d.get(), batch->qlen_ps_d.get(),
 			    batch->p_ps_d.get(), batch->off_ps_d.get());
 		} else if (batch->mode == GPU_KSW_EXTZ2) {
-			ksw_extz2_gpu_multialign<<<num_align, 64, 0, stream>>>(
+			ksw_extz2_gpu_multialign<<<num_align, wave, 0, stream>>>(
 			    batch->u_d.get(), batch->v_d.get(), batch->x_d.get(),
 			    batch->y_d.get(), batch->s_d.get(), batch->p_d.get(),
 			    batch->H_d.get(), batch->off_d.get(), batch->off_r_d.get(),
@@ -744,7 +766,7 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 			    batch->tlen_ps_d.get(), batch->qlen_ps_d.get(),
 			    batch->p_ps_d.get(), batch->off_ps_d.get());
 		} else {
-			ksw_extd2_gpu_multialign<<<num_align, 512, 0, stream>>>(
+			ksw_extd2_gpu_multialign<<<num_align, MM_GPU_EXTD2_BLOCK, 0, stream>>>(
 			    batch->u_d.get(), batch->v_d.get(), batch->x_d.get(),
 			    batch->y_d.get(), batch->x2_d.get(), batch->y2_d.get(),
 			    batch->p_d.get(), batch->H_d.get(),

@@ -25,6 +25,7 @@
 #include <stdio.h>
 // #include <assert.h>
 #include "ksw2.h"
+#include "gpu/gpu_wave.h"
 
 // __constant__ int8_t mat[25] = {2, -4, -4, -4, 0, -4, 2, -4, -4, 0, -4, -4, 2, -4, 0, -4, -4, -4, 2, 0, 0, 0, 0, 0, 0};
 
@@ -38,8 +39,15 @@
 
 #define QUARTER_SEGMENT_SIZE 256 // SEGMENT_SIZE/4 for int32_t bulk copies
 
-#define WARP_SIZE 64
-#define MAX_WARPS 8 // supports up to 512 threads per block
+#define WARP_SIZE MM_GPU_WAVE_SIZE
+/* Sized on the narrowest wavefront: a 512-thread block is 8 wavefronts at 64
+ * lanes but 16 at 32, and warp_id indexes these arrays. */
+#define MAX_WARPS (MM_GPU_EXTD2_BLOCK / MM_GPU_MIN_WAVE_SIZE)
+
+static_assert(MM_GPU_EXTD2_BLOCK % WARP_SIZE == 0,
+    "extd2 block must divide evenly into wavefronts");
+static_assert(MAX_WARPS >= MM_GPU_EXTD2_BLOCK / WARP_SIZE,
+    "per-wavefront arrays are too small for this wavefront width");
 
 __device__ size_t get_clock(void) __attribute__((noinline));
 __device__ size_t get_clock(void)
