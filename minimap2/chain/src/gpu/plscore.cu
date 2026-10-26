@@ -109,6 +109,18 @@ inline __device__ int32_t comput_sc(const int32_t ai_x, const int32_t ai_y, cons
 // --max-chain-iter values are clamped to it.
 #define PULL_MAX_WIN 8192
 
+// score_generation_long_warp's markbuf scales as (blockdim / PULL_WARP) *
+// WARP_MARK_WIN. CUDA's 32-lane warp doubles that factor vs AMD's 64-lane
+// wavefront for the same blockdim, and CUDA caps static shared memory at
+// 48 KiB per block (HIP/AMD allows the full 64 KiB LDS). Halve the blockdim
+// under CUDA so markbuf fits; per-warp occupancy is unchanged, only the
+// number of warps processed concurrently per block is lower.
+#ifdef USEHIP
+#define LONG_WARP_BLOCKDIM 256
+#else
+#define LONG_WARP_BLOCKDIM 128
+#endif
+
 // Lanes per wavefront on the target: 64 on CDNA, 32 on RDNA and under nvcc.
 #define PULL_WARP MM_GPU_WAVE_SIZE
 
@@ -1384,7 +1396,7 @@ bool plscore_async_long_forward_dp(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev
 			// segments, then the block kernel for the few giant ones. The two
 			// launches are serialized on the stream and share d_long_segid (reset
 			// between), so they never race.
-			score_generation_long_warp<256><<<longDimGrid, dim3(256, 1, 1), 0, *stream>>>(
+			score_generation_long_warp<LONG_WARP_BLOCKDIM><<<longDimGrid, dim3(LONG_WARP_BLOCKDIM, 1, 1), 0, *stream>>>(
 			    dev_mem->d_ax_long, dev_mem->d_ay_long, dev_mem->d_sid_long, dev_mem->d_qspan_long, dev_mem->d_xrev_long, dev_mem->d_range_long, dev_mem->d_long_seg,
 			    dev_mem->d_long_seg_count, dev_mem->d_f_long, dev_mem->d_p_long, dev_mem->d_map, dev_mem->d_long_segid, misc);
 			if (!HIP_OK(cudaMemsetAsync(dev_mem->d_long_segid, 0, sizeof(unsigned), *stream)))
