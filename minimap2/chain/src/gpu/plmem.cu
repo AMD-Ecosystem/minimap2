@@ -204,7 +204,8 @@ bool plmem_malloc_device_mem(const gpu_chain_ctx_t* ctx, hipMemPool_t mempool, d
 	    sz_tnl + sz_fl + sz_pl + sz_lsid;
 
 	char* base;
-	if (mempool && stream) {
+	bool pool_allocated = (mempool && stream);
+	if (pool_allocated) {
 		if (!HIP_OK(cudaMallocFromPoolAsync((void**)&base, total, mempool, stream)))
 			return false;
 	} else {
@@ -212,6 +213,7 @@ bool plmem_malloc_device_mem(const gpu_chain_ctx_t* ctx, hipMemPool_t mempool, d
 			return false;
 	}
 	dev_mem->dev_base = base;
+	dev_mem->dev_base_pool_allocated = pool_allocated;
 
 	size_t off = 0;
 	dev_mem->d_ax = (int32_t*)(base + off);
@@ -286,7 +288,7 @@ void plmem_free_device_mem(deviceMemPtr* dev_mem, cudaStream_t stream)
 {
 	if (dev_mem->dev_base) {
 		hipError_t err;
-		if (stream) {
+		if (dev_mem->dev_base_pool_allocated && stream) {
 			err = cudaFreeAsync(dev_mem->dev_base, stream);
 			if (err != hipSuccess)
 				mm_log_error("[gpu-chain] cudaFreeAsync({:p}, {:p}) failed: {} ({})",
