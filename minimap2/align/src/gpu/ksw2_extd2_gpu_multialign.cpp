@@ -226,12 +226,18 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 	__shared__ int8_t mat[25];
 	if (tid < 25) mat[tid] = mat_d[tid];
 
-	__shared__ int8_t u_shmem[SHMEM_SIZE];
-	__shared__ int8_t v_shmem[SHMEM_SIZE];
-	__shared__ int8_t x_shmem[SHMEM_SIZE];
-	__shared__ int8_t y_shmem[SHMEM_SIZE];
-	__shared__ int8_t x2_shmem[SHMEM_SIZE];
-	__shared__ int8_t y2_shmem[SHMEM_SIZE];
+	// alignas: these are reinterpreted as int32_t* in memcpy_to_shared /
+	// memcpy_to_global for packed 4-byte access. The preceding mat[25] is not
+	// a multiple of 4 bytes, and unlike HIP, CUDA does not insert padding
+	// between separate static __shared__ declarations to satisfy a later
+	// declaration's natural alignment -- without this, these land at a
+	// misaligned offset under CUDA.
+	alignas(4) __shared__ int8_t u_shmem[SHMEM_SIZE];
+	alignas(4) __shared__ int8_t v_shmem[SHMEM_SIZE];
+	alignas(4) __shared__ int8_t x_shmem[SHMEM_SIZE];
+	alignas(4) __shared__ int8_t y_shmem[SHMEM_SIZE];
+	alignas(4) __shared__ int8_t x2_shmem[SHMEM_SIZE];
+	alignas(4) __shared__ int8_t y2_shmem[SHMEM_SIZE];
 
 	__shared__ int8_t bnd_x[MAX_WARPS];
 	__shared__ int8_t bnd_v[MAX_WARPS];
