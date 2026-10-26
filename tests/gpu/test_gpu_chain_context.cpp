@@ -344,6 +344,23 @@ TEST_F(GpuChainContextLifecycleTest, Embedded_StorageWorks_HeapHelpers)
 	gpu_chain_dealloc(ctx); // frees the struct itself
 }
 
+TEST_F(GpuChainContextLifecycleTest, AllChainsAutoWorkerCap)
+{
+	opt.flag |= MM_F_ALL_CHAINS;
+	mm_gpu_chain_ctx_t* ctx = mm_gpu_chain_ctx_create(
+	    &opt, /*n_threads=*/16, make_test_device_list());
+	ASSERT_NE(ctx, nullptr);
+	EXPECT_GT(gpu_chain_ctx_n_workers(ctx), 0);
+	EXPECT_LE(gpu_chain_ctx_n_workers(ctx), 8);
+	mm_gpu_chain_ctx_destroy(ctx);
+
+	opt.gpu_chain_workers = 4;
+	ctx = mm_gpu_chain_ctx_create(&opt, /*n_threads=*/16, make_test_device_list());
+	ASSERT_NE(ctx, nullptr);
+	EXPECT_EQ(gpu_chain_ctx_n_workers(ctx), 4);
+	mm_gpu_chain_ctx_destroy(ctx);
+}
+
 // =============================================================================
 // Concurrent_IdenticalParams
 //

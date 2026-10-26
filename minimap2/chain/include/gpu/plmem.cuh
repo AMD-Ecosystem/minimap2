@@ -213,7 +213,7 @@ gpu_stream_config_t plmem_parse_stream_config(const char* gpu_config_file, int* 
 // the post-derivation batch sizing without going through the ctx getters.
 // The same values are written to ctx->max_anchors_per_batch / max_reads_per_batch
 // / min_n_anchors regardless.
-bool plmem_stream_initialize(gpu_chain_ctx_t* ctx, size_t* max_total_n, int* max_read, int* min_n, const gpu_stream_config_t* config, int n_threads, int n_gpu_workers, gpu_device_list_t device_list);
+bool plmem_stream_initialize(gpu_chain_ctx_t* ctx, size_t* max_total_n, int* max_read, int* min_n, const gpu_stream_config_t* config, int n_threads, int n_gpu_workers, int max_auto_workers, gpu_device_list_t device_list);
 void plmem_stream_cleanup(gpu_chain_ctx_t* ctx);
 
 // Worker pool acquire/release

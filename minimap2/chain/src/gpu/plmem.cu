@@ -930,7 +930,8 @@ bool plmem_stream_initialize(gpu_chain_ctx_t* ctx,
     size_t* max_total_n_,
     int* max_read_, int* min_anchors_,
     const gpu_stream_config_t* config, int n_threads,
-    int n_gpu_workers, gpu_device_list_t device_list)
+    int n_gpu_workers, int max_auto_workers,
+    gpu_device_list_t device_list)
 {
 	assert(ctx != NULL);
 
@@ -1004,16 +1005,19 @@ bool plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 			n_xcc = 4; // fallback -> worker_cap 8 (legacy behavior)
 		int worker_cap = 2 * n_xcc;
 		if (worker_cap < 8) worker_cap = 8;
+		if (max_auto_workers > 0 && worker_cap > max_auto_workers)
+			worker_cap = max_auto_workers;
 		if (n_workers > worker_cap) n_workers = worker_cap;
 		if (n_workers < 1) n_workers = 1;
 		mm_log_debug("[gpu] auto workers: optimal_n={:.1f}M, "
 			     "per_worker_dev={:.2f} GB, per_worker_host={:.2f} GB, "
 			     "n_from_dev={}, n_from_host={}, n_xcc={}, "
-			     "worker_cap={} → n_workers={}",
+			     "worker_cap={}, workload_cap={} → n_workers={}",
 		    (double)optimal_n / 1e6,
 		    (double)per_worker_dev / OneG,
 		    (double)per_worker_host / OneG,
-		    n_from_dev, n_from_host, n_xcc, worker_cap, n_workers);
+		    n_from_dev, n_from_host, n_xcc, worker_cap,
+		    max_auto_workers, n_workers);
 	}
 	if (n_workers > n_threads) n_workers = n_threads;
 
