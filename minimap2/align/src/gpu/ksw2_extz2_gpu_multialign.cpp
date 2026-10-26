@@ -64,15 +64,15 @@ __global__ void ksw_extz2_gpu_multialign( //void *km,
     const int8_t* __restrict__ const mat,
     int8_t q,
     int8_t e,
-    const int w_d,
+    const int* __restrict__ const w_d,
     const int zdrop,
     [[maybe_unused]] const int end_bonus,
     const int flag,
     ksw_extz_t* __restrict__ const ez_d,
-    const uint64_t* __restrict__ const tlen_ps_d,
-    const uint64_t* __restrict__ const qlen_ps_d,
+    const uint32_t* __restrict__ const tlen_ps_d,
+    const uint32_t* __restrict__ const qlen_ps_d,
     const uint64_t* __restrict__ const p_ps_d,
-    const uint64_t* __restrict__ const off_ps_d)
+    const uint32_t* __restrict__ const off_ps_d)
 // ~KSW_CPU_DISPATCH
 {
 	const int qlen = qlen_d[blockIdx.x];
@@ -108,7 +108,7 @@ __global__ void ksw_extz2_gpu_multialign( //void *km,
 	const int8_t m1_ = m - 1;
 	const int8_t max_sc_ = mat[0] + (q + e) * 2; // max_sc_ = _mm_set1_epi8(mat[0] + (q + e) * 2);
 
-	int w = w_d;
+	int w = w_d[blockIdx.x];
 	if (w < 0) w = tlen > qlen ? tlen : qlen;
 	wl = wr = w;
 	tlen_ = (tlen + 15) / 16; // round to multiple of 16
@@ -191,8 +191,7 @@ __global__ void ksw_extz2_gpu_multialign( //void *km,
 				const int tid = t + threadIdx.x;
 				if (tid < iter) {
 					const uint8_t tmp = target[tid] == qrr[tid] ? sc_mch_ : sc_mis_;
-					uint8_t mask = target[tid] == m1_ ? 1 : 0;
-					mask *= (qrr[tid] == m1_ ? 1 : 0);
+					uint8_t mask = (target[tid] == m1_) | (qrr[tid] == m1_);
 					s[tid] = mask ? sc_N_ : tmp;
 				}
 			}
@@ -305,9 +304,9 @@ __global__ void ksw_extz2_gpu_multialign( //void *km,
 					b = b - z;
 
 					x[tid] = a > 0 ? a : 0;
-					d = a > 0 ? 0x08 : 0;
+					d |= a > 0 ? 0x08 : 0;
 					y[tid] = b > 0 ? b : 0;
-					d = b > 0 ? 0x10 : 0;
+					d |= b > 0 ? 0x10 : 0;
 
 					p[size + tid] = d;
 				}
@@ -362,10 +361,10 @@ __global__ void ksw_extz2_gpu_multialign( //void *km,
 					a = a - (z - q);
 					b = b - (z - q);
 
-					x[tid] = (a > 0 ? a : 0);
-					d = a > 0 ? 0x08 : 0;
-					y[tid] = (b > 0 ? b : 0);
-					d = b > 0 ? 0x10 : 0;
+					x[tid] = (a >= 0 ? a : 0);
+					d |= a >= 0 ? 0x08 : 0;
+					y[tid] = (b >= 0 ? b : 0);
+					d |= b >= 0 ? 0x10 : 0;
 
 					p[size + tid] = d;
 				}
@@ -404,8 +403,11 @@ __global__ void ksw_extz2_gpu_multialign( //void *km,
 					if (tmp_H > max_H_local) max_H_local = tmp_H, max_t_local = tmp_t;
 				}
 
-				max_H = __shfl(max_H_local, 0);
-				max_t = __shfl(max_t_local, 0);
+				// Lanes that did not beat H[en0] were cleared to INT32_MIN, so only
+				// adopt the reduction when it actually improves on it.
+				const int32_t best_H = __shfl(max_H_local, 0);
+				const int32_t best_t = __shfl(max_t_local, 0);
+				if (best_H > max_H) max_H = best_H, max_t = best_t;
 
 				__syncthreads();
 

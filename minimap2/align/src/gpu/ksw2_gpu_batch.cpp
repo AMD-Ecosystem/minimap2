@@ -36,9 +36,57 @@
 
 #include "gpu/ksw2_gpu_batch.h"
 #include "gpu/hip_raii.h"
+#include "gpu_wave.h"
 #include "mm_log.h"
 #include "mm_gpu_error.h"
 #include "ksw2.h"
+
+/* Reports the wavefront width the device code was actually compiled with, so it
+ * can be checked against the hardware rather than trusted. */
+__global__ void mm_gpu_wave_probe(int* out)
+{
+	if (threadIdx.x == 0) {
+		out[0] = MM_GPU_WAVE_SIZE;
+		out[1] = warpSize;
+	}
+}
+
+/* Wavefront width of the current device. The compile-time MM_GPU_WAVE_SIZE is
+ * device-pass only, so host launch geometry has to come from the runtime.
+ * Returns 0 if this device's code object was built for a different width, which
+ * happens when a new architecture family is not in gpu_wave.h's list. */
+static int gpu_wave_size(void)
+{
+	static thread_local int cached_dev = -1;
+	static thread_local int cached_wave = -1;
+	int dev = 0;
+	if (hipGetDevice(&dev) != hipSuccess) return 0;
+	if (dev == cached_dev) return cached_wave;
+
+	int hw = 0;
+	if (hipDeviceGetAttribute(&hw, hipDeviceAttributeWarpSize, dev) != hipSuccess || hw <= 0)
+		hw = 0;
+
+	int probe[2] = {0, 0};
+	int* d_probe = NULL;
+	if (hw > 0 && hipMalloc(&d_probe, sizeof(probe)) == hipSuccess) {
+		mm_gpu_wave_probe<<<1, 1>>>(d_probe);
+		if (hipDeviceSynchronize() != hipSuccess || hipMemcpy(probe, d_probe, sizeof(probe), hipMemcpyDeviceToHost) != hipSuccess)
+			probe[0] = probe[1] = 0;
+		(void)hipFree(d_probe);
+	}
+
+	if (probe[0] != hw || probe[1] != hw) {
+		mm_log_error("[GPU align] device reports a {}-lane wavefront but the kernels were "
+			     "built for {} (device warpSize {}); this architecture is missing from "
+			     "gpu_wave.h, so GPU alignment is disabled to avoid wrong output",
+		    hw, probe[0], probe[1]);
+		hw = 0;
+	}
+	cached_wave = hw;
+	cached_dev = dev;
+	return cached_wave;
+}
 
 extern "C" void ksw_gen_simple_mat(int m, int8_t* mat, int8_t a, int8_t b, int8_t sc_ambi);
 extern "C" void ksw_gen_ts_mat(int m, int8_t* mat, int8_t a, int8_t b, int8_t transition, int8_t sc_ambi);
@@ -55,6 +103,26 @@ __global__ void ksw_extd2_gpu_multialign(
     const uint32_t* tlen_ps, const uint32_t* qlen_ps, const uint64_t* p_ps, const uint32_t* off_ps,
     int8_t min_sc);
 
+__global__ void ksw_extz2_gpu_multialign(
+    int8_t* u, int8_t* v, int8_t* x, int8_t* y, int8_t* s,
+    uint8_t* p, int32_t* H, int* off, int* off_end,
+    const int* qlen, const uint8_t* qseq, const int* tlen, const uint8_t* tseq,
+    int8_t m, const int8_t* mat, int8_t q, int8_t e,
+    const int* w, int zdrop, int end_bonus, int flag, ksw_extz_t* ez,
+    const uint32_t* tlen_ps, const uint32_t* qlen_ps, const uint64_t* p_ps,
+    const uint32_t* off_ps);
+
+__global__ void ksw_exts2_gpu_multialign(
+    int8_t* u, int8_t* v, int8_t* x, int8_t* y, int8_t* x2, int8_t* s,
+    uint8_t* p, int32_t* H, int* off, int* off_end,
+    int8_t* acceptor, int8_t* donor,
+    const int* qlen, const uint8_t* qseq, const int* tlen, const uint8_t* tseq,
+    int8_t m, const int8_t* mat, int8_t q, int8_t e, int8_t q2,
+    int8_t noncan, int zdrop, int8_t junc_bonus, int8_t junc_pen,
+    int flag, const uint8_t* junc, ksw_extz_t* ez,
+    const uint32_t* tlen_ps, const uint32_t* qlen_ps, const uint64_t* p_ps,
+    const uint32_t* off_ps);
+
 /* External backtracking kernel declaration */
 __global__ void ksw_backtrack_batch_kernel(
     const uint8_t* p,
@@ -68,11 +136,19 @@ __global__ void ksw_backtrack_batch_kernel(
     const int* w,
     int flag,
     int end_bonus,
+    int min_intron_len,
     uint32_t* cigar_buf,
     const uint32_t* cigar_off,
     int* n_cigar_out,
     int* reach_end_out,
     int num_align);
+
+/* Which ksw2 DP kernel a batch dispatches to; mirrors mm_align_pair()'s CPU choice. */
+enum gpu_ksw_mode {
+	GPU_KSW_EXTD2 = 0, /* dual affine gaps */
+	GPU_KSW_EXTZ2 = 1, /* affine gaps (q == q2 && e == e2) */
+	GPU_KSW_EXTS2 = 2 /* spliced */
+};
 
 
 /**
@@ -81,6 +157,7 @@ __global__ void ksw_backtrack_batch_kernel(
 struct batch_task_t {
 	std::vector<uint8_t> qseq;
 	std::vector<uint8_t> tseq;
+	std::vector<uint8_t> junc;
 	int qlen;
 	int tlen;
 	int w;
@@ -113,6 +190,9 @@ struct gpu_batch_s {
 	hip_device_buf<uint8_t> tseq_d;
 	hip_device_buf<uint8_t> p_d;
 	hip_device_buf<int32_t> H_d;
+	hip_device_buf<int8_t> s_d;
+	hip_device_buf<int8_t> acceptor_d, donor_d;
+	hip_device_buf<uint8_t> junc_d;
 	hip_device_buf<int> off_d;
 	hip_device_buf<int8_t> u_d, v_d, x_d, y_d, x2_d, y2_d;
 	hip_device_buf<int> off_r_d;
@@ -130,6 +210,7 @@ struct gpu_batch_s {
 	hip_pinned_buf<uint32_t> h_off_ps;
 	hip_pinned_buf<ksw_extz_t> h_ez;
 	hip_pinned_buf<uint8_t> h_qseq, h_tseq;
+	hip_pinned_buf<uint8_t> h_junc;
 	hip_pinned_buf<uint8_t> h_p;
 	hip_pinned_buf<int> h_off, h_off_r;
 
@@ -147,6 +228,10 @@ struct gpu_batch_s {
 	size_t avail_mem = 0;
 	size_t current_mem = 0;
 	int max_alignments = 0;
+	int mode = GPU_KSW_EXTD2;
+	int8_t noncan = 0, junc_bonus = 0, junc_pen = 0;
+	/* ksw2 long_thres: deletions at least this long are introns (N) in splice traceback. */
+	int min_intron_len = 0;
 
 	std::vector<batch_task_t> tasks;
 
@@ -166,6 +251,10 @@ struct gpu_batch_s {
 		tseq_d.bind(s, p);
 		p_d.bind(s, p);
 		H_d.bind(s, p);
+		s_d.bind(s, p);
+		acceptor_d.bind(s, p);
+		donor_d.bind(s, p);
+		junc_d.bind(s, p);
 		off_d.bind(s, p);
 		u_d.bind(s, p);
 		v_d.bind(s, p);
@@ -215,6 +304,7 @@ extern "C" {
 gpu_batch_t* ksw_extd2_gpu_batch_init(size_t avail_mem, int max_alignments,
     int8_t q, int8_t e, int8_t q2, int8_t e2,
     int w, int zdrop, int8_t a, int8_t b, int8_t transition, int8_t sc_ambi,
+    int is_splice, int8_t noncan, int8_t junc_bonus, int8_t junc_pen,
     void* stream, void* mem_pool)
 {
 	auto batch = std::make_unique<gpu_batch_t>();
@@ -223,6 +313,17 @@ gpu_batch_t* ksw_extd2_gpu_batch_init(size_t avail_mem, int max_alignments,
 	batch->e = e;
 	batch->q2 = q2;
 	batch->e2 = e2;
+	batch->mode = is_splice	   ? GPU_KSW_EXTS2
+	    : (q == q2 && e == e2) ? GPU_KSW_EXTZ2
+				   : GPU_KSW_EXTD2;
+	batch->noncan = noncan;
+	batch->junc_bonus = junc_bonus;
+	batch->junc_pen = junc_pen;
+	if (batch->mode == GPU_KSW_EXTS2 && e > 0) {
+		batch->min_intron_len = (q2 - q) / e - 1;
+		if (q2 > q + e + batch->min_intron_len * e)
+			++batch->min_intron_len;
+	}
 	batch->w = w;
 	batch->zdrop = zdrop;
 	batch->mem_pool = (hipMemPool_t)mem_pool;
@@ -289,7 +390,7 @@ gpu_batch_t* ksw_extd2_gpu_batch_init(size_t avail_mem, int max_alignments,
 
 int ksw_extd2_gpu_batch_add(gpu_batch_t* batch,
     int qlen, const uint8_t* qseq,
-    int tlen, const uint8_t* tseq,
+    int tlen, const uint8_t* tseq, const uint8_t* junc,
     int w, int end_bonus, int zdrop, int flag,
     ksw_extz_t* ez)
 {
@@ -298,6 +399,8 @@ int ksw_extd2_gpu_batch_add(gpu_batch_t* batch,
 	}
 
 	size_t task_mem = estimate_alignment_memory(qlen, tlen, w, flag);
+	if (batch->mode == GPU_KSW_EXTS2)
+		task_mem += (size_t)tlen * 3; /* acceptor, donor, junc */
 
 	int flushed = 0;
 
@@ -328,6 +431,12 @@ int ksw_extd2_gpu_batch_add(gpu_batch_t* batch,
 	task.ez = ez;
 	task.qseq.assign(qseq, qseq + qlen);
 	task.tseq.assign(tseq, tseq + tlen);
+	if (batch->mode == GPU_KSW_EXTS2) {
+		if (junc)
+			task.junc.assign(junc, junc + tlen);
+		else
+			task.junc.assign((size_t)tlen, (uint8_t)0);
+	}
 
 	batch->tasks.push_back(std::move(task));
 	batch->current_mem += task_mem;
@@ -438,10 +547,15 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 		return -1;
 	if (!HIP_OK(batch->h_tseq.grow(cumulative_tlen)))
 		return -1;
+	const bool is_splice = (batch->mode == GPU_KSW_EXTS2);
+	if (is_splice && !HIP_OK(batch->h_junc.grow(cumulative_tlen)))
+		return -1;
 	uint8_t* contiguous_qseq = batch->h_qseq.get();
 	uint8_t* contiguous_tseq = batch->h_tseq.get();
+	uint8_t* contiguous_junc = is_splice ? batch->h_junc.get() : nullptr;
 	memset(contiguous_qseq, 0, cumulative_qlen);
 	memset(contiguous_tseq, 0, cumulative_tlen);
+	if (contiguous_junc) memset(contiguous_junc, 0, cumulative_tlen);
 
 	uint64_t k = 0;
 	for (uint32_t i = 0; i < num_align; i++) {
@@ -452,6 +566,8 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 	k = 0;
 	for (uint32_t i = 0; i < num_align; i++) {
 		memcpy(&contiguous_tseq[k], batch->tasks[i].tseq.data(), tlen_v[i]);
+		if (contiguous_junc && batch->tasks[i].junc.size() == (size_t)tlen_v[i])
+			memcpy(&contiguous_junc[k], batch->tasks[i].junc.data(), tlen_v[i]);
 		k += batch->tlen_rounded_v[i];
 	}
 
@@ -552,7 +668,14 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 		FAIL_FLUSH();
 
 	if (!HIP_OK(batch->p_d.grow(cumulative_p)) ||
-	    !HIP_OK(batch->H_d.grow(cumulative_tlen_padded)))
+	    !HIP_OK(batch->H_d.grow(cumulative_tlen_padded)) ||
+	    (batch->mode != GPU_KSW_EXTD2 && !HIP_OK(batch->s_d.grow(cumulative_tlen_padded))))
+		FAIL_FLUSH();
+
+	if (is_splice &&
+	    (!HIP_OK(batch->acceptor_d.grow(cumulative_tlen_padded)) ||
+		!HIP_OK(batch->donor_d.grow(cumulative_tlen_padded)) ||
+		!HIP_OK(batch->junc_d.grow(cumulative_tlen_padded))))
 		FAIL_FLUSH();
 
 	if (need_cigar) {
@@ -596,6 +719,13 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 		FAIL_FLUSH();
 	if (!HIP_OK(hipMemsetAsync(batch->H_d.get() + cumulative_tlen, 0, KERNEL_PAD * sizeof(int32_t), stream)))
 		FAIL_FLUSH();
+	if (batch->mode != GPU_KSW_EXTD2 && !HIP_OK(hipMemsetAsync(batch->s_d.get() + cumulative_tlen, 0, KERNEL_PAD * sizeof(int8_t), stream)))
+		FAIL_FLUSH();
+	if (is_splice &&
+	    (!HIP_OK(hipMemsetAsync(batch->acceptor_d.get() + cumulative_tlen, 0, KERNEL_PAD * sizeof(int8_t), stream)) ||
+		!HIP_OK(hipMemsetAsync(batch->donor_d.get() + cumulative_tlen, 0, KERNEL_PAD * sizeof(int8_t), stream)) ||
+		!HIP_OK(hipMemsetAsync(batch->junc_d.get() + cumulative_tlen, 0, KERNEL_PAD * sizeof(uint8_t), stream))))
+		FAIL_FLUSH();
 	if (!HIP_OK(hipMemsetAsync(batch->p_d.get() + (cumulative_p - KERNEL_PAD), 0, KERNEL_PAD * sizeof(uint8_t), stream)))
 		FAIL_FLUSH();
 
@@ -609,6 +739,8 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 	if (!HIP_OK(hipMemcpyAsync(batch->qseq_d.get(), contiguous_qseq, cumulative_qlen * sizeof(uint8_t), hipMemcpyHostToDevice, stream)))
 		FAIL_FLUSH();
 	if (!HIP_OK(hipMemcpyAsync(batch->tseq_d.get(), contiguous_tseq, cumulative_tlen * sizeof(uint8_t), hipMemcpyHostToDevice, stream)))
+		FAIL_FLUSH();
+	if (is_splice && !HIP_OK(hipMemcpyAsync(batch->junc_d.get(), contiguous_junc, cumulative_tlen * sizeof(uint8_t), hipMemcpyHostToDevice, stream)))
 		FAIL_FLUSH();
 	if (!HIP_OK(hipMemcpyAsync(batch->qlen_d.get(), qlen_v, num_align * sizeof(int), hipMemcpyHostToDevice, stream)))
 		FAIL_FLUSH();
@@ -634,20 +766,51 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 		for (int mk = 0; mk < 25; mk++) {
 			if (batch->mat[mk] < min_sc) min_sc = batch->mat[mk];
 		}
-		ksw_extd2_gpu_multialign<<<num_align, 512, 0, stream>>>(
-		    batch->u_d.get(), batch->v_d.get(), batch->x_d.get(),
-		    batch->y_d.get(), batch->x2_d.get(), batch->y2_d.get(),
-		    batch->p_d.get(), batch->H_d.get(),
-		    batch->off_d.get(), batch->off_r_d.get(),
-		    batch->qlen_d.get(), batch->qseq_d.get(),
-		    batch->tlen_d.get(), batch->tseq_d.get(),
-		    batch->mat_d.get(),
-		    batch->q, batch->e, batch->q2, batch->e2,
-		    batch->w_d.get(), unified_zdrop, unified_end_bonus, unified_flag,
-		    batch->ez_d.get(),
-		    batch->tlen_ps_d.get(), batch->qlen_ps_d.get(),
-		    batch->p_ps_d.get(), batch->off_ps_d.get(),
-		    min_sc);
+		/* exts2/extz2 carry the DP recurrence across lanes with __shfl_up and patch
+		 * only threadIdx.x == 0, so the block must be exactly one wavefront. */
+		const int wave = gpu_wave_size();
+		if (wave <= 0) FAIL_FLUSH();
+		if (batch->mode == GPU_KSW_EXTS2) {
+			ksw_exts2_gpu_multialign<<<num_align, wave, 0, stream>>>(
+			    batch->u_d.get(), batch->v_d.get(), batch->x_d.get(),
+			    batch->y_d.get(), batch->x2_d.get(), batch->s_d.get(),
+			    batch->p_d.get(), batch->H_d.get(),
+			    batch->off_d.get(), batch->off_r_d.get(),
+			    batch->acceptor_d.get(), batch->donor_d.get(),
+			    batch->qlen_d.get(), batch->qseq_d.get(),
+			    batch->tlen_d.get(), batch->tseq_d.get(), 5, batch->mat_d.get(),
+			    batch->q, batch->e, batch->q2, batch->noncan,
+			    unified_zdrop, batch->junc_bonus, batch->junc_pen,
+			    unified_flag, batch->junc_d.get(), batch->ez_d.get(),
+			    batch->tlen_ps_d.get(), batch->qlen_ps_d.get(),
+			    batch->p_ps_d.get(), batch->off_ps_d.get());
+		} else if (batch->mode == GPU_KSW_EXTZ2) {
+			ksw_extz2_gpu_multialign<<<num_align, wave, 0, stream>>>(
+			    batch->u_d.get(), batch->v_d.get(), batch->x_d.get(),
+			    batch->y_d.get(), batch->s_d.get(), batch->p_d.get(),
+			    batch->H_d.get(), batch->off_d.get(), batch->off_r_d.get(),
+			    batch->qlen_d.get(), batch->qseq_d.get(),
+			    batch->tlen_d.get(), batch->tseq_d.get(), 5, batch->mat_d.get(),
+			    batch->q, batch->e, batch->w_d.get(), unified_zdrop,
+			    unified_end_bonus, unified_flag, batch->ez_d.get(),
+			    batch->tlen_ps_d.get(), batch->qlen_ps_d.get(),
+			    batch->p_ps_d.get(), batch->off_ps_d.get());
+		} else {
+			ksw_extd2_gpu_multialign<<<num_align, MM_GPU_EXTD2_BLOCK, 0, stream>>>(
+			    batch->u_d.get(), batch->v_d.get(), batch->x_d.get(),
+			    batch->y_d.get(), batch->x2_d.get(), batch->y2_d.get(),
+			    batch->p_d.get(), batch->H_d.get(),
+			    batch->off_d.get(), batch->off_r_d.get(),
+			    batch->qlen_d.get(), batch->qseq_d.get(),
+			    batch->tlen_d.get(), batch->tseq_d.get(),
+			    batch->mat_d.get(),
+			    batch->q, batch->e, batch->q2, batch->e2,
+			    batch->w_d.get(), unified_zdrop, unified_end_bonus, unified_flag,
+			    batch->ez_d.get(),
+			    batch->tlen_ps_d.get(), batch->qlen_ps_d.get(),
+			    batch->p_ps_d.get(), batch->off_ps_d.get(),
+			    min_sc);
+		}
 
 		if (!HIP_OK(hipGetLastError()))
 			FAIL_FLUSH();
@@ -694,6 +857,7 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 			    batch->qlen_d.get(), batch->tlen_d.get(),
 			    batch->w_d.get(),
 			    unified_flag, unified_end_bonus,
+			    batch->min_intron_len,
 			    batch->cigar_buf_d.get(), batch->cigar_off_d.get(),
 			    batch->n_cigar_d.get(), batch->reach_end_d.get(),
 			    num_align);

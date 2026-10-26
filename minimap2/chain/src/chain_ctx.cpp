@@ -127,7 +127,10 @@ mm_gpu_chain_ctx_t* mm_gpu_chain_ctx_create(const mm_mapopt_t* opt, int n_thread
 
 	/* Misc is uploaded lazily on the first gpu_chain_submit (it depends on
 	 * mi + opt and is rebuilt per-batch); init does not need it any more. */
-	if (!gpu_chain_init(ctx, &gpu_config, n_threads, opt->gpu_chain_workers, std::move(device_list))) {
+	/* Overlap workloads use large per-worker batches; more workers exhaust host RAM. */
+	int max_auto_workers = (opt->flag & MM_F_ALL_CHAINS) ? 8 : 0;
+	if (!gpu_chain_init(ctx, &gpu_config, n_threads, opt->gpu_chain_workers,
+		std::move(device_list), max_auto_workers)) {
 		mm_log_error("[gpu-chain] GPU initialization failed");
 		gpu_chain_dealloc(ctx);
 		return NULL;

@@ -54,15 +54,21 @@
 /**
  * Hardcoded GPU config for tests (mirrors configs/gpu_config.json).
  * Constructed directly as a struct — no file I/O or JSON parsing needed.
+ *
+ * The batch-capacity knobs are deliberately far below the production values:
+ * they only bound how much pinned/device memory a context reserves, not any
+ * chaining result. Production sizing pins ~12 GB per context, which OOMs a
+ * test process that builds several contexts; test queries have at most a few
+ * thousand anchors, so these limits are still generous.
  */
 inline gpu_stream_config_t make_gpu_config()
 {
 	gpu_stream_config_t c = {};
 	// batch config
 	c.min_n = 512;
-	c.max_total_n = 500000000;
-	c.max_read = 500000;
-	c.long_seg_buffer_size = 100000000;
+	c.max_total_n = 5000000;
+	c.max_read = 5000;
+	c.long_seg_buffer_size = 1000000;
 	c.avg_read_n = 0; // not used when max_total_n/max_read are set
 	// range kernel
 	c.range_blockdim = 512;
@@ -218,11 +224,50 @@ inline void runGpuAlign(const mm_idx_t* mi, const mm_mapopt_t* opt,
 // GPU test fixtures
 // ============================================================================
 
+// Minimum anchors for the GPU chaining path, mirroring "min_n" in the GPU
+// config: queries below it are routed to the CPU by design. GPU chain suites
+// must not be parameterized over such queries, otherwise every one of them
+// registers as a permanent "Skipped" entry in the report.
+inline constexpr size_t kGpuChainMinAnchors = 512;
+
+/**
+ * Test data with a chain baseline that is also large enough to reach the GPU
+ * chaining path. Used to parameterize the GPU chain suites.
+ */
+inline std::vector<const MappingTestData*> getTestDataForGpuChain()
+{
+	std::vector<const MappingTestData*> result;
+	for (auto* td : getAllTestData()) {
+		if (td && td->hasChains() && td->hasAnchors() &&
+		    td->n_expected_anchors >= kGpuChainMinAnchors) {
+			result.push_back(td);
+		}
+	}
+	return result;
+}
+
+/**
+ * Test data with an alignment baseline that is also large enough to reach the
+ * GPU chaining path. Used to parameterize the pipelines that chain on the GPU
+ * (GPU chain + CPU align, and the full GPU pipeline).
+ */
+inline std::vector<const MappingTestData*> getTestDataForGpuChainPipeline()
+{
+	std::vector<const MappingTestData*> result;
+	for (auto* td : getAllTestData()) {
+		if (td && td->hasAlignments() && td->hasAnchors() &&
+		    td->n_expected_anchors >= kGpuChainMinAnchors) {
+			result.push_back(td);
+		}
+	}
+	return result;
+}
+
 /**
  * Find a representative dataset suitable for GPU behavioral tests.
  * Requirements:
  * - Has anchors, chains, and alignments
- * - Has enough anchors (>= 512) for GPU chaining
+ * - Has enough anchors for GPU chaining
  * - Avoids "hg00438" which has known GPU/CPU non-determinism
  * Falls back to the first dataset if no ideal match is found.
  */
@@ -231,7 +276,7 @@ inline const MappingTestData* findGpuRepresentativeDataset()
 	const auto& all = getAllTestData();
 	// Phase 1: ideal — enough anchors + not hg00438
 	for (auto* td : all) {
-		if (td->n_expected_anchors >= 512 &&
+		if (td->n_expected_anchors >= kGpuChainMinAnchors &&
 		    td->n_expected_chains > 0 &&
 		    td->n_expected_alignments > 0 &&
 		    std::string(td->name).find("hg00438") == std::string::npos) {

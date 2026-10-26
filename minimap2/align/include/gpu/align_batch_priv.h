@@ -45,6 +45,7 @@ typedef struct {
 	int qlen, tlen;
 	uint8_t* qseq;
 	uint8_t* tseq;
+	uint8_t* junc; /* splice only: per-target-base junction annotation, NULL otherwise */
 	int w;
 	int end_bonus;
 	int zdrop;
@@ -99,6 +100,9 @@ typedef struct {
 	int n_a;
 	align_state_t* states;
 	int n_prepared;
+	/* >0 for both-strand splice: regs0 holds n_pairs FOR/REV copies of each
+	 * region (indices 2i and 2i+1), collapsed by dp_score after finalize. */
+	int n_pairs;
 	int use_gpu_batch;
 	mm_reg1_t** out_regs;
 	int* out_n_regs;

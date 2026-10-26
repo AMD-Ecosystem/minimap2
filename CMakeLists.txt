@@ -480,7 +480,12 @@ if(GPU STREQUAL "AMD")
     # Fallback compiler and flags (for CMake < 3.21)
     find_program(HIPCC hipcc REQUIRED)
     set(GPU_COMPILER ${HIPCC})
-    set(GPU_FLAGS -DUSEHIP --offload-arch=${GPUARCH})
+    # One --offload-arch per architecture: GPUARCH is a list for multi-arch builds
+    # and a bare ${GPUARCH} would expand into separate arguments.
+    set(GPU_FLAGS -DUSEHIP)
+    foreach(_gpuarch IN LISTS GPUARCH)
+        list(APPEND GPU_FLAGS "--offload-arch=${_gpuarch}")
+    endforeach()
     set(GPU_ANALYZE_FLAGS -Rpass-analysis=kernel-resource-usage)
     set(GPU_TEST_FLAGS -G -ggdb)
     
@@ -517,10 +522,10 @@ endif()
 
 # Add analyze/verbose flags if needed
 if(DEBUG_MODE STREQUAL "analyze" OR DEBUG_MODE STREQUAL "verbose")
-    set(GPU_FLAGS "${GPU_FLAGS} ${GPU_ANALYZE_FLAGS}")
+    list(APPEND GPU_FLAGS ${GPU_ANALYZE_FLAGS})
 endif()
 if(DEBUG_MODE STREQUAL "verbose")
-    set(GPU_FLAGS "${GPU_FLAGS} ${GPU_TEST_FLAGS}")
+    list(APPEND GPU_FLAGS ${GPU_TEST_FLAGS})
 endif()
 
 # =============================================================================

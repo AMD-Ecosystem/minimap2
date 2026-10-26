@@ -207,18 +207,14 @@ if(GPU STREQUAL "AMD")
     # align_ctx.cpp includes gpu_device_descriptor.h; compile this TU with HIP too.
     set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/align_ctx.cpp PROPERTIES LANGUAGE HIP)
 
-    # exts2 / extz2 GPU kernels are prototypes for not-yet-integrated future
-    # alignment modes (spliced / global-Z). They are on no live code path (the
-    # production align path uses only the extd2 multialign batch). Suppress their
-    # warnings until they are integrated, rather than churning prototype code.
-    # (The dead extd2 single/packed/bare prototypes were removed outright.)
+    # The extd2 dual-affine, extz2 affine and exts2 spliced multialign kernels are
+    # live. The single/bare exts2 and extz2 variants remain prototypes; suppress
+    # their warnings until they are integrated.
     set_source_files_properties(
         ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/ksw2_exts2_gpu.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/ksw2_exts2_gpu_single.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/ksw2_exts2_gpu_multialign.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/ksw2_extz2_gpu.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/ksw2_extz2_gpu_single.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/ksw2_extz2_gpu_multialign.cpp
         PROPERTIES COMPILE_OPTIONS "-w")
 
     # Build GPU object library using modern CMake HIP support

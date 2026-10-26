@@ -233,6 +233,18 @@
       }
     },
     {
+      "name": "amd-multiarch",
+      "displayName": "AMD Multi-Architecture (Instinct + Radeon)",
+      "description": "Single fat binary for gfx942 (MI300X/A), gfx950 (MI355X) and gfx1100 (RDNA 3). Instinct is a 64-lane wavefront and RDNA is 32, so this is the build that exercises both widths.",
+      "inherits": "default",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "BUILD_TESTING": "ON",
+        "GPU": "AMD",
+        "GPUARCH": "gfx942;gfx950;gfx1100"
+      }
+    },
+    {
       "name": "test-cpu",
       "displayName": "Test CPU",
       "description": "CPU build with unit tests enabled",
@@ -418,6 +430,11 @@
     {
       "name": "gfx1100",
       "configurePreset": "gfx1100",
+      "jobs": 0
+    },
+    {
+      "name": "amd-multiarch",
+      "configurePreset": "amd-multiarch",
       "jobs": 0
     },
     {

@@ -339,6 +339,10 @@ minimap2 -ax map-ont --gpu-chain --gpu-cfg /usr/share/minimap2/configs/gpu_confi
 
 **GPU chaining auto-derives configuration from hardware properties (CU count, VRAM, host RAM) at startup. An optional JSON config file can be provided via `--gpu-cfg` for expert tuning — any fields specified in the JSON override the auto-derived defaults. GPU alignment does not require additional configuration.**
 
+For read-overlap presets such as `ava-ont` and `ava-pb`, the automatic GPU
+worker count is limited to 8. These workloads use large per-worker batches, so
+more workers can exhaust host memory. Use `--gpu-chain-workers` to override.
+
 Sample GPU configuration:
 
 ```json

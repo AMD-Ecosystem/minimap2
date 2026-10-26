@@ -106,17 +106,11 @@ void runGpuChainingWithCtxTid(gpu_chain_ctx_t* ctx,
 	}
 }
 
-// Smaller per-worker batch sizes than make_gpu_config() so that the
-// multi-worker / multi-ctx stress tests can run several workers at once
-// without exhausting GPU memory. The test data has at most a few thousand
-// anchors per query, so 5M/worker is generous.
+// make_gpu_config() is already sized for the test data; kept as a named alias
+// so the multi-worker / multi-ctx stress tests document that intent.
 inline gpu_stream_config_t make_small_gpu_config()
 {
-	gpu_stream_config_t c = make_gpu_config();
-	c.max_total_n = 5000000; // anchors per micro batch
-	c.max_read = 5000; // reads per micro batch
-	c.long_seg_buffer_size = 1000000;
-	return c;
+	return make_gpu_config();
 }
 
 } // namespace
@@ -190,8 +184,9 @@ class GpuChainContextLifecycleTest : public GpuBehavioralFixture
 	// shared device that is unrelated to what we are testing.
 	//
 	// We also need MM_F_GPU_CHAIN on opt and a valid gpu_config_file
-	// for mm_gpu_chain_ctx_create to do real work; point it at the
-	// in-tree configs/gpu_config.json.
+	// for mm_gpu_chain_ctx_create to do real work. We point it at the
+	// test config rather than configs/gpu_config.json: production batch
+	// capacities pin ~11 GB per ctx, and these tests build several.
 	void SetUp() override
 	{
 		GpuBehavioralFixture::SetUp();
@@ -202,6 +197,18 @@ class GpuChainContextLifecycleTest : public GpuBehavioralFixture
 		opt.gpu_config_file = TEST_GPU_CONFIG_FILE;
 	}
 };
+
+// The shipped production config is no longer loaded by the lifecycle tests, so
+// keep it parse-validated here (no context, no device allocation).
+TEST(GpuChainConfigParse, ProductionConfigParses)
+{
+	int err = 0;
+	gpu_stream_config_t c = parse_gpu_config(PROD_GPU_CONFIG_FILE, &err);
+	EXPECT_EQ(err, 0) << "configs/gpu_config.json must parse";
+	EXPECT_GT(c.min_n, 0);
+	EXPECT_GT(c.max_total_n, 0u);
+	EXPECT_GT(c.max_read, 0);
+}
 
 TEST_F(GpuChainContextLifecycleTest, ContextReuse_SequentialRuns)
 {
@@ -335,6 +342,23 @@ TEST_F(GpuChainContextLifecycleTest, Embedded_StorageWorks_HeapHelpers)
 
 	gpu_chain_free(ctx, 1); // returns the ctx to a zeroed state
 	gpu_chain_dealloc(ctx); // frees the struct itself
+}
+
+TEST_F(GpuChainContextLifecycleTest, AllChainsAutoWorkerCap)
+{
+	opt.flag |= MM_F_ALL_CHAINS;
+	mm_gpu_chain_ctx_t* ctx = mm_gpu_chain_ctx_create(
+	    &opt, /*n_threads=*/16, make_test_device_list());
+	ASSERT_NE(ctx, nullptr);
+	EXPECT_GT(gpu_chain_ctx_n_workers(ctx), 0);
+	EXPECT_LE(gpu_chain_ctx_n_workers(ctx), 8);
+	mm_gpu_chain_ctx_destroy(ctx);
+
+	opt.gpu_chain_workers = 4;
+	ctx = mm_gpu_chain_ctx_create(&opt, /*n_threads=*/16, make_test_device_list());
+	ASSERT_NE(ctx, nullptr);
+	EXPECT_EQ(gpu_chain_ctx_n_workers(ctx), 4);
+	mm_gpu_chain_ctx_destroy(ctx);
 }
 
 // =============================================================================

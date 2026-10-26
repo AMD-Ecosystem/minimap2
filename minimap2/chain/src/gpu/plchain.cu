@@ -372,14 +372,16 @@ extern "C" void gpu_chain_dealloc(gpu_chain_ctx_t* ctx)
 #endif
 
 bool gpu_chain_init(gpu_chain_ctx_t* ctx, const gpu_stream_config_t* config,
-    int n_threads, int n_gpu_workers, gpu_device_list_t device_list)
+    int n_threads, int n_gpu_workers, gpu_device_list_t device_list,
+    int max_auto_workers)
 {
 	assert(ctx != NULL);
 	assert(!device_list.empty() && "gpu_chain_init: caller must provide a non-empty device list");
 	// No more writes to mm_mapopt_t::gpu_chain_*; the resolved batch sizing is
 	// captured directly on the ctx (max_anchors_per_batch / max_reads_per_batch /
 	// min_n_anchors) and read via the gpu_chain_ctx_* getters.
-	if (!plmem_stream_initialize(ctx, NULL, NULL, NULL, config, n_threads, n_gpu_workers, std::move(device_list)))
+	if (!plmem_stream_initialize(ctx, NULL, NULL, NULL, config, n_threads,
+		n_gpu_workers, max_auto_workers, std::move(device_list)))
 		return false;
 #ifdef DEBUG_PRINT
 	mm_gpu_log_info("gpu initialized for chaining");

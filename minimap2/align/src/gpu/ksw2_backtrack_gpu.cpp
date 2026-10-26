@@ -1,3 +1,25 @@
+// MIT License
+//
+// Copyright (c) 2023-2025 Advanced Micro Devices, Inc. All rights reserved.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
 /**
  * @file ksw2_backtrack_gpu.cpp
  * @brief GPU kernel for batched CIGAR backtracking
@@ -29,6 +51,7 @@
  *   w          - bandwidth parameter
  *   flag       - unified alignment flags for this batch
  *   end_bonus  - unified end bonus for this batch
+ *   min_intron_len - splice intron threshold (ksw2 long_thres); 0 for non-spliced batches
  *   cigar_buf  - output: contiguous CIGAR buffer (pre-allocated)
  *   cigar_off  - per-alignment offsets into cigar_buf
  *   n_cigar_out- output: actual number of CIGAR ops per alignment
@@ -47,6 +70,7 @@ __global__ void ksw_backtrack_batch_kernel(
     const int* w,
     int flag,
     int end_bonus,
+    int min_intron_len,
     uint32_t* cigar_buf,
     const uint32_t* cigar_off,
     int* n_cigar_out,
@@ -120,7 +144,7 @@ __global__ void ksw_backtrack_batch_kernel(
 	int n_cigar = 0;
 	int max_cigar = (int)(cigar_off[tid + 1] - cigar_off[tid]); /* available space */
 
-	/* Backtracking loop (is_rot=1, min_intron_len=0) */
+	/* Backtracking loop (is_rot=1) */
 	int i = i0, j = j0;
 	int state = 0;
 
@@ -146,8 +170,11 @@ __global__ void ksw_backtrack_batch_kernel(
 			op = KSW_CIGAR_MATCH;
 			--i;
 			--j;
-		} else if (state == 1 || state == 3) {
-			op = KSW_CIGAR_DEL; /* min_intron_len=0, so state 3 is also DEL */
+		} else if (state == 1 || (state == 3 && min_intron_len <= 0)) {
+			op = KSW_CIGAR_DEL;
+			--i;
+		} else if (state == 3) {
+			op = KSW_CIGAR_N_SKIP;
 			--i;
 		} else {
 			op = KSW_CIGAR_INS;
@@ -166,7 +193,7 @@ __global__ void ksw_backtrack_batch_kernel(
 
 	/* Handle remaining i or j */
 	if (i >= 0) {
-		uint32_t op = KSW_CIGAR_DEL;
+		uint32_t op = (min_intron_len > 0 && i >= min_intron_len) ? KSW_CIGAR_N_SKIP : KSW_CIGAR_DEL;
 		int len = i + 1;
 		if (n_cigar > 0 && op == (my_cigar[n_cigar - 1] & 0xf)) {
 			my_cigar[n_cigar - 1] += (len << 4);
