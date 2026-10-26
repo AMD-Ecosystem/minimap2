@@ -1005,6 +1005,13 @@ bool plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 		int n_xcc = 0;
 		if (hipDeviceGetAttribute(&n_xcc, hipDeviceAttributeNumberOfXccs, 0) != hipSuccess || n_xcc < 1)
 			n_xcc = 4; // fallback -> worker_cap 8 (legacy behavior)
+		// hipDeviceAttributeNumberOfXccs has no CUDA equivalent; the compat
+		// header maps it to an invalid enum so the query above fails and
+		// falls back. On CUDA that also leaves a sticky "invalid argument"
+		// error on this host thread (the call's own return value is still
+		// correct and already handled above) - clear it so it isn't later
+		// misattributed to an unrelated call via hipGetLastError().
+		(void)hipGetLastError();
 		int worker_cap = 2 * n_xcc;
 		if (worker_cap < 8) worker_cap = 8;
 		if (max_auto_workers > 0 && worker_cap > max_auto_workers)
