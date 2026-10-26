@@ -126,6 +126,7 @@ typedef cudaMemPoolAttr hipMemPoolAttr;
 #define hipDeviceGetDefaultMemPool cudaDeviceGetDefaultMemPool
 #define hipDeviceGetAttribute cudaDeviceGetAttribute
 #define hipDeviceAttributeWarpSize cudaDevAttrWarpSize
+#define hipDeviceAttributePageableMemoryAccess cudaDevAttrPageableMemoryAccess
 // AMD-only concept (compute-die count); no CUDA analog. The sentinel makes
 // cudaDeviceGetAttribute(..., hipDeviceAttributeNumberOfXccs, ...) fail with
 // cudaErrorInvalidValue, which call sites already treat as "attribute
