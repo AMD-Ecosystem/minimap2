@@ -1005,7 +1005,11 @@ __launch_bounds__(short_block_size)
 						// this guards an otherwise-unchecked write; on overflow,
 						// roll the count back and treat it like the anchor-buffer-
 						// full case (fall back to the mid kernel).
+#ifdef USEHIP
 						atomicSub((unsigned long long int*)long_seg_count, 1);
+#else // CUDA. CUDA does not support atomicSub for unsigned long long int.
+						atomicAdd((unsigned long long int*)long_seg_count, (unsigned long long int)-1);
+#endif // USEHIP
 						long_seg_idx = -1;
 						long_full = true;
 #ifdef DEBUG_CHECK
@@ -1029,7 +1033,11 @@ __launch_bounds__(short_block_size)
 						mid_seg[mid_seg_idx].start_idx = start_idx;
 						mid_seg[mid_seg_idx].end_idx = end_idx;
 					} else {
+#ifdef USEHIP
 						atomicSub((unsigned long long int*)mid_seg_count, 1);
+#else // CUDA. CUDA does not support atomicSub for unsigned long long int.
+						atomicAdd((unsigned long long int*)mid_seg_count, (unsigned long long int)-1);
+#endif // USEHIP
 #ifdef DEBUG_CHECK
 						printf("[gpu-chain][seg-overflow] mid_seg_count hit mid_segs=%llu (long fallback, seg [%llu,%llu))\n",
 						    (unsigned long long)mid_segs, (unsigned long long)start_idx, (unsigned long long)end_idx);
