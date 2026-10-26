@@ -479,7 +479,6 @@ bool plmem_async_d2h_long_memcpy(gpu_worker_t* worker)
 	return true;
 }
 
-#ifdef USEHIP
 /* Lightweight kernel that writes identity map values for long segments.
  * Only threads with index < *long_seg_count write (the long kernel reads
  * at most that many entries from d_map). */
@@ -511,11 +510,9 @@ __global__ void soa_extract_kernel(const uint64_t* __restrict__ raw,
 	sid[i] = (int8_t)((y >> 48) & 0xff);
 	qspan[i] = (uint8_t)((y >> 32) & 0xff);
 }
-#endif
 
 bool plmem_async_sort_long_segs(gpu_worker_t* worker, unsigned int max_long_segs)
 {
-#ifdef USEHIP
 	if (max_long_segs == 0) return true;
 
 	deviceMemPtr* dev_mem = &worker->dev_mem;
@@ -528,16 +525,11 @@ bool plmem_async_sort_long_segs(gpu_worker_t* worker, unsigned int max_long_segs
 	long_seg_identity_map_kernel<<<blocks, 256, 0, stream>>>(
 	    dev_mem->d_map, dev_mem->d_long_seg_count, max_long_segs);
 	if (!HIP_OK(hipGetLastError())) return false;
-#else
-	(void)worker;
-	(void)max_long_segs;
-#endif
 	return true;
 }
 
 bool plmem_async_soa_extract(gpu_worker_t* worker, size_t uid)
 {
-#ifdef USEHIP
 	hostMemPtr* host_mem = &worker->host_mems[uid];
 	deviceMemPtr* dev_mem = &worker->dev_mem;
 	size_t total_n = host_mem->total_n;
@@ -553,10 +545,6 @@ bool plmem_async_soa_extract(gpu_worker_t* worker, size_t uid)
 	if (!HIP_OK(cudaMemsetAsync(dev_mem->d_f, 0, fp_clear, worker->cudastream)))
 		return false;
 	if (!HIP_OK(hipGetLastError())) return false;
-#else
-	(void)worker;
-	(void)uid;
-#endif
 	return true;
 }
 
