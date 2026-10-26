@@ -48,13 +48,13 @@ target_link_libraries(mm2_align_cli PRIVATE mm2_align cjson)
 target_sources(mm2_align_cli PRIVATE $<TARGET_OBJECTS:mm2_version>)
 target_include_directories(mm2_align_cli PRIVATE ${MM2_INTERNAL_INCLUDES})
 
-# Set RPATH so installed binaries can find ROCm libraries
-if(GPU STREQUAL "AMD")
+# Set RPATH so installed binaries can find the GPU runtime libraries
+if(GPU STREQUAL "AMD" OR GPU STREQUAL "NVIDIA")
     target_compile_definitions(mm2_chain_cli PRIVATE MM_ENABLE_HIP)
     target_compile_definitions(mm2_align_cli PRIVATE MM_ENABLE_HIP)
     set_target_properties(mm2_chain_cli mm2_align_cli PROPERTIES
-        INSTALL_RPATH "${ROCM_PATH}/lib"
-        BUILD_RPATH   "${ROCM_PATH}/lib"
+        INSTALL_RPATH "${GPU_RPATH_DIR}"
+        BUILD_RPATH   "${GPU_RPATH_DIR}"
     )
 endif()
 

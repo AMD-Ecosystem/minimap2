@@ -20,14 +20,12 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-#include <hip/hip_runtime.h>
+#include "gpu/gpu_hip_compat.h"
 #include <string.h>
 #include <stdio.h>
 #include "mm_log.h"
 #include <assert.h>
 #include "ksw2.h"
-
-#include <hip/hip_runtime.h>
 
 #include <emmintrin.h>
 

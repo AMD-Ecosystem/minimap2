@@ -25,7 +25,7 @@
  * @brief Implementation of GPU batch alignment interface
  */
 
-#include <hip/hip_runtime.h>
+#include "gpu/gpu_hip_compat.h"
 #include <vector>
 #include <algorithm>
 #include <numeric>

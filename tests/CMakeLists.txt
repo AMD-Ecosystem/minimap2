@@ -26,6 +26,6 @@
 add_subdirectory(core)
 
 # GPU tests (only if GPU support is enabled)
-if(GPU STREQUAL "AMD")
+if(GPU STREQUAL "AMD" OR GPU STREQUAL "NVIDIA")
     add_subdirectory(gpu)
 endif()

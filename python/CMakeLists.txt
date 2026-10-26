@@ -107,8 +107,8 @@ target_link_libraries(mappy PRIVATE
 )
 
 # GPU-specific linking
-if(GPU STREQUAL "AMD")
-    # map_ctx.cpp defines mm_mapctx_* and is HIP-compiled into this object lib
+if(GPU STREQUAL "AMD" OR GPU STREQUAL "NVIDIA")
+    # map_ctx.cpp defines mm_mapctx_* and is GPU-compiled into this object lib
     # by minimap2/CMakeLists.txt; pull it in so the shared mapping context the
     # Aligner owns is available. MM_ENABLE_HIP activates the per-read GPU chain
     # branch in map.c (HAVE_GPU_ALIGNMENT is already PUBLIC from mm2_align).
@@ -121,13 +121,13 @@ if(GPU STREQUAL "AMD")
         ${CMAKE_SOURCE_DIR}/minimap2/chain/include/gpu
         ${CMAKE_SOURCE_DIR}/minimap2/align/include
         ${CMAKE_SOURCE_DIR}/external/spdlog/include
-        ${ROCM_PATH}/include
+        ${GPU_INCLUDE_DIR}
     )
     target_link_libraries(mappy PRIVATE ${GPU_LIBS} stdc++)
-    # Set rpath for HIP runtime
+    # Set rpath for the GPU runtime
     set_target_properties(mappy PROPERTIES
-        BUILD_RPATH "${ROCM_PATH}/lib"
-        INSTALL_RPATH "${ROCM_PATH}/lib"
+        BUILD_RPATH "${GPU_RPATH_DIR}"
+        INSTALL_RPATH "${GPU_RPATH_DIR}"
     )
 else()
     # CPU-only build: map_ctx.cpp is not built as a separate object library, so

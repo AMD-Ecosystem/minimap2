@@ -38,7 +38,7 @@
 #define GPU_DEVICE_DESCRIPTOR_H
 
 #include "gpu_device_list_fwd.h"
-#include <hip/hip_runtime.h>
+#include "gpu/gpu_hip_compat.h"
 
 struct GPU_device {
 	int device_id;

@@ -23,7 +23,7 @@
 #ifndef HIP_RAII_H_
 #define HIP_RAII_H_
 
-#include <hip/hip_runtime.h>
+#include "gpu/gpu_hip_compat.h"
 #include <cstddef>
 #include <cstdio>
 #include <utility>

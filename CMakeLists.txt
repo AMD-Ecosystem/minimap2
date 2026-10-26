@@ -55,7 +55,8 @@ option(MM_DEBUG_SEED_VERBOSE "Enable verbose debug output for mm_map_seed" OFF)
 option(MM_DEBUG_CHAIN_VERBOSE "Enable verbose debug output for mm_map_chain" OFF)
 option(MM_DEBUG_ALIGN_VERBOSE "Enable verbose debug output for mm_map_align" OFF)
 option(MM_ENABLE_SEED_GPU "Enable GPU support for mm_map_seed" OFF)
-set(GPU "AMD" CACHE STRING "GPU backend: AMD or NONE for CPU-only")
+set(GPU "AMD" CACHE STRING "GPU backend: AMD, NVIDIA, or NONE for CPU-only")
+set_property(CACHE GPU PROPERTY STRINGS AMD NVIDIA NONE)
 set(GPUARCH "" CACHE STRING "GPU architecture (e.g., gfx942, gfx90a)")
 set(MAX_MICRO_BATCH "" CACHE STRING "Maximum micro batch size")
 set(DEBUG_MODE "NONE" CACHE STRING "Debug mode: NONE, info, analyze, verbose")
@@ -511,13 +512,66 @@ if(GPU STREQUAL "AMD")
     else()
         set(HAVE_ROCTX FALSE CACHE BOOL "Profiling disabled – ROCm profiling libraries not linked")
     endif()
+
+    # Backend-agnostic variables used by chain/align/seed/minimap2 CMakeLists.
+    # GPU_LANG / GPU_ARCH_PROPERTY let the same set_source_files_properties /
+    # set_target_properties calls work for either backend.
+    set(GPU_LANG "HIP")
+    set(GPU_ARCH_PROPERTY "HIP_ARCHITECTURES")
+    set(GPU_INCLUDE_DIR "${ROCM_PATH}/include")
+    set(GPU_RPATH_DIR "${ROCM_PATH}/lib")
+elseif(GPU STREQUAL "NVIDIA")
+    # Set CUDA toolkit path - can be overridden via -DCUDA_PATH=...
+    if(NOT DEFINED CUDA_PATH)
+        if(DEFINED ENV{CUDA_PATH})
+            set(CUDA_PATH $ENV{CUDA_PATH})
+        elseif(DEFINED ENV{CUDA_HOME})
+            set(CUDA_PATH $ENV{CUDA_HOME})
+        elseif(EXISTS "/usr/local/cuda")
+            set(CUDA_PATH "/usr/local/cuda")
+        else()
+            message(FATAL_ERROR "CUDA toolkit not found. Please set CUDA_PATH or install the CUDA toolkit.")
+        endif()
+    endif()
+
+    # GPUARCH is reused for CUDA as SM architecture numbers (e.g. "90" for
+    # H100, "80" for A100). Unlike gfx codes, CMAKE_CUDA_ARCHITECTURES takes
+    # bare numbers, so no "gfxNNN"-style default makes sense here; default to
+    # H100's SM90 since that is this port's primary validation target.
+    if(NOT GPUARCH)
+        set(GPUARCH "90")
+        message(WARNING "No GPUARCH given for GPU=NVIDIA, defaulting to ${GPUARCH} (H100). Pass -DGPUARCH=<SM version> to override.")
+        set(GPUARCH "${GPUARCH}" CACHE STRING "GPU architecture" FORCE)
+    endif()
+    message(STATUS "GPU Architecture (CUDA SM): ${GPUARCH}")
+
+    set(CMAKE_CUDA_ARCHITECTURES ${GPUARCH})
+    set(CMAKE_CUDA_COMPILER "${CUDA_PATH}/bin/nvcc")
+    enable_language(CUDA)
+    message(STATUS "CUDA language enabled (CMake ${CMAKE_VERSION}, nvcc at ${CMAKE_CUDA_COMPILER})")
+
+    set(GPU_COMPILER ${CMAKE_CUDA_COMPILER})
+    # No -DUSEHIP and no --offload-arch: architecture targeting goes through
+    # CMAKE_CUDA_ARCHITECTURES / the CUDA_ARCHITECTURES target property instead.
+    set(GPU_FLAGS "")
+    set(GPU_ANALYZE_FLAGS "")
+    set(GPU_TEST_FLAGS -G -g)
+
+    find_package(CUDAToolkit REQUIRED)
+    set(GPU_LIBS CUDA::cudart)
+    set(HAVE_ROCTX FALSE CACHE BOOL "ROCm profiling libraries not applicable on CUDA builds")
+
+    set(GPU_LANG "CUDA")
+    set(GPU_ARCH_PROPERTY "CUDA_ARCHITECTURES")
+    set(GPU_INCLUDE_DIR "${CUDA_PATH}/include")
+    set(GPU_RPATH_DIR "${CUDA_PATH}/lib64")
 elseif(GPU STREQUAL "NONE")
     message(STATUS "Building CPU-only version (no GPU support)")
     set(GPU_COMPILER ${CMAKE_C_COMPILER})
     set(GPU_FLAGS "")
     set(GPU_LIBS "")
 else()
-    message(FATAL_ERROR "Invalid GPU option: ${GPU}. Must be AMD or NONE")
+    message(FATAL_ERROR "Invalid GPU option: ${GPU}. Must be AMD, NVIDIA, or NONE")
 endif()
 
 # Add analyze/verbose flags if needed
@@ -757,7 +811,7 @@ endif() # NOT BUILD_PYTHON_ONLY
 # Print configuration summary
 message(STATUS "=== minimap2 Build Configuration ===")
 message(STATUS "GPU Backend: ${GPU}")
-if(GPU STREQUAL "AMD")
+if(GPU STREQUAL "AMD" OR GPU STREQUAL "NVIDIA")
     message(STATUS "GPU Architecture: ${GPUARCH}")
 endif()
 message(STATUS "Debug Mode: ${DEBUG_MODE}")

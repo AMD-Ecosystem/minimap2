@@ -64,23 +64,33 @@ set(MM2_MAIN_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/splitidx.c
 )
 
-# map_ctx.cpp uses gpu_device_descriptor.h which requires HIP headers.
-# Compile it via hipcc on AMD builds using the same OBJECT library pattern
-# used by mm2_chain_gpu_objects and mm2_align_gpu_objects.
-if(GPU STREQUAL "AMD")
+# map_ctx.cpp uses gpu_device_descriptor.h which requires GPU runtime headers.
+# Compile it via the GPU compiler on AMD/NVIDIA builds using the same OBJECT
+# library pattern used by mm2_chain_gpu_objects and mm2_align_gpu_objects.
+if(GPU STREQUAL "AMD" OR GPU STREQUAL "NVIDIA")
     add_library(mm2_map_gpu_objects OBJECT
         ${CMAKE_CURRENT_SOURCE_DIR}/src/map_ctx.cpp
     )
     set_source_files_properties(
         ${CMAKE_CURRENT_SOURCE_DIR}/src/map_ctx.cpp
-        PROPERTIES LANGUAGE HIP
+        PROPERTIES LANGUAGE ${GPU_LANG}
     )
-    set_target_properties(mm2_map_gpu_objects PROPERTIES
-        HIP_STANDARD 17
-        HIP_STANDARD_REQUIRED ON
-    )
+    if(GPU STREQUAL "AMD")
+        set_target_properties(mm2_map_gpu_objects PROPERTIES
+            HIP_STANDARD 17
+            HIP_STANDARD_REQUIRED ON
+        )
+    else()
+        set_target_properties(mm2_map_gpu_objects PROPERTIES
+            CUDA_STANDARD 17
+            CUDA_STANDARD_REQUIRED ON
+        )
+    endif()
     target_compile_options(mm2_map_gpu_objects PRIVATE ${GPU_FLAGS})
     target_compile_definitions(mm2_map_gpu_objects PRIVATE MM_ENABLE_HIP)
+    if(GPU STREQUAL "AMD")
+        target_compile_definitions(mm2_map_gpu_objects PRIVATE USEHIP)
+    endif()
     target_include_directories(mm2_map_gpu_objects PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src
         ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -91,7 +101,7 @@ if(GPU STREQUAL "AMD")
         ${CMAKE_CURRENT_SOURCE_DIR}/align/include
         ${CMAKE_SOURCE_DIR}/external/spdlog/include
         ${CMAKE_SOURCE_DIR}/external/cJSON
-        ${ROCM_PATH}/include
+        ${GPU_INCLUDE_DIR}
     )
 else()
     list(APPEND MM2_MAIN_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/map_ctx.cpp)
@@ -103,7 +113,7 @@ add_library(minimap2 SHARED
     $<TARGET_OBJECTS:mm2_version>
 )
 
-if(GPU STREQUAL "AMD")
+if(GPU STREQUAL "AMD" OR GPU STREQUAL "NVIDIA")
     target_sources(minimap2 PRIVATE $<TARGET_OBJECTS:mm2_map_gpu_objects>)
 endif()
 
@@ -112,12 +122,12 @@ set_target_properties(minimap2 PROPERTIES
     PUBLIC_HEADER ${CMAKE_CURRENT_SOURCE_DIR}/include/minimap.h
 )
 
-# Set RPATH so installed binaries can find ROCm libraries under /opt/rocm/lib
-# without requiring LD_LIBRARY_PATH or an ldconfig entry.
-if(GPU STREQUAL "AMD")
+# Set RPATH so installed binaries can find the GPU runtime libraries without
+# requiring LD_LIBRARY_PATH or an ldconfig entry.
+if(GPU STREQUAL "AMD" OR GPU STREQUAL "NVIDIA")
     set_target_properties(minimap2 PROPERTIES
-        INSTALL_RPATH "${ROCM_PATH}/lib"
-        BUILD_RPATH   "${ROCM_PATH}/lib"
+        INSTALL_RPATH "${GPU_RPATH_DIR}"
+        BUILD_RPATH   "${GPU_RPATH_DIR}"
     )
 endif()
 
@@ -148,7 +158,7 @@ target_link_libraries(minimap2
 )
 
 # Add GPU-specific compile definitions for map.c which uses MM_ENABLE_HIP guards
-if(GPU STREQUAL "AMD")
+if(GPU STREQUAL "AMD" OR GPU STREQUAL "NVIDIA")
     target_compile_definitions(minimap2 PRIVATE MM_ENABLE_HIP)
 endif()
 
@@ -158,7 +168,7 @@ endif()
 
 add_executable(minimap2_tool ${CMAKE_CURRENT_SOURCE_DIR}/src/main.c)
 # Add GPU-specific compile definitions for main.c which uses MM_ENABLE_HIP guards
-if(GPU STREQUAL "AMD")
+if(GPU STREQUAL "AMD" OR GPU STREQUAL "NVIDIA")
     target_compile_definitions(minimap2_tool PRIVATE MM_ENABLE_HIP)
 endif()
 if(SUFFIX)
@@ -170,11 +180,11 @@ endif()
 set_target_properties(minimap2_tool PROPERTIES 
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin
 )
-# Set RPATH so the installed executable can find libminimap2.so and ROCm libs
-if(GPU STREQUAL "AMD")
+# Set RPATH so the installed executable can find libminimap2.so and the GPU runtime libs
+if(GPU STREQUAL "AMD" OR GPU STREQUAL "NVIDIA")
     set_target_properties(minimap2_tool PROPERTIES
-        INSTALL_RPATH "${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR};${ROCM_PATH}/lib"
-        BUILD_RPATH   "${CMAKE_BINARY_DIR}/minimap2;${ROCM_PATH}/lib"
+        INSTALL_RPATH "${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR};${GPU_RPATH_DIR}"
+        BUILD_RPATH   "${CMAKE_BINARY_DIR}/minimap2;${GPU_RPATH_DIR}"
     )
 else()
     set_target_properties(minimap2_tool PROPERTIES
@@ -185,7 +195,7 @@ endif()
 # Need internal headers not exposed by libminimap2
 target_include_directories(minimap2_tool PRIVATE ${MM2_INTERNAL_INCLUDES})
 target_link_libraries(minimap2_tool PRIVATE minimap2)
-if(GPU STREQUAL "AMD")
+if(GPU STREQUAL "AMD" OR GPU STREQUAL "NVIDIA")
     target_link_libraries(minimap2_tool PRIVATE stdc++)
 endif()
 
@@ -201,7 +211,7 @@ if(BUILD_EXTRA)
         ${CMAKE_CURRENT_SOURCE_DIR}/core/include
     )
     target_link_libraries(minimap2-lite PRIVATE minimap2 ZLIB::ZLIB)
-    if(GPU STREQUAL "AMD")
+    if(GPU STREQUAL "AMD" OR GPU STREQUAL "NVIDIA")
         target_link_libraries(minimap2-lite PRIVATE stdc++)
     endif()
     
