@@ -40,6 +40,18 @@
       }
     },
     {
+      "name": "nvidia-default",
+      "displayName": "NVIDIA GPU (H100 / SM90)",
+      "description": "Build for NVIDIA GPU via CUDA. GPUARCH is a bare SM number (default 90 for H100); override with -DGPUARCH=<SM> and -DCUDA_PATH=<path> if needed.",
+      "inherits": "default",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "BUILD_TESTING": "ON",
+        "GPU": "NVIDIA",
+        "GPUARCH": "90"
+      }
+    },
+    {
       "name": "cpu-only",
       "displayName": "CPU Only Build",
       "description": "Build without GPU support (CPU-only mode)",
@@ -345,6 +357,11 @@
     {
       "name": "gfx942",
       "configurePreset": "gfx942",
+      "jobs": 0
+    },
+    {
+      "name": "nvidia-default",
+      "configurePreset": "nvidia-default",
       "jobs": 0
     },
     {
