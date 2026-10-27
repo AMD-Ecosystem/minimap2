@@ -134,6 +134,8 @@ __device__ __forceinline__ void memcpy_to_global(int8_t* const u, int8_t* const 
 
 	int32_t tid = threadIdx.x;
 
+	__syncthreads(); // the packed int32 reads below cover bytes written by other threads
+
 	int iters = no_elements >> 2; // divide by 4 for int32_t
 
 	for (int i = 0; i < iters; i += blockDim.x)
@@ -392,7 +394,7 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 		if (st == 0)
 			v1 = tmp_val; // r == 0? -qe : r < long_thres? -e : r == long_thres? (long_thres * (e - e2) + q - qe2) : -e2;
 
-		if (en >= r) {
+		if (en >= r && tid == 0) {
 			if (!over_shmem) {
 				y_shmem[r] = (int8_t)-qe;
 				y2_shmem[r] = (int8_t)-qe2; // ((int8_t*)y)[r] = -q - e, ((int8_t*)y2)[r] = -q2 - e2;
@@ -403,6 +405,7 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 				u[r] = tmp_val; // r == 0? -(qe) : r < long_thres? -e : r == long_thres? (long_thres * (e - e2) + q - qe2) : -e2;
 			}
 		}
+		__syncthreads();
 
 		int32_t q_start = qlen - 1 - r;
 
@@ -431,8 +434,10 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 			}
 		}
 
-		if (over_shmem)
+		if (over_shmem) {
 			memcpy_to_shared(u, v, x, y, x2, y2, u_shmem, v_shmem, x_shmem, y_shmem, x2_shmem, y2_shmem, st);
+			__syncthreads();
+		}
 
 		if (!(flag & KSW_EZ_SCORE_ONLY)) off[r] = st, off_end[r] = en;
 
@@ -525,6 +530,7 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 						v1 = bnd_v[last_warp];
 						x21 = bnd_x2[last_warp];
 					}
+					__syncthreads();
 
 					int8_t a = xt1 + vt1;
 					int8_t b = y_val + ut;
@@ -674,6 +680,7 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 						v1 = bnd_v[last_warp];
 						x21 = bnd_x2[last_warp];
 					}
+					__syncthreads();
 
 					int8_t a = xt1 + vt1;
 					int8_t b = y_val + ut;
@@ -844,6 +851,7 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 						v1 = bnd_v[last_warp];
 						x21 = bnd_x2[last_warp];
 					}
+					__syncthreads();
 
 					int8_t a = xt1 + vt1;
 					int8_t b = y_val + ut;

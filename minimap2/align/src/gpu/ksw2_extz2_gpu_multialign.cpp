@@ -220,13 +220,13 @@ __global__ void ksw_extz2_gpu_multialign( //void *km,
 
 				const int tid = threadIdx.x + t;
 
+				int8_t x_val = tid <= en ? x[tid] : 0;
+				int8_t v_val = tid <= en ? v[tid] : 0;
+
+				int8_t xt1 = __shfl_up(x_val, 1);
+				int8_t vt1 = __shfl_up(v_val, 1);
+
 				if (tid <= en) {
-
-					int8_t x_val = x[tid];
-					int8_t v_val = v[tid];
-
-					int8_t xt1 = __shfl_up(x_val, 1);
-					int8_t vt1 = __shfl_up(v_val, 1);
 
 					if (threadIdx.x == 0) {
 						xt1 = x1_local;
@@ -268,13 +268,13 @@ __global__ void ksw_extz2_gpu_multialign( //void *km,
 
 				const int tid = threadIdx.x + t;
 
+				int8_t x_val = tid <= en ? x[tid] : 0;
+				int8_t v_val = tid <= en ? v[tid] : 0;
+
+				int8_t xt1 = __shfl_up(x_val, 1);
+				int8_t vt1 = __shfl_up(v_val, 1);
+
 				if (tid <= en) {
-
-					int8_t x_val = x[tid];
-					int8_t v_val = v[tid];
-
-					int8_t xt1 = __shfl_up(x_val, 1);
-					int8_t vt1 = __shfl_up(v_val, 1);
 
 					if (threadIdx.x == 0) {
 						xt1 = x1_local;
@@ -326,13 +326,13 @@ __global__ void ksw_extz2_gpu_multialign( //void *km,
 
 				const int tid = threadIdx.x + t;
 
+				int8_t x_val = tid <= en ? x[tid] : 0;
+				int8_t v_val = tid <= en ? v[tid] : 0;
+
+				int8_t xt1 = __shfl_up(x_val, 1);
+				int8_t vt1 = __shfl_up(v_val, 1);
+
 				if (tid <= en) {
-
-					int8_t x_val = x[tid];
-					int8_t v_val = v[tid];
-
-					int8_t xt1 = __shfl_up(x_val, 1);
-					int8_t vt1 = __shfl_up(v_val, 1);
 
 					if (threadIdx.x == 0) {
 						xt1 = x1_local;
