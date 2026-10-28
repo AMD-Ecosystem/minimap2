@@ -36,6 +36,7 @@ Detailed evaluations are available from the
   - [Full genome/assembly alignment](#full-genome)
 - [GPU Acceleration](#gpu)
   - [GPU Configuration](#gpu-config)
+  - [GPU Alignment Tuning](#gpu-align-tuning)
   - [Verifying GPU Accuracy](#gpu-verify)
   - [Checking GPU Usage](#gpu-monitor)
   - [GPU Supported Features](#gpu-supported)
@@ -378,6 +379,26 @@ Sample GPU configuration:
 
 Tune these values based on your GPU's memory and compute units.
 
+### <a name="gpu-align-tuning"></a>GPU Alignment Tuning
+
+`--gpu-align` batches alignment tasks per accumulator and flushes a batch to the GPU once it holds
+`--gpu-flush-threshold` tasks (default 512). Smaller values start the GPU earlier and let more
+threads flush in parallel; larger values make bigger kernel launches. Flushes run on background
+threads, so mapping threads keep seeding and chaining while a flush is in progress.
+
+A single very large alignment keeps one GPU block busy for a long time, and a CPU core finishes it
+sooner. Alignments above `--gpu-offload-cells` million DP cells (default 2; negative disables) are
+therefore run on CPU worker threads while the GPU processes the rest of the batch.
+`--gpu-offload-threads` sets how many CPU threads each flush uses for this; by default it is derived
+from the cores left over after the `-t` mapping threads (between 1 and 8). Disabling offload makes
+`--gpu-align` several times slower on long-read data, and it increases the CPU/GPU CIGAR differences described in
+[GPU Known Limitations](#gpu-limitations).
+
+The offload cutoff is a fixed value, not measured at run time, so which alignments go to the CPU
+(and therefore the output) does not depend on timing. The defaults were tuned on an NVIDIA H100 host with
+many cores for `map-hifi` and `map-pb`; on hosts with few cores or a different GPU, try other values
+for `--gpu-offload-cells` and `--gpu-offload-threads`.
+
 ### <a name="gpu-verify"></a>Verifying GPU Accuracy
 
 GPU chaining uses implicitly `max-chain-skip=infinity`, which provides higher
@@ -489,9 +510,12 @@ watch -n 1 rocm-smi
 | `--gpu-chain` | GPU chaining | CPU |
 | `--gpu-align` | GPU alignment | CPU |
 | `--gpu-cfg FILE` | GPU config file (optional; overrides auto-derived defaults) | Auto-derived |
-| `--gpu-flush-threshold INT` | Accumulated tasks before GPU flush; 0 = auto-detect | Auto-derived |
+| `--gpu-flush-threshold INT` | Accumulated tasks before GPU flush; 0 = auto-detect | 512 (auto) |
 | `--gpu-batch-max-align INT` | Max alignments per GPU batch; 0 = auto-detect | Auto-derived |
 | `--gpu-batch-max-mem NUM` | GPU memory limit per-thread for alignment batching; 0 = auto-detect | Auto-derived |
+| `--gpu-accum-pool-size INT` | Shared accumulator pool size; 0 = auto-detect | Auto-derived |
+| `--gpu-offload-cells INT` | Alignments above this many million DP cells run on the CPU beside the GPU; 0 = auto, negative = disable | 2 (auto) |
+| `--gpu-offload-threads INT` | CPU threads per GPU flush for offloaded alignments; 0 = auto | Auto (from spare cores, 1-8) |
 
 ### Splicing Options (for splice/splice:hq)
 

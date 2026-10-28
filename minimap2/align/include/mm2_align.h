@@ -158,6 +158,9 @@ MM_ALIGN_API void mm_gpu_accum_add_read(gpu_align_accum_t* accum,
 
 MM_ALIGN_API int mm_gpu_accum_should_flush(const gpu_align_accum_t* accum);
 
+/** Set the CPU-offload cutoff (million DP cells, 0 = off) and thread count used by GPU alignment batches. */
+MM_ALIGN_API void mm_gpu_align_set_offload(int cutoff_mcells, int n_threads);
+
 MM_ALIGN_API void mm_gpu_accum_flush(gpu_align_accum_t* accum, mm_stage_timer_t* t_align, const mm_core_ctx_t* core_ctx);
 
 MM_ALIGN_API void mm_gpu_accum_destroy(gpu_align_accum_t* accum);

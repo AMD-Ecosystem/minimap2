@@ -710,12 +710,14 @@ static double align_task_cells(const align_task_t* t)
 	return (double)(t->qlen + t->tlen) * std::min(std::min(t->qlen, t->tlen), w + 1);
 }
 
-static int align_env_int(const char* name, int def)
-{
-	const char* v = getenv(name);
-	return v ? atoi(v) : def;
-}
+static std::atomic<int> g_offload_mcells{2};
+static std::atomic<int> g_offload_threads{8};
 
+void mm_gpu_align_set_offload(int cutoff_mcells, int n_threads)
+{
+	g_offload_mcells = cutoff_mcells;
+	g_offload_threads = n_threads;
+}
 /**
  * Try adding tasks [start, end) to gpu_batch and flushing.
  * Returns: end on success, or the index of the first failed task.
@@ -746,7 +748,7 @@ int align_batch_execute(const mm_mapopt_t* opt, gpu_batch_t* gpu_batch, align_ba
 
 	/* Very large alignments are latency-bound on a single GPU block and finish
 	 * sooner on a CPU core, so run them on worker threads alongside the GPU batch. */
-	const double offload_cells = align_env_int("MM_GPU_CPU_OFFLOAD_MCELLS", 2) * 1e6;
+	const double offload_cells = g_offload_mcells.load() * 1e6;
 	std::vector<char> offload(n_tasks, 0);
 	std::vector<int> off_idx;
 	if (offload_cells > 0) {
@@ -763,7 +765,7 @@ int align_batch_execute(const mm_mapopt_t* opt, gpu_batch_t* gpu_batch, align_ba
 	std::atomic<int> off_next{0};
 	std::vector<std::thread> off_workers;
 	if (!off_idx.empty()) {
-		int nth = std::min<int>(std::max(align_env_int("MM_GPU_CPU_OFFLOAD_THREADS", 8), 1), (int)off_idx.size());
+		int nth = std::min<int>(std::max(g_offload_threads.load(), 1), (int)off_idx.size());
 		auto work = [&]() {
 			int8_t mat[25];
 			ksw_gen_ts_mat(5, mat, opt->a, opt->b, opt->transition, opt->sc_ambi);

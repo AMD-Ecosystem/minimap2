@@ -226,6 +226,8 @@ static ko_longopt_t long_options[] = {
     {"gpu-batch-max-mem-cap", ko_required_argument, 611},
     {"gpu-chain-workers", ko_required_argument, 609},
     {"gpu-accum-pool-size", ko_required_argument, 610},
+    {"gpu-offload-cells", ko_required_argument, 613},
+    {"gpu-offload-threads", ko_required_argument, 614},
     {"multi-gpu", ko_optional_argument, 612}, // optional explicit ids; absent => auto-discover all GPUs
 #endif
     {"extra-out-dir", ko_required_argument, 700}, // extra output directory for timer stats and intermediates
@@ -634,6 +636,10 @@ int main(int argc, char* argv[])
 			opt.gpu_chain_workers = atoi(o.arg);
 		} else if (c == 610) {
 			opt.gpu_accum_pool_size = atoi(o.arg);
+		} else if (c == 613) {
+			opt.gpu_offload_cells = atoi(o.arg);
+		} else if (c == 614) {
+			opt.gpu_offload_threads = atoi(o.arg);
 		} else if (c == 612) {
 			/* --multi-gpu or --multi-gpu=<id1,id2,...>
 			 * no arg: auto-discover all visible GPUs
@@ -788,6 +794,8 @@ int main(int argc, char* argv[])
 		help_out("    --gpu-batch-max-mem NUM    GPU memory limit per accumulator for alignment batching; 0 = auto-detect [0]");
 		help_out("    --gpu-batch-max-mem-cap NUM  hard cap on auto-derived per-accumulator GPU budget; 0 = compile-time default (4G) [0]");
 		help_out("    --gpu-accum-pool-size INT  shared accumulator pool size; 0 = auto-detect [0]");
+		help_out("    --gpu-offload-cells INT    alignments above this many million DP cells run on the CPU beside the GPU; 0 = auto (2), <0 = off [0]");
+		help_out("    --gpu-offload-threads INT  CPU threads per GPU flush for offloaded alignments; 0 = auto (from spare cores) [0]");
 		help_out("    --multi-gpu[=STR]  use multi-GPU mode; STR(optional)=comma-separated device ids (e.g., 0,1); absent=auto-all []");
 #endif
 		help_out("  Preset:");

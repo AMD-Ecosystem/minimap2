@@ -175,6 +175,18 @@ struct mm_gpu_align_ctx_s {
 		if (resolved_flush_threshold <= 0)
 			resolved_flush_threshold = 512;
 
+		/* The cutoff is fixed rather than measured at run time so routing, and therefore output, is reproducible. */
+		const int offload_cells = opt->gpu_offload_cells > 0 ? opt->gpu_offload_cells : (opt->gpu_offload_cells < 0 ? 0 : 2);
+		int offload_threads = opt->gpu_offload_threads;
+		if (offload_threads <= 0) {
+			const int hw = (int)std::thread::hardware_concurrency();
+			const int in_flight = std::max(1, n_threads / 2);
+			offload_threads = hw > 0 ? (hw - n_threads) / in_flight : 4;
+			offload_threads = std::min(8, std::max(1, offload_threads));
+		}
+		mm_gpu_align_set_offload(offload_cells, offload_threads);
+		mm_log_debug("[GPU align] cpu offload: cutoff={} Mcells (0 = off), {} threads per flush", offload_cells, offload_threads);
+
 		/* Initialize pool vectors */
 		pool.resize(pool_size);
 		if (!device_list.empty()) {

@@ -690,8 +690,23 @@ Maximum reads per batch (default: 500000).
 .RE
 .TP
 .BI --gpu-flush-threshold \ INT
-Number of accumulated alignment tasks before flushing to the GPU [8192].
+Number of accumulated alignment tasks before flushing to the GPU [512].
 Only used when
+.B --gpu-align
+is enabled.
+.TP
+.BI --gpu-offload-cells \ INT
+Alignments larger than INT million DP cells run on the CPU beside the GPU
+instead of on a single GPU block [2]. 0 selects the default; a negative value
+disables CPU offload. Only used when
+.B --gpu-align
+is enabled.
+.TP
+.BI --gpu-offload-threads \ INT
+CPU threads each GPU flush uses for offloaded alignments. 0 derives the count
+from the cores left over after the
+.B -t
+mapping threads (1 to 8) [0]. Only used when
 .B --gpu-align
 is enabled.
 .TP
