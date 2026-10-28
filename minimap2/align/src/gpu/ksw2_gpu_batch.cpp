@@ -33,6 +33,7 @@
 #include <cstring>
 #include <cmath>
 #include <memory>
+#include <chrono>
 
 #include "gpu/ksw2_gpu_batch.h"
 #include "gpu/hip_raii.h"
@@ -496,11 +497,20 @@ static void log_batch_failure_diag(gpu_batch_t* batch)
 
 int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 {
+	const auto fl_t0 = std::chrono::steady_clock::now();
 	if (!batch || batch->tasks.empty()) {
 		return 0;
 	}
 
 	uint32_t num_align = (uint32_t)batch->tasks.size();
+	if (!getenv("MM_GPU_NO_SORT")) {
+		auto cost = [](const batch_task_t& t) {
+			const int wi = t.w < 0 ? std::max(t.qlen, t.tlen) : t.w;
+			return (double)(t.qlen + t.tlen) * std::min(std::min(t.qlen, t.tlen), wi + 1);
+		};
+		std::stable_sort(batch->tasks.begin(), batch->tasks.end(),
+		    [&](const batch_task_t& a, const batch_task_t& b) { return cost(a) > cost(b); });
+	}
 	int unified_flag = batch->tasks[0].flag;
 	int unified_end_bonus = batch->tasks[0].end_bonus;
 	int unified_zdrop = batch->tasks[0].zdrop;
@@ -768,6 +778,7 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 			FAIL_FLUSH();
 	}
 
+	const auto stat_t0 = std::chrono::steady_clock::now();
 	/* Launch batched kernel */
 	{
 		int8_t min_sc = batch->mat[0];
@@ -892,6 +903,24 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 
 		if (!HIP_OK(hipStreamSynchronize(stream)))
 			FAIL_FLUSH();
+
+		if (getenv("MM_GPU_FLUSH_STATS")) {
+			double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stat_t0).count();
+			double sum_steps = 0, sum_cells = 0, max_cells = 0;
+			int max_steps = 0, n_big = 0;
+			for (uint32_t i = 0; i < num_align; i++) {
+				int wi = w_v[i] < 0 ? std::max(qlen_v[i], tlen_v[i]) : w_v[i];
+				int steps = qlen_v[i] + tlen_v[i] - 1;
+				double cells = (double)steps * std::min(std::min(qlen_v[i], tlen_v[i]), wi + 1);
+				sum_steps += steps;
+				sum_cells += cells;
+				max_steps = std::max(max_steps, steps);
+				max_cells = std::max(max_cells, cells);
+				if (std::min(qlen_v[i], tlen_v[i]) > 512) n_big++;
+			}
+			mm_log_debug("[FLUSH_STATS] n={} ms={:.1f} prep_ms={:.1f} sum_steps={:.0f} max_steps={} sum_Mcells={:.1f} max_Mcells={:.1f} n_big={} Gcells/s={:.2f}",
+			    num_align, ms, std::chrono::duration<double, std::milli>(stat_t0 - fl_t0).count(), sum_steps, max_steps, sum_cells / 1e6, max_cells / 1e6, n_big, sum_cells / 1e9 / (ms / 1e3));
+		}
 
 		for (uint32_t i = 0; i < num_align; i++) {
 			ksw_extz_t* ez = batch->tasks[i].ez;

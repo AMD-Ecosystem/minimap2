@@ -25,6 +25,9 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <atomic>
+#include <algorithm>
+#include <thread>
+#include <vector>
 #include "gpu/gpu_hip_compat.h"
 #include "gpu/align_batch_priv.h"
 #include "align_internal.h"
@@ -38,6 +41,9 @@
 #include "mm_timer.h"
 
 #ifdef HAVE_GPU_ALIGNMENT
+
+static thread_local double g_exec_time = 0;
+static thread_local double g_join_wait = 0;
 
 struct gpu_align_accum_s {
 	void* km;
@@ -315,6 +321,9 @@ void mm_gpu_accum_flush(gpu_align_accum_t* accum, mm_stage_timer_t* t_align, con
 	mm_log_debug("mm_gpu_accum_flush n_ctxs={}", accum->n_ctxs);
 
 	double t1 = t_align ? realtime() : 0;
+	const double flush_t0 = realtime();
+	g_exec_time = 0;
+	g_join_wait = 0;
 	void* km = accum->km;
 	const mm_mapopt_t* opt = accum->opt;
 	const mm_idx_t* mi = accum->mi;
@@ -594,6 +603,8 @@ void mm_gpu_accum_flush(gpu_align_accum_t* accum, mm_stage_timer_t* t_align, con
 	accum->total_tasks = 0;
 
 	if (t_align) mm_stage_timer_record(t_align, realtime() - t1);
+	if (getenv("MM_GPU_FLUSH_STATS"))
+		mm_log_debug("[PHASE] flush_total={:.2f}s execute={:.2f}s host={:.2f}s join_wait={:.2f}s n_ctxs={}", realtime() - flush_t0, g_exec_time, realtime() - flush_t0 - g_exec_time, g_join_wait, n_ctxs);
 }
 
 void mm_gpu_accum_destroy(gpu_align_accum_t* accum)
@@ -656,33 +667,49 @@ static uint8_t* align_batch_alloc_seq(align_batch_t* batch, int len)
 	return ptr;
 }
 
+static void align_task_cpu(const mm_mapopt_t* opt, const int8_t* mat, align_task_t* t)
+{
+	memset(&t->ez, 0, sizeof(ksw_extz_t));
+	/* Tasks are staged in the GPU kernel's query orientation, which is the
+	 * reverse of what the SSE kernels expect for every task type. */
+	mm_seq_rev(t->qlen, t->qseq);
+	if (opt->flag & MM_F_SPLICE)
+		ksw_exts2_sse(NULL, t->qlen, t->qseq, t->tlen, t->tseq,
+		    5, mat, opt->q, opt->e, opt->q2, opt->noncan,
+		    t->zdrop, t->end_bonus, opt->junc_bonus, opt->junc_pen,
+		    t->flag, t->junc, &t->ez);
+	else if (opt->q == opt->q2 && opt->e == opt->e2)
+		ksw_extz2_sse(NULL, t->qlen, t->qseq, t->tlen, t->tseq,
+		    5, mat, opt->q, opt->e, t->w, t->zdrop,
+		    t->end_bonus, t->flag, &t->ez);
+	else
+		ksw_extd2_sse(NULL, t->qlen, t->qseq, t->tlen, t->tseq,
+		    5, mat, opt->q, opt->e, opt->q2, opt->e2,
+		    t->w, t->zdrop, t->end_bonus, t->flag, &t->ez);
+	mm_seq_rev(t->qlen, t->qseq);
+}
+
 static void align_batch_cpu_fallback_range(const mm_mapopt_t* opt,
-    align_batch_t* batch, int start, int end)
+    align_batch_t* batch, int start, int end, const char* skip = nullptr)
 {
 	int8_t mat[25];
 	ksw_gen_ts_mat(5, mat, opt->a, opt->b, opt->transition, opt->sc_ambi);
+	for (int i = start; i < end; i++)
+		if (!skip || !skip[i])
+			align_task_cpu(opt, mat, &batch->tasks[i]);
+}
 
-	for (int i = start; i < end; i++) {
-		align_task_t* t = &batch->tasks[i];
-		memset(&t->ez, 0, sizeof(ksw_extz_t));
-		/* Tasks are staged in the GPU kernel's query orientation, which is the
-		 * reverse of what the SSE kernels expect for every task type. */
-		mm_seq_rev(t->qlen, t->qseq);
-		if (opt->flag & MM_F_SPLICE)
-			ksw_exts2_sse(NULL, t->qlen, t->qseq, t->tlen, t->tseq,
-			    5, mat, opt->q, opt->e, opt->q2, opt->noncan,
-			    t->zdrop, t->end_bonus, opt->junc_bonus, opt->junc_pen,
-			    t->flag, t->junc, &t->ez);
-		else if (opt->q == opt->q2 && opt->e == opt->e2)
-			ksw_extz2_sse(NULL, t->qlen, t->qseq, t->tlen, t->tseq,
-			    5, mat, opt->q, opt->e, t->w, t->zdrop,
-			    t->end_bonus, t->flag, &t->ez);
-		else
-			ksw_extd2_sse(NULL, t->qlen, t->qseq, t->tlen, t->tseq,
-			    5, mat, opt->q, opt->e, opt->q2, opt->e2,
-			    t->w, t->zdrop, t->end_bonus, t->flag, &t->ez);
-		mm_seq_rev(t->qlen, t->qseq);
-	}
+/* Upper bound on DP cells: ignores z-drop early termination. */
+static double align_task_cells(const align_task_t* t)
+{
+	const int w = t->w < 0 ? std::max(t->qlen, t->tlen) : t->w;
+	return (double)(t->qlen + t->tlen) * std::min(std::min(t->qlen, t->tlen), w + 1);
+}
+
+static int align_env_int(const char* name, int def)
+{
+	const char* v = getenv(name);
+	return v ? atoi(v) : def;
 }
 
 /**
@@ -692,10 +719,11 @@ static void align_batch_cpu_fallback_range(const mm_mapopt_t* opt,
  *          (all results are invalid).
  */
 static int gpu_try_range(gpu_batch_t* gpu_batch, align_batch_t* batch,
-    int start, int end)
+    int start, int end, const char* skip)
 {
 	int batch_start = start;
 	for (int i = start; i < end; i++) {
+		if (skip[i]) continue;
 		align_task_t* t = &batch->tasks[i];
 		int ret = ksw_extd2_gpu_batch_add(gpu_batch, t->qlen, t->qseq,
 		    t->tlen, t->tseq, t->junc, t->w, t->end_bonus, t->zdrop,
@@ -709,7 +737,41 @@ static int gpu_try_range(gpu_batch_t* gpu_batch, align_batch_t* batch,
 
 int align_batch_execute(const mm_mapopt_t* opt, gpu_batch_t* gpu_batch, align_batch_t* batch)
 {
+	const double exec_t0 = realtime();
 	int n_tasks = batch->n_tasks;
+
+	/* Very large alignments are latency-bound on a single GPU block and finish
+	 * sooner on a CPU core, so run them on worker threads alongside the GPU batch. */
+	const double offload_cells = align_env_int("MM_GPU_CPU_OFFLOAD_MCELLS", 2) * 1e6;
+	std::vector<char> offload(n_tasks, 0);
+	std::vector<int> off_idx;
+	if (offload_cells > 0) {
+		for (int k = 0; k < n_tasks; k++) {
+			if (align_task_cells(&batch->tasks[k]) > offload_cells) {
+				offload[k] = 1;
+				off_idx.push_back(k);
+			}
+		}
+		std::sort(off_idx.begin(), off_idx.end(), [&](int a, int b) {
+			return align_task_cells(&batch->tasks[a]) > align_task_cells(&batch->tasks[b]);
+		});
+	}
+	std::atomic<int> off_next{0};
+	std::vector<std::thread> off_workers;
+	if (!off_idx.empty()) {
+		int nth = std::min<int>(std::max(align_env_int("MM_GPU_CPU_OFFLOAD_THREADS", 8), 1), (int)off_idx.size());
+		auto work = [&]() {
+			int8_t mat[25];
+			ksw_gen_ts_mat(5, mat, opt->a, opt->b, opt->transition, opt->sc_ambi);
+			for (;;) {
+				int k = off_next.fetch_add(1);
+				if (k >= (int)off_idx.size()) break;
+				align_task_cpu(opt, mat, &batch->tasks[off_idx[k]]);
+			}
+		};
+		for (int th = 0; th < nth; th++)
+			off_workers.emplace_back(work);
+	}
 
 	/* Route tasks in order. An alignment whose traceback matrix can never fit
 	 * the GPU batch's VRAM budget (e.g. whole-assembly asm5 contigs, whose `p`
@@ -718,6 +780,10 @@ int align_batch_execute(const mm_mapopt_t* opt, gpu_batch_t* gpu_batch, align_ba
 	 * heap. Run those on the CPU directly, and GPU-batch the runs in between. */
 	int i = 0;
 	while (i < n_tasks) {
+		if (offload[i]) {
+			i++;
+			continue;
+		}
 		align_task_t* t = &batch->tasks[i];
 		if (!ksw_extd2_gpu_task_fits(gpu_batch, t->qlen, t->tlen, t->w, t->flag)) {
 			static std::atomic<bool> cap_hinted{false};
@@ -738,20 +804,26 @@ int align_batch_execute(const mm_mapopt_t* opt, gpu_batch_t* gpu_batch, align_ba
 		int j = i;
 		while (j < n_tasks) {
 			align_task_t* tj = &batch->tasks[j];
-			if (!ksw_extd2_gpu_task_fits(gpu_batch, tj->qlen, tj->tlen, tj->w, tj->flag))
+			if (!offload[j] && !ksw_extd2_gpu_task_fits(gpu_batch, tj->qlen, tj->tlen, tj->w, tj->flag))
 				break;
 			j++;
 		}
-		int done = gpu_try_range(gpu_batch, batch, i, j);
+		int done = gpu_try_range(gpu_batch, batch, i, j, offload.data());
 		if (done < j) {
 			mm_log_warn("[GPU align] GPU batch failed at task {}, "
 				    "falling back to CPU for {} tasks",
 			    done, j - done);
-			align_batch_cpu_fallback_range(opt, batch, done, j);
+			align_batch_cpu_fallback_range(opt, batch, done, j, offload.data());
 		}
 		i = j;
 	}
 
+	const double join_t0 = realtime();
+	for (auto& th : off_workers)
+		th.join();
+	g_join_wait += realtime() - join_t0;
+
+	g_exec_time += realtime() - exec_t0;
 	return n_tasks;
 }
 
