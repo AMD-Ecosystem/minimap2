@@ -76,8 +76,10 @@ if(GPU STREQUAL "AMD" OR GPU STREQUAL "NVIDIA")
     # Build GPU object library using modern CMake HIP/CUDA support
     add_library(mm2_chain_gpu_objects OBJECT ${MM2_CHAIN_GPU_SOURCES})
     
-    # Use native HIP/CUDA language (CMake 3.21+) or CXX with hipcc flags
-    if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.21")
+    # Native CUDA language support predates CMake 3.21 (since 3.8), so NVIDIA
+    # always takes this path; only HIP needs the 3.21+ check and falls back to
+    # CXX with hipcc flags on older CMake.
+    if(GPU STREQUAL "NVIDIA" OR CMAKE_VERSION VERSION_GREATER_EQUAL "3.21")
         set_source_files_properties(${MM2_CHAIN_GPU_SOURCES} PROPERTIES LANGUAGE ${GPU_LANG})
         set_target_properties(mm2_chain_gpu_objects PROPERTIES
             ${GPU_ARCH_PROPERTY} "${GPUARCH}"
