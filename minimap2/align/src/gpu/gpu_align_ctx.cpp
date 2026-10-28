@@ -61,6 +61,10 @@ struct mm_gpu_align_ctx_s {
 	std::mutex pool_mtx;
 	std::condition_variable pool_cv;
 
+	/* Background flushes; each owns its accumulator until it finishes. */
+	std::vector<std::thread> async_flushes;
+	mm_stage_timer_t async_timer{};
+
 	int64_t resolved_batch_max_mem;
 	int resolved_batch_max_align;
 	int resolved_flush_threshold;
@@ -80,6 +84,8 @@ struct mm_gpu_align_ctx_s {
 
 	~mm_gpu_align_ctx_s()
 	{
+		for (auto& th : async_flushes)
+			th.join();
 		mm_log_debug("[GPU align] destroying ctx: pool_size={}", (int)pool.size());
 		for (size_t i = 0; i < pool.size(); i++) {
 			if (pool[i].accum) {
@@ -279,10 +285,49 @@ void mm_gpu_align_ctx_release_accum(mm_gpu_align_ctx_t* ctx,
 	}
 }
 
+void mm_gpu_align_ctx_flush_async(mm_gpu_align_ctx_t* ctx, gpu_align_accum_t* accum,
+    mm_stage_timer_t* t_align, const mm_core_ctx_t* core_ctx)
+{
+	if (!ctx || !accum) return;
+	static const bool async_on = !getenv("MM_GPU_NO_ASYNC_FLUSH");
+	if (!async_on) {
+		mm_gpu_accum_flush(accum, t_align, core_ctx);
+		mm_gpu_align_ctx_release_accum(ctx, accum);
+		return;
+	}
+	mm_logger_t* lg = mm_tl_logger();
+	std::thread th([ctx, accum, core_ctx, lg]() {
+		if (lg) mm_set_tl_logger(lg);
+		mm_stage_timer_t local{};
+		mm_gpu_accum_flush(accum, &local, core_ctx);
+		std::lock_guard<std::mutex> lock(ctx->pool_mtx);
+		ctx->async_timer.sum += local.sum;
+		mm_stage_timer_merge_calls(&ctx->async_timer, &local);
+		for (auto& slot : ctx->pool)
+			if (slot.accum == accum) slot.available = true;
+		ctx->pool_cv.notify_all();
+	});
+	std::lock_guard<std::mutex> lock(ctx->pool_mtx);
+	ctx->async_flushes.push_back(std::move(th));
+}
+
 void mm_gpu_align_ctx_flush_all(mm_gpu_align_ctx_t* ctx,
     mm_stage_timer_t* t_align, const mm_core_ctx_t* core_ctx)
 {
 	if (!ctx) return;
+	std::vector<std::thread> pending;
+	{
+		std::lock_guard<std::mutex> lock(ctx->pool_mtx);
+		pending.swap(ctx->async_flushes);
+	}
+	for (auto& th : pending)
+		th.join();
+	if (t_align) {
+		std::lock_guard<std::mutex> lock(ctx->pool_mtx);
+		t_align->sum += ctx->async_timer.sum;
+		mm_stage_timer_merge_calls(t_align, &ctx->async_timer);
+		ctx->async_timer = mm_stage_timer_t{};
+	}
 	/* Flush the accumulators concurrently: each holds a partial batch and the
 	 * serial tail otherwise leaves every other thread and most of the GPU idle. */
 	mm_logger_t* lg = mm_tl_logger();
