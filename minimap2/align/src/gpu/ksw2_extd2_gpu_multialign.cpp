@@ -241,9 +241,10 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 	alignas(4) __shared__ int8_t x2_shmem[SHMEM_SIZE];
 	alignas(4) __shared__ int8_t y2_shmem[SHMEM_SIZE];
 
-	__shared__ int8_t bnd_x[MAX_WARPS];
-	__shared__ int8_t bnd_v[MAX_WARPS];
-	__shared__ int8_t bnd_x2[MAX_WARPS];
+	__shared__ int8_t bnd_x[2][MAX_WARPS];
+	__shared__ int8_t bnd_v[2][MAX_WARPS];
+	__shared__ int8_t bnd_x2[2][MAX_WARPS];
+	int bpar = 0; // block-uniform buffer parity for the bnd_* exchange
 
 	__shared__ int32_t reduce_H[MAX_WARPS];
 	__shared__ int32_t reduce_t[MAX_WARPS];
@@ -462,6 +463,8 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 
 				for (int i = 0; i < SEGMENT_SIZE; i += blockDim.x) {
 
+					if (t + i > en) break;
+
 					int shmem_idx = tid + i + shift;
 					int global_idx = tid + i + t;
 
@@ -499,9 +502,9 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 
 					// Step 1: last lane of each wavefront publishes its OLD value
 					if (lane_id == WARP_SIZE - 1) {
-						bnd_x[warp_id] = x_val;
-						bnd_v[warp_id] = v_val;
-						bnd_x2[warp_id] = x2_val;
+						bnd_x[bpar][warp_id] = x_val;
+						bnd_v[bpar][warp_id] = v_val;
+						bnd_x2[bpar][warp_id] = x2_val;
 					}
 					__syncthreads();
 
@@ -513,9 +516,9 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 					// Step 3: fix lane 0 of each wavefront
 					if (lane_id == 0) {
 						if (warp_id > 0) {
-							xt1 = bnd_x[warp_id - 1];
-							vt1 = bnd_v[warp_id - 1];
-							x2t1 = bnd_x2[warp_id - 1];
+							xt1 = bnd_x[bpar][warp_id - 1];
+							vt1 = bnd_v[bpar][warp_id - 1];
+							x2t1 = bnd_x2[bpar][warp_id - 1];
 						} else {
 							xt1 = x1;
 							vt1 = v1;
@@ -526,11 +529,12 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 					// Step 4: update carry-over for next SEGMENT chunk
 					if (tid == 0) {
 						int last_warp = (blockDim.x / WARP_SIZE) - 1;
-						x1 = bnd_x[last_warp];
-						v1 = bnd_v[last_warp];
-						x21 = bnd_x2[last_warp];
+						x1 = bnd_x[bpar][last_warp];
+						v1 = bnd_v[bpar][last_warp];
+						x21 = bnd_x2[bpar][last_warp];
 					}
-					__syncthreads();
+					// The next publish goes to the other buffer, so no barrier is needed here.
+					bpar ^= 1;
 
 					int8_t a = xt1 + vt1;
 					int8_t b = y_val + ut;
@@ -614,6 +618,8 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 
 				for (int i = 0; i < SEGMENT_SIZE; i += blockDim.x) {
 
+					if (t + i > en) break;
+
 					int32_t shmem_idx = tid + i + shift;
 					int32_t global_idx = tid + i + t;
 
@@ -649,9 +655,9 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 
 					// Step 1: last lane of each wavefront publishes its OLD value
 					if (lane_id == WARP_SIZE - 1) {
-						bnd_x[warp_id] = x_val;
-						bnd_v[warp_id] = v_val;
-						bnd_x2[warp_id] = x2_val;
+						bnd_x[bpar][warp_id] = x_val;
+						bnd_v[bpar][warp_id] = v_val;
+						bnd_x2[bpar][warp_id] = x2_val;
 					}
 					__syncthreads();
 
@@ -663,9 +669,9 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 					// Step 3: fix lane 0 of each wavefront
 					if (lane_id == 0) {
 						if (warp_id > 0) {
-							xt1 = bnd_x[warp_id - 1];
-							vt1 = bnd_v[warp_id - 1];
-							x2t1 = bnd_x2[warp_id - 1];
+							xt1 = bnd_x[bpar][warp_id - 1];
+							vt1 = bnd_v[bpar][warp_id - 1];
+							x2t1 = bnd_x2[bpar][warp_id - 1];
 						} else {
 							xt1 = x1;
 							vt1 = v1;
@@ -676,11 +682,11 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 					// Step 4: update carry-over for next SEGMENT chunk
 					if (tid == 0) {
 						int last_warp = (blockDim.x / WARP_SIZE) - 1;
-						x1 = bnd_x[last_warp];
-						v1 = bnd_v[last_warp];
-						x21 = bnd_x2[last_warp];
+						x1 = bnd_x[bpar][last_warp];
+						v1 = bnd_v[bpar][last_warp];
+						x21 = bnd_x2[bpar][last_warp];
 					}
-					__syncthreads();
+					bpar ^= 1;
 
 					int8_t a = xt1 + vt1;
 					int8_t b = y_val + ut;
@@ -785,6 +791,8 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 
 				for (int i = 0; i < SEGMENT_SIZE; i += blockDim.x) {
 
+					if (t + i > en) break;
+
 					int shmem_idx = tid + shift + i;
 					int global_idx = tid + t + i;
 
@@ -820,9 +828,9 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 
 					// Step 1: last lane of each wavefront publishes its OLD value
 					if (lane_id == WARP_SIZE - 1) {
-						bnd_x[warp_id] = x_val;
-						bnd_v[warp_id] = v_val;
-						bnd_x2[warp_id] = x2_val;
+						bnd_x[bpar][warp_id] = x_val;
+						bnd_v[bpar][warp_id] = v_val;
+						bnd_x2[bpar][warp_id] = x2_val;
 					}
 					__syncthreads();
 
@@ -834,9 +842,9 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 					// Step 3: fix lane 0 of each wavefront
 					if (lane_id == 0) {
 						if (warp_id > 0) {
-							xt1 = bnd_x[warp_id - 1];
-							vt1 = bnd_v[warp_id - 1];
-							x2t1 = bnd_x2[warp_id - 1];
+							xt1 = bnd_x[bpar][warp_id - 1];
+							vt1 = bnd_v[bpar][warp_id - 1];
+							x2t1 = bnd_x2[bpar][warp_id - 1];
 						} else {
 							xt1 = x1;
 							vt1 = v1;
@@ -847,11 +855,11 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 					// Step 4: update carry-over for next SEGMENT chunk
 					if (tid == 0) {
 						int last_warp = (blockDim.x / WARP_SIZE) - 1;
-						x1 = bnd_x[last_warp];
-						v1 = bnd_v[last_warp];
-						x21 = bnd_x2[last_warp];
+						x1 = bnd_x[bpar][last_warp];
+						v1 = bnd_v[bpar][last_warp];
+						x21 = bnd_x2[bpar][last_warp];
 					}
-					__syncthreads();
+					bpar ^= 1;
 
 					int8_t a = xt1 + vt1;
 					int8_t b = y_val + ut;
