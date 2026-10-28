@@ -149,7 +149,8 @@ class hip_pinned_buf
 	hipError_t grow(size_t count)
 	{
 		if (count <= cap_) return hipSuccess;
-		return alloc(count);
+		/* Slack avoids re-pinning on every slightly larger batch; hipHostFree also stalls the device. */
+		return alloc(count + count / 4);
 	}
 
 	void free()
