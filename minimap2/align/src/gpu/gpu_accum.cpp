@@ -44,6 +44,8 @@
 
 static thread_local double g_exec_time = 0;
 static thread_local double g_join_wait = 0;
+static thread_local double g_redo_time = 0, g_fb_time = 0;
+static thread_local int g_redo_n = 0, g_fb_n = 0, g_gap_n = 0;
 
 struct gpu_align_accum_s {
 	void* km;
@@ -324,6 +326,8 @@ void mm_gpu_accum_flush(gpu_align_accum_t* accum, mm_stage_timer_t* t_align, con
 	const double flush_t0 = realtime();
 	g_exec_time = 0;
 	g_join_wait = 0;
+	g_redo_time = g_fb_time = 0;
+	g_redo_n = g_fb_n = g_gap_n = 0;
 	void* km = accum->km;
 	const mm_mapopt_t* opt = accum->opt;
 	const mm_idx_t* mi = accum->mi;
@@ -604,7 +608,7 @@ void mm_gpu_accum_flush(gpu_align_accum_t* accum, mm_stage_timer_t* t_align, con
 
 	if (t_align) mm_stage_timer_record(t_align, realtime() - t1);
 	if (getenv("MM_GPU_FLUSH_STATS"))
-		mm_log_debug("[PHASE] flush_total={:.2f}s execute={:.2f}s host={:.2f}s join_wait={:.2f}s n_ctxs={}", realtime() - flush_t0, g_exec_time, realtime() - flush_t0 - g_exec_time, g_join_wait, n_ctxs);
+		mm_log_debug("[PHASE] flush_total={:.2f}s execute={:.2f}s host={:.2f}s join_wait={:.2f}s n_ctxs={} gap_tasks={} cpu_fallback={} ({:.2f}s) zdrop_redo={} ({:.2f}s)", realtime() - flush_t0, g_exec_time, realtime() - flush_t0 - g_exec_time, g_join_wait, n_ctxs, g_gap_n, g_fb_n, g_fb_time, g_redo_n, g_redo_time);
 }
 
 void mm_gpu_accum_destroy(gpu_align_accum_t* accum)
@@ -1330,6 +1334,7 @@ void mm_process_gap_fill_results(void* km, const mm_mapopt_t* opt, const mm_idx_
 		align_task_t* t = &batch->tasks[st->gap_task_start + g];
 		ksw_extz_t* ez = &t->ez;
 		int zdrop_code;
+		++g_gap_n;
 
 		re1 = t->re;
 		qe1 = t->qe;
@@ -1354,8 +1359,8 @@ void mm_process_gap_fill_results(void* km, const mm_mapopt_t* opt, const mm_idx_
 
 		/* If GPU kernel failed, redo with CPU SSE */
 		if (ez->n_cigar == 0 && (ez->zdropped || ez->score == (int32_t)0x80000000)) {
-			// int qlen_gap = t->qe - t->qs;
-			// int tlen_gap = t->re - t->rs;
+			const double fb_t0 = realtime();
+			++g_fb_n;
 			if (ez->cigar) {
 				free(ez->cigar);
 				ez->cigar = NULL;
@@ -1376,11 +1381,14 @@ void mm_process_gap_fill_results(void* km, const mm_mapopt_t* opt, const mm_idx_
 					ksw_extd2_sse(NULL, qlen_gap, qseq, tlen_gap, t->tseq, 5, st->mat,
 					    opt->q, opt->e, opt->q2, opt->e2, st->bw_long, opt->zdrop, -1, st->extra_flag | KSW_EZ_APPROX_MAX, ez);
 			}
+			g_fb_time += realtime() - fb_t0;
 		}
 
 		zdrop_code = mm_test_zdrop(km, opt, qseq, t->tseq, ez->n_cigar, ez->cigar, st->mat);
 
 		if (zdrop_code != 0) {
+			const double redo_t0 = realtime();
+			++g_redo_n;
 			uint32_t* orig_cigar = ez->cigar;
 			int orig_n_cigar = ez->n_cigar;
 			int orig_m_cigar = ez->m_cigar;
@@ -1425,6 +1433,7 @@ void mm_process_gap_fill_results(void* km, const mm_mapopt_t* opt, const mm_idx_
 			} else {
 				if (orig_cigar) free(orig_cigar);
 			}
+			g_redo_time += realtime() - redo_t0;
 		}
 
 		if (ez->n_cigar > 0)
