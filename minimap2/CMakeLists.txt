@@ -30,6 +30,8 @@
 # Use spdlog from submodule - MUST be built before component libraries
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(SPDLOG_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+# Third-party libs (e.g. CUDA JIT) call fflush on stdout; unlocked fwrite races with it.
+set(SPDLOG_FWRITE_UNLOCKED OFF CACHE BOOL "" FORCE)
 add_subdirectory(${CMAKE_SOURCE_DIR}/external/spdlog ${CMAKE_BINARY_DIR}/external/spdlog)
 
 # ============================================================================
