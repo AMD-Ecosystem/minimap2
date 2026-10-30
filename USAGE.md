@@ -417,6 +417,15 @@ minimap2 -t 1 --max-chain-skip=infinity ref.fa reads.fq > cpu_out.paf
 diff cpu_out.paf gpu_out.paf
 ```
 
+To match the default CPU configuration instead, use `--gpu-chain-exact`. It keeps
+the preset `--max-chain-skip` and is slower than `--gpu-chain`:
+
+```bash
+minimap2 -t 1 --gpu-chain-exact ref.fa reads.fq > gpu_exact.paf
+minimap2 -t 1 ref.fa reads.fq > cpu_default.paf
+diff cpu_default.paf gpu_exact.paf
+```
+
 **Note:** When enabling `--gpu-chain`, `--gpu-align`, or both, output may differ slightly from CPU-only results. See [GPU Known Limitations](#gpu-limitations) for details.
 
 ### <a name="gpu-monitor"></a>Checking GPU Usage
@@ -446,6 +455,8 @@ watch -n 1 rocm-smi
 - RMQ mode in chaining runs on the CPU.
 - Spliced mRNA alignment runs on the CPU.
 - GPU chaining supports early stopping via `--max-chain-skip`. The default `--gpu-chain` uses `--max-chain-skip=infinity` (a dedicated forward-push kernel that evaluates every predecessor candidate), which is the fastest GPU chaining mode. Any **finite** `--max-chain-skip` (e.g. `--max-chain-skip=25`) routes through a backward-scan kernel that replicates the CPU algorithm exactly.
+`--gpu-chain-exact` selects that exact mode without having to know the preset's
+`--max-chain-skip` value.
 - **GPU chaining output parity.** A finite `--max-chain-skip` is **bit-exact** with the CPU (byte-identical PAF verified on full map-ont/map-hifi/map-pb). The default `--max-chain-skip=infinity` (push kernel) is bit-exact on the vast majority of reads but **not guaranteed bit-exact**: on a tiny fraction of high-anchor repeat reads (~0.012% on map-ont; none observed on map-hifi/map-pb) it may produce a slightly different chain composition (`cm:i` off by 1–2; same mapping locus, identical `dv:f`) when the `--max-chain-iter` window cap binds and an equal-score predecessor tie is broken differently at the window boundary. This is deterministic and does not affect alignment quality. **Use a finite `--max-chain-skip` when byte-identical output to the CPU is required.**
 - **GPU alignment output parity.** With `--gpu-align`, a small discrepancy (<1%) may be observed in CIGAR strings versus CPU (e.g. on the PacBio dataset), because the tie-breaking logic in the CPU and GPU alignment kernels is not identical. This does not affect mapping correctness — multiple CIGAR strings can validly represent the same alignment.
 - **Limited Testing:** This version has not undergone rigorous validation across diverse datasets and use cases.
@@ -508,6 +519,7 @@ watch -n 1 rocm-smi
 | Option | Description | Default |
 |--------|-------------|---------|
 | `--gpu-chain` | GPU chaining | CPU |
+| `--gpu-chain-exact` | GPU chaining with output identical to the CPU (keeps the preset `--max-chain-skip`; implies `--gpu-chain`) | CPU |
 | `--gpu-align` | GPU alignment | CPU |
 | `--gpu-cfg FILE` | GPU config file (optional; overrides auto-derived defaults) | Auto-derived |
 | `--gpu-flush-threshold INT` | Accumulated tasks before GPU flush; 0 = auto-detect | 512 (auto) |
