@@ -836,20 +836,11 @@ static void plmem_derive_batch_from_config(const gpu_chain_ctx_t* ctx,
 {
 	*min_n_ = config->min_n;
 
-	if (config->max_total_n > 0 && config->max_read > 0) {
-		*max_total_n_ = config->max_total_n / n_workers;
-		*max_read_ = config->max_read / n_workers;
-		*long_seg_buffer_size_ = config->long_seg_buffer_size / n_workers;
-		return;
-	}
-
-	// --- Primary: GPU compute capacity ---
 	const hipDeviceProp_t& ref_prop = ctx->device_list[0]->prop;
-	size_t compute_optimal = plmem_compute_optimal_anchors(
-	    ref_prop.multiProcessorCount,
-	    ctx->range_config.anchor_per_block);
 
-	// --- Memory caps (upper bounds — should rarely limit) ---
+	// --- Memory caps (upper bounds), computed unconditionally so an
+	// explicit config is clamped to what this host can actually hold,
+	// not just the auto-derived compute_optimal path below. ---
 	float dev_cost = plmem_dev_cost_per_anchor(ctx);
 	float host_cost = plmem_host_cost_per_anchor(ctx);
 
@@ -863,10 +854,51 @@ static void plmem_derive_batch_from_config(const gpu_chain_ctx_t* ctx,
 	size_t phys_ram = (pages > 0 && page_size > 0)
 	    ? (size_t)pages * (size_t)page_size
 	    : (size_t)64 * OneG;
-	size_t host_cap = phys_ram / 2 / n_workers;
+	// 1/8 rather than 1/2: measured on a 62 GB host that this cost model
+	// does not account for (map-ont, repeat-heavy reads, -t 32), the CPU
+	// seed/chain threads alone already hold ~30 GB independently of any
+	// GPU chain buffer, and the buffers here grow superlinearly as they
+	// approach their configured ceiling (reallocation spikes), so a
+	// straight per-anchor-cost budget against half of phys_ram is not
+	// enough headroom in practice.
+	size_t host_cap = phys_ram / 8 / n_workers;
 
 	size_t max_n_dev = (size_t)(dev_budget / dev_cost);
 	size_t max_n_host = (size_t)(host_cap / host_cost);
+
+	if (config->max_total_n > 0 && config->max_read > 0) {
+		size_t configured_n = config->max_total_n / n_workers;
+		size_t clamped_n = configured_n;
+		if (clamped_n > max_n_dev) clamped_n = max_n_dev;
+		if (clamped_n > max_n_host) clamped_n = max_n_host;
+
+		if (clamped_n < configured_n) {
+			size_t avg_n = config->avg_read_n > 0 ? config->avg_read_n : 5000;
+			*max_total_n_ = clamped_n;
+			*max_read_ = (int)(clamped_n / avg_n);
+			if (*max_read_ < 1) *max_read_ = 1;
+			*long_seg_buffer_size_ = clamped_n / 5;
+			mm_log_warn("[gpu] configured max_total_n/max_read ({} anchors, {} "
+				    "reads per worker) exceeds this host's device/RAM budget "
+				    "(dev_cap={:.1f}M, host_cap={:.1f}M anchors); clamped to "
+				    "{} anchors, {} reads per worker to avoid an out-of-memory "
+				    "kill. Lower max_total_n/max_read in the GPU config to "
+				    "silence this.",
+			    configured_n, config->max_read / n_workers,
+			    (double)max_n_dev / 1e6, (double)max_n_host / 1e6,
+			    *max_total_n_, *max_read_);
+		} else {
+			*max_total_n_ = configured_n;
+			*max_read_ = config->max_read / n_workers;
+			*long_seg_buffer_size_ = config->long_seg_buffer_size / n_workers;
+		}
+		return;
+	}
+
+	// --- Primary: GPU compute capacity ---
+	size_t compute_optimal = plmem_compute_optimal_anchors(
+	    ref_prop.multiProcessorCount,
+	    ctx->range_config.anchor_per_block);
 
 	size_t max_total_n = compute_optimal;
 	if (max_total_n > max_n_dev) max_total_n = max_n_dev;

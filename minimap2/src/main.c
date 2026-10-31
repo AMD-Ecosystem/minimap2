@@ -281,6 +281,7 @@ int main(int argc, char* argv[])
 	int i, c, n_threads = 3, n_parts, old_best_n = -1;
 	float spsc_scale = 0.7f;
 	int max_chain_skip_user_set = 0;
+	int cap_kalloc_user_set = 0, cap_kalloc_largest_user_set = 0;
 	int gpu_device_selection_set = 0;
 	char *fnw = 0, *rg = 0, *fn_bed_junc = 0, *fn_bed_jump = 0, *fn_bed_pass1 = 0, *fn_spsc = 0, *s, *alt_list = 0;
 	char* debug_log_file = 0;
@@ -483,9 +484,9 @@ int main(int argc, char* argv[])
 		else if (c == 348)
 			opt.flag |= MM_F_QSTRAND | MM_F_NO_INV; // --qstrand
 		else if (c == 349)
-			opt.cap_kalloc = mm_parse_num(o.arg); // --cap-kalloc
+			opt.cap_kalloc = mm_parse_num(o.arg), cap_kalloc_user_set = 1; // --cap-kalloc
 		else if (c == 365)
-			opt.cap_kalloc_largest = mm_parse_num(o.arg); // --cap-kalloc-largest
+			opt.cap_kalloc_largest = mm_parse_num(o.arg), cap_kalloc_largest_user_set = 1; // --cap-kalloc-largest
 		else if (c == 350)
 			opt.q_occ_frac = atof(o.arg); // --q-occ-frac
 		else if (c == 352)
@@ -684,6 +685,18 @@ int main(int argc, char* argv[])
 		}
 		opt.gpu_device_ids[0] = 0;
 		opt.gpu_num_devices = 1;
+	}
+	if (opt.flag & (MM_F_GPU_CHAIN | MM_F_GPU_ALIGN)) {
+		// GPU modes share host RAM with the CPU seed/chain threads' own
+		// per-thread kalloc arenas (which otherwise keep the largest read's
+		// peak allocation for the rest of the run). Tightening the reset
+		// caps measurably cuts host RSS on repeat-heavy data (no output or
+		// wall-time change observed) and leaves headroom for the GPU-side
+		// buffers. Only applied when the user has not set these explicitly.
+		if (!cap_kalloc_user_set && opt.cap_kalloc > 100000000)
+			opt.cap_kalloc = 100000000;
+		if (!cap_kalloc_largest_user_set && opt.cap_kalloc_largest > 33554432)
+			opt.cap_kalloc_largest = 33554432;
 	}
 #endif
 	if (!fnw && !(opt.flag & MM_F_CIGAR))
