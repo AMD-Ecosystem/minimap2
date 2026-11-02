@@ -204,7 +204,8 @@ bool plmem_malloc_device_mem(const gpu_chain_ctx_t* ctx, hipMemPool_t mempool, d
 	    sz_tnl + sz_fl + sz_pl + sz_lsid;
 
 	char* base;
-	if (mempool && stream) {
+	bool pool_allocated = (mempool && stream);
+	if (pool_allocated) {
 		if (!HIP_OK(cudaMallocFromPoolAsync((void**)&base, total, mempool, stream)))
 			return false;
 	} else {
@@ -212,6 +213,7 @@ bool plmem_malloc_device_mem(const gpu_chain_ctx_t* ctx, hipMemPool_t mempool, d
 			return false;
 	}
 	dev_mem->dev_base = base;
+	dev_mem->dev_base_pool_allocated = pool_allocated;
 
 	size_t off = 0;
 	dev_mem->d_ax = (int32_t*)(base + off);
@@ -286,7 +288,7 @@ void plmem_free_device_mem(deviceMemPtr* dev_mem, cudaStream_t stream)
 {
 	if (dev_mem->dev_base) {
 		hipError_t err;
-		if (stream) {
+		if (dev_mem->dev_base_pool_allocated && stream) {
 			err = cudaFreeAsync(dev_mem->dev_base, stream);
 			if (err != hipSuccess)
 				mm_log_error("[gpu-chain] cudaFreeAsync({:p}, {:p}) failed: {} ({})",
@@ -477,7 +479,6 @@ bool plmem_async_d2h_long_memcpy(gpu_worker_t* worker)
 	return true;
 }
 
-#ifdef USEHIP
 /* Lightweight kernel that writes identity map values for long segments.
  * Only threads with index < *long_seg_count write (the long kernel reads
  * at most that many entries from d_map). */
@@ -509,11 +510,9 @@ __global__ void soa_extract_kernel(const uint64_t* __restrict__ raw,
 	sid[i] = (int8_t)((y >> 48) & 0xff);
 	qspan[i] = (uint8_t)((y >> 32) & 0xff);
 }
-#endif
 
 bool plmem_async_sort_long_segs(gpu_worker_t* worker, unsigned int max_long_segs)
 {
-#ifdef USEHIP
 	if (max_long_segs == 0) return true;
 
 	deviceMemPtr* dev_mem = &worker->dev_mem;
@@ -526,16 +525,11 @@ bool plmem_async_sort_long_segs(gpu_worker_t* worker, unsigned int max_long_segs
 	long_seg_identity_map_kernel<<<blocks, 256, 0, stream>>>(
 	    dev_mem->d_map, dev_mem->d_long_seg_count, max_long_segs);
 	if (!HIP_OK(hipGetLastError())) return false;
-#else
-	(void)worker;
-	(void)max_long_segs;
-#endif
 	return true;
 }
 
 bool plmem_async_soa_extract(gpu_worker_t* worker, size_t uid)
 {
-#ifdef USEHIP
 	hostMemPtr* host_mem = &worker->host_mems[uid];
 	deviceMemPtr* dev_mem = &worker->dev_mem;
 	size_t total_n = host_mem->total_n;
@@ -551,10 +545,6 @@ bool plmem_async_soa_extract(gpu_worker_t* worker, size_t uid)
 	if (!HIP_OK(cudaMemsetAsync(dev_mem->d_f, 0, fp_clear, worker->cudastream)))
 		return false;
 	if (!HIP_OK(hipGetLastError())) return false;
-#else
-	(void)worker;
-	(void)uid;
-#endif
 	return true;
 }
 
@@ -846,20 +836,11 @@ static void plmem_derive_batch_from_config(const gpu_chain_ctx_t* ctx,
 {
 	*min_n_ = config->min_n;
 
-	if (config->max_total_n > 0 && config->max_read > 0) {
-		*max_total_n_ = config->max_total_n / n_workers;
-		*max_read_ = config->max_read / n_workers;
-		*long_seg_buffer_size_ = config->long_seg_buffer_size / n_workers;
-		return;
-	}
-
-	// --- Primary: GPU compute capacity ---
 	const hipDeviceProp_t& ref_prop = ctx->device_list[0]->prop;
-	size_t compute_optimal = plmem_compute_optimal_anchors(
-	    ref_prop.multiProcessorCount,
-	    ctx->range_config.anchor_per_block);
 
-	// --- Memory caps (upper bounds — should rarely limit) ---
+	// --- Memory caps (upper bounds), computed unconditionally so an
+	// explicit config is clamped to what this host can actually hold,
+	// not just the auto-derived compute_optimal path below. ---
 	float dev_cost = plmem_dev_cost_per_anchor(ctx);
 	float host_cost = plmem_host_cost_per_anchor(ctx);
 
@@ -873,10 +854,51 @@ static void plmem_derive_batch_from_config(const gpu_chain_ctx_t* ctx,
 	size_t phys_ram = (pages > 0 && page_size > 0)
 	    ? (size_t)pages * (size_t)page_size
 	    : (size_t)64 * OneG;
-	size_t host_cap = phys_ram / 2 / n_workers;
+	// 1/8 rather than 1/2: measured on a 62 GB host that this cost model
+	// does not account for (map-ont, repeat-heavy reads, -t 32), the CPU
+	// seed/chain threads alone already hold ~30 GB independently of any
+	// GPU chain buffer, and the buffers here grow superlinearly as they
+	// approach their configured ceiling (reallocation spikes), so a
+	// straight per-anchor-cost budget against half of phys_ram is not
+	// enough headroom in practice.
+	size_t host_cap = phys_ram / 8 / n_workers;
 
 	size_t max_n_dev = (size_t)(dev_budget / dev_cost);
 	size_t max_n_host = (size_t)(host_cap / host_cost);
+
+	if (config->max_total_n > 0 && config->max_read > 0) {
+		size_t configured_n = config->max_total_n / n_workers;
+		size_t clamped_n = configured_n;
+		if (clamped_n > max_n_dev) clamped_n = max_n_dev;
+		if (clamped_n > max_n_host) clamped_n = max_n_host;
+
+		if (clamped_n < configured_n) {
+			size_t avg_n = config->avg_read_n > 0 ? config->avg_read_n : 5000;
+			*max_total_n_ = clamped_n;
+			*max_read_ = (int)(clamped_n / avg_n);
+			if (*max_read_ < 1) *max_read_ = 1;
+			*long_seg_buffer_size_ = clamped_n / 5;
+			mm_log_warn("[gpu] configured max_total_n/max_read ({} anchors, {} "
+				    "reads per worker) exceeds this host's device/RAM budget "
+				    "(dev_cap={:.1f}M, host_cap={:.1f}M anchors); clamped to "
+				    "{} anchors, {} reads per worker to avoid an out-of-memory "
+				    "kill. Lower max_total_n/max_read in the GPU config to "
+				    "silence this.",
+			    configured_n, config->max_read / n_workers,
+			    (double)max_n_dev / 1e6, (double)max_n_host / 1e6,
+			    *max_total_n_, *max_read_);
+		} else {
+			*max_total_n_ = configured_n;
+			*max_read_ = config->max_read / n_workers;
+			*long_seg_buffer_size_ = config->long_seg_buffer_size / n_workers;
+		}
+		return;
+	}
+
+	// --- Primary: GPU compute capacity ---
+	size_t compute_optimal = plmem_compute_optimal_anchors(
+	    ref_prop.multiProcessorCount,
+	    ctx->range_config.anchor_per_block);
 
 	size_t max_total_n = compute_optimal;
 	if (max_total_n > max_n_dev) max_total_n = max_n_dev;
@@ -1003,6 +1025,13 @@ bool plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 		int n_xcc = 0;
 		if (hipDeviceGetAttribute(&n_xcc, hipDeviceAttributeNumberOfXccs, 0) != hipSuccess || n_xcc < 1)
 			n_xcc = 4; // fallback -> worker_cap 8 (legacy behavior)
+		// hipDeviceAttributeNumberOfXccs has no CUDA equivalent; the compat
+		// header maps it to an invalid enum so the query above fails and
+		// falls back. On CUDA that also leaves a sticky "invalid argument"
+		// error on this host thread (the call's own return value is still
+		// correct and already handled above) - clear it so it isn't later
+		// misattributed to an unrelated call via hipGetLastError().
+		(void)hipGetLastError();
 		int worker_cap = 2 * n_xcc;
 		if (worker_cap < 8) worker_cap = 8;
 		if (max_auto_workers > 0 && worker_cap > max_auto_workers)

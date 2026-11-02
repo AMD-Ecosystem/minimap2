@@ -20,78 +20,14 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+// Kept as a thin alias of gpu_hip_compat.h (the canonical HIP/CUDA
+// compatibility layer, shared with align) so existing #include "hipify.cuh"
+// sites in this directory don't need to change.
+
 #ifndef __HIPIFY_CUH__
 #define __HIPIFY_CUH__
 
-#include "mm_log.h"
-
-#ifdef USEHIP
-#include "hip/hip_runtime.h"
-#define cudaDeviceProp hipDeviceProp_t
-#define cudaGetDeviceProperties hipGetDeviceProperties
-#define cudaGetDevice hipGetDevice
-#define cudaMalloc hipMalloc
-#define cudaMallocAsync hipMallocAsync
-#define cudaMemcpy hipMemcpy
-#define cudaMemcpyAsync hipMemcpyAsync
-#define cudaMemcpyToSymbolAsync hipMemcpyToSymbolAsync
-#define cudaMemcpyHostToDevice hipMemcpyHostToDevice
-#define cudaMemcpyDeviceToHost hipMemcpyDeviceToHost
-#define cudaDeviceSynchronize hipDeviceSynchronize
-#define cudaFree hipFree
-#define cudaFreeAsync hipFreeAsync
-#define cudaMemcpyToSymbol hipMemcpyToSymbol
-#define cudaMemset hipMemset
-#define cudaMemsetAsync hipMemsetAsync
-#define cudaStream_t hipStream_t
-#define cudaStreamCreate hipStreamCreate
-#define cudaStreamSynchronize hipStreamSynchronize
-#define cudaStreamDestroy hipStreamDestroy
-#define cudaMallocHost hipHostMalloc
-#define cudaFreeHost hipHostFree
-#define cudaStreamWaitEvent hipStreamWaitEvent
-#define cudaMemGetInfo hipMemGetInfo
-#define hipMemPool_t hipMemPool_t
-#define cudaMemPoolCreate hipMemPoolCreate
-#define cudaMemPoolDestroy hipMemPoolDestroy
-#define cudaMemPoolProps hipMemPoolProps
-#define cudaMallocFromPoolAsync hipMallocFromPoolAsync
-#define cudaMemPoolAttr hipMemPoolAttr
-#define cudaMemPoolSetAttribute hipMemPoolSetAttribute
-#define cudaMemPoolAttrReleaseThreshold hipMemPoolAttrReleaseThreshold
-#define cudaDeviceGetDefaultMemPool hipDeviceGetDefaultMemPool
-#define cudaCheck() \
-	{ \
-		hipError_t err = hipGetLastError(); \
-		if (hipSuccess != err) { \
-			mm_log_error("GPU error: {}", hipGetErrorString(err)); \
-			exit(EXIT_FAILURE); \
-		} \
-	}
-#define cudaWarpSize 64
-#else
-#define cudaCheck() \
-	{ \
-		cudaError_t err = cudaGetLastError(); \
-		if (cudaSuccess != err) { \
-			mm_log_error("GPU error: {}", cudaGetErrorString(err)); \
-			exit(EXIT_FAILURE); \
-		} \
-	}
-#include <cuda.h>
-// CUDA mempool types (CUDA 11.2+)
-#define hipMemPool_t cudaMemPool_t
-#define cudaMemPoolCreate cudaMemPoolCreate
-#define cudaMemPoolDestroy cudaMemPoolDestroy
-#define cudaMemPoolProps cudaMemPoolProps
-#define cudaMallocFromPoolAsync cudaMallocFromPoolAsync
-#define cudaMemPoolAttr cudaMemPoolAttr
-#define cudaMemPoolSetAttribute cudaMemPoolSetAttribute
-#define cudaMemPoolAttrReleaseThreshold cudaMemPoolAttrReleaseThreshold
-#define cudaDeviceGetDefaultMemPool cudaDeviceGetDefaultMemPool
-
-#endif
-
-#include "mm_gpu_error.h" // shared graceful HIP_OK (gpu_hip_ok)
+#include "gpu/gpu_hip_compat.h"
 
 #endif // __HIPIFY_CUH__
+

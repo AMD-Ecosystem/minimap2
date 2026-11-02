@@ -58,10 +58,14 @@ if(GPU STREQUAL "AMD" AND MM_ENABLE_SEED_GPU)
     set(MM2_SEED_GPU_SOURCES
         ${CMAKE_CURRENT_SOURCE_DIR}/src/seed_gpu.hip
     )
-    
+
     # Build GPU object library
     add_library(mm2_seed_gpu OBJECT ${MM2_SEED_GPU_SOURCES})
-    
+
+    # This target is AMD-only; seed_gpu.hip includes the shared HIP/CUDA
+    # compat header, which needs USEHIP defined to select the HIP branch.
+    target_compile_definitions(mm2_seed_gpu PRIVATE USEHIP)
+
     # Inherit includes from dependencies (core)
     target_link_libraries(mm2_seed_gpu PRIVATE mm2_core)
     

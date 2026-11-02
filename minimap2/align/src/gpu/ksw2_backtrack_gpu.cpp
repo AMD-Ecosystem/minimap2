@@ -29,7 +29,7 @@
  * Data is already on GPU from the DP kernel — no extra D2H needed.
  */
 
-#include <hip/hip_runtime.h>
+#include "gpu/gpu_hip_compat.h"
 #include <cstdint>
 #include "ksw2.h"
 

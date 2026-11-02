@@ -25,7 +25,7 @@
  * @brief Implementation of GPU batch alignment interface
  */
 
-#include <hip/hip_runtime.h>
+#include "gpu/gpu_hip_compat.h"
 #include <vector>
 #include <algorithm>
 #include <numeric>
@@ -539,7 +539,15 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 	uint64_t cumulative_qlen = std::accumulate(batch->qlen_rounded_v.begin(), batch->qlen_rounded_v.end(), (uint64_t)0);
 	uint64_t cumulative_tlen = std::accumulate(batch->tlen_rounded_v.begin(), batch->tlen_rounded_v.end(), (uint64_t)0);
 
-	const uint64_t KERNEL_PAD = 1024;
+	// Safety margin for ksw_extd2_gpu_multialign's speculative memcpy_to_shared
+	// prefetch past a task's own data: each of the (blockDim/warp_size) warps
+	// publishes a QUARTER_SEGMENT_SIZE-sized lookahead, so the margin needed
+	// scales with the number of warps per block, which doubles on CUDA's
+	// 32-lane warp vs HIP's 64-lane wavefront for the same MM_GPU_EXTD2_BLOCK.
+	// 128 bytes/warp matches the historical flat 1024 at HIP's 8 warps/block.
+	const int wave = gpu_wave_size();
+	const uint64_t warps_per_block = wave > 0 ? (uint64_t)(MM_GPU_EXTD2_BLOCK / wave) : 8;
+	const uint64_t KERNEL_PAD = 128 * warps_per_block;
 	uint64_t cumulative_qlen_padded = cumulative_qlen + KERNEL_PAD;
 	uint64_t cumulative_tlen_padded = cumulative_tlen + KERNEL_PAD;
 

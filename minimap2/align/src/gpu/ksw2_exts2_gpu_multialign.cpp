@@ -20,14 +20,12 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-#include <hip/hip_runtime.h>
+#include "gpu/gpu_hip_compat.h"
 #include <string.h>
 #include <stdio.h>
 #include <assert.h>
 #include "ksw2.h"
 #include "misc.h"
-
-#include <hip/hip_runtime.h>
 
 #define NUM_THREADS 64
 
@@ -495,15 +493,15 @@ __global__ void ksw_exts2_gpu_multialign(
 
 				const int tid = threadIdx.x + t;
 
+				const int8_t x_val = tid <= en ? x[tid] : 0;
+				const int8_t x2_val = tid <= en ? x2[tid] : 0;
+				const int8_t v_val = tid <= en ? v[tid] : 0;
+
+				int8_t xt1 = __shfl_up(x_val, 1);
+				int8_t vt1 = __shfl_up(v_val, 1);
+				int8_t x2t1 = __shfl_up(x2_val, 1);
+
 				if (tid <= en) {
-
-					const int8_t x_val = x[tid];
-					const int8_t x2_val = x2[tid];
-					const int8_t v_val = v[tid];
-
-					int8_t xt1 = __shfl_up(x_val, 1);
-					int8_t vt1 = __shfl_up(v_val, 1);
-					int8_t x2t1 = __shfl_up(x2_val, 1);
 
 					if (threadIdx.x == 0) {
 						xt1 = x1_local;
@@ -550,15 +548,15 @@ __global__ void ksw_exts2_gpu_multialign(
 
 				const int tid = threadIdx.x + t;
 
+				const int8_t x_val = tid <= en ? x[tid] : 0;
+				const int8_t x2_val = tid <= en ? x2[tid] : 0;
+				const int8_t v_val = tid <= en ? v[tid] : 0;
+
+				int8_t xt1 = __shfl_up(x_val, 1);
+				int8_t vt1 = __shfl_up(v_val, 1);
+				int8_t x2t1 = __shfl_up(x2_val, 1);
+
 				if (tid <= en) {
-
-					const int8_t x_val = x[tid];
-					const int8_t x2_val = x2[tid];
-					const int8_t v_val = v[tid];
-
-					int8_t xt1 = __shfl_up(x_val, 1);
-					int8_t vt1 = __shfl_up(v_val, 1);
-					int8_t x2t1 = __shfl_up(x2_val, 1);
 
 					if (threadIdx.x == 0) {
 						xt1 = x1_local;
@@ -616,15 +614,15 @@ __global__ void ksw_exts2_gpu_multialign(
 
 				const int tid = threadIdx.x + t;
 
+				const int8_t x_val = tid <= en ? x[tid] : 0;
+				const int8_t x2_val = tid <= en ? x2[tid] : 0;
+				const int8_t v_val = tid <= en ? v[tid] : 0;
+
+				int8_t xt1 = __shfl_up(x_val, 1);
+				int8_t vt1 = __shfl_up(v_val, 1);
+				int8_t x2t1 = __shfl_up(x2_val, 1);
+
 				if (tid <= en) {
-
-					const int8_t x_val = x[tid];
-					const int8_t x2_val = x2[tid];
-					const int8_t v_val = v[tid];
-
-					int8_t xt1 = __shfl_up(x_val, 1);
-					int8_t vt1 = __shfl_up(v_val, 1);
-					int8_t x2t1 = __shfl_up(x2_val, 1);
 
 					if (threadIdx.x == 0) {
 						xt1 = x1_local;

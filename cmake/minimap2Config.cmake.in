@@ -17,6 +17,9 @@ include(CMakeFindDependencyMacro)
 # Find required dependencies
 find_dependency(ZLIB REQUIRED)
 find_dependency(Threads REQUIRED)
+if("@GPU@" STREQUAL "NVIDIA")
+    find_dependency(CUDAToolkit REQUIRED)
+endif()
 
 # Include the targets file
 include("${CMAKE_CURRENT_LIST_DIR}/minimap2Targets.cmake")

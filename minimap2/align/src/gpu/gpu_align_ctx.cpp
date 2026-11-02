@@ -32,7 +32,7 @@
  * have been removed.
  */
 
-#include <hip/hip_runtime.h>
+#include "gpu/gpu_hip_compat.h"
 
 #include <new>
 #include <vector>

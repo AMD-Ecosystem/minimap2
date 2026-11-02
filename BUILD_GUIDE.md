@@ -48,13 +48,22 @@ cmake --build .
 
 | Option | Values | Default | Description |
 |--------|--------|---------|-------------|
-| `GPU` | AMD, NONE | AMD | GPU backend (AMD for GPU, NONE for CPU-only) |
-| `GPUARCH` | gfx942, gfx90a, etc. | auto-detected | GPU architecture (AMD only) |
+| `GPU` | AMD, NVIDIA, NONE | AMD | GPU backend (AMD or NVIDIA for GPU, NONE for CPU-only) |
+| `GPUARCH` | gfx942, gfx90a, etc. (AMD); SM number e.g. `90` (NVIDIA) | auto-detected (AMD); `90` (NVIDIA) | GPU architecture |
 
-Example:
+Example (AMD):
 ```bash
 cmake -DGPU=AMD -DGPUARCH=gfx942 ..
 ```
+
+#### NVIDIA/CUDA build
+
+```bash
+cmake --preset nvidia-default
+cmake --build --preset nvidia-default -j$(nproc)
+```
+
+`GPUARCH` takes a bare SM version number (e.g. `90` for H100, `80` for A100), not a `gfx`-style string; the preset defaults to `90`. If CUDA isn't installed at `/usr/local/cuda`, pass `-DCUDA_PATH=<path>` alongside `--preset nvidia-default` at configure time. Verified on an H100 (SM90) with CUDA 13.1, driver 590.48.01, CMake 3.28.3.
 
 ### Profiling Options
 

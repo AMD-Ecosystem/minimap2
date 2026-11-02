@@ -80,6 +80,9 @@ typedef struct {
 
 typedef struct {
 	void* dev_base; // consolidated device allocation (NULL if legacy per-field / mempool)
+	bool dev_base_pool_allocated; // true if dev_base came from cudaMallocFromPoolAsync
+	// (vs. plain cudaMalloc); must be freed with the matching API - CUDA
+	// rejects cudaFreeAsync on a plain cudaMalloc'd pointer (HIP tolerates it).
 	int size;
 	int griddim;
 	size_t total_n;

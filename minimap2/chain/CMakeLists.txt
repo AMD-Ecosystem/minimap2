@@ -54,10 +54,13 @@ set_target_properties(mm2_chain PROPERTIES
 )
 
 # ============================================================================
-# GPU Chaining Support (AMD HIP)
+# GPU Chaining Support (AMD HIP / NVIDIA CUDA)
 # ============================================================================
-if(GPU STREQUAL "AMD")
+if(GPU STREQUAL "AMD" OR GPU STREQUAL "NVIDIA")
     target_compile_definitions(mm2_chain PRIVATE MM_ENABLE_HIP)
+    if(GPU STREQUAL "AMD")
+        target_compile_definitions(mm2_chain PRIVATE USEHIP)
+    endif()
 
     # Collect GPU source files
     file(GLOB MM2_CHAIN_GPU_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/*.cu")
@@ -70,14 +73,16 @@ if(GPU STREQUAL "AMD")
         message(STATUS "Chain GPU debug support enabled (including debug.c)")
     endif()
     
-    # Build GPU object library using modern CMake HIP support
+    # Build GPU object library using modern CMake HIP/CUDA support
     add_library(mm2_chain_gpu_objects OBJECT ${MM2_CHAIN_GPU_SOURCES})
     
-    # Use native HIP language (CMake 3.21+) or CXX with hipcc flags
-    if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.21")
-        set_source_files_properties(${MM2_CHAIN_GPU_SOURCES} PROPERTIES LANGUAGE HIP)
+    # Native CUDA language support predates CMake 3.21 (since 3.8), so NVIDIA
+    # always takes this path; only HIP needs the 3.21+ check and falls back to
+    # CXX with hipcc flags on older CMake.
+    if(GPU STREQUAL "NVIDIA" OR CMAKE_VERSION VERSION_GREATER_EQUAL "3.21")
+        set_source_files_properties(${MM2_CHAIN_GPU_SOURCES} PROPERTIES LANGUAGE ${GPU_LANG})
         set_target_properties(mm2_chain_gpu_objects PROPERTIES
-            HIP_ARCHITECTURES "${GPUARCH}"
+            ${GPU_ARCH_PROPERTY} "${GPUARCH}"
         )
     else()
         set_target_properties(mm2_chain_gpu_objects PROPERTIES
@@ -94,13 +99,13 @@ if(GPU STREQUAL "AMD")
             ${CMAKE_CURRENT_SOURCE_DIR}/include
             ${CMAKE_CURRENT_SOURCE_DIR}/include/gpu
             ${CMAKE_SOURCE_DIR}/minimap2/include  # Common headers (not PUBLIC anywhere)
-            ${ROCM_PATH}/include                   # HIP runtime headers
+            ${GPU_INCLUDE_DIR}                     # GPU runtime headers
     )
     
-    target_compile_definitions(mm2_chain_gpu_objects PRIVATE
-        MM_ENABLE_HIP
-        USEHIP
-    )
+    target_compile_definitions(mm2_chain_gpu_objects PRIVATE MM_ENABLE_HIP)
+    if(GPU STREQUAL "AMD")
+        target_compile_definitions(mm2_chain_gpu_objects PRIVATE USEHIP)
+    endif()
     # Note: HAVE_KALLOC and DEBUG_* definitions are inherited from root CMakeLists.txt
     
     set_target_properties(mm2_chain_gpu_objects PROPERTIES
@@ -110,14 +115,14 @@ if(GPU STREQUAL "AMD")
     # Add GPU objects to main chain library
     target_sources(mm2_chain PRIVATE $<TARGET_OBJECTS:mm2_chain_gpu_objects>)
     
-    # Set HIP_ARCHITECTURES on main target (required when linking HIP runtime)
-    set_target_properties(mm2_chain PROPERTIES HIP_ARCHITECTURES "${GPUARCH}")
+    # Set GPU architectures on main target (required when linking the GPU runtime)
+    set_target_properties(mm2_chain PROPERTIES ${GPU_ARCH_PROPERTY} "${GPUARCH}")
     
     # Link GPU runtime libraries
     target_link_libraries(mm2_chain PUBLIC ${GPU_LIBS})
 endif()
 
 # chain_ctx.cpp builds on all targets (CPU stub path when MM_ENABLE_HIP absent)
-if(NOT GPU STREQUAL "AMD")
+if(NOT (GPU STREQUAL "AMD" OR GPU STREQUAL "NVIDIA"))
     target_sources(mm2_chain PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/chain_ctx.cpp)
 endif()

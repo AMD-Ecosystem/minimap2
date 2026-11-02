@@ -199,13 +199,16 @@ set_target_properties(mm2_align PROPERTIES
 )
 
 # ============================================================================
-# GPU Alignment Support (AMD HIP)
+# GPU Alignment Support (AMD HIP / NVIDIA CUDA)
 # ============================================================================
-if(GPU STREQUAL "AMD")
-    # Collect GPU source files (.cpp files compiled as HIP)
+if(GPU STREQUAL "AMD" OR GPU STREQUAL "NVIDIA")
+    # Collect GPU source files (.cpp files compiled as HIP/CUDA)
     file(GLOB MM2_ALIGN_GPU_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/*.cpp")
-    # align_ctx.cpp includes gpu_device_descriptor.h; compile this TU with HIP too.
-    set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/align_ctx.cpp PROPERTIES LANGUAGE HIP)
+    # align_ctx.cpp includes gpu_device_descriptor.h; compile this TU with the GPU language too.
+    set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/align_ctx.cpp PROPERTIES LANGUAGE ${GPU_LANG})
+    if(GPU STREQUAL "AMD")
+        set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/align_ctx.cpp PROPERTIES COMPILE_DEFINITIONS USEHIP)
+    endif()
 
     # The extd2 dual-affine, extz2 affine and exts2 spliced multialign kernels are
     # live. The single/bare exts2 and extz2 variants remain prototypes; suppress
@@ -217,14 +220,16 @@ if(GPU STREQUAL "AMD")
         ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/ksw2_extz2_gpu_single.cpp
         PROPERTIES COMPILE_OPTIONS "-w")
 
-    # Build GPU object library using modern CMake HIP support
+    # Build GPU object library using modern CMake HIP/CUDA support
     add_library(mm2_align_gpu_objects OBJECT ${MM2_ALIGN_GPU_SOURCES})
     
-    # Use native HIP language (CMake 3.21+) or CXX with hipcc flags
-    if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.21")
-        set_source_files_properties(${MM2_ALIGN_GPU_SOURCES} PROPERTIES LANGUAGE HIP)
+    # Native CUDA language support predates CMake 3.21 (since 3.8), so NVIDIA
+    # always takes this path; only HIP needs the 3.21+ check and falls back to
+    # CXX with hipcc flags on older CMake.
+    if(GPU STREQUAL "NVIDIA" OR CMAKE_VERSION VERSION_GREATER_EQUAL "3.21")
+        set_source_files_properties(${MM2_ALIGN_GPU_SOURCES} PROPERTIES LANGUAGE ${GPU_LANG})
         set_target_properties(mm2_align_gpu_objects PROPERTIES
-            HIP_ARCHITECTURES "${GPUARCH}"
+            ${GPU_ARCH_PROPERTY} "${GPUARCH}"
         )
     else()
         set_target_properties(mm2_align_gpu_objects PROPERTIES
@@ -241,14 +246,16 @@ if(GPU STREQUAL "AMD")
             ${CMAKE_CURRENT_SOURCE_DIR}/include
             ${CMAKE_CURRENT_SOURCE_DIR}/include/gpu
             ${CMAKE_SOURCE_DIR}/minimap2/include  # Common headers (not PUBLIC anywhere)
-            ${ROCM_PATH}/include                   # HIP runtime headers
+            ${GPU_INCLUDE_DIR}                     # GPU runtime headers
     )
     
     target_compile_definitions(mm2_align_gpu_objects PRIVATE
         MM_ENABLE_HIP
-        USEHIP
         HAVE_GPU_ALIGNMENT
     )
+    if(GPU STREQUAL "AMD")
+        target_compile_definitions(mm2_align_gpu_objects PRIVATE USEHIP)
+    endif()
     # Note: HAVE_KALLOC and DEBUG_* definitions are inherited from root CMakeLists.txt
     
     set_target_properties(mm2_align_gpu_objects PROPERTIES
@@ -262,8 +269,8 @@ if(GPU STREQUAL "AMD")
     # Runtime flag MM_F_GPU_ALIGN controls whether to use it
     target_compile_definitions(mm2_align PUBLIC HAVE_GPU_ALIGNMENT)
     
-    # Set HIP_ARCHITECTURES on main target (required when linking HIP runtime)
-    set_target_properties(mm2_align PROPERTIES HIP_ARCHITECTURES "${GPUARCH}")
+    # Set GPU architectures on main target (required when linking the GPU runtime)
+    set_target_properties(mm2_align PROPERTIES ${GPU_ARCH_PROPERTY} "${GPUARCH}")
     
     # Link GPU runtime libraries (conditional - only when GPU is enabled)
     target_link_libraries(mm2_align PUBLIC ${GPU_LIBS})

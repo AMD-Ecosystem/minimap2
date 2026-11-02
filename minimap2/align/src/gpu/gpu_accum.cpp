@@ -25,7 +25,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <atomic>
-#include <hip/hip_runtime.h>
+#include "gpu/gpu_hip_compat.h"
 #include "gpu/align_batch_priv.h"
 #include "align_internal.h"
 #include "misc.h"
