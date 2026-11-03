@@ -513,6 +513,8 @@ typedef struct mm_logger_s {
 
 mm_logger_t* mm_logger_create(int async_mode, const char* debug_file);
 void mm_logger_destroy(mm_logger_t* logger);
+/* Drain and join the async logging thread; call once before process exit, after the last logger is destroyed. */
+void mm_logger_shutdown_all(void);
 
 
 /* Mapping context — bundles per-run state so callers manage a single handle.

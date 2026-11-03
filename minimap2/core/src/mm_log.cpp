@@ -313,6 +313,11 @@ extern "C" void mm_logger_destroy(mm_logger_t* logger)
 	delete dl;
 }
 
+extern "C" void mm_logger_shutdown_all(void)
+{
+	spdlog::shutdown();
+}
+
 extern "C" mm_logger_t* mm_get_default_logger(void)
 {
 	return static_cast<mm_logger_t*>(mm_get_or_create_default_logger());

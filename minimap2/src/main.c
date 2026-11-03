@@ -994,7 +994,10 @@ int main(int argc, char* argv[])
 	mm_dump_cleanup(mapctx->core_ctx);
 	mm_mapctx_destroy(mapctx);
 	s_signal_logger = NULL;
+	mm_set_tl_logger(NULL);
 	mm_logger_destroy(logger);
+	/* Otherwise the async logging thread is still draining while static destructors run at exit. */
+	mm_logger_shutdown_all();
 
 	return 0;
 }
