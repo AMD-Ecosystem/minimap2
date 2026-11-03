@@ -81,7 +81,15 @@ class hip_device_buf
 	{
 		if (count <= cap_) return hipSuccess;
 		free();
-		hipError_t err = hipMallocFromPoolAsync((void**)&ptr_, count * sizeof(T), pool_, stream_);
+		/* Slack: each regrow of a large pool allocation costs tens of ms under multi-thread contention. */
+		const size_t want = count + count / 2;
+		hipError_t err = hipMallocFromPoolAsync((void**)&ptr_, want * sizeof(T), pool_, stream_);
+		if (err == hipSuccess) {
+			cap_ = want;
+			return err;
+		}
+		(void)hipGetLastError();
+		err = hipMallocFromPoolAsync((void**)&ptr_, count * sizeof(T), pool_, stream_);
 		if (err == hipSuccess)
 			cap_ = count;
 		return err;
