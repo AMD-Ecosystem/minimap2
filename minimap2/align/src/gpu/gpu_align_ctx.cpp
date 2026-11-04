@@ -35,6 +35,7 @@
 #include "gpu/gpu_hip_compat.h"
 
 #include <new>
+#include <chrono>
 #include <vector>
 #include <mutex>
 #include <thread>
@@ -247,11 +248,19 @@ gpu_align_accum_t* mm_gpu_align_ctx_acquire_accum(mm_gpu_align_ctx_t* ctx,
 {
 	if (!ctx) return NULL;
 	std::unique_lock<std::mutex> lock(ctx->pool_mtx);
-	ctx->pool_cv.wait(lock, [&] {
+	auto any_available = [&] {
 		for (size_t i = 0; i < ctx->pool.size(); i++)
 			if (ctx->pool[i].available) return true;
 		return false;
-	});
+	};
+	/* While every accumulator is flushing, help with their CPU-offloaded alignments instead of idling. */
+	while (!any_available()) {
+		lock.unlock();
+		const int helped = mm_gpu_align_help_offload();
+		lock.lock();
+		if (!helped && !any_available())
+			ctx->pool_cv.wait_for(lock, std::chrono::milliseconds(1));
+	}
 	for (size_t i = 0; i < ctx->pool.size(); i++) {
 		if (ctx->pool[i].available) {
 			ctx->pool[i].available = false;
