@@ -1,4 +1,4 @@
-ARG BASE_IMAGE=rocm/dev-ubuntu-24.04:7.2-complete
+ARG BASE_IMAGE=rocm/dev-ubuntu-24.04:10.0.0-full
 FROM ${BASE_IMAGE}
 
 # Run apt non-interactively during build (prevents tzdata and friends from
@@ -7,11 +7,12 @@ FROM ${BASE_IMAGE}
 ARG DEBIAN_FRONTEND=noninteractive
 
 # Install compilers & dependencies for minimap2.
-# Extra apt repos: Kitware (recent CMake) and apt.llvm.org for llvm-22. The
-# ROCm base image ships AMD clang 22 (used by the coverage-clang build) but no
+# Extra apt repos: Kitware (recent CMake) and apt.llvm.org for llvm-22. ROCm 7
+# base images ship AMD clang 22 (used by the coverage-clang build) but no
 # llvm-cov/llvm-profdata, and Ubuntu's stock llvm is v18 which cannot read the
 # v22 raw profile format. llvm-22 provides matching llvm-cov-22/llvm-profdata-22
-# (picked up automatically by scripts/coverage.sh). clang-tidy-22 (also from
+# (picked up automatically by scripts/coverage.sh; ROCm 10 bundles its own
+# llvm-cov/llvm-profdata, which coverage.sh prefers). clang-tidy-22 (also from
 # llvm-22) is version-matched to the ROCm AMD clang, so it can parse HIP device
 # (.cu) translation units for the -DMM_ENABLE_CLANG_TIDY build (the stock
 # clang-tidy v14 cannot reliably parse the gfx942 HIP TUs). clang-tools-22
@@ -118,13 +119,14 @@ ENV PATH="/opt/rocm/bin:${PATH}"
 # (libamdhip64 / libhsa-runtime64 / libamd_comgr under /opt/rocm/lib/asan, plus
 # the device report hostcall handler). AMD publishes these `rocm-asan` packages
 # for Ubuntu 22.04 ONLY — there is no 24.04 build for any ROCm release through
-# 7.2.x. This block therefore inspects the base image's Ubuntu version:
+# 7.2.x, and ROCm 10 publishes no rocm-asan package at all. This block therefore
+# inspects the base image's Ubuntu version:
 #   * 22.04  -> installs rocm-asan (device ASAN runtime available)
 #   * other  -> prints a notice and skips (host-only ASAN via -DENABLE_ASAN=ON
 #               still works regardless of OS)
 #
 # Enable with:  --build-arg INSTALL_ROCM_ASAN=true
-# (and use a 22.04 base, e.g. --build-arg BASE_IMAGE=rocm/dev-ubuntu-22.04:7.2-complete)
+# (and use a ROCm 7.2 22.04 base, e.g. --build-arg BASE_IMAGE=rocm/dev-ubuntu-22.04:7.2-complete)
 ARG INSTALL_ROCM_ASAN=false
 RUN if [ "${INSTALL_ROCM_ASAN}" = "true" ]; then \
         . /etc/os-release; \

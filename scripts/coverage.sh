@@ -214,10 +214,18 @@ if [[ "$COMPILER" == "clang" ]]; then
     # The coverage-clang preset builds with the ROCm Clang toolchain (so the
     # host-side pass of GPU/HIP sources is instrumented in the same profile
     # format as the rest of the code). ROCm Clang emits a newer raw-profile
-    # version than the system llvm-18 tools can read, so prefer the newest
-    # available versioned llvm-profdata/llvm-cov.
+    # version than the system llvm-18 tools can read, so prefer the tools
+    # bundled next to the ROCm Clang (ROCm 10+), then the newest available
+    # versioned llvm-profdata/llvm-cov.
+    ROCM_LLVM_BIN=""
+    if [[ -e /opt/rocm/bin/amdclang ]]; then
+        ROCM_LLVM_BIN="$(dirname "$(readlink -f /opt/rocm/bin/amdclang)")"
+    fi
     pick_llvm_tool() {
         local base="$1" c
+        if [[ -n "$ROCM_LLVM_BIN" && -x "${ROCM_LLVM_BIN}/${base}" ]]; then
+            echo "${ROCM_LLVM_BIN}/${base}"; return 0
+        fi
         for c in "${base}-22" "${base}-21" "${base}-20" "${base}-19" "$base"; do
             if command -v "$c" &> /dev/null; then echo "$c"; return 0; fi
         done

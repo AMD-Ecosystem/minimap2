@@ -21,7 +21,7 @@ distributions (RHEL, Rocky Linux, CentOS, Fedora, SLES 15).
 - **Standard RPM:** RHEL 9, Rocky Linux 9, or Fedora 38+ (x86_64)
 - **SLES RPM:** SLES 15 SP5+ (x86_64)
 - For the **AMD GPU** build:
-  - ROCm 7.0.2 or 7.2 repository configured
+  - ROCm 10.0 repository configured
   - Supported AMD GPU: **MI300X / MI325X** (gfx942) or **MI350X / MI355X** (gfx950)
 
 ---
@@ -30,10 +30,14 @@ distributions (RHEL, Rocky Linux, CentOS, Fedora, SLES 15).
 
 ### AMD GPU Package
 
-The AMD GPU `.rpm` depends on `hip-runtime-amd`, which is provided by the
-ROCm repository.
+The AMD GPU `.rpm` depends on `amdrocm-runtime<major.minor>` (e.g.
+`amdrocm-runtime10.0`) of the ROCm release it was built against, which is
+provided by the ROCm repository.
 
 #### Option A: ROCm Docker Image (Recommended)
+
+AMD does not publish a RHEL-family ROCm 10 dev image, so start from a UBI
+image and add the ROCm repository as in Option B:
 
 ```bash
 docker run -it --rm --entrypoint bash \
@@ -43,7 +47,7 @@ docker run -it --rm --entrypoint bash \
   --security-opt seccomp=unconfined \
   --shm-size=128G \
   -v ./:/workspace \
-  rocm/dev-centos-9:7.2-complete
+  registry.access.redhat.com/ubi9/ubi
 ```
 
 | Flag | Purpose |
@@ -53,7 +57,7 @@ docker run -it --rm --entrypoint bash \
 | `--group-add=44` | Add the `video` group (GID 44) — grants permission to access `/dev/dri` |
 | `--group-add=109` | Add the `render` group (GID 109) — grants permission to access `/dev/kfd` |
 
-Inside the container:
+Inside the container, add the ROCm repository (Option B, step 1), then:
 
 ```bash
 dnf install -y /workspace/amd-minimap2-*.rpm
@@ -61,33 +65,26 @@ dnf install -y /workspace/amd-minimap2-*.rpm
 
 #### Option B: Bare RHEL / Rocky 9
 
-On a system without ROCm, add the ROCm repository first.
+On a system without ROCm, add the ROCm repository first. See the
+[ROCm installation guide](https://rocm.docs.amd.com/en/docs-10.0.0/install/rocm.html)
+for driver setup, EPEL/CRB prerequisites, and GPU access permissions.
 
 ##### 1. Add the ROCm repository
 
 ```bash
-ROCM_VERSION=7.2
-
-cat > /etc/yum.repos.d/amdgpu.repo << EOF
-[amdgpu]
-name=amdgpu
-baseurl=https://repo.radeon.com/amdgpu/${ROCM_VERSION}/rhel/9.7/main/x86_64/
+sudo tee /etc/yum.repos.d/amdrocm-stable.repo << EOF
+[amdrocm-stable]
+name=ROCm
+baseurl=https://stable.repo.amd.com/rocm/core/packages/rhel9/x86_64
 enabled=1
 gpgcheck=1
-gpgkey=https://repo.radeon.com/rocm/rocm.gpg.key
+gpgkey=https://stable.repo.amd.com/rocm/gpg/packages.gpg
 EOF
 
-cat > /etc/yum.repos.d/rocm.repo << EOF
-[rocm]
-name=rocm
-baseurl=https://repo.radeon.com/rocm/rhel9/${ROCM_VERSION}/main
-enabled=1
-gpgcheck=1
-gpgkey=https://repo.radeon.com/rocm/rocm.gpg.key
-EOF
-
-dnf clean all
+sudo dnf clean all
 ```
+
+Use `rhel8` or `rhel10` in the `baseurl` for those releases.
 
 ##### 2. Install minimap2
 
@@ -109,17 +106,13 @@ naming conventions (e.g. `libz1` instead of `zlib`).
 #### 1. Add the ROCm repository
 
 ```bash
-ROCM_VERSION=7.0.2
+sudo rpm --import https://stable.repo.amd.com/rocm/gpg/packages.gpg
 
-zypper addrepo --no-gpgcheck \
-  "https://repo.radeon.com/amdgpu/${ROCM_VERSION}/sle/15.6/main/x86_64/" \
-  amdgpu
+sudo zypper addrepo --refresh \
+  "https://stable.repo.amd.com/rocm/core/packages/sles15/x86_64" \
+  amdrocm-stable
 
-zypper addrepo --no-gpgcheck \
-  "https://repo.radeon.com/rocm/zyp/${ROCM_VERSION}/main" \
-  rocm
-
-zypper refresh
+sudo zypper --gpg-auto-import-keys refresh
 ```
 
 #### 2. Install minimap2

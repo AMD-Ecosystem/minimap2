@@ -7,7 +7,7 @@
 # Usage:
 #   docker build -f packaging/Dockerfile.rpm \
 #     --build-arg RHEL_VERSION=9 \
-#     --build-arg ROCM_VERSION=7.2.1 \
+#     --build-arg ROCM_VERSION=10.0 \
 #     -t minimap2-rpm-test .
 #
 #   docker run --rm --device=/dev/kfd --device=/dev/dri minimap2-rpm-test
@@ -16,50 +16,46 @@
 #
 # Build args:
 #   RHEL_VERSION   8 | 9 | 10 (default 9)
-#   ROCM_VERSION   e.g. 7.2.1
+#   ROCM_VERSION   ROCm major.minor, e.g. 10.0 (selects the versioned
+#                  amdrocm-*<major.minor> packages)
 #   GPUARCH        Semicolon-separated list of AMD GPU archs, e.g.
 #                  "gfx942;gfx950". Defaults to "gfx942;gfx950"
 #                  (MI300X/MI325X + MI350X/MI355X).
 # =============================================================================
 
 ARG RHEL_VERSION=9
-ARG ROCM_VERSION=7.2.1
+ARG ROCM_VERSION=10.0
 
 # ---- Stage 1: Build the .rpm on RHEL UBI with ROCm -----------------------
 FROM registry.access.redhat.com/ubi${RHEL_VERSION}/ubi AS builder
 
 ARG RHEL_VERSION=9
-ARG ROCM_VERSION=7.2.1
+ARG ROCM_VERSION=10.0
 ARG GPUARCH=gfx942;gfx950
 
-# Install the AMD GPU / ROCm repo, EPEL, and enable CRB for ROCm dependencies.
-# The amdgpu-install RPM creates repo files using $releasever, which resolves to
-# the container's minor version (e.g. 9.3) instead of what AMD hosts (e.g. 9.7).
-# Strategy: install repo RPMs with amdgpu repos disabled, fix $releasever, then
-# install packages normally.
+# Register the ROCm repo, EPEL, and enable CRB for ROCm dependencies.
 RUN set -eu; \
-    MAJOR=$(echo "${ROCM_VERSION}" | cut -d. -f1); \
-    MINOR=$(echo "${ROCM_VERSION}" | cut -d. -f2); \
-    PATCH=$(echo "${ROCM_VERSION}" | cut -d. -f3); \
-    PATCH=${PATCH:-0}; \
-    VERNUM=$((MAJOR * 10000 + MINOR * 100 + PATCH)); \
     case "${RHEL_VERSION}" in \
-        8)  repo_path="rhel/8";   el="el8";  crb="powertools"; releasever="8" ;; \
-        9)  repo_path="rhel/9.7"; el="el9";  crb="crb";        releasever="9.7" ;; \
-        10) repo_path="rhel/10";  el="el10"; crb="crb";        releasever="10" ;; \
+        8|9|10) ;; \
         *)  echo "Unsupported RHEL_VERSION=${RHEL_VERSION}"; exit 1 ;; \
     esac; \
-    rpm -ivh --nodeps \
-        "https://repo.radeon.com/amdgpu-install/${ROCM_VERSION}/${repo_path}/amdgpu-install-${ROCM_VERSION}.${VERNUM}-1.${el}.noarch.rpm" \
+    printf '%s\n' \
+        '[amdrocm-stable]' \
+        'name=ROCm' \
+        "baseurl=https://stable.repo.amd.com/rocm/core/packages/rhel${RHEL_VERSION}/x86_64" \
+        'enabled=1' \
+        'gpgcheck=1' \
+        'gpgkey=https://stable.repo.amd.com/rocm/gpg/packages.gpg' \
+        > /etc/yum.repos.d/amdrocm-stable.repo \
+    && rpm -ivh --nodeps \
         "https://dl.fedoraproject.org/pub/epel/epel-release-latest-${RHEL_VERSION}.noarch.rpm" \
-    && echo "${releasever}" > /etc/dnf/vars/amdgpudistro \
     && dnf clean all \
     && dnf install -y 'dnf-command(config-manager)' \
     && /usr/bin/crb enable \
     && dnf install -y --setopt=install_weak_deps=False \
-        gcc gcc-c++ make git cmake ninja-build rpm-build zlib-devel \
+        gcc gcc-c++ make git cmake ninja-build rpm-build file zlib-devel \
         python3-setuptools python3-wheel \
-        rocm-hip-sdk \
+        "amdrocm-runtime-devel$(echo ${ROCM_VERSION} | cut -d. -f1,2)" \
     && dnf clean all
 
 COPY . /src
@@ -80,29 +76,22 @@ RUN cmake -S . -B /build \
 FROM registry.access.redhat.com/ubi${RHEL_VERSION}/ubi AS test
 
 ARG RHEL_VERSION=9
-ARG ROCM_VERSION=7.2.1
+ARG ROCM_VERSION=10.0
 
-# Install the AMD GPU / ROCm repo so dnf can resolve hip-runtime-amd deps
-RUN set -eu; \
-    MAJOR=$(echo "${ROCM_VERSION}" | cut -d. -f1); \
-    MINOR=$(echo "${ROCM_VERSION}" | cut -d. -f2); \
-    PATCH=$(echo "${ROCM_VERSION}" | cut -d. -f3); \
-    PATCH=${PATCH:-0}; \
-    VERNUM=$((MAJOR * 10000 + MINOR * 100 + PATCH)); \
-    case "${RHEL_VERSION}" in \
-        8)  repo_path="rhel/8";   el="el8";  releasever="8" ;; \
-        9)  repo_path="rhel/9.7"; el="el9";  releasever="9.7" ;; \
-        10) repo_path="rhel/10";  el="el10"; releasever="10" ;; \
-        *)  echo "Unsupported RHEL_VERSION=${RHEL_VERSION}"; exit 1 ;; \
-    esac; \
-    rpm -ivh --nodeps \
-        "https://repo.radeon.com/amdgpu-install/${ROCM_VERSION}/${repo_path}/amdgpu-install-${ROCM_VERSION}.${VERNUM}-1.${el}.noarch.rpm" \
-    && echo "${releasever}" > /etc/dnf/vars/amdgpudistro \
+# Register the ROCm repo so dnf can resolve the amdrocm-runtime dependency
+RUN printf '%s\n' \
+        '[amdrocm-stable]' \
+        'name=ROCm' \
+        "baseurl=https://stable.repo.amd.com/rocm/core/packages/rhel${RHEL_VERSION}/x86_64" \
+        'enabled=1' \
+        'gpgcheck=1' \
+        'gpgkey=https://stable.repo.amd.com/rocm/gpg/packages.gpg' \
+        > /etc/yum.repos.d/amdrocm-stable.repo \
     && dnf clean all
 
 # Install the .rpm built in stage 1.
-# hip-runtime-amd and zlib are declared RPM dependencies of the package,
-# so dnf resolves them automatically from the ROCm repo added above.
+# amdrocm-runtime<major.minor> and zlib are declared RPM dependencies of the
+# package, so dnf resolves them automatically from the ROCm repo added above.
 COPY --from=builder /build/packages/*.rpm /tmp/
 RUN dnf install -y /tmp/*.rpm \
     && rm -f /tmp/*.rpm

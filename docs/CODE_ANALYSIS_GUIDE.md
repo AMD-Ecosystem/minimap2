@@ -101,7 +101,8 @@ instrumented ROCm runtime (`/opt/rocm/lib/asan`, from `rocm-asan`) is missing.
 2. **The instrumented ROCm runtime** (`rocm-asan` → `/opt/rocm/lib/asan/*`).
    Without it the device-side report cannot be delivered (*"Hostcall: no handler
    found for service ID 4"*). **These packages are published for Ubuntu 22.04
-   only** (no 24.04 build exists for any ROCm release through 7.2.x).
+   only** (no 24.04 build exists for any ROCm release through 7.2.x, and ROCm 10
+   publishes no `rocm-asan` package).
 3. **XNACK**: build for `gfx942:xnack+` and run with `HSA_XNACK=1`.
 
 Install the runtime on Ubuntu 22.04 with `sudo apt-get install rocm-asan`. The
@@ -165,8 +166,8 @@ reproduce it at `-O0` before believing it.
 
 ### Known limitations on AMD GPUs
 
-- **Device ASan is Ubuntu 22.04 only** (`rocm-asan` is not built for 24.04). On
-  24.04 use host-only ASan.
+- **Device ASan is Ubuntu 22.04 + ROCm 7.2 only** (`rocm-asan` is not built for
+  24.04 or for ROCm 10). Elsewhere use host-only ASan.
 - **The heavy 1024-thread chain DP kernels cannot be cleanly instrumented.**
   Fully instrumented, `score_generation_long_map`/`_long_push` fail HSA
   `INVALID_ISA` (ASan inflates VGPR usage past what a 1024-thread block allows).

@@ -5,7 +5,9 @@ This document describes how to build, install, and package minimap2 using CMake.
 ## Prerequisites
 
 - CMake 3.18 or higher
-- For AMD GPU: ROCm with `hipcc`
+- For AMD GPU: ROCm 7.x or 10.x with `hipcc` (ROCm 10: the
+  `amdrocm-runtime-dev<major.minor>` package, e.g. `amdrocm-runtime-dev10.0`;
+  `-devel` on RPM distros)
 - Standard build tools (gcc/clang, make)
 - zlib development libraries
 
@@ -357,8 +359,9 @@ The following CMake variables can be overridden at configure time:
 | `CPACK_DEBIAN_PACKAGE_MAINTAINER` | `AMD Corporation` | Maintainer field |
 | `CPACK_DEBIAN_PACKAGE_DEPENDS` | `zlib1g (>= 1:1.2.11)` | Runtime dependencies |
 
-When building with `GPU=AMD`, the dependency `hip-runtime-amd` is
-appended automatically.
+When building with `GPU=AMD`, the ROCm runtime dependency is appended
+automatically: `amdrocm-runtime<major.minor>` for ROCm 10+, or
+`hip-runtime-amd` for older ROCm.
 
 ## Building an RPM Package (.rpm)
 
@@ -416,8 +419,9 @@ sudo rpm -e amd-minimap2
 | `CPACK_RPM_PACKAGE_RELEASE` | `1` (or `0.1.alphaN`) | RPM release field |
 | `CPACK_RPM_PACKAGE_REQUIRES` | `zlib >= 1.2.11` | Runtime dependencies |
 
-When building with `GPU=AMD`, the dependency `hip-runtime-amd` is
-appended automatically.
+When building with `GPU=AMD`, the ROCm runtime dependency is appended
+automatically: `amdrocm-runtime<major.minor>` for ROCm 10+, or
+`hip-runtime-amd` for older ROCm.
 
 ## Building a SLES 15 RPM Package (.rpm)
 
@@ -471,8 +475,9 @@ sudo zypper remove minimap2
 | `CPACK_RPM_PACKAGE_RELEASE` | `1` (or `0.1.alphaN`) | RPM release field |
 | `CPACK_RPM_PACKAGE_REQUIRES` | `libz1 >= 1.2.11` | Runtime dependencies (SLES naming) |
 
-When building with `GPU=AMD`, the dependency `hip-runtime-amd` is
-appended automatically.
+When building with `GPU=AMD`, the ROCm runtime dependency is appended
+automatically: `amdrocm-runtime<major.minor>` for ROCm 10+, or
+`hip-runtime-amd` for older ROCm.
 
 ---
 
@@ -625,9 +630,11 @@ cmake -DGPUARCH=gfx942 ..  # for MI300X/MI300A
 ```
 
 ### ROCm libraries not found
-Set ROCM_PATH:
+CMake looks in `ROCM_PATH` (default `/opt/rocm`). ROCm 10 packages install
+into `/opt/rocm/core-<major.minor>/`, which is detected automatically. For a
+non-default location (e.g. a ROCm tarball), set ROCM_PATH:
 ```bash
-export ROCM_PATH=/opt/rocm
+export ROCM_PATH=/path/to/rocm
 cmake ..
 ```
 

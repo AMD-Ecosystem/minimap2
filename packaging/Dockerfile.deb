@@ -15,7 +15,7 @@
 #   Standalone:
 #     docker build -f packaging/Dockerfile.deb \
 #       --build-arg BASE_IMAGE=ubuntu:noble \
-#       --build-arg ROCM_VERSION=7.2.1 \
+#       --build-arg ROCM_VERSION=10.0 \
 #       -t minimap2-deb-test .
 #     docker run --rm --device=/dev/kfd --device=/dev/dri minimap2-deb-test
 #
@@ -24,9 +24,10 @@
 #     buildctl build ... --opt target=runtime   --output type=oci,dest=...
 #
 # Build args:
-#   ROCM_VERSION     e.g. 7.2.1
-#   BASE_IMAGE       e.g. ubuntu:noble, ubuntu:jammy (Ubuntu codename derived
-#                    automatically via lsb_release inside the image)
+#   ROCM_VERSION     ROCm major.minor, e.g. 10.0 (selects the versioned
+#                    amdrocm-*<major.minor> packages)
+#   BASE_IMAGE       e.g. ubuntu:noble, ubuntu:jammy (repo distro derived
+#                    automatically from /etc/os-release inside the image)
 #   BUILD_TESTING    ON | OFF (default OFF). When ON the CTest tree is built
 #                    and included in minimap2-tests.tar.gz. When OFF the
 #                    tarball still ships (containing just the source tree)
@@ -36,7 +37,7 @@
 #                    (MI300X/MI325X + MI350X/MI355X).
 # =============================================================================
 
-ARG ROCM_VERSION=7.2.1
+ARG ROCM_VERSION=10.0
 ARG BASE_IMAGE=ubuntu:noble
 
 # ---- Stage 0: rocm-base -----------------------------------------------------
@@ -48,18 +49,19 @@ ARG ROCM_VERSION
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends wget lsb-release ca-certificates && \
-    UBUNTU_CODENAME=$(lsb_release -cs) && \
-    MAJOR=$(echo ${ROCM_VERSION} | cut -d. -f1) && \
-    MINOR=$(echo ${ROCM_VERSION} | cut -d. -f2) && \
-    PATCH=$(echo ${ROCM_VERSION} | cut -d. -f3) && \
-    PATCH=${PATCH:-0} && \
-    VERNUM=$((MAJOR * 10000 + MINOR * 100 + PATCH)) && \
-    if [ "${PATCH}" = "0" ]; then SHORT_VERSION="${MAJOR}.${MINOR}"; else SHORT_VERSION="${MAJOR}.${MINOR}.${PATCH}"; fi && \
-    wget -q "https://repo.radeon.com/amdgpu-install/${SHORT_VERSION}/ubuntu/${UBUNTU_CODENAME}/amdgpu-install_${SHORT_VERSION}.${VERNUM}-1_all.deb" \
-         -O /tmp/amdgpu-install.deb && \
-    apt-get install -y /tmp/amdgpu-install.deb && \
-    rm /tmp/amdgpu-install.deb && \
+    apt-get install -y --no-install-recommends wget gpg ca-certificates && \
+    . /etc/os-release && \
+    mkdir -p --mode=0755 /etc/apt/keyrings && \
+    wget -qO- https://stable.repo.amd.com/rocm/gpg/packages.gpg | \
+        gpg --dearmor -o /etc/apt/keyrings/amdrocm.gpg && \
+    printf '%s\n' \
+        'Types: deb' \
+        "URIs: https://stable.repo.amd.com/rocm/core/packages/${ID}$(echo ${VERSION_ID} | tr -d .)/" \
+        'Suites: stable' \
+        'Components: main' \
+        'Architectures: amd64' \
+        'Signed-By: /etc/apt/keyrings/amdrocm.gpg' \
+        > /etc/apt/sources.list.d/amdrocm-stable.sources && \
     apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
@@ -75,14 +77,15 @@ RUN if [ -f /etc/dpkg/dpkg.cfg.d/excludes ]; then \
 # Installs full SDK, compiles minimap2, produces .deb + CI artifact bundle.
 FROM rocm-base AS builder
 
+ARG ROCM_VERSION
 ARG BUILD_TESTING=OFF
 ARG GPUARCH=gfx942;gfx950
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
-        build-essential git cmake ninja-build dpkg-dev zlib1g-dev \
+        build-essential git cmake ninja-build dpkg-dev file zlib1g-dev \
         python3-setuptools python3-wheel \
-        rocm-hip-sdk && \
+        amdrocm-runtime-dev$(echo ${ROCM_VERSION} | cut -d. -f1,2) && \
     rm -rf /var/lib/apt/lists/*
 
 COPY . /src
@@ -134,7 +137,7 @@ COPY --from=ci-artifacts-builder /ci-artifacts/ /
 # ---- Stage 3: runtime -------------------------------------------------------
 # Slim image: inherits ROCm repo from rocm-base, installs only the .deb, and
 # runs an assertive smoke test. Relies on the .deb's declared runtime deps
-# (hip-runtime-amd, zlib1g) rather than installing the full rocm metapackage.
+# (amdrocm-runtime<major.minor>, zlib1g) rather than the full ROCm SDK.
 FROM rocm-base AS runtime
 
 # bash is required below for `set -o pipefail`; default /bin/sh on Ubuntu is

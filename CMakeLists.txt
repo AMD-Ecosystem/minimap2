@@ -84,6 +84,9 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 # Set C++ standard
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# HIP executables are linked by ROCm clang, which defaults to PIE from ROCm 10;
+# host objects must be PIC/PIE even where GCC does not default to it (RHEL).
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # Always export compile_commands.json. It includes every first-party translation
 # unit, INCLUDING the HIP ones (.cu kernels and the -x hip host .cpp), so the
 # standard `run-clang-tidy -p <build>` / clangd / clang-tidy can analyze the GPU
@@ -444,11 +447,49 @@ if(GPU STREQUAL "AMD")
             message(FATAL_ERROR "ROCM_PATH not found. Please set ROCM_PATH or install ROCm.")
         endif()
     endif()
+    # ROCm 10+ packages install into <prefix>/core-<major>.<minor>/ and do not
+    # populate <prefix>/{bin,lib}; descend into the newest such tree.
+    if(NOT EXISTS "${ROCM_PATH}/lib/libamdhip64.so")
+        file(GLOB _mm_rocm_cores LIST_DIRECTORIES true "${ROCM_PATH}/core-*")
+        list(SORT _mm_rocm_cores COMPARE NATURAL ORDER DESCENDING)
+        foreach(_mm_rocm_core IN LISTS _mm_rocm_cores)
+            if(EXISTS "${_mm_rocm_core}/lib/libamdhip64.so")
+                set(ROCM_PATH "${_mm_rocm_core}")
+                break()
+            endif()
+        endforeach()
+    endif()
+    set(MM_ROCM_VERSION "")
+    if(EXISTS "${ROCM_PATH}/.info/version")
+        file(STRINGS "${ROCM_PATH}/.info/version" MM_ROCM_VERSION LIMIT_COUNT 1)
+    endif()
+    string(REGEX MATCH "^[0-9]+\\.[0-9]+" MM_ROCM_VERSION_MAJOR_MINOR "${MM_ROCM_VERSION}")
+    message(STATUS "ROCm: ${ROCM_PATH} (version ${MM_ROCM_VERSION})")
+
+    # Runtime package names for CPack: ROCm 10 renamed and versioned them.
+    if(MM_ROCM_VERSION_MAJOR_MINOR VERSION_GREATER_EQUAL "10.0")
+        set(MM_ROCM_RUNTIME_PKG "amdrocm-runtime${MM_ROCM_VERSION_MAJOR_MINOR}")
+        set(MM_ROCM_PROFILER_PKG "amdrocm-profiler-base${MM_ROCM_VERSION_MAJOR_MINOR}")
+    else()
+        set(MM_ROCM_RUNTIME_PKG "hip-runtime-amd")
+        set(MM_ROCM_PROFILER_PKG "roctracer")
+    endif()
+
+    # Point CMake's HIP detection at the ROCm clang directly; it otherwise
+    # relies on `hipconfig` being on PATH, which ROCm 10 packages do not set up.
+    if(NOT CMAKE_HIP_COMPILER AND NOT DEFINED ENV{HIPCXX})
+        foreach(_mm_hip_clang "${ROCM_PATH}/llvm/bin/clang++" "${ROCM_PATH}/lib/llvm/bin/clang++")
+            if(EXISTS "${_mm_hip_clang}")
+                set(CMAKE_HIP_COMPILER "${_mm_hip_clang}")
+                break()
+            endif()
+        endforeach()
+    endif()
     
     # Detect GPU architecture if not specified
     if(NOT GPUARCH)
         execute_process(
-            COMMAND bash -c "rocminfo | grep -m 1 -E 'gfx[^0]{1}' | sed -e 's/ *Name: *//'"
+            COMMAND bash -c "'${ROCM_PATH}/bin/rocminfo' | grep -m 1 -E 'gfx[^0]{1}' | sed -e 's/ *Name: *//'"
             OUTPUT_VARIABLE GPUARCH
             OUTPUT_STRIP_TRAILING_WHITESPACE
             ERROR_QUIET
@@ -479,7 +520,7 @@ if(GPU STREQUAL "AMD")
     endif()
     
     # Fallback compiler and flags (for CMake < 3.21)
-    find_program(HIPCC hipcc REQUIRED)
+    find_program(HIPCC hipcc HINTS "${ROCM_PATH}/bin" REQUIRED)
     set(GPU_COMPILER ${HIPCC})
     # One --offload-arch per architecture: GPUARCH is a list for multi-arch builds
     # and a bare ${GPUARCH} would expand into separate arguments.
@@ -948,9 +989,9 @@ reference genome optionally with GPU acceleration.")
         set(CPACK_DEBIAN_PACKAGE_DEPENDS "zlib1g (>= 1:1.2.11)")
 
         if(GPU STREQUAL "AMD")
-            string(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS ", hip-runtime-amd")
+            string(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS ", ${MM_ROCM_RUNTIME_PKG}")
             if(HAVE_ROCTX)
-                string(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS ", roctracer")
+                string(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS ", ${MM_ROCM_PROFILER_PKG}")
             endif()
         endif()
     endif()
@@ -1001,9 +1042,9 @@ reference genome optionally with GPU acceleration.")
         endif()
 
         if(GPU STREQUAL "AMD")
-            string(APPEND CPACK_RPM_PACKAGE_REQUIRES ", hip-runtime-amd")
+            string(APPEND CPACK_RPM_PACKAGE_REQUIRES ", ${MM_ROCM_RUNTIME_PKG}")
             if(HAVE_ROCTX)
-                string(APPEND CPACK_RPM_PACKAGE_REQUIRES ", roctracer")
+                string(APPEND CPACK_RPM_PACKAGE_REQUIRES ", ${MM_ROCM_PROFILER_PKG}")
             endif()
         endif()
     endif()

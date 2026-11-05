@@ -17,7 +17,7 @@ This guide covers installing the minimap2 `.deb` package on Ubuntu 24.04 systems
 
 - Ubuntu 22.04 (Jammy) or 24.04 (Noble Numbat), amd64
 - For the **AMD GPU** build:
-  - ROCm 7.0.2 or 7.2 apt repository configured (see below)
+  - ROCm 10.0 apt repository configured (see below)
   - Supported AMD GPU: **MI300X / MI325X** (gfx942) or **MI350X / MI355X** (gfx950)
 
 ---
@@ -34,12 +34,14 @@ sudo apt install ./minimap2-*-Linux.deb
 
 ## AMD GPU Package
 
-The AMD GPU `.deb` depends on `hip-runtime-amd`, which is provided by the
-ROCm apt repository. Choose the installation path that matches your environment.
+The AMD GPU `.deb` depends on `amdrocm-runtime<major.minor>` (e.g.
+`amdrocm-runtime10.0`) of the ROCm release it was built against, which is
+provided by the ROCm apt repository. Choose the installation path that matches
+your environment.
 
 ### Option A: ROCm Docker Image (Recommended)
 
-If you are using a ROCm Docker image (e.g. `rocm/dev-ubuntu-24.04:7.2-complete`),
+If you are using a ROCm Docker image (e.g. `rocm/dev-ubuntu-24.04:10.0.0-full`),
 the ROCm packages are already installed. Install the `.deb` directly:
 
 ```bash
@@ -50,7 +52,7 @@ docker run -it --rm --entrypoint bash \
   --security-opt seccomp=unconfined \
   --shm-size=128G \
   -v ./:/workspace \
-  rocm/dev-ubuntu-24.04:7.2-complete
+  rocm/dev-ubuntu-24.04:10.0.0-full
 ```
 
 | Flag | Purpose |
@@ -70,47 +72,37 @@ apt install -y /workspace/amd-minimap2-*-Linux.deb
 ### Option B: Bare Ubuntu 24.04
 
 On a system without ROCm, you must first add the ROCm apt repository so that
-`hip-runtime-amd` and its dependencies can be resolved.
+`amdrocm-runtime<major.minor>` and its dependencies can be resolved. See the
+[ROCm installation guide](https://rocm.docs.amd.com/en/docs-10.0.0/install/rocm.html)
+for driver setup and GPU access permissions.
 
 #### 1. Install prerequisites
 
 ```bash
 sudo apt update
-sudo apt install -y wget lsb-release
+sudo apt install -y wget gpg
 ```
 
 #### 2. Add the ROCm repository
 
-Download and install the `amdgpu-install` helper package, which configures
-the ROCm apt sources. Set `ROCM_VERSION` to the ROCm 7.x release you want
-to use, then run the script to compute the correct URL automatically:
+Register the ROCm stable repository and its signing key (the distro path,
+e.g. `ubuntu2404`, is derived from `/etc/os-release`):
 
 ```bash
-# Set the desired ROCm version (any 7.x release)
-ROCM_VERSION=7.2
+. /etc/os-release && \
+    sudo mkdir -p --mode=0755 /etc/apt/keyrings && \
+    wget -qO- https://stable.repo.amd.com/rocm/gpg/packages.gpg | \
+        gpg --dearmor | sudo tee /etc/apt/keyrings/amdrocm.gpg > /dev/null && \
+    sudo tee /etc/apt/sources.list.d/amdrocm-stable.sources << EOF
+Types: deb
+URIs: https://stable.repo.amd.com/rocm/core/packages/${ID}${VERSION_ID//./}/
+Suites: stable
+Components: main
+Architectures: amd64
+Signed-By: /etc/apt/keyrings/amdrocm.gpg
+EOF
+sudo apt update
 ```
-
-```bash
-UBUNTU_CODENAME=$(lsb_release -cs) && \
-    echo "Detected ROCm version: ${ROCM_VERSION}, Ubuntu codename: ${UBUNTU_CODENAME}" && \
-    MAJOR=$(echo ${ROCM_VERSION} | cut -d. -f1) && \
-    MINOR=$(echo ${ROCM_VERSION} | cut -d. -f2) && \
-    PATCH=$(echo ${ROCM_VERSION} | cut -d. -f3) && \
-    PATCH=${PATCH:-0} && \
-    VERNUM=$((MAJOR * 10000 + MINOR * 100 + PATCH)) && \
-    if [ "${PATCH}" = "0" ]; then SHORT_VERSION="${MAJOR}.${MINOR}"; else SHORT_VERSION="${MAJOR}.${MINOR}.${PATCH}"; fi && \
-    AMDGPU_URL="https://repo.radeon.com/amdgpu-install/${SHORT_VERSION}/ubuntu/${UBUNTU_CODENAME}/amdgpu-install_${SHORT_VERSION}.${VERNUM}-1_all.deb" && \
-    echo "Downloading: ${AMDGPU_URL}" && \
-    wget "${AMDGPU_URL}" -O amdgpu-install.deb && \
-    apt-get update && \
-    DEBIAN_FRONTEND=noninteractive apt-get install -y ./amdgpu-install.deb && \
-    rm amdgpu-install.deb && \
-    apt-get update
-```
-
-> **Tip:** If ROCm is already installed on the system, you can read the
-> version automatically instead:  
-> `ROCM_VERSION=$(cat /opt/rocm/.info/version)`
 
 #### 3. Install minimap2
 
@@ -119,7 +111,9 @@ DEBIAN_FRONTEND=noninteractive sudo apt install -y ./amd-minimap2-*-Linux.deb
 ```
 
 `apt` will automatically pull in the required ROCm packages
-(`hip-runtime-amd`, `hsa-rocr`, `comgr`, `rocm-core`, etc.).
+(`amdrocm-runtime10.0`, `amdrocm-llvm10.0`, `amdrocm-sysdeps10.0`, etc.).
+ROCm 10 installs under `/opt/rocm/core-<major.minor>/`; the minimap2 binaries
+carry an RPATH to that directory, so no `LD_LIBRARY_PATH` setup is needed.
 
 ---
 
@@ -161,7 +155,7 @@ Installed-Size: 3274
 Maintainer: AMD Corporation
 Architecture: amd64
 Version: 2.24.0
-Depends: zlib1g (>= 1:1.2.11), hip-runtime-amd, libc6 (>= 2.38), libgcc-s1 (>= 3.0), libstdc++6 (>= 12), zlib1g (>= 1:1.1.4)
+Depends: zlib1g (>= 1:1.2.11), amdrocm-runtime10.0, amdrocm-runtime10.0 (>= 10.0.0~pre4), libc6 (>= 2.38), libgcc-s1 (>= 3.0), libstdc++6 (>= 13.1), zlib1g (>= 1:1.1.4)
 Description: A versatile pairwise aligner for genomic and spliced nucleotide sequences
  minimap2 is a fast sequence mapping and alignment program that can find overlaps
  between long noisy reads, or map long reads or their assemblies to a reference

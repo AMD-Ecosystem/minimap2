@@ -107,8 +107,8 @@
       "description": "Build with Clang code coverage support (llvm-cov). Uses the ROCm Clang toolchain for host and GPU/HIP host-side code so all profile data shares one format; device kernel code is not instrumented (no ROCm device profile runtime).",
       "inherits": "default",
       "cacheVariables": {
-        "CMAKE_C_COMPILER": "/opt/rocm/llvm/bin/clang",
-        "CMAKE_CXX_COMPILER": "/opt/rocm/llvm/bin/clang++",
+        "CMAKE_C_COMPILER": "/opt/rocm/bin/amdclang",
+        "CMAKE_CXX_COMPILER": "/opt/rocm/bin/amdclang++",
         "BUILD_TESTING": "ON",
         "ENABLE_COVERAGE": "ON",
         "COVERAGE_TYPE": "LLVM",
@@ -130,12 +130,12 @@
     {
       "name": "asan-gpu",
       "displayName": "AddressSanitizer (host + GPU device)",
-      "description": "Full host + GPU device AddressSanitizer. Uses the ROCm amdclang toolchain (required) and forces xnack+. Needs the instrumented ROCm runtime (install 'rocm-asan'; Ubuntu 22.04 only). Run tests with: HSA_XNACK=1 LD_LIBRARY_PATH=/opt/rocm/lib/asan:$(/opt/rocm/llvm/bin/amdclang -print-file-name=libclang_rt.asan-x86_64.so | xargs dirname) ASAN_OPTIONS=detect_leaks=0",
+      "description": "Full host + GPU device AddressSanitizer. Uses the ROCm amdclang toolchain (required) and forces xnack+. Needs the instrumented ROCm runtime (install 'rocm-asan'; Ubuntu 22.04 only). Run tests with: HSA_XNACK=1 LD_LIBRARY_PATH=/opt/rocm/lib/asan:$(/opt/rocm/bin/amdclang -print-file-name=libclang_rt.asan-x86_64.so | xargs dirname) ASAN_OPTIONS=detect_leaks=0",
       "inherits": "default",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_C_COMPILER": "/opt/rocm/llvm/bin/amdclang",
-        "CMAKE_CXX_COMPILER": "/opt/rocm/llvm/bin/amdclang++",
+        "CMAKE_C_COMPILER": "/opt/rocm/bin/amdclang",
+        "CMAKE_CXX_COMPILER": "/opt/rocm/bin/amdclang++",
         "ENABLE_ASAN": "ON",
         "GPU_ASAN": "ON",
         "BUILD_TESTING": "ON",
@@ -149,8 +149,8 @@
       "inherits": "default",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_C_COMPILER": "/opt/rocm/llvm/bin/amdclang",
-        "CMAKE_CXX_COMPILER": "/opt/rocm/llvm/bin/amdclang++",
+        "CMAKE_C_COMPILER": "/opt/rocm/bin/amdclang",
+        "CMAKE_CXX_COMPILER": "/opt/rocm/bin/amdclang++",
         "ENABLE_TSAN": "ON",
         "GPU": "AMD"
       }

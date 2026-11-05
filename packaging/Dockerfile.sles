@@ -7,21 +7,22 @@
 # Usage:
 #   docker build -f packaging/Dockerfile.sles \
 #     --build-arg SLES_VERSION=15.7 \
-#     --build-arg ROCM_VERSION=7.2.1 \
+#     --build-arg ROCM_VERSION=10.0 \
 #     -t minimap2-sles-test .
 #
 #   docker run --rm --device=/dev/kfd --device=/dev/dri minimap2-sles-test
 #
 # Build args:
 #   SLES_VERSION   SLES-compatible SUSE BCI 15.x base (default 15.7)
-#   ROCM_VERSION   e.g. 7.2.1
+#   ROCM_VERSION   ROCm major.minor, e.g. 10.0 (selects the versioned
+#                  amdrocm-*<major.minor> packages)
 #   GPUARCH        Semicolon-separated list of AMD GPU archs, e.g.
 #                  "gfx942;gfx950". Defaults to "gfx942;gfx950"
 #                  (MI300X/MI325X + MI350X/MI355X).
 # =============================================================================
 
 ARG SLES_VERSION=15.7
-ARG ROCM_VERSION=7.2.1
+ARG ROCM_VERSION=10.0
 
 # ---- Stage 1: Build the .rpm on SLES-compatible SUSE BCI with ROCm --------
 FROM registry.suse.com/bci/bci-base:${SLES_VERSION} AS builder
@@ -30,21 +31,17 @@ ARG SLES_VERSION
 ARG ROCM_VERSION
 ARG GPUARCH=gfx942;gfx950
 
-# Install the AMD GPU / ROCm repo via the amdgpu-install RPM, then install
-# build toolchain and ROCm HIP SDK.
+# Register the ROCm repo, then install build toolchain and the ROCm HIP SDK.
 RUN set -eu; \
-    MAJOR=$(echo "${ROCM_VERSION}" | cut -d. -f1); \
-    MINOR=$(echo "${ROCM_VERSION}" | cut -d. -f2); \
-    PATCH=$(echo "${ROCM_VERSION}" | cut -d. -f3); \
-    PATCH=${PATCH:-0}; \
-    VERNUM=$((MAJOR * 10000 + MINOR * 100 + PATCH)); \
-    zypper --non-interactive --no-gpg-checks install \
-        "https://repo.radeon.com/amdgpu-install/${ROCM_VERSION}/sle/${SLES_VERSION}/amdgpu-install-${ROCM_VERSION}.${VERNUM}-1.noarch.rpm" \
+    rpm --import https://stable.repo.amd.com/rocm/gpg/packages.gpg \
+    && zypper --non-interactive addrepo --refresh \
+        "https://stable.repo.amd.com/rocm/core/packages/sles$(echo ${SLES_VERSION} | cut -d. -f1)/x86_64" \
+        amdrocm-stable \
     && zypper --gpg-auto-import-keys refresh \
     && zypper --non-interactive install \
-        gcc gcc-c++ make git cmake ninja rpm-build zlib-devel \
+        gcc gcc-c++ make git cmake ninja rpm-build file zlib-devel \
         python3-setuptools python3-wheel \
-        rocm-hip-sdk \
+        "amdrocm-runtime-devel$(echo ${ROCM_VERSION} | cut -d. -f1,2)" \
     && zypper clean --all
 
 COPY . /src
@@ -67,21 +64,17 @@ FROM registry.suse.com/bci/bci-base:${SLES_VERSION} AS test
 ARG SLES_VERSION
 ARG ROCM_VERSION
 
-# Install the AMD GPU / ROCm repo so zypper can resolve hip-runtime-amd deps
-RUN set -eu; \
-    MAJOR=$(echo "${ROCM_VERSION}" | cut -d. -f1); \
-    MINOR=$(echo "${ROCM_VERSION}" | cut -d. -f2); \
-    PATCH=$(echo "${ROCM_VERSION}" | cut -d. -f3); \
-    PATCH=${PATCH:-0}; \
-    VERNUM=$((MAJOR * 10000 + MINOR * 100 + PATCH)); \
-    zypper --non-interactive --no-gpg-checks install \
-        "https://repo.radeon.com/amdgpu-install/${ROCM_VERSION}/sle/${SLES_VERSION}/amdgpu-install-${ROCM_VERSION}.${VERNUM}-1.noarch.rpm" \
+# Register the ROCm repo so zypper can resolve the amdrocm-runtime dependency
+RUN rpm --import https://stable.repo.amd.com/rocm/gpg/packages.gpg \
+    && zypper --non-interactive addrepo --refresh \
+        "https://stable.repo.amd.com/rocm/core/packages/sles$(echo ${SLES_VERSION} | cut -d. -f1)/x86_64" \
+        amdrocm-stable \
     && zypper --gpg-auto-import-keys refresh \
     && zypper clean --all
 
 # Install the .rpm built in stage 1.
-# hip-runtime-amd and libz1 are declared RPM dependencies of the package,
-# so zypper resolves them automatically from the ROCm repo added above.
+# amdrocm-runtime<major.minor> and libz1 are declared RPM dependencies of the
+# package, so zypper resolves them automatically from the ROCm repo added above.
 COPY --from=builder /build/packages/*.rpm /tmp/
 RUN zypper --non-interactive --no-gpg-checks install /tmp/*.rpm \
     && rm -f /tmp/*.rpm
