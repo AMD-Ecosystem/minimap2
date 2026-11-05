@@ -49,6 +49,12 @@ When profiling is enabled, the build system automatically:
 - Links against the appropriate libraries
 - Defines `MM_PROFILE`, `MM_USE_ITT`, `MM_USE_ROCTX` as needed
 
+On ROCm 10, ROCTX (`libroctx64`/`libroctracer64`) and `rocprofv3` come from
+`amdrocm-profiler-base<X.Y>` (e.g. `amdrocm-profiler-base10.0`), which the
+minimal `amdrocm-runtime-dev<X.Y>` install does not include. `rocprofv3` lives in
+`/opt/rocm/core-<X.Y>/bin` (on `PATH` as `/opt/rocm/bin` only with a full
+`amdrocm<X.Y>` install or the ROCm docker images).
+
 ## Pipeline Stage Colors
 
 The profiling instrumentation uses colors to distinguish pipeline stages:

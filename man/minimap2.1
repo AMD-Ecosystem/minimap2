@@ -657,13 +657,20 @@ ignored when using JSON.
 .SS GPU acceleration options
 .TP 10
 .B --gpu-chain
-Use GPU for the chaining stage. This forces single-threaded mode
-.RB ( -t\ 1 )
-due to thread safety constraints. Requires a GPU configuration file
-via
-.BR --gpu-cfg .
-GPU chaining is not compatible with RMQ algorithm
-.RB ( --rmq ).
+Use GPU for the chaining stage. Works with
+.BR -t ;
+the number of GPU chain workers is derived from the GPU topology (see
+.BR --gpu-chain-workers ).
+Unless
+.B --max-chain-skip
+is given, it is set to infinity, which selects a GPU kernel whose output can
+differ slightly from CPU chaining (see
+.BR --gpu-chain-exact ).
+A configuration file is optional
+.RB ( --gpu-cfg ).
+RMQ chaining
+.RB ( --rmq
+and the asm presets) has no GPU kernel; chaining then runs on the CPU.
 .TP
 .B --gpu-chain-exact
 Use GPU for the chaining stage with output identical to CPU chaining. Implies
@@ -678,16 +685,14 @@ but still faster than the CPU. An explicit
 value is honoured.
 .TP
 .B --gpu-align
-Use GPU for the alignment (DP extension) stage. This forces single-threaded
-mode
-.RB ( -t\ 1 ).
+Use GPU for the alignment (DP extension) stage. Works with
+.BR -t .
 No configuration file is required for GPU alignment.
 .TP
 .BI --gpu-cfg \ FILE
-GPU configuration JSON file. Required when
-.B --gpu-chain
-is used. The JSON file specifies batch sizes, kernel parameters, and memory
-limits. Key parameters include:
+Optional GPU chaining configuration JSON file. Every value is derived from the
+GPU and host (compute units, VRAM, host RAM) when absent; fields present in the
+file override the derived values. Key parameters include:
 .RS
 .TP 4
 .B min_n
@@ -695,15 +700,25 @@ Minimum anchors for GPU processing (default: 512). Queries with fewer
 anchors fall back to CPU.
 .TP
 .B max_total_n
-Maximum anchors per batch (default: 500000000). Adjust based on GPU memory.
+Maximum anchors per batch (default: derived from compute units, VRAM and host
+RAM). Larger values are clamped to fit device and host memory.
 .TP
 .B max_read
-Maximum reads per batch (default: 500000).
+Maximum reads per batch (default: derived together with
+.BR max_total_n ).
 .RE
 .TP
+.BI --gpu-chain-workers \ INT
+Number of GPU chain workers. 0 derives it from the GPU topology (2 per XCC,
+at least 8) [0]. Read-overlap presets such as
+.B ava-ont
+may need fewer to limit host memory. Only used when
+.B --gpu-chain
+is enabled.
+.TP
 .BI --gpu-flush-threshold \ INT
-Number of accumulated alignment tasks before flushing to the GPU [512].
-Only used when
+Number of accumulated alignment tasks before flushing to the GPU; 0 selects
+512 [0]. Only used when
 .B --gpu-align
 is enabled.
 .TP
@@ -723,16 +738,39 @@ mapping threads (1 to 8) [0]. Only used when
 is enabled.
 .TP
 .BI --gpu-batch-max-align \ INT
-Maximum number of alignments per GPU batch before a forced flush [16384].
-Only used when
+Maximum number of alignments per GPU batch before a forced flush. 0 derives it
+as the larger of 16384 and 4 per compute unit, reduced when the per-accumulator
+memory budget is below 1 GB [0]. Only used when
 .B --gpu-align
 is enabled.
 .TP
 .BI --gpu-batch-max-mem \ NUM
-GPU memory limit for alignment batching [4G]. Accepts suffixes K/M/G.
-Only used when
+GPU memory budget per alignment accumulator. 0 divides the usable free VRAM
+among the accumulators, capped by
+.B --gpu-batch-max-mem-cap
+[0]. Accepts suffixes K/M/G. Only used when
 .B --gpu-align
 is enabled.
+.TP
+.BI --gpu-batch-max-mem-cap \ NUM
+Upper bound on the auto-derived per-accumulator budget; 0 selects 4G [0].
+Accepts suffixes K/M/G. Only used when
+.B --gpu-align
+is enabled.
+.TP
+.BI --gpu-accum-pool-size \ INT
+Number of alignment accumulators shared by the mapping threads on each GPU.
+0 derives it from free VRAM (between 2 and
+.BR -t )
+[0]. Only used when
+.B --gpu-align
+is enabled.
+.TP
+.BR --multi-gpu \fR[=\fISTR\fR]
+Spread GPU work over several GPUs.
+.I STR
+is a comma-separated list of device ids (e.g. 0,1); without it all visible
+GPUs are used. By default only device 0 is used.
 .SS Preset options
 .TP 10
 .BI -x \ STR

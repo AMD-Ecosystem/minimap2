@@ -294,9 +294,11 @@ memory-fault diagnosis. A standard recipe will be added here under AIOSS-5499.
 
 clang-tidy runs the Clang static-analysis checks over first-party C/C++ and HIP
 translation units. Use **clang-tidy-22** (installed in the devcontainer, from the
-apt.llvm.org `llvm-22` repo) — it is version-matched to the ROCm AMD clang and so
+apt.llvm.org `llvm-22` repo) — it is version-matched to the ROCm 7 AMD clang and so
 parses the gfx942 HIP device kernels cleanly; the stock clang-tidy v14 cannot
-find `hip/hip_runtime.h`.
+find `hip/hip_runtime.h`. ROCm 10 uses AMD clang 23 and bundles a matching
+`clang-tidy`/`run-clang-tidy` in `/opt/rocm/core-<X.Y>/lib/llvm/bin`; prefer those
+on ROCm 10 (the commands below take either).
 
 The build always exports `compile_commands.json` (`CMAKE_EXPORT_COMPILE_COMMANDS`
 is forced ON), and that database includes **every** first-party TU — the `.cu`

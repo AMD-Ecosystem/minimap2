@@ -617,7 +617,9 @@ cd .. && rm -rf build
 ## Troubleshooting
 
 ### GPU compiler not found
-If CMake can't find `hipcc`, ensure it's in your PATH:
+CMake looks for `hipcc` and the ROCm clang under `ROCM_PATH` (ROCm 10's
+`/opt/rocm/core-<major.minor>` is found automatically). If ROCm is elsewhere,
+set `ROCM_PATH` (see below) or put its `bin` directory on your PATH:
 ```bash
 export PATH=/opt/rocm/bin:$PATH
 cmake ..

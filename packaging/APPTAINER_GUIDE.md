@@ -105,7 +105,7 @@ apptainer exec --rocm --bind /path/to/data:/data docker-archive:minimap2.tar \
 ### Verify GPU Access
 
 ```bash
-apptainer exec --rocm docker-archive:minimap2.tar rocminfo | grep "Name:.*gfx"
+apptainer exec --rocm docker-archive:minimap2.tar /opt/rocm/core-10.0/bin/rocminfo | grep "Name:.*gfx"
 ```
 
 ### Available GPU Configs

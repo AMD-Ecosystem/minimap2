@@ -522,12 +522,15 @@ watch -n 1 rocm-smi
 | `--gpu-chain-exact` | GPU chaining with output identical to the CPU (keeps the preset `--max-chain-skip`; implies `--gpu-chain`) | CPU |
 | `--gpu-align` | GPU alignment | CPU |
 | `--gpu-cfg FILE` | GPU config file (optional; overrides auto-derived defaults) | Auto-derived |
+| `--gpu-chain-workers INT` | GPU chain workers; 0 = auto-detect (2 per XCC, min 8) | Auto-derived |
 | `--gpu-flush-threshold INT` | Accumulated tasks before GPU flush; 0 = auto-detect | 512 (auto) |
 | `--gpu-batch-max-align INT` | Max alignments per GPU batch; 0 = auto-detect | Auto-derived |
-| `--gpu-batch-max-mem NUM` | GPU memory limit per-thread for alignment batching; 0 = auto-detect | Auto-derived |
+| `--gpu-batch-max-mem NUM` | GPU memory budget per alignment accumulator; 0 = auto-detect (free VRAM / accumulators) | Auto-derived |
+| `--gpu-batch-max-mem-cap NUM` | Upper bound on the auto-derived `--gpu-batch-max-mem`; 0 = default | 4G |
 | `--gpu-accum-pool-size INT` | Shared accumulator pool size; 0 = auto-detect | Auto-derived |
 | `--gpu-offload-cells INT` | Alignments above this many million DP cells run on the CPU beside the GPU; 0 = auto, negative = disable | 2 (auto) |
 | `--gpu-offload-threads INT` | CPU threads per GPU flush for offloaded alignments; 0 = auto | Auto (from spare cores, 1-8) |
+| `--multi-gpu[=STR]` | Use several GPUs; STR = comma-separated device ids (e.g. `0,1`), absent = all visible GPUs | Device 0 only |
 
 ### Splicing Options (for splice/splice:hq)
 
