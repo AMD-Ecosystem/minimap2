@@ -130,7 +130,7 @@
     {
       "name": "asan-gpu",
       "displayName": "AddressSanitizer (host + GPU device)",
-      "description": "Full host + GPU device AddressSanitizer. Uses the ROCm amdclang toolchain (required) and forces xnack+. Needs the instrumented ROCm runtime (install 'rocm-asan'; Ubuntu 22.04 only). Run tests with: HSA_XNACK=1 LD_LIBRARY_PATH=/opt/rocm/lib/asan:$(/opt/rocm/bin/amdclang -print-file-name=libclang_rt.asan-x86_64.so | xargs dirname) ASAN_OPTIONS=detect_leaks=0",
+      "description": "Full host + GPU device AddressSanitizer. Uses the ROCm amdclang toolchain (required) and forces xnack+. Needs the instrumented ROCm runtime (ROCm 10: amdrocm-runtime-asan<X.Y> from the packages-asan repo; ROCm 7: 'rocm-asan', Ubuntu 22.04 only). Run tests with scripts/run_gpu_asan.sh; configure prints the exact HSA_XNACK/LD_LIBRARY_PATH to use.",
       "inherits": "default",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",

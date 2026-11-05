@@ -279,9 +279,9 @@ if(ENABLE_ASAN)
     #     conflict, so the host C/C++ TUs must use the same Clang runtime, and
     #   * the Clang ASan device runtime (libclang_rt.asan) shipped with the
     #     compiler.
-    # The instrumented ROCm runtime (rocm-asan: ${ROCM_PATH}/lib/asan/*) is
-    # needed at RUN time and is currently only published for Ubuntu 22.04; we
-    # warn if it is absent. Set GPU_ASAN=OFF to force host-only on a GPU build.
+    # The clang-built binary links the shared libclang_rt.asan; at RUN time the
+    # ASan-instrumented ROCm runtime must be on LD_LIBRARY_PATH (resolved and
+    # checked in the GPU setup block below). Set GPU_ASAN=OFF to force host-only.
     set(_mm_gpu_asan OFF)
     if(GPU STREQUAL "AMD" AND NOT GPU_ASAN STREQUAL "OFF")
         set(_mm_gpu_asan_reason "")
@@ -321,15 +321,7 @@ if(ENABLE_ASAN)
         )
         add_link_options(-shared-libsan "-Wl,-rpath,${_mm_asan_rtl_dir}")
         set(MM_GPU_ASAN_ACTIVE ON)   # consumed by the GPU arch block (xnack+)
-        set(_mm_rocm_dir "$ENV{ROCM_PATH}")
-        if(NOT _mm_rocm_dir)
-            set(_mm_rocm_dir "/opt/rocm")
-        endif()
-        if(NOT EXISTS "${_mm_rocm_dir}/lib/asan/libamdhip64.so")
-            message(WARNING "Device ASan enabled but the instrumented ROCm runtime '${_mm_rocm_dir}/lib/asan/libamdhip64.so' is missing. Install 'rocm-asan' (Ubuntu 22.04 only) to run; build will still complete.")
-        endif()
         message(STATUS "AddressSanitizer enabled (host + GPU device code)")
-        message(STATUS "  Run GPU binaries with: HSA_XNACK=1 LD_LIBRARY_PATH=${_mm_rocm_dir}/lib/asan:${_mm_asan_rtl_dir} ASAN_OPTIONS=detect_leaks=0")
     else()
         # Host-only: leave the HIP device pass uninstrumented (host pass only).
         add_compile_options(
@@ -450,7 +442,7 @@ if(GPU STREQUAL "AMD")
     # ROCm 10+ packages install into <prefix>/core-<major>.<minor>/ and do not
     # populate <prefix>/{bin,lib}; descend into the newest such tree.
     if(NOT EXISTS "${ROCM_PATH}/lib/libamdhip64.so")
-        file(GLOB _mm_rocm_cores LIST_DIRECTORIES true "${ROCM_PATH}/core-*")
+        file(GLOB _mm_rocm_cores LIST_DIRECTORIES true "${ROCM_PATH}/core-[0-9]*")
         list(SORT _mm_rocm_cores COMPARE NATURAL ORDER DESCENDING)
         foreach(_mm_rocm_core IN LISTS _mm_rocm_cores)
             if(EXISTS "${_mm_rocm_core}/lib/libamdhip64.so")
@@ -458,6 +450,14 @@ if(GPU STREQUAL "AMD")
                 break()
             endif()
         endforeach()
+    endif()
+    # The ROCm 10 docker images symlink /opt/rocm/{bin,lib,...} into core-<X.Y>
+    # (without .info); use the real tree so the version and RPATH are right.
+    get_filename_component(_mm_rocm_real "${ROCM_PATH}/lib" REALPATH)
+    get_filename_component(_mm_rocm_real "${_mm_rocm_real}" DIRECTORY)
+    get_filename_component(_mm_rocm_real_name "${_mm_rocm_real}" NAME)
+    if(_mm_rocm_real_name MATCHES "^core-[0-9]")
+        set(ROCM_PATH "${_mm_rocm_real}")
     endif()
     set(MM_ROCM_VERSION "")
     if(EXISTS "${ROCM_PATH}/.info/version")
@@ -506,6 +506,29 @@ if(GPU STREQUAL "AMD")
     if(MM_GPU_ASAN_ACTIVE AND GPUARCH MATCHES "^(gfx942|gfx950)$")
         set(GPUARCH "${GPUARCH}:xnack+" CACHE STRING "GPU architecture" FORCE)
         message(STATUS "Device ASan: GPU architecture set to ${GPUARCH}")
+    endif()
+    if(MM_GPU_ASAN_ACTIVE)
+        # ASan-instrumented ROCm runtime: ROCm 10+ installs it as a sibling
+        # core-asan-<X.Y> tree (or a tarball at $ROCM_ASAN_PATH), ROCm 7 as lib/asan.
+        if(DEFINED ENV{ROCM_ASAN_PATH})
+            set(_mm_rocm_asan "$ENV{ROCM_ASAN_PATH}")
+        elseif(MM_ROCM_VERSION_MAJOR_MINOR VERSION_GREATER_EQUAL "10.0")
+            get_filename_component(_mm_rocm_parent "${ROCM_PATH}" DIRECTORY)
+            set(_mm_rocm_asan "${_mm_rocm_parent}/core-asan-${MM_ROCM_VERSION_MAJOR_MINOR}")
+        endif()
+        if(_mm_rocm_asan)
+            set(_mm_asan_libs "${_mm_rocm_asan}/lib:${_mm_rocm_asan}/lib/llvm/lib:${_mm_rocm_asan}/lib/rocm_sysdeps/lib")
+            set(_mm_asan_hip "${_mm_rocm_asan}/lib/libamdhip64.so")
+            set(_mm_asan_pkg "amdrocm-runtime-asan${MM_ROCM_VERSION_MAJOR_MINOR} from https://stable.repo.amd.com/rocm/core/packages-asan/")
+        else()
+            set(_mm_asan_libs "${ROCM_PATH}/lib/asan")
+            set(_mm_asan_hip "${ROCM_PATH}/lib/asan/libamdhip64.so")
+            set(_mm_asan_pkg "'rocm-asan' (Ubuntu 22.04 only)")
+        endif()
+        if(NOT EXISTS "${_mm_asan_hip}")
+            message(WARNING "Device ASan enabled but the instrumented ROCm runtime '${_mm_asan_hip}' is missing. Install ${_mm_asan_pkg} to run; build will still complete.")
+        endif()
+        message(STATUS "  Run GPU binaries with: HSA_XNACK=1 LD_LIBRARY_PATH=${_mm_asan_libs}:${_mm_asan_rtl_dir} ASAN_OPTIONS=detect_leaks=0 (or scripts/run_gpu_asan.sh)")
     endif()
     message(STATUS "GPU Architecture: ${GPUARCH}")
     

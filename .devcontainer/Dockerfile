@@ -113,31 +113,48 @@ RUN update-ca-certificates
 # Add ROCm to PATH
 ENV PATH="/opt/rocm/bin:${PATH}"
 
-# Optional: install the ROCm device-AddressSanitizer runtime (rocm-asan).
+# Optional: install the ROCm device-AddressSanitizer runtime.
 #
 # Full device (amdgcn) ASAN needs the instrumented ROCm runtime libraries
-# (libamdhip64 / libhsa-runtime64 / libamd_comgr under /opt/rocm/lib/asan, plus
-# the device report hostcall handler). AMD publishes these `rocm-asan` packages
-# for Ubuntu 22.04 ONLY — there is no 24.04 build for any ROCm release through
-# 7.2.x, and ROCm 10 publishes no rocm-asan package at all. This block therefore
-# inspects the base image's Ubuntu version:
-#   * 22.04  -> installs rocm-asan (device ASAN runtime available)
-#   * other  -> prints a notice and skips (host-only ASAN via -DENABLE_ASAN=ON
-#               still works regardless of OS)
+# (libamdhip64 / libhsa-runtime64 / libamd_comgr plus the device report hostcall
+# handler):
+#   * ROCm 10+ -> amdrocm-runtime-asan<X.Y> from the packages-asan repo, installed
+#                 as /opt/rocm/core-asan-<X.Y> (any supported distro; large:
+#                 ~5 GB download, ~31 GB installed)
+#   * ROCm 7   -> rocm-asan into /opt/rocm/lib/asan, published for Ubuntu 22.04
+#                 only; other releases print a notice and skip (host-only ASAN via
+#                 -DENABLE_ASAN=ON still works regardless of OS)
 #
 # Enable with:  --build-arg INSTALL_ROCM_ASAN=true
-# (and use a ROCm 7.2 22.04 base, e.g. --build-arg BASE_IMAGE=rocm/dev-ubuntu-22.04:7.2-complete)
 ARG INSTALL_ROCM_ASAN=false
 RUN if [ "${INSTALL_ROCM_ASAN}" = "true" ]; then \
         . /etc/os-release; \
-        echo "INSTALL_ROCM_ASAN=true; detected Ubuntu ${VERSION_ID}"; \
-        if [ "${VERSION_ID}" = "22.04" ]; then \
+        ROCM_CORE=$(ls -d /opt/rocm/core-[0-9]* 2>/dev/null | sort -V | tail -1); \
+        echo "INSTALL_ROCM_ASAN=true; detected Ubuntu ${VERSION_ID}, ROCm core '${ROCM_CORE}'"; \
+        if [ -n "${ROCM_CORE}" ]; then \
+            ROCM_MM=${ROCM_CORE##*/core-}; \
+            echo "Installing ROCm ${ROCM_MM} device-ASAN runtime (amdrocm-runtime-asan${ROCM_MM})..."; \
+            printf '%s\n' \
+                'Types: deb' \
+                "URIs: https://stable.repo.amd.com/rocm/core/packages-asan/${ID}$(echo ${VERSION_ID} | tr -d .)/" \
+                'Suites: stable' \
+                'Components: main' \
+                'Architectures: amd64' \
+                'Signed-By: /etc/apt/keyrings/amdrocm.gpg' \
+                > /etc/apt/sources.list.d/amdrocm-stable-asan.sources && \
+            mkdir -p --mode=0755 /etc/apt/keyrings && \
+            wget -qO- https://stable.repo.amd.com/rocm/gpg/packages.gpg | \
+                gpg --dearmor -o /etc/apt/keyrings/amdrocm.gpg --yes && \
+            apt-get update && \
+            apt-get install -y --no-install-recommends "amdrocm-runtime-asan${ROCM_MM}" && \
+            rm -rf /var/lib/apt/lists/*; \
+        elif [ "${VERSION_ID}" = "22.04" ]; then \
             echo "Installing ROCm device-ASAN runtime (rocm-asan)..."; \
             apt-get update && \
             apt-get install -y --no-install-recommends rocm-asan && \
             rm -rf /var/lib/apt/lists/*; \
         else \
-            echo "WARNING: rocm-asan (device ASAN runtime) is published for Ubuntu 22.04 only;"; \
+            echo "WARNING: ROCm 7 rocm-asan (device ASAN runtime) is published for Ubuntu 22.04 only;"; \
             echo "         Ubuntu ${VERSION_ID} has no device-ASAN build. Skipping rocm-asan install."; \
             echo "         Host-only ASAN still works on any OS via 'cmake --preset asan' / -DENABLE_ASAN=ON."; \
         fi; \
