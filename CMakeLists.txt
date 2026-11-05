@@ -983,7 +983,7 @@ if(BUILD_DEB_PACKAGE OR BUILD_RPM_PACKAGE OR BUILD_SLES_RPM_PACKAGE)
         "minimap2 is a fast sequence mapping and alignment program that can find \
 overlaps between long noisy reads, or map long reads or their assemblies to a \
 reference genome optionally with GPU acceleration.")
-    set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/ROCm-LS/minimap2")
+    set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/AMD-Ecosystem/minimap2")
     set(CPACK_PACKAGE_CONTACT "AMD Corporation")
     set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_SOURCE_DIR}/LICENSE.txt")
     set(CPACK_RESOURCE_FILE_README  "${CMAKE_SOURCE_DIR}/USAGE.md")

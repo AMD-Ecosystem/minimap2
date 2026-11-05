@@ -154,7 +154,7 @@ Release     : 0.1.alpha1
 Architecture: x86_64
 License     : MIT
 Group       : Applications/Engineering
-URL         : https://github.com/ROCm-LS/minimap2
+URL         : https://github.com/AMD-Ecosystem/minimap2
 Summary     : A versatile pairwise aligner for genomic and spliced nucleotide sequences
 Description :
 minimap2 is a fast sequence mapping and alignment program that can find

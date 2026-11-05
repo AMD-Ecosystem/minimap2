@@ -160,7 +160,7 @@ Description: A versatile pairwise aligner for genomic and spliced nucleotide seq
  minimap2 is a fast sequence mapping and alignment program that can find overlaps
  between long noisy reads, or map long reads or their assemblies to a reference
  genome optionally with GPU acceleration.
-Homepage: https://github.com/ROCm-LS/minimap2
+Homepage: https://github.com/AMD-Ecosystem/minimap2
 ```
 
 ```
