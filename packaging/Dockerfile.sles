@@ -14,8 +14,12 @@
 #
 # Build args:
 #   SLES_VERSION   SLES-compatible SUSE BCI 15.x base (default 15.7)
-#   ROCM_VERSION   ROCm major.minor, e.g. 10.0 (selects the versioned
-#                  amdrocm-*<major.minor> packages)
+#   ROCM_VERSION   ROCm X.Y or X.Y.Z, e.g. 10.0. 10+ installs the versioned
+#                  amdrocm-*<X.Y> packages; older releases use amdgpu-install
+#                  (see scripts/rocm_repo.sh)
+#   ROCM_REPO_URL  ROCm 10+ repository root (default: the 10.0 stable repo for
+#                  SLES 15; set it for a nightly .../rpm/<id>/x86_64)
+#   ROCM_REPO_TRUSTED  true for an unsigned repository (nightlies)
 #   GPUARCH        Semicolon-separated list of AMD GPU archs, e.g.
 #                  "gfx942;gfx950". Defaults to "gfx942;gfx950"
 #                  (MI300X/MI325X + MI350X/MI355X).
@@ -29,19 +33,19 @@ FROM registry.suse.com/bci/bci-base:${SLES_VERSION} AS builder
 
 ARG SLES_VERSION
 ARG ROCM_VERSION
+ARG ROCM_REPO_URL=https://stable.repo.amd.com/rocm/core/packages/sles15/x86_64
+ARG ROCM_REPO_TRUSTED=false
 ARG GPUARCH=gfx942;gfx950
 
 # Register the ROCm repo, then install build toolchain and the ROCm HIP SDK.
+COPY scripts/rocm_repo.sh /usr/local/bin/rocm_repo.sh
 RUN set -eu; \
-    rpm --import https://stable.repo.amd.com/rocm/gpg/packages.gpg \
-    && zypper --non-interactive addrepo --refresh \
-        "https://stable.repo.amd.com/rocm/core/packages/sles$(echo ${SLES_VERSION} | cut -d. -f1)/x86_64" \
-        amdrocm-stable \
+    sh /usr/local/bin/rocm_repo.sh setup \
     && zypper --gpg-auto-import-keys refresh \
     && zypper --non-interactive install \
         gcc gcc-c++ make git cmake ninja rpm-build file zlib-devel \
         python3-setuptools python3-wheel \
-        "amdrocm-runtime-devel$(echo ${ROCM_VERSION} | cut -d. -f1,2)" \
+        "$(sh /usr/local/bin/rocm_repo.sh sdk-package)" \
     && zypper clean --all
 
 COPY . /src
@@ -63,12 +67,12 @@ FROM registry.suse.com/bci/bci-base:${SLES_VERSION} AS test
 
 ARG SLES_VERSION
 ARG ROCM_VERSION
+ARG ROCM_REPO_URL=https://stable.repo.amd.com/rocm/core/packages/sles15/x86_64
+ARG ROCM_REPO_TRUSTED=false
 
-# Register the ROCm repo so zypper can resolve the amdrocm-runtime dependency
-RUN rpm --import https://stable.repo.amd.com/rocm/gpg/packages.gpg \
-    && zypper --non-interactive addrepo --refresh \
-        "https://stable.repo.amd.com/rocm/core/packages/sles$(echo ${SLES_VERSION} | cut -d. -f1)/x86_64" \
-        amdrocm-stable \
+# Register the ROCm repo so zypper can resolve the ROCm runtime dependency
+COPY scripts/rocm_repo.sh /usr/local/bin/rocm_repo.sh
+RUN sh /usr/local/bin/rocm_repo.sh setup \
     && zypper --gpg-auto-import-keys refresh \
     && zypper clean --all
 

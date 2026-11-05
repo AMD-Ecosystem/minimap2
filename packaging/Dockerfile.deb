@@ -24,8 +24,13 @@
 #     buildctl build ... --opt target=runtime   --output type=oci,dest=...
 #
 # Build args:
-#   ROCM_VERSION     ROCm major.minor, e.g. 10.0 (selects the versioned
-#                    amdrocm-*<major.minor> packages)
+#   ROCM_VERSION     ROCm X.Y or X.Y.Z, e.g. 10.0. 10+ installs the versioned
+#                    amdrocm-*<X.Y> packages; older releases use
+#                    amdgpu-install (see scripts/rocm_repo.sh)
+#   ROCM_REPO_URL    ROCm 10+ apt repository root (default: the 10.0 stable
+#                    repo for Ubuntu 24.04; set it for another base image or
+#                    a nightly)
+#   ROCM_REPO_TRUSTED  true for an unsigned repository (nightlies)
 #   BASE_IMAGE       e.g. ubuntu:noble, ubuntu:jammy (repo distro derived
 #                    automatically from /etc/os-release inside the image)
 #   BUILD_TESTING    ON | OFF (default OFF). When ON the CTest tree is built
@@ -46,22 +51,14 @@ ARG BASE_IMAGE=ubuntu:noble
 FROM ${BASE_IMAGE} AS rocm-base
 
 ARG ROCM_VERSION
+ARG ROCM_REPO_URL=https://stable.repo.amd.com/rocm/core/packages/ubuntu2404/
+ARG ROCM_REPO_TRUSTED=false
 ENV DEBIAN_FRONTEND=noninteractive
 
+COPY scripts/rocm_repo.sh /usr/local/bin/rocm_repo.sh
 RUN apt-get update && \
     apt-get install -y --no-install-recommends wget gpg ca-certificates && \
-    . /etc/os-release && \
-    mkdir -p --mode=0755 /etc/apt/keyrings && \
-    wget -qO- https://stable.repo.amd.com/rocm/gpg/packages.gpg | \
-        gpg --dearmor -o /etc/apt/keyrings/amdrocm.gpg && \
-    printf '%s\n' \
-        'Types: deb' \
-        "URIs: https://stable.repo.amd.com/rocm/core/packages/${ID}$(echo ${VERSION_ID} | tr -d .)/" \
-        'Suites: stable' \
-        'Components: main' \
-        'Architectures: amd64' \
-        'Signed-By: /etc/apt/keyrings/amdrocm.gpg' \
-        > /etc/apt/sources.list.d/amdrocm-stable.sources && \
+    sh /usr/local/bin/rocm_repo.sh setup && \
     apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
@@ -85,7 +82,7 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         build-essential git cmake ninja-build dpkg-dev file zlib1g-dev \
         python3-setuptools python3-wheel \
-        amdrocm-runtime-dev$(echo ${ROCM_VERSION} | cut -d. -f1,2) && \
+        $(sh /usr/local/bin/rocm_repo.sh sdk-package) && \
     rm -rf /var/lib/apt/lists/*
 
 COPY . /src
@@ -137,7 +134,7 @@ COPY --from=ci-artifacts-builder /ci-artifacts/ /
 # ---- Stage 3: runtime -------------------------------------------------------
 # Slim image: inherits ROCm repo from rocm-base, installs only the .deb, and
 # runs an assertive smoke test. Relies on the .deb's declared runtime deps
-# (amdrocm-runtime<major.minor>, zlib1g) rather than the full ROCm SDK.
+# (amdrocm-runtime<X.Y> or hip-runtime-amd, zlib1g) rather than the full SDK.
 FROM rocm-base AS runtime
 
 # bash is required below for `set -o pipefail`; default /bin/sh on Ubuntu is

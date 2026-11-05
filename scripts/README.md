@@ -46,6 +46,12 @@ preparing data for the minimap2 aligner.
 | [download_verification_data.py](#download_verification_datapy) | Acquire ground-truth verification inputs: GENCODE annotation, GIAB benchmark VCF/BED, and opt-in HG002 HiFi region reads |
 | [subset_queries.py](#subset_queriespy) | Count or extract a subset of reads from a FASTA/FASTQ file |
 
+### Packaging
+
+| Script | Purpose |
+|--------|---------|
+| [rocm_repo.sh](#rocm_reposh) | Register the ROCm package repository for a ROCm version and name its HIP SDK package (used by `packaging/Dockerfile.*`) |
+
 ### Shared Modules
 
 | Module | Purpose | Used by |
@@ -1535,3 +1541,21 @@ Shared pipeline stage constants and helpers for profiling scripts. Provides:
 
 Used by `analyze_stages.py` and `generate_profiling_report.py` to ensure consistent
 stage definitions and classification logic.
+
+## rocm_repo.sh
+
+Registers the ROCm package repository inside a Docker build and names the HIP
+SDK package, so `packaging/Dockerfile.{deb,rpm,sles}` support ROCm 10 and ROCm 7
+with one code path. Ubuntu/Debian (apt), RHEL (dnf) and SLES (zypper) are
+detected from `/etc/os-release`.
+
+```bash
+sh scripts/rocm_repo.sh setup        # add the repository (and signing key)
+sh scripts/rocm_repo.sh sdk-package  # print the HIP SDK package to install
+```
+
+| Variable | Description |
+|----------|-------------|
+| `ROCM_VERSION` | Required. `X.Y` or `X.Y.Z`. 10+ uses the `amdrocm-*<X.Y>` packages (`amdrocm-runtime-dev<X.Y>`, `-devel` on RPM); older releases use `amdgpu-install` and `rocm-hip-sdk` |
+| `ROCM_REPO_URL` | ROCm 10+ repository root. Defaults to the stable repository for the image's distro; set it to a nightly (`https://nightly.repo.amd.com/rocm/core/packages/deb/<id>`, RPM `.../rpm/<id>/x86_64`). A stable-repository URL for a different distro is rejected |
+| `ROCM_REPO_TRUSTED` | `true` for an unsigned repository (nightlies) [`false`] |

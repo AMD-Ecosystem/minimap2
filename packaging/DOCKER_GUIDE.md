@@ -49,18 +49,22 @@ docker build -f packaging/Dockerfile.deb \
 docker build -f packaging/Dockerfile.deb \
   --build-arg BASE_IMAGE=ubuntu:jammy \
   --build-arg ROCM_VERSION=10.0 \
+  --build-arg ROCM_REPO_URL=https://stable.repo.amd.com/rocm/core/packages/ubuntu2204/ \
   -t minimap2-deb-test-jammy .
 ```
 
-The ROCm repository distro path (e.g. `ubuntu2404`) is derived automatically
-inside the image from `/etc/os-release`, so you only need to pass the base image tag.
+`ROCM_REPO_URL` defaults to the ROCm 10.0 stable repository for Ubuntu 24.04;
+pass the matching distro path (e.g. `ubuntu2204`) for another base image. The
+build fails early if a stable-repo URL does not match the image's distro.
 
 ### DEB build arguments
 
 | Argument | Default | Description |
 |----------|---------|-------------|
 | `BASE_IMAGE` | `ubuntu:noble` | Ubuntu base image (e.g. `ubuntu:noble`, `ubuntu:jammy`) |
-| `ROCM_VERSION` | `10.0` | ROCm major.minor; selects the versioned `amdrocm-*<major.minor>` packages from `stable.repo.amd.com` |
+| `ROCM_VERSION` | `10.0` | ROCm `X.Y` or `X.Y.Z`; 10+ installs the versioned `amdrocm-*<X.Y>` packages, older releases use `amdgpu-install` |
+| `ROCM_REPO_URL` | `https://stable.repo.amd.com/rocm/core/packages/ubuntu2404/` | ROCm 10+ apt repository root (stable for the image's distro, or a nightly `.../packages/deb/<id>`) |
+| `ROCM_REPO_TRUSTED` | `false` | `true` for an unsigned repository (nightlies) |
 | `BUILD_TESTING` | `OFF` | `ON` builds the CTest tree shipped inside `minimap2-tests.tar.gz` (used by CI) |
 | `GPUARCH` | `gfx942;gfx950` | Semicolon-separated list of AMD GPU archs (MI300X/MI325X + MI350X/MI355X) |
 
@@ -91,7 +95,9 @@ docker build -f packaging/Dockerfile.rpm \
 | Argument | Default | Description |
 |----------|---------|-------------|
 | `RHEL_VERSION` | `9` | RHEL major version (`8`, `9`, or `10`) |
-| `ROCM_VERSION` | `10.0` | ROCm major.minor |
+| `ROCM_VERSION` | `10.0` | ROCm `X.Y` or `X.Y.Z` (older than 10 uses `amdgpu-install`) |
+| `ROCM_REPO_URL` | `https://stable.repo.amd.com/rocm/core/packages/rhel${RHEL_VERSION}/x86_64` | ROCm 10+ repository root (or a nightly `.../packages/rpm/<id>/x86_64`) |
+| `ROCM_REPO_TRUSTED` | `false` | `true` for an unsigned repository (nightlies) |
 | `GPUARCH` | `gfx942;gfx950` | Semicolon-separated list of AMD GPU archs (MI300X/MI325X + MI350X/MI355X) |
 
 ## Building the SLES RPM Image (SLES 15 / SUSE BCI)
@@ -109,7 +115,9 @@ docker build -f packaging/Dockerfile.sles \
 | Argument | Default | Description |
 |----------|---------|-------------|
 | `SLES_VERSION` | `15.7` | SLES-compatible SUSE 15.x base version |
-| `ROCM_VERSION` | `10.0` | ROCm major.minor (repo distro `sles<major>` is derived from `SLES_VERSION`) |
+| `ROCM_VERSION` | `10.0` | ROCm `X.Y` or `X.Y.Z` (older than 10 uses `amdgpu-install`) |
+| `ROCM_REPO_URL` | `https://stable.repo.amd.com/rocm/core/packages/sles15/x86_64` | ROCm 10+ repository root (or a nightly `.../packages/rpm/<id>/x86_64`) |
+| `ROCM_REPO_TRUSTED` | `false` | `true` for an unsigned repository (nightlies) |
 | `GPUARCH` | `gfx942;gfx950` | Semicolon-separated list of AMD GPU archs (MI300X/MI325X + MI350X/MI355X) |
 
 ## Running the Image
