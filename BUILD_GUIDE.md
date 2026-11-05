@@ -5,9 +5,8 @@ This document describes how to build, install, and package minimap2 using CMake.
 ## Prerequisites
 
 - CMake 3.18 or higher
-- For AMD GPU: ROCm 7.x or 10.x with `hipcc` (ROCm 10: the
-  `amdrocm-runtime-dev<major.minor>` package, e.g. `amdrocm-runtime-dev10.0`;
-  `-devel` on RPM distros)
+- For AMD GPU: ROCm 10.0 with `hipcc` (the `amdrocm-runtime-dev10.0` package;
+  `amdrocm-runtime-devel10.0` on RPM distros). ROCm 7.x is still supported.
 - Standard build tools (gcc/clang, make)
 - zlib development libraries
 
