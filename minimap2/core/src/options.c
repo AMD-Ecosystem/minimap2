@@ -112,6 +112,8 @@ void mm_mapopt_init(mm_mapopt_t* opt)
 	opt->gpu_config_file = NULL;
 	opt->gpu_chain_workers = 0;
 	opt->gpu_flush_threshold = 0;
+	opt->gpu_offload_cells = 0;
+	opt->gpu_offload_threads = 0;
 	opt->gpu_batch_max_align = 0;
 	opt->gpu_batch_max_mem = 0;
 	opt->gpu_batch_max_mem_cap = 0;

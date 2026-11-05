@@ -58,6 +58,10 @@ void mm_gpu_align_ctx_release_accum(mm_gpu_align_ctx_t* ctx,
 void mm_gpu_align_ctx_flush_all(mm_gpu_align_ctx_t* ctx,
     mm_stage_timer_t* t_align, const mm_core_ctx_t* core_ctx);
 
+/** Flush an acquired accumulator on a background thread; it is released when done. */
+void mm_gpu_align_ctx_flush_async(mm_gpu_align_ctx_t* ctx, gpu_align_accum_t* accum,
+    mm_stage_timer_t* t_align, const mm_core_ctx_t* core_ctx);
+
 int mm_gpu_align_ctx_pool_size(const mm_gpu_align_ctx_t* ctx);
 int mm_gpu_align_ctx_pool_device_id(const mm_gpu_align_ctx_t* ctx, int slot);
 

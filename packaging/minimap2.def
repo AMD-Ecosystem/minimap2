@@ -21,7 +21,7 @@ From: minimap2-deb-test:latest
 %labels
     Author AMD Corporation
     Description minimap2 - sequence alignment with AMD GPU acceleration
-    URL https://github.com/ROCm-LS/minimap2
+    URL https://github.com/AMD-Ecosystem/minimap2
 
 %help
     minimap2 - A versatile pairwise aligner for genomic and spliced nucleotide sequences.

@@ -84,10 +84,10 @@ gpu_batch_t* ksw_extd2_gpu_batch_init(size_t avail_mem, int max_alignments,
  *
  * @param batch      Batch handle from ksw_extd2_gpu_batch_init
  * @param qlen       Query sequence length
- * @param qseq       Query sequence (will be copied; caller can free after call)
+ * @param qseq       Query sequence (borrowed; must stay valid and unmodified until the batch is flushed)
  * @param tlen       Target sequence length
- * @param tseq       Target sequence (will be copied; caller can free after call)
- * @param junc       Junction annotation over tseq (splice batches only; may be NULL)
+ * @param tseq       Target sequence (borrowed; same lifetime as qseq)
+ * @param junc       Junction annotation over tseq (splice batches only; may be NULL; same lifetime as qseq)
  * @param w          Alignment bandwidth for this task (may differ from batch default for long-join gaps)
  * @param end_bonus  End bonus for scoring
  * @param zdrop      Z-drop threshold for this alignment (may differ from batch default,

@@ -90,6 +90,9 @@ MM_ALIGN_API void mm_gpu_align_ctx_release_accum(mm_gpu_align_ctx_t* ctx,
 MM_ALIGN_API void mm_gpu_align_ctx_flush_all(mm_gpu_align_ctx_t* ctx,
     mm_stage_timer_t* t_align, const mm_core_ctx_t* core_ctx);
 
+MM_ALIGN_API void mm_gpu_align_ctx_flush_async(mm_gpu_align_ctx_t* ctx, gpu_align_accum_t* accum,
+    mm_stage_timer_t* t_align, const mm_core_ctx_t* core_ctx);
+
 MM_ALIGN_API int mm_gpu_align_ctx_pool_size(const mm_gpu_align_ctx_t* ctx);
 MM_ALIGN_API int mm_gpu_align_ctx_pool_device_id(const mm_gpu_align_ctx_t* ctx, int slot);
 
@@ -154,6 +157,12 @@ MM_ALIGN_API void mm_gpu_accum_add_read(gpu_align_accum_t* accum,
     mm_stage_timer_t* t_align, void* batch_km, const mm_core_ctx_t* core_ctx);
 
 MM_ALIGN_API int mm_gpu_accum_should_flush(const gpu_align_accum_t* accum);
+
+/** Set the CPU-offload cutoff (million DP cells, 0 = off) and thread count used by GPU alignment batches. */
+MM_ALIGN_API void mm_gpu_align_set_offload(int cutoff_mcells, int n_threads);
+
+/** Run one pending CPU-offloaded alignment, if any. Returns 1 if a task was run. */
+MM_ALIGN_API int mm_gpu_align_help_offload(void);
 
 MM_ALIGN_API void mm_gpu_accum_flush(gpu_align_accum_t* accum, mm_stage_timer_t* t_align, const mm_core_ctx_t* core_ctx);
 

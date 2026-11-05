@@ -1002,7 +1002,7 @@ code coverage reports in multiple formats.
 
 | Toolchain | Requirements |
 |-----------|-------------|
-| Clang (default) | ROCm `clang`, `llvm-cov`/`llvm-profdata` (>= 19, to match the ROCm Clang profile format), `lcov_cobertura` |
+| Clang (default) | ROCm `clang`, `llvm-cov`/`llvm-profdata` matching the ROCm Clang profile format (bundled with ROCm 10; on ROCm 7 a system LLVM >= 19), `lcov_cobertura` |
 | GCC | `gcc`, `gcov`, `gcovr` >= 8.0 |
 
 ### Usage

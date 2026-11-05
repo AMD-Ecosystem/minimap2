@@ -278,7 +278,7 @@ static step_t* init_step(pipeline_t* p)
 				s->seg_off[s->n_frag++] = j;
 				j = i;
 			}
-			// MM_F_GPU_CHAIN flag indicates --gpu-chain CLI flag was provided
+		// MM_F_GPU_CHAIN flag indicates --gpu-chain CLI flag was provided
 #ifdef MM_ENABLE_HIP
 		if (s->p->opt->flag & MM_F_GPU_CHAIN && s->p->chain_ctx && s->p->chain_ctx->gpu_chain) {
 			// GPU mode: use auto-derived anchor threshold, increase batch size
@@ -1089,9 +1089,9 @@ static void process_alignment_batch(step_t* s, mm_batch_trbuf_t* batch, mm_stage
 		}
 
 		if (mm_gpu_accum_should_flush(gpu_accum))
-			mm_gpu_accum_flush(gpu_accum, timer, s->p->core_ctx);
-
-		mm_gpu_align_ctx_release_accum(s->p->align_ctx->gpu_align, gpu_accum);
+			mm_gpu_align_ctx_flush_async(s->p->align_ctx->gpu_align, gpu_accum, timer, s->p->core_ctx);
+		else
+			mm_gpu_align_ctx_release_accum(s->p->align_ctx->gpu_align, gpu_accum);
 	} else
 #endif
 	{

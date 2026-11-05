@@ -35,8 +35,10 @@
 #include "gpu/gpu_hip_compat.h"
 
 #include <new>
+#include <chrono>
 #include <vector>
 #include <mutex>
+#include <thread>
 #include <condition_variable>
 
 #include "gpu/gpu_align_ctx.h"
@@ -60,6 +62,10 @@ struct mm_gpu_align_ctx_s {
 	std::mutex pool_mtx;
 	std::condition_variable pool_cv;
 
+	/* Background flushes; each owns its accumulator until it finishes. */
+	std::vector<std::thread> async_flushes;
+	mm_stage_timer_t async_timer{};
+
 	int64_t resolved_batch_max_mem;
 	int resolved_batch_max_align;
 	int resolved_flush_threshold;
@@ -79,6 +85,8 @@ struct mm_gpu_align_ctx_s {
 
 	~mm_gpu_align_ctx_s()
 	{
+		for (auto& th : async_flushes)
+			th.join();
 		mm_log_debug("[GPU align] destroying ctx: pool_size={}", (int)pool.size());
 		for (size_t i = 0; i < pool.size(); i++) {
 			if (pool[i].accum) {
@@ -165,14 +173,20 @@ struct mm_gpu_align_ctx_s {
 		}
 
 		/* --- Flush threshold --- */
-		if (resolved_flush_threshold <= 0) {
-			if (resolved_batch_max_mem < MM_GPU_VRAM_BUDGET_FLOOR)
-				resolved_flush_threshold = resolved_batch_max_align / 4;
-			else
-				resolved_flush_threshold = resolved_batch_max_align / 2;
-			if (resolved_flush_threshold < 512)
-				resolved_flush_threshold = 512;
+		if (resolved_flush_threshold <= 0)
+			resolved_flush_threshold = 512;
+
+		/* The cutoff is fixed rather than measured at run time so routing, and therefore output, is reproducible. */
+		const int offload_cells = opt->gpu_offload_cells > 0 ? opt->gpu_offload_cells : (opt->gpu_offload_cells < 0 ? 0 : 2);
+		int offload_threads = opt->gpu_offload_threads;
+		if (offload_threads <= 0) {
+			const int hw = (int)std::thread::hardware_concurrency();
+			const int in_flight = std::max(1, n_threads / 2);
+			offload_threads = hw > 0 ? (hw - n_threads) / in_flight : 4;
+			offload_threads = std::min(8, std::max(1, offload_threads));
 		}
+		mm_gpu_align_set_offload(offload_cells, offload_threads);
+		mm_log_debug("[GPU align] cpu offload: cutoff={} Mcells (0 = off), {} threads per flush", offload_cells, offload_threads);
 
 		/* Initialize pool vectors */
 		pool.resize(pool_size);
@@ -234,11 +248,19 @@ gpu_align_accum_t* mm_gpu_align_ctx_acquire_accum(mm_gpu_align_ctx_t* ctx,
 {
 	if (!ctx) return NULL;
 	std::unique_lock<std::mutex> lock(ctx->pool_mtx);
-	ctx->pool_cv.wait(lock, [&] {
+	auto any_available = [&] {
 		for (size_t i = 0; i < ctx->pool.size(); i++)
 			if (ctx->pool[i].available) return true;
 		return false;
-	});
+	};
+	/* While every accumulator is flushing, help with their CPU-offloaded alignments instead of idling. */
+	while (!any_available()) {
+		lock.unlock();
+		const int helped = mm_gpu_align_help_offload();
+		lock.lock();
+		if (!helped && !any_available())
+			ctx->pool_cv.wait_for(lock, std::chrono::milliseconds(1));
+	}
 	for (size_t i = 0; i < ctx->pool.size(); i++) {
 		if (ctx->pool[i].available) {
 			ctx->pool[i].available = false;
@@ -284,30 +306,83 @@ void mm_gpu_align_ctx_release_accum(mm_gpu_align_ctx_t* ctx,
 	}
 }
 
+void mm_gpu_align_ctx_flush_async(mm_gpu_align_ctx_t* ctx, gpu_align_accum_t* accum,
+    mm_stage_timer_t* t_align, const mm_core_ctx_t* core_ctx)
+{
+	if (!ctx || !accum) return;
+	static const bool async_on = !getenv("MM_GPU_NO_ASYNC_FLUSH");
+	if (!async_on) {
+		mm_gpu_accum_flush(accum, t_align, core_ctx);
+		mm_gpu_align_ctx_release_accum(ctx, accum);
+		return;
+	}
+	mm_logger_t* lg = mm_tl_logger();
+	std::thread th([ctx, accum, core_ctx, lg]() {
+		if (lg) mm_set_tl_logger(lg);
+		mm_stage_timer_t local{};
+		mm_gpu_accum_flush(accum, &local, core_ctx);
+		std::lock_guard<std::mutex> lock(ctx->pool_mtx);
+		ctx->async_timer.sum += local.sum;
+		mm_stage_timer_merge_calls(&ctx->async_timer, &local);
+		for (auto& slot : ctx->pool)
+			if (slot.accum == accum) slot.available = true;
+		ctx->pool_cv.notify_all();
+	});
+	std::lock_guard<std::mutex> lock(ctx->pool_mtx);
+	ctx->async_flushes.push_back(std::move(th));
+}
+
 void mm_gpu_align_ctx_flush_all(mm_gpu_align_ctx_t* ctx,
     mm_stage_timer_t* t_align, const mm_core_ctx_t* core_ctx)
 {
 	if (!ctx) return;
-	/* Acquire all pool accums, flush any with pending work, release */
-	for (size_t i = 0; i < ctx->pool.size(); i++) {
-		std::unique_lock<std::mutex> lock(ctx->pool_mtx);
-		ctx->pool_cv.wait(lock, [&] { return ctx->pool[i].available; });
-		ctx->pool[i].available = false;
-		lock.unlock();
-
-		/* Drain unconditionally: any accumulator with pending reads must be
-		 * flushed before its originating step_t is freed. Gating this on
-		 * mm_gpu_accum_should_flush() would leave sub-threshold reads pending,
-		 * whose out_regs point into a step_t that is freed at end of step,
-		 * causing a use-after-free on the next flush. mm_gpu_accum_flush() is
-		 * a no-op when there is no pending work. */
-		if (ctx->pool[i].accum)
-			mm_gpu_accum_flush(ctx->pool[i].accum, t_align, core_ctx);
-
-		std::lock_guard<std::mutex> rel(ctx->pool_mtx);
-		ctx->pool[i].available = true;
-		ctx->pool_cv.notify_one();
+	std::vector<std::thread> pending;
+	{
+		std::lock_guard<std::mutex> lock(ctx->pool_mtx);
+		pending.swap(ctx->async_flushes);
 	}
+	for (auto& th : pending)
+		th.join();
+	if (t_align) {
+		std::lock_guard<std::mutex> lock(ctx->pool_mtx);
+		t_align->sum += ctx->async_timer.sum;
+		mm_stage_timer_merge_calls(t_align, &ctx->async_timer);
+		ctx->async_timer = mm_stage_timer_t{};
+	}
+	/* Flush the accumulators concurrently: each holds a partial batch and the
+	 * serial tail otherwise leaves every other thread and most of the GPU idle. */
+	mm_logger_t* lg = mm_tl_logger();
+	std::vector<mm_stage_timer_t> timers(ctx->pool.size());
+	std::vector<std::thread> workers;
+	for (size_t i = 0; i < ctx->pool.size(); i++) {
+		workers.emplace_back([&, i, lg]() {
+			if (lg) mm_set_tl_logger(lg);
+			std::unique_lock<std::mutex> lock(ctx->pool_mtx);
+			ctx->pool_cv.wait(lock, [&] { return ctx->pool[i].available; });
+			ctx->pool[i].available = false;
+			lock.unlock();
+
+			/* Drain unconditionally: any accumulator with pending reads must be
+			 * flushed before its originating step_t is freed. Gating this on
+			 * mm_gpu_accum_should_flush() would leave sub-threshold reads pending,
+			 * whose out_regs point into a step_t that is freed at end of step,
+			 * causing a use-after-free on the next flush. mm_gpu_accum_flush() is
+			 * a no-op when there is no pending work. */
+			if (ctx->pool[i].accum)
+				mm_gpu_accum_flush(ctx->pool[i].accum, t_align ? &timers[i] : nullptr, core_ctx);
+
+			std::lock_guard<std::mutex> rel(ctx->pool_mtx);
+			ctx->pool[i].available = true;
+			ctx->pool_cv.notify_one();
+		});
+	}
+	for (auto& th : workers)
+		th.join();
+	if (t_align)
+		for (auto& t : timers) {
+			t_align->sum += t.sum;
+			mm_stage_timer_merge_calls(t_align, &t);
+		}
 }
 
 extern "C" int64_t mm_gpu_align_ctx_get_mem_budget(const mm_gpu_align_ctx_t* ctx)

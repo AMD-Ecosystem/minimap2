@@ -21,10 +21,17 @@
 // SOFTWARE.
 
 #include <assert.h>
+#include <unistd.h>
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <atomic>
+#include <algorithm>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <vector>
 #include "gpu/gpu_hip_compat.h"
 #include "gpu/align_batch_priv.h"
 #include "align_internal.h"
@@ -38,6 +45,11 @@
 #include "mm_timer.h"
 
 #ifdef HAVE_GPU_ALIGNMENT
+
+static thread_local double g_exec_time = 0;
+static thread_local double g_join_wait = 0;
+static thread_local double g_redo_time = 0, g_fb_time = 0;
+static thread_local int g_redo_n = 0, g_fb_n = 0, g_gap_n = 0;
 
 struct gpu_align_accum_s {
 	void* km;
@@ -315,6 +327,11 @@ void mm_gpu_accum_flush(gpu_align_accum_t* accum, mm_stage_timer_t* t_align, con
 	mm_log_debug("mm_gpu_accum_flush n_ctxs={}", accum->n_ctxs);
 
 	double t1 = t_align ? realtime() : 0;
+	const double flush_t0 = realtime();
+	g_exec_time = 0;
+	g_join_wait = 0;
+	g_redo_time = g_fb_time = 0;
+	g_redo_n = g_fb_n = g_gap_n = 0;
 	void* km = accum->km;
 	const mm_mapopt_t* opt = accum->opt;
 	const mm_idx_t* mi = accum->mi;
@@ -588,12 +605,28 @@ void mm_gpu_accum_flush(gpu_align_accum_t* accum, mm_stage_timer_t* t_align, con
 
 	align_batch_destroy(km, batch);
 
-	km_destroy(accum->km);
-	accum->km = km_init();
+	/* Rebuilding the arena every flush re-allocates and re-faults its cores. */
+	{
+		km_stat_t kmst;
+		km_stat(accum->km, &kmst);
+		const size_t cap = opt->cap_kalloc > 0 ? (size_t)opt->cap_kalloc : (size_t)1 << 30;
+		if ((opt->cap_kalloc_largest > 0 && kmst.largest > (size_t)opt->cap_kalloc_largest) || kmst.capacity > cap) {
+			km_destroy(accum->km);
+			accum->km = km_init();
+		}
+	}
 	accum->n_ctxs = 0;
 	accum->total_tasks = 0;
 
 	if (t_align) mm_stage_timer_record(t_align, realtime() - t1);
+	if (getenv("MM_GPU_FLUSH_STATS")) {
+		const double flush_total = realtime() - flush_t0;
+		mm_log_debug("[PHASE] flush_total={:.2f}s execute={:.2f}s host={:.2f}s "
+			     "join_wait={:.2f}s n_ctxs={} gap_tasks={} "
+			     "cpu_fallback={} ({:.2f}s) zdrop_redo={} ({:.2f}s)",
+		    flush_total, g_exec_time, flush_total - g_exec_time, g_join_wait,
+		    n_ctxs, g_gap_n, g_fb_n, g_fb_time, g_redo_n, g_redo_time);
+	}
 }
 
 void mm_gpu_accum_destroy(gpu_align_accum_t* accum)
@@ -656,35 +689,163 @@ static uint8_t* align_batch_alloc_seq(align_batch_t* batch, int len)
 	return ptr;
 }
 
+/* Reused across CPU-run alignments so their DP buffers are not re-mapped and re-faulted per task. */
+static std::mutex g_km_pool_mtx;
+static std::vector<void*> g_km_pool;
+static size_t g_km_pool_bytes = 0;
+static const size_t KM_POOL_MAX_CAP = (size_t)512 << 20;
+
+static size_t km_pool_budget()
+{
+	static const size_t budget = [] {
+		const long pages = sysconf(_SC_PHYS_PAGES), page = sysconf(_SC_PAGE_SIZE);
+		return pages > 0 && page > 0 ? (size_t)pages * (size_t)page / 8 : (size_t)4 << 30;
+	}();
+	return budget;
+}
+
+/* Stop pooling when free RAM drops below the pool budget (e.g. GPU chaining's host buffers are large). */
+static bool km_pool_mem_ok()
+{
+	const long avail = sysconf(_SC_AVPHYS_PAGES), page = sysconf(_SC_PAGE_SIZE);
+	return avail <= 0 || page <= 0 || (size_t)avail * (size_t)page > km_pool_budget();
+}
+
+static void* task_km_get()
+{
+	{
+		std::lock_guard<std::mutex> lock(g_km_pool_mtx);
+		if (!g_km_pool.empty()) {
+			void* km = g_km_pool.back();
+			g_km_pool.pop_back();
+			km_stat_t st;
+			km_stat(km, &st);
+			g_km_pool_bytes -= st.capacity;
+			return km;
+		}
+	}
+	return km_init();
+}
+
+static void task_km_put(void* km)
+{
+	km_stat_t st;
+	km_stat(km, &st);
+	if (st.capacity <= KM_POOL_MAX_CAP && km_pool_mem_ok()) {
+		std::lock_guard<std::mutex> lock(g_km_pool_mtx);
+		if (g_km_pool_bytes + st.capacity <= km_pool_budget()) {
+			g_km_pool.push_back(km);
+			g_km_pool_bytes += st.capacity;
+			return;
+		}
+	}
+	km_destroy(km);
+}
+
+/* Callers free() the CIGAR, so move it off the arena. */
+static void ez_cigar_to_heap(void* km, ksw_extz_t* ez)
+{
+	if (!ez->cigar) return;
+	uint32_t* cigar = ez->n_cigar > 0 ? (uint32_t*)malloc(ez->n_cigar * sizeof(uint32_t)) : NULL;
+	if (cigar) memcpy(cigar, ez->cigar, ez->n_cigar * sizeof(uint32_t));
+	kfree(km, ez->cigar);
+	ez->cigar = cigar;
+	ez->m_cigar = cigar ? ez->n_cigar : 0;
+	if (!cigar) ez->n_cigar = 0;
+}
+
+static void align_task_cpu(const mm_mapopt_t* opt, const int8_t* mat, align_task_t* t)
+{
+	memset(&t->ez, 0, sizeof(ksw_extz_t));
+	void* km = task_km_get();
+	/* Tasks are staged in the GPU kernel's query orientation, which is the
+	 * reverse of what the SSE kernels expect for every task type. */
+	mm_seq_rev(t->qlen, t->qseq);
+	if (opt->flag & MM_F_SPLICE)
+		ksw_exts2_sse(km, t->qlen, t->qseq, t->tlen, t->tseq,
+		    5, mat, opt->q, opt->e, opt->q2, opt->noncan,
+		    t->zdrop, t->end_bonus, opt->junc_bonus, opt->junc_pen,
+		    t->flag, t->junc, &t->ez);
+	else if (opt->q == opt->q2 && opt->e == opt->e2)
+		ksw_extz2_sse(km, t->qlen, t->qseq, t->tlen, t->tseq,
+		    5, mat, opt->q, opt->e, t->w, t->zdrop,
+		    t->end_bonus, t->flag, &t->ez);
+	else
+		ksw_extd2_sse(km, t->qlen, t->qseq, t->tlen, t->tseq,
+		    5, mat, opt->q, opt->e, opt->q2, opt->e2,
+		    t->w, t->zdrop, t->end_bonus, t->flag, &t->ez);
+	mm_seq_rev(t->qlen, t->qseq);
+	ez_cigar_to_heap(km, &t->ez);
+	task_km_put(km);
+}
+
 static void align_batch_cpu_fallback_range(const mm_mapopt_t* opt,
-    align_batch_t* batch, int start, int end)
+    align_batch_t* batch, int start, int end, const char* skip = nullptr)
 {
 	int8_t mat[25];
 	ksw_gen_ts_mat(5, mat, opt->a, opt->b, opt->transition, opt->sc_ambi);
-
-	for (int i = start; i < end; i++) {
-		align_task_t* t = &batch->tasks[i];
-		memset(&t->ez, 0, sizeof(ksw_extz_t));
-		/* Tasks are staged in the GPU kernel's query orientation, which is the
-		 * reverse of what the SSE kernels expect for every task type. */
-		mm_seq_rev(t->qlen, t->qseq);
-		if (opt->flag & MM_F_SPLICE)
-			ksw_exts2_sse(NULL, t->qlen, t->qseq, t->tlen, t->tseq,
-			    5, mat, opt->q, opt->e, opt->q2, opt->noncan,
-			    t->zdrop, t->end_bonus, opt->junc_bonus, opt->junc_pen,
-			    t->flag, t->junc, &t->ez);
-		else if (opt->q == opt->q2 && opt->e == opt->e2)
-			ksw_extz2_sse(NULL, t->qlen, t->qseq, t->tlen, t->tseq,
-			    5, mat, opt->q, opt->e, t->w, t->zdrop,
-			    t->end_bonus, t->flag, &t->ez);
-		else
-			ksw_extd2_sse(NULL, t->qlen, t->qseq, t->tlen, t->tseq,
-			    5, mat, opt->q, opt->e, opt->q2, opt->e2,
-			    t->w, t->zdrop, t->end_bonus, t->flag, &t->ez);
-		mm_seq_rev(t->qlen, t->qseq);
-	}
+	for (int i = start; i < end; i++)
+		if (!skip || !skip[i])
+			align_task_cpu(opt, mat, &batch->tasks[i]);
 }
 
+/* Upper bound on DP cells: ignores z-drop early termination. */
+static double align_task_cells(const align_task_t* t)
+{
+	const int w = t->w < 0 ? std::max(t->qlen, t->tlen) : t->w;
+	return (double)(t->qlen + t->tlen) * std::min(std::min(t->qlen, t->tlen), w + 1);
+}
+
+static std::atomic<int> g_offload_mcells{2};
+static std::atomic<int> g_offload_threads{8};
+
+void mm_gpu_align_set_offload(int cutoff_mcells, int n_threads)
+{
+	g_offload_mcells = cutoff_mcells;
+	g_offload_threads = n_threads;
+}
+
+/* CPU-offloaded tasks of one align_batch_execute() call; any thread may claim tasks. */
+struct offload_job_t {
+	const mm_mapopt_t* opt;
+	align_batch_t* batch;
+	std::vector<int> idx;
+	std::atomic<int> next{0};
+	std::atomic<int> done{0};
+};
+
+static std::mutex g_off_mtx;
+static std::condition_variable g_off_cv;
+static std::vector<std::shared_ptr<offload_job_t>> g_off_jobs;
+
+static bool offload_run_one(offload_job_t* job)
+{
+	const int k = job->next.fetch_add(1);
+	if (k >= (int)job->idx.size()) return false;
+	int8_t mat[25];
+	ksw_gen_ts_mat(5, mat, job->opt->a, job->opt->b, job->opt->transition, job->opt->sc_ambi);
+	align_task_cpu(job->opt, mat, &job->batch->tasks[job->idx[k]]);
+	if (job->done.fetch_add(1) + 1 == (int)job->idx.size()) {
+		std::lock_guard<std::mutex> lock(g_off_mtx);
+		g_off_cv.notify_all();
+	}
+	return true;
+}
+
+int mm_gpu_align_help_offload(void)
+{
+	std::shared_ptr<offload_job_t> job;
+	{
+		std::lock_guard<std::mutex> lock(g_off_mtx);
+		for (auto& j : g_off_jobs) {
+			if (j->next.load() < (int)j->idx.size()) {
+				job = j;
+				break;
+			}
+		}
+	}
+	return job && offload_run_one(job.get());
+}
 /**
  * Try adding tasks [start, end) to gpu_batch and flushing.
  * Returns: end on success, or the index of the first failed task.
@@ -692,10 +853,11 @@ static void align_batch_cpu_fallback_range(const mm_mapopt_t* opt,
  *          (all results are invalid).
  */
 static int gpu_try_range(gpu_batch_t* gpu_batch, align_batch_t* batch,
-    int start, int end)
+    int start, int end, const char* skip)
 {
 	int batch_start = start;
 	for (int i = start; i < end; i++) {
+		if (skip[i]) continue;
 		align_task_t* t = &batch->tasks[i];
 		int ret = ksw_extd2_gpu_batch_add(gpu_batch, t->qlen, t->qseq,
 		    t->tlen, t->tseq, t->junc, t->w, t->end_bonus, t->zdrop,
@@ -709,7 +871,40 @@ static int gpu_try_range(gpu_batch_t* gpu_batch, align_batch_t* batch,
 
 int align_batch_execute(const mm_mapopt_t* opt, gpu_batch_t* gpu_batch, align_batch_t* batch)
 {
+	const double exec_t0 = realtime();
 	int n_tasks = batch->n_tasks;
+
+	/* Very large alignments are latency-bound on a single GPU block and finish
+	 * sooner on a CPU core, so run them on worker threads alongside the GPU batch. */
+	const double offload_cells = g_offload_mcells.load() * 1e6;
+	std::vector<char> offload(n_tasks, 0);
+	auto job = std::make_shared<offload_job_t>();
+	job->opt = opt;
+	job->batch = batch;
+	std::vector<int>& off_idx = job->idx;
+	if (offload_cells > 0) {
+		for (int k = 0; k < n_tasks; k++) {
+			if (align_task_cells(&batch->tasks[k]) > offload_cells) {
+				offload[k] = 1;
+				off_idx.push_back(k);
+			}
+		}
+		std::sort(off_idx.begin(), off_idx.end(), [&](int a, int b) {
+			return align_task_cells(&batch->tasks[a]) > align_task_cells(&batch->tasks[b]);
+		});
+	}
+	std::vector<std::thread> off_workers;
+	if (!off_idx.empty()) {
+		{
+			std::lock_guard<std::mutex> lock(g_off_mtx);
+			g_off_jobs.push_back(job);
+		}
+		int nth = std::min<int>(std::max(g_offload_threads.load(), 1), (int)off_idx.size());
+		for (int th = 0; th < nth; th++)
+			off_workers.emplace_back([job]() {
+				while (offload_run_one(job.get())) {}
+			});
+	}
 
 	/* Route tasks in order. An alignment whose traceback matrix can never fit
 	 * the GPU batch's VRAM budget (e.g. whole-assembly asm5 contigs, whose `p`
@@ -718,6 +913,10 @@ int align_batch_execute(const mm_mapopt_t* opt, gpu_batch_t* gpu_batch, align_ba
 	 * heap. Run those on the CPU directly, and GPU-batch the runs in between. */
 	int i = 0;
 	while (i < n_tasks) {
+		if (offload[i]) {
+			i++;
+			continue;
+		}
 		align_task_t* t = &batch->tasks[i];
 		if (!ksw_extd2_gpu_task_fits(gpu_batch, t->qlen, t->tlen, t->w, t->flag)) {
 			static std::atomic<bool> cap_hinted{false};
@@ -738,20 +937,32 @@ int align_batch_execute(const mm_mapopt_t* opt, gpu_batch_t* gpu_batch, align_ba
 		int j = i;
 		while (j < n_tasks) {
 			align_task_t* tj = &batch->tasks[j];
-			if (!ksw_extd2_gpu_task_fits(gpu_batch, tj->qlen, tj->tlen, tj->w, tj->flag))
+			if (!offload[j] && !ksw_extd2_gpu_task_fits(gpu_batch, tj->qlen, tj->tlen, tj->w, tj->flag))
 				break;
 			j++;
 		}
-		int done = gpu_try_range(gpu_batch, batch, i, j);
+		int done = gpu_try_range(gpu_batch, batch, i, j, offload.data());
 		if (done < j) {
 			mm_log_warn("[GPU align] GPU batch failed at task {}, "
 				    "falling back to CPU for {} tasks",
 			    done, j - done);
-			align_batch_cpu_fallback_range(opt, batch, done, j);
+			align_batch_cpu_fallback_range(opt, batch, done, j, offload.data());
 		}
 		i = j;
 	}
 
+	const double join_t0 = realtime();
+	if (!off_idx.empty()) {
+		while (offload_run_one(job.get())) {}
+		std::unique_lock<std::mutex> lock(g_off_mtx);
+		g_off_cv.wait(lock, [&] { return job->done.load() == (int)off_idx.size(); });
+		g_off_jobs.erase(std::find(g_off_jobs.begin(), g_off_jobs.end(), job));
+	}
+	for (auto& th : off_workers)
+		th.join();
+	g_join_wait += realtime() - join_t0;
+
+	g_exec_time += realtime() - exec_t0;
 	return n_tasks;
 }
 
@@ -955,12 +1166,15 @@ int mm_batch_add_left_ext(const mm_mapopt_t* opt, const mm_idx_t* mi,
 			memset(&ez, 0, sizeof(ksw_extz_t));
 			int zdrop = st->r->split_inv ? opt->zdrop_inv : opt->zdrop;
 			int flag = st->extra_flag | KSW_EZ_EXTZ_ONLY | KSW_EZ_RIGHT | KSW_EZ_REV_CIGAR;
+			void* tkm = task_km_get();
 			if (opt->q == opt->q2 && opt->e == opt->e2)
-				ksw_extz2_sse(NULL, qlen_ext, qseq, tlen_ext, tbuf_sse, 5, st->mat,
+				ksw_extz2_sse(tkm, qlen_ext, qseq, tlen_ext, tbuf_sse, 5, st->mat,
 				    opt->q, opt->e, st->bw, zdrop, opt->end_bonus, flag, &ez);
 			else
-				ksw_extd2_sse(NULL, qlen_ext, qseq, tlen_ext, tbuf_sse, 5, st->mat,
+				ksw_extd2_sse(tkm, qlen_ext, qseq, tlen_ext, tbuf_sse, 5, st->mat,
 				    opt->q, opt->e, opt->q2, opt->e2, st->bw, zdrop, opt->end_bonus, flag, &ez);
+			ez_cigar_to_heap(tkm, &ez);
+			task_km_put(tkm);
 			mm_seq_rev(qlen_ext, qseq);
 			free(tbuf_sse);
 			align_task_t fake_t;
@@ -1258,6 +1472,7 @@ void mm_process_gap_fill_results(void* km, const mm_mapopt_t* opt, const mm_idx_
 		align_task_t* t = &batch->tasks[st->gap_task_start + g];
 		ksw_extz_t* ez = &t->ez;
 		int zdrop_code;
+		++g_gap_n;
 
 		re1 = t->re;
 		qe1 = t->qe;
@@ -1282,8 +1497,8 @@ void mm_process_gap_fill_results(void* km, const mm_mapopt_t* opt, const mm_idx_
 
 		/* If GPU kernel failed, redo with CPU SSE */
 		if (ez->n_cigar == 0 && (ez->zdropped || ez->score == (int32_t)0x80000000)) {
-			// int qlen_gap = t->qe - t->qs;
-			// int tlen_gap = t->re - t->rs;
+			const double fb_t0 = realtime();
+			++g_fb_n;
 			if (ez->cigar) {
 				free(ez->cigar);
 				ez->cigar = NULL;
@@ -1292,23 +1507,29 @@ void mm_process_gap_fill_results(void* km, const mm_mapopt_t* opt, const mm_idx_
 			if (opt->max_sw_mat > 0 && (int64_t)tlen_gap * qlen_gap > opt->max_sw_mat) {
 				ez->zdropped = 1;
 			} else {
+				void* tkm = task_km_get();
 				if ((opt->flag & MM_F_SPLICE) && t->junc)
-					ksw_exts2_sse(NULL, qlen_gap, qseq, tlen_gap, t->tseq,
+					ksw_exts2_sse(tkm, qlen_gap, qseq, tlen_gap, t->tseq,
 					    5, st->mat, opt->q, opt->e, opt->q2, opt->noncan,
 					    opt->zdrop, -1, opt->junc_bonus, opt->junc_pen,
 					    st->extra_flag | KSW_EZ_APPROX_MAX, t->junc, ez);
 				else if (opt->q == opt->q2 && opt->e == opt->e2)
-					ksw_extz2_sse(NULL, qlen_gap, qseq, tlen_gap, t->tseq, 5, st->mat,
+					ksw_extz2_sse(tkm, qlen_gap, qseq, tlen_gap, t->tseq, 5, st->mat,
 					    opt->q, opt->e, st->bw_long, opt->zdrop, -1, st->extra_flag | KSW_EZ_APPROX_MAX, ez);
 				else
-					ksw_extd2_sse(NULL, qlen_gap, qseq, tlen_gap, t->tseq, 5, st->mat,
+					ksw_extd2_sse(tkm, qlen_gap, qseq, tlen_gap, t->tseq, 5, st->mat,
 					    opt->q, opt->e, opt->q2, opt->e2, st->bw_long, opt->zdrop, -1, st->extra_flag | KSW_EZ_APPROX_MAX, ez);
+				ez_cigar_to_heap(tkm, ez);
+				task_km_put(tkm);
 			}
+			g_fb_time += realtime() - fb_t0;
 		}
 
 		zdrop_code = mm_test_zdrop(km, opt, qseq, t->tseq, ez->n_cigar, ez->cigar, st->mat);
 
 		if (zdrop_code != 0) {
+			const double redo_t0 = realtime();
+			++g_redo_n;
 			uint32_t* orig_cigar = ez->cigar;
 			int orig_n_cigar = ez->n_cigar;
 			int orig_m_cigar = ez->m_cigar;
@@ -1327,17 +1548,20 @@ void mm_process_gap_fill_results(void* km, const mm_mapopt_t* opt, const mm_idx_
 				ksw_reset_extz(ez);
 				ez->zdropped = 1;
 			} else {
+				void* tkm = task_km_get();
 				if ((opt->flag & MM_F_SPLICE) && t->junc)
-					ksw_exts2_sse(NULL, qlen_gap, qseq, tlen_gap, t->tseq,
+					ksw_exts2_sse(tkm, qlen_gap, qseq, tlen_gap, t->tseq,
 					    5, st->mat, opt->q, opt->e, opt->q2, opt->noncan,
 					    zdrop_val, -1, opt->junc_bonus, opt->junc_pen,
 					    redo_flag, t->junc, ez);
 				else if (opt->q == opt->q2 && opt->e == opt->e2)
-					ksw_extz2_sse(NULL, qlen_gap, qseq, tlen_gap, t->tseq, 5, st->mat,
+					ksw_extz2_sse(tkm, qlen_gap, qseq, tlen_gap, t->tseq, 5, st->mat,
 					    opt->q, opt->e, bw1, zdrop_val, -1, redo_flag, ez);
 				else
-					ksw_extd2_sse(NULL, qlen_gap, qseq, tlen_gap, t->tseq, 5, st->mat,
+					ksw_extd2_sse(tkm, qlen_gap, qseq, tlen_gap, t->tseq, 5, st->mat,
 					    opt->q, opt->e, opt->q2, opt->e2, bw1, zdrop_val, -1, redo_flag, ez);
+				ez_cigar_to_heap(tkm, ez);
+				task_km_put(tkm);
 			}
 
 			if (ez->score == (int32_t)0x80000000 || ez->score == INT32_MIN) {
@@ -1353,6 +1577,7 @@ void mm_process_gap_fill_results(void* km, const mm_mapopt_t* opt, const mm_idx_
 			} else {
 				if (orig_cigar) free(orig_cigar);
 			}
+			g_redo_time += realtime() - redo_t0;
 		}
 
 		if (ez->n_cigar > 0)

@@ -4,8 +4,10 @@
 # Sets every environment variable needed for device ASan to load and to produce
 # the most informative reports possible on AMD GPUs (ROCm):
 #   * HSA_XNACK=1              - device ASan requires XNACK
-#   * LD_LIBRARY_PATH          - the instrumented ROCm runtime (rocm-asan) +
-#                                the Clang ASan runtime, so the report path works
+#   * LD_LIBRARY_PATH          - the instrumented ROCm runtime (ROCm 10:
+#                                core-asan-<X.Y> or $ROCM_ASAN_PATH; ROCm 7:
+#                                rocm-asan's lib/asan) + the Clang ASan runtime,
+#                                so the report path works
 #                                (otherwise: "Hostcall: no handler for service 4")
 #   * ASAN_SYMBOLIZER_PATH     - llvm-symbolizer, so device frames show
 #                                file:line:col instead of "??:0:0"
@@ -31,7 +33,27 @@ if [[ $# -lt 1 ]]; then
 fi
 
 ROCM_DIR="${ROCM_PATH:-/opt/rocm}"
-ASAN_LIB_DIR="${ROCM_DIR}/lib/asan"
+if [[ -e "${ROCM_DIR}/lib/libamdhip64.so" ]]; then
+    ROCM_REAL="$(dirname "$(readlink -f "${ROCM_DIR}/lib")")"
+    [[ "$(basename "${ROCM_REAL}")" == core-[0-9]* ]] && ROCM_DIR="${ROCM_REAL}"
+else
+    ROCM_CORE="$(ls -d "${ROCM_DIR}"/core-[0-9]* 2>/dev/null | sort -V | tail -1)"
+    [[ -n "${ROCM_CORE}" ]] && ROCM_DIR="${ROCM_CORE}"
+fi
+
+ROCM_ASAN="${ROCM_ASAN_PATH:-}"
+if [[ -z "${ROCM_ASAN}" && "$(basename "${ROCM_DIR}")" == core-[0-9]* ]]; then
+    ROCM_ASAN="$(dirname "${ROCM_DIR}")/core-asan-$(basename "${ROCM_DIR}" | sed 's/^core-//')"
+fi
+if [[ -n "${ROCM_ASAN}" ]]; then
+    ASAN_LIB_DIR="${ROCM_ASAN}/lib:${ROCM_ASAN}/lib/llvm/lib:${ROCM_ASAN}/lib/rocm_sysdeps/lib"
+    ASAN_HIP="${ROCM_ASAN}/lib/libamdhip64.so"
+    ASAN_INSTALL="amdrocm-runtime-asan<X.Y> from https://stable.repo.amd.com/rocm/core/packages-asan/"
+else
+    ASAN_LIB_DIR="${ROCM_DIR}/lib/asan"
+    ASAN_HIP="${ASAN_LIB_DIR}/libamdhip64.so"
+    ASAN_INSTALL="rocm-asan (Ubuntu 22.04 only): sudo apt-get install rocm-asan"
+fi
 SYMBOLIZER="${ROCM_DIR}/llvm/bin/llvm-symbolizer"
 
 # Locate the Clang ASan runtime directory (libclang_rt.asan-x86_64.so) via the
@@ -43,10 +65,10 @@ if [[ -x "${CLANG}" ]]; then
     [[ -f "${RTL}" ]] && RTL_DIR="$(dirname "${RTL}")"
 fi
 
-if [[ ! -d "${ASAN_LIB_DIR}" ]]; then
-    echo "WARNING: ${ASAN_LIB_DIR} not found - the instrumented ROCm runtime" >&2
-    echo "         (rocm-asan) is not installed. Device ASan reports will not work." >&2
-    echo "         Install it on Ubuntu 22.04 with: sudo apt-get install rocm-asan" >&2
+if [[ ! -e "${ASAN_HIP}" ]]; then
+    echo "WARNING: ${ASAN_HIP} not found - the instrumented ROCm runtime" >&2
+    echo "         is not installed. Device ASan reports will not work." >&2
+    echo "         Install ${ASAN_INSTALL}" >&2
 fi
 
 halt=1

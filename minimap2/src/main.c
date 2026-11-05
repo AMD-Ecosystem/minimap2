@@ -218,6 +218,7 @@ static ko_longopt_t long_options[] = {
     {"sam", ko_no_argument, 'a'},
 #if defined(MM_ENABLE_HIP)
     {"gpu-chain", ko_no_argument, 600}, // use gpu for chaining
+    {"gpu-chain-exact", ko_no_argument, 615}, // use gpu for chaining with CPU-identical output
     {"gpu-cfg", ko_required_argument, 601},
     {"gpu-align", ko_no_argument, 602}, // use gpu for alignment
     {"gpu-flush-threshold", ko_required_argument, 605},
@@ -226,6 +227,8 @@ static ko_longopt_t long_options[] = {
     {"gpu-batch-max-mem-cap", ko_required_argument, 611},
     {"gpu-chain-workers", ko_required_argument, 609},
     {"gpu-accum-pool-size", ko_required_argument, 610},
+    {"gpu-offload-cells", ko_required_argument, 613},
+    {"gpu-offload-threads", ko_required_argument, 614},
     {"multi-gpu", ko_optional_argument, 612}, // optional explicit ids; absent => auto-discover all GPUs
 #endif
     {"extra-out-dir", ko_required_argument, 700}, // extra output directory for timer stats and intermediates
@@ -282,6 +285,7 @@ int main(int argc, char* argv[])
 	float spsc_scale = 0.7f;
 	int max_chain_skip_user_set = 0;
 	int cap_kalloc_user_set = 0, cap_kalloc_largest_user_set = 0;
+	int gpu_chain_exact = 0;
 	int gpu_device_selection_set = 0;
 	char *fnw = 0, *rg = 0, *fn_bed_junc = 0, *fn_bed_jump = 0, *fn_bed_pass1 = 0, *fn_spsc = 0, *s, *alt_list = 0;
 	char* debug_log_file = 0;
@@ -613,6 +617,9 @@ int main(int argc, char* argv[])
 #if defined(MM_ENABLE_HIP)
 		else if (c == 600) {
 			opt.flag |= MM_F_GPU_CHAIN; // use gpu for chaining
+		} else if (c == 615) {
+			opt.flag |= MM_F_GPU_CHAIN;
+			gpu_chain_exact = 1;
 		} else if (c == 601) {
 			/* --gpu-cfg=<path>. Store the argv pointer directly: argv[]
 			 * lives until process exit, and opt.gpu_config_file is now a
@@ -634,6 +641,10 @@ int main(int argc, char* argv[])
 			opt.gpu_chain_workers = atoi(o.arg);
 		} else if (c == 610) {
 			opt.gpu_accum_pool_size = atoi(o.arg);
+		} else if (c == 613) {
+			opt.gpu_offload_cells = atoi(o.arg);
+		} else if (c == 614) {
+			opt.gpu_offload_threads = atoi(o.arg);
 		} else if (c == 612) {
 			/* --multi-gpu or --multi-gpu=<id1,id2,...>
 			 * no arg: auto-discover all visible GPUs
@@ -671,6 +682,9 @@ int main(int argc, char* argv[])
 		// tweak); leaving it at the preset default keeps the CPU RMQ fallback
 		// bit-identical to plain CPU mode / upstream.
 		mm_log_warn("GPU chaining is not supported with RMQ chaining (asm5/asm10/asm20 or --rmq); chaining runs on the CPU. Output matches CPU mode; --gpu-chain has no effect here.");
+	} else if ((opt.flag & MM_F_GPU_CHAIN) && gpu_chain_exact) {
+		if (opt.max_chain_skip == INT32_MAX)
+			mm_log_warn("--gpu-chain-exact with --max-chain-skip infinity uses the forward-push kernel, whose output is not guaranteed to match the CPU.");
 	} else if ((opt.flag & MM_F_GPU_CHAIN) && !max_chain_skip_user_set) {
 		// Keep legacy GPU-chaining behavior while preserving CPU parity when GPU is not requested.
 		opt.max_chain_skip = INT32_MAX;
@@ -780,6 +794,7 @@ int main(int argc, char* argv[])
 #if defined(MM_ENABLE_HIP)
 		help_out("  GPU Acceleration:");
 		help_out("    --gpu-chain        use GPU for chaining (compatible with -t N; default workers auto-sized by GPU)");
+		help_out("    --gpu-chain-exact  use GPU for chaining with CPU-identical output (keeps the preset --max-chain-skip; slower than --gpu-chain)");
 		help_out("    --gpu-align        use GPU for alignment");
 		help_out("    --gpu-cfg FILE     GPU configuration JSON file (optional; overrides auto-detected defaults) []");
 		help_out("    --gpu-flush-threshold INT  accumulated tasks before GPU flush; 0 = auto-detect [0]");
@@ -788,6 +803,8 @@ int main(int argc, char* argv[])
 		help_out("    --gpu-batch-max-mem NUM    GPU memory limit per accumulator for alignment batching; 0 = auto-detect [0]");
 		help_out("    --gpu-batch-max-mem-cap NUM  hard cap on auto-derived per-accumulator GPU budget; 0 = compile-time default (4G) [0]");
 		help_out("    --gpu-accum-pool-size INT  shared accumulator pool size; 0 = auto-detect [0]");
+		help_out("    --gpu-offload-cells INT    alignments above this many million DP cells run on the CPU beside the GPU; 0 = auto (2), <0 = off [0]");
+		help_out("    --gpu-offload-threads INT  CPU threads per GPU flush for offloaded alignments; 0 = auto (from spare cores) [0]");
 		help_out("    --multi-gpu[=STR]  use multi-GPU mode; STR(optional)=comma-separated device ids (e.g., 0,1); absent=auto-all []");
 #endif
 		help_out("  Preset:");
@@ -821,7 +838,7 @@ int main(int argc, char* argv[])
 	if (opt.best_n == 0 && (opt.flag & MM_F_CIGAR) && mm_verbose >= 2)
 		mm_log("[WARNING]\033[1;31m `-N 0' reduces alignment accuracy. Please use --secondary=no to suppress secondary alignments.\033[0m");
 
-		/* Hoist the mapping context to process scope: the GPU chaining context
+	/* Hoist the mapping context to process scope: the GPU chaining context
 	 * and core context are created once up front.  mm_mapctx_create
 	 * internally calls mm_core_ctx_create and mm_gpu_chain_ctx_create.
 	 * On CPU-only paths (or if MM_F_GPU_CHAIN is unset) the gpu_chain

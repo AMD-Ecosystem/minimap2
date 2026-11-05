@@ -84,6 +84,9 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 # Set C++ standard
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# HIP executables are linked by ROCm clang, which defaults to PIE from ROCm 10;
+# host objects must be PIC/PIE even where GCC does not default to it (RHEL).
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # Always export compile_commands.json. It includes every first-party translation
 # unit, INCLUDING the HIP ones (.cu kernels and the -x hip host .cpp), so the
 # standard `run-clang-tidy -p <build>` / clangd / clang-tidy can analyze the GPU
@@ -276,9 +279,9 @@ if(ENABLE_ASAN)
     #     conflict, so the host C/C++ TUs must use the same Clang runtime, and
     #   * the Clang ASan device runtime (libclang_rt.asan) shipped with the
     #     compiler.
-    # The instrumented ROCm runtime (rocm-asan: ${ROCM_PATH}/lib/asan/*) is
-    # needed at RUN time and is currently only published for Ubuntu 22.04; we
-    # warn if it is absent. Set GPU_ASAN=OFF to force host-only on a GPU build.
+    # The clang-built binary links the shared libclang_rt.asan; at RUN time the
+    # ASan-instrumented ROCm runtime must be on LD_LIBRARY_PATH (resolved and
+    # checked in the GPU setup block below). Set GPU_ASAN=OFF to force host-only.
     set(_mm_gpu_asan OFF)
     if(GPU STREQUAL "AMD" AND NOT GPU_ASAN STREQUAL "OFF")
         set(_mm_gpu_asan_reason "")
@@ -318,15 +321,7 @@ if(ENABLE_ASAN)
         )
         add_link_options(-shared-libsan "-Wl,-rpath,${_mm_asan_rtl_dir}")
         set(MM_GPU_ASAN_ACTIVE ON)   # consumed by the GPU arch block (xnack+)
-        set(_mm_rocm_dir "$ENV{ROCM_PATH}")
-        if(NOT _mm_rocm_dir)
-            set(_mm_rocm_dir "/opt/rocm")
-        endif()
-        if(NOT EXISTS "${_mm_rocm_dir}/lib/asan/libamdhip64.so")
-            message(WARNING "Device ASan enabled but the instrumented ROCm runtime '${_mm_rocm_dir}/lib/asan/libamdhip64.so' is missing. Install 'rocm-asan' (Ubuntu 22.04 only) to run; build will still complete.")
-        endif()
         message(STATUS "AddressSanitizer enabled (host + GPU device code)")
-        message(STATUS "  Run GPU binaries with: HSA_XNACK=1 LD_LIBRARY_PATH=${_mm_rocm_dir}/lib/asan:${_mm_asan_rtl_dir} ASAN_OPTIONS=detect_leaks=0")
     else()
         # Host-only: leave the HIP device pass uninstrumented (host pass only).
         add_compile_options(
@@ -444,11 +439,57 @@ if(GPU STREQUAL "AMD")
             message(FATAL_ERROR "ROCM_PATH not found. Please set ROCM_PATH or install ROCm.")
         endif()
     endif()
+    # ROCm 10+ packages install into <prefix>/core-<major>.<minor>/ and do not
+    # populate <prefix>/{bin,lib}; descend into the newest such tree.
+    if(NOT EXISTS "${ROCM_PATH}/lib/libamdhip64.so")
+        file(GLOB _mm_rocm_cores LIST_DIRECTORIES true "${ROCM_PATH}/core-[0-9]*")
+        list(SORT _mm_rocm_cores COMPARE NATURAL ORDER DESCENDING)
+        foreach(_mm_rocm_core IN LISTS _mm_rocm_cores)
+            if(EXISTS "${_mm_rocm_core}/lib/libamdhip64.so")
+                set(ROCM_PATH "${_mm_rocm_core}")
+                break()
+            endif()
+        endforeach()
+    endif()
+    # The ROCm 10 docker images symlink /opt/rocm/{bin,lib,...} into core-<X.Y>
+    # (without .info); use the real tree so the version and RPATH are right.
+    get_filename_component(_mm_rocm_real "${ROCM_PATH}/lib" REALPATH)
+    get_filename_component(_mm_rocm_real "${_mm_rocm_real}" DIRECTORY)
+    get_filename_component(_mm_rocm_real_name "${_mm_rocm_real}" NAME)
+    if(_mm_rocm_real_name MATCHES "^core-[0-9]")
+        set(ROCM_PATH "${_mm_rocm_real}")
+    endif()
+    set(MM_ROCM_VERSION "")
+    if(EXISTS "${ROCM_PATH}/.info/version")
+        file(STRINGS "${ROCM_PATH}/.info/version" MM_ROCM_VERSION LIMIT_COUNT 1)
+    endif()
+    string(REGEX MATCH "^[0-9]+\\.[0-9]+" MM_ROCM_VERSION_MAJOR_MINOR "${MM_ROCM_VERSION}")
+    message(STATUS "ROCm: ${ROCM_PATH} (version ${MM_ROCM_VERSION})")
+
+    # Runtime package names for CPack: ROCm 10 renamed and versioned them.
+    if(MM_ROCM_VERSION_MAJOR_MINOR VERSION_GREATER_EQUAL "10.0")
+        set(MM_ROCM_RUNTIME_PKG "amdrocm-runtime${MM_ROCM_VERSION_MAJOR_MINOR}")
+        set(MM_ROCM_PROFILER_PKG "amdrocm-profiler-base${MM_ROCM_VERSION_MAJOR_MINOR}")
+    else()
+        set(MM_ROCM_RUNTIME_PKG "hip-runtime-amd")
+        set(MM_ROCM_PROFILER_PKG "roctracer")
+    endif()
+
+    # Point CMake's HIP detection at the ROCm clang directly; it otherwise
+    # relies on `hipconfig` being on PATH, which ROCm 10 packages do not set up.
+    if(NOT CMAKE_HIP_COMPILER AND NOT DEFINED ENV{HIPCXX})
+        foreach(_mm_hip_clang "${ROCM_PATH}/llvm/bin/clang++" "${ROCM_PATH}/lib/llvm/bin/clang++")
+            if(EXISTS "${_mm_hip_clang}")
+                set(CMAKE_HIP_COMPILER "${_mm_hip_clang}")
+                break()
+            endif()
+        endforeach()
+    endif()
     
     # Detect GPU architecture if not specified
     if(NOT GPUARCH)
         execute_process(
-            COMMAND bash -c "rocminfo | grep -m 1 -E 'gfx[^0]{1}' | sed -e 's/ *Name: *//'"
+            COMMAND bash -c "'${ROCM_PATH}/bin/rocminfo' | grep -m 1 -E 'gfx[^0]{1}' | sed -e 's/ *Name: *//'"
             OUTPUT_VARIABLE GPUARCH
             OUTPUT_STRIP_TRAILING_WHITESPACE
             ERROR_QUIET
@@ -466,6 +507,29 @@ if(GPU STREQUAL "AMD")
         set(GPUARCH "${GPUARCH}:xnack+" CACHE STRING "GPU architecture" FORCE)
         message(STATUS "Device ASan: GPU architecture set to ${GPUARCH}")
     endif()
+    if(MM_GPU_ASAN_ACTIVE)
+        # ASan-instrumented ROCm runtime: ROCm 10+ installs it as a sibling
+        # core-asan-<X.Y> tree (or a tarball at $ROCM_ASAN_PATH), ROCm 7 as lib/asan.
+        if(DEFINED ENV{ROCM_ASAN_PATH})
+            set(_mm_rocm_asan "$ENV{ROCM_ASAN_PATH}")
+        elseif(MM_ROCM_VERSION_MAJOR_MINOR VERSION_GREATER_EQUAL "10.0")
+            get_filename_component(_mm_rocm_parent "${ROCM_PATH}" DIRECTORY)
+            set(_mm_rocm_asan "${_mm_rocm_parent}/core-asan-${MM_ROCM_VERSION_MAJOR_MINOR}")
+        endif()
+        if(_mm_rocm_asan)
+            set(_mm_asan_libs "${_mm_rocm_asan}/lib:${_mm_rocm_asan}/lib/llvm/lib:${_mm_rocm_asan}/lib/rocm_sysdeps/lib")
+            set(_mm_asan_hip "${_mm_rocm_asan}/lib/libamdhip64.so")
+            set(_mm_asan_pkg "amdrocm-runtime-asan${MM_ROCM_VERSION_MAJOR_MINOR} from https://stable.repo.amd.com/rocm/core/packages-asan/")
+        else()
+            set(_mm_asan_libs "${ROCM_PATH}/lib/asan")
+            set(_mm_asan_hip "${ROCM_PATH}/lib/asan/libamdhip64.so")
+            set(_mm_asan_pkg "'rocm-asan' (Ubuntu 22.04 only)")
+        endif()
+        if(NOT EXISTS "${_mm_asan_hip}")
+            message(WARNING "Device ASan enabled but the instrumented ROCm runtime '${_mm_asan_hip}' is missing. Install ${_mm_asan_pkg} to run; build will still complete.")
+        endif()
+        message(STATUS "  Run GPU binaries with: HSA_XNACK=1 LD_LIBRARY_PATH=${_mm_asan_libs}:${_mm_asan_rtl_dir} ASAN_OPTIONS=detect_leaks=0 (or scripts/run_gpu_asan.sh)")
+    endif()
     message(STATUS "GPU Architecture: ${GPUARCH}")
     
     # Enable HIP language support (CMake 3.21+)
@@ -479,7 +543,7 @@ if(GPU STREQUAL "AMD")
     endif()
     
     # Fallback compiler and flags (for CMake < 3.21)
-    find_program(HIPCC hipcc REQUIRED)
+    find_program(HIPCC hipcc HINTS "${ROCM_PATH}/bin" REQUIRED)
     set(GPU_COMPILER ${HIPCC})
     # One --offload-arch per architecture: GPUARCH is a list for multi-arch builds
     # and a bare ${GPUARCH} would expand into separate arguments.
@@ -919,7 +983,7 @@ if(BUILD_DEB_PACKAGE OR BUILD_RPM_PACKAGE OR BUILD_SLES_RPM_PACKAGE)
         "minimap2 is a fast sequence mapping and alignment program that can find \
 overlaps between long noisy reads, or map long reads or their assemblies to a \
 reference genome optionally with GPU acceleration.")
-    set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/ROCm-LS/minimap2")
+    set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/AMD-Ecosystem/minimap2")
     set(CPACK_PACKAGE_CONTACT "AMD Corporation")
     set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_SOURCE_DIR}/LICENSE.txt")
     set(CPACK_RESOURCE_FILE_README  "${CMAKE_SOURCE_DIR}/USAGE.md")
@@ -948,9 +1012,9 @@ reference genome optionally with GPU acceleration.")
         set(CPACK_DEBIAN_PACKAGE_DEPENDS "zlib1g (>= 1:1.2.11)")
 
         if(GPU STREQUAL "AMD")
-            string(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS ", hip-runtime-amd")
+            string(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS ", ${MM_ROCM_RUNTIME_PKG}")
             if(HAVE_ROCTX)
-                string(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS ", roctracer")
+                string(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS ", ${MM_ROCM_PROFILER_PKG}")
             endif()
         endif()
     endif()
@@ -1001,9 +1065,9 @@ reference genome optionally with GPU acceleration.")
         endif()
 
         if(GPU STREQUAL "AMD")
-            string(APPEND CPACK_RPM_PACKAGE_REQUIRES ", hip-runtime-amd")
+            string(APPEND CPACK_RPM_PACKAGE_REQUIRES ", ${MM_ROCM_RUNTIME_PKG}")
             if(HAVE_ROCTX)
-                string(APPEND CPACK_RPM_PACKAGE_REQUIRES ", roctracer")
+                string(APPEND CPACK_RPM_PACKAGE_REQUIRES ", ${MM_ROCM_PROFILER_PKG}")
             endif()
         endif()
     endif()

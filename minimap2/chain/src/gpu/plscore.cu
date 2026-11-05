@@ -109,6 +109,10 @@ inline __device__ int32_t comput_sc(const int32_t ai_x, const int32_t ai_y, cons
 // --max-chain-iter values are clamped to it.
 #define PULL_MAX_WIN 8192
 
+// Predecessors per thread per chunk in the block pull scan; R * blockDim covers the default
+// 5000-anchor window in one chunk at blockDim 1024.
+#define PULL_ELEMS 5
+
 // score_generation_long_warp's markbuf scales as (blockdim / PULL_WARP) *
 // WARP_MARK_WIN. CUDA's 32-lane warp doubles that factor vs AMD's 64-lane
 // wavefront for the same blockdim, and CUDA caps static shared memory at
@@ -161,10 +165,9 @@ __device__ __forceinline__ void warp_incl_max(int32_t& v, int32_t& k)
 	}
 }
 
-// Fused inclusive scan over delta producing both the prefix sum P and the
+// Fused inclusive warp scan over delta producing both the prefix sum P and the
 // prefix-min of the prefix sum M (the (sum, min-prefix) monoid: combining left
-// (sL,mL) before right (sR,mR) gives (sL+sR, min(mL, sL+mR))). Block totals are
-// left in wss[(blockDim/PULL_WARP)-1] (sum) and wsm[...] (min-prefix).
+// (sL,mL) before right (sR,mR) gives (sL+sR, min(mL, sL+mR))).
 __device__ __forceinline__ void warp_incl_summin(int32_t& s, int32_t& m)
 {
 	const int lane = threadIdx.x & (PULL_WARP - 1);
@@ -179,19 +182,32 @@ __device__ __forceinline__ void warp_incl_summin(int32_t& s, int32_t& m)
 		}
 	}
 }
-__device__ __forceinline__ void block_incl_summin(int32_t& s, int32_t& m, int32_t* wss, int32_t* wsm)
+// Identity for the min-prefix component; far above any |prefix sum| (<= window).
+#define PULL_BIG (1 << 30)
+
+// Block EXCLUSIVE scan of the (sum, min-prefix) monoid over per-thread
+// aggregates: es/em cover the threads strictly before this one. The inclusive
+// block totals are left in wss/wsm[(blockDim/PULL_WARP)-1].
+__device__ __forceinline__ void block_excl_summin(int32_t s, int32_t m, int32_t& es, int32_t& em,
+    int32_t* wss, int32_t* wsm)
 {
 	const int lane = threadIdx.x & (PULL_WARP - 1), wid = threadIdx.x / PULL_WARP;
-	warp_incl_summin(s, m);
+	int32_t is = s, im = m;
+	warp_incl_summin(is, im);
+	int32_t xs = __shfl_up(is, 1), xm = __shfl_up(im, 1);
+	if (lane == 0) {
+		xs = 0;
+		xm = PULL_BIG;
+	}
 	if (lane == PULL_WARP - 1) {
-		wss[wid] = s;
-		wsm[wid] = m;
+		wss[wid] = is;
+		wsm[wid] = im;
 	}
 	__syncthreads();
 	if (wid == 0) {
 		const int nw = blockDim.x / PULL_WARP;
 		int32_t ts = (lane < nw) ? wss[lane] : 0;
-		int32_t tm = (lane < nw) ? wsm[lane] : INT32_MAX;
+		int32_t tm = (lane < nw) ? wsm[lane] : PULL_BIG;
 		warp_incl_summin(ts, tm);
 		if (lane < nw) {
 			wss[lane] = ts;
@@ -199,12 +215,14 @@ __device__ __forceinline__ void block_incl_summin(int32_t& s, int32_t& m, int32_
 		}
 	}
 	__syncthreads();
+	int32_t ps = 0, pm = PULL_BIG;
 	if (wid > 0) {
-		const int32_t ps = wss[wid - 1], pm = wsm[wid - 1];
-		const int32_t cand = ps + m;
-		m = pm < cand ? pm : cand;
-		s = ps + s;
+		ps = wss[wid - 1];
+		pm = wsm[wid - 1];
 	}
+	es = ps + xs;
+	const int32_t cand = ps + xm;
+	em = pm < cand ? pm : cand;
 }
 // Block min reduce, broadcast to all lanes via ws[0].
 __device__ __forceinline__ int32_t block_reduce_min(int32_t v, int32_t* ws)
@@ -578,68 +596,108 @@ MM_GPU_NO_ASAN inline __device__ void compute_sc_seg_pull(const int32_t* anchors
 		// non-improving position whose counter exceeds max_skip. Carries thread
 		// the running max / Q / min(Q) across chunks; ~94% of targets break in
 		// the first chunk so later chunks rarely run.
-		for (int64_t base = i - 1, chunkStartK = 0; base >= st;
-		     base -= blockDim.x, chunkStartK += blockDim.x) {
-			const int64_t j = base - tid;
-			const bool inwin = (j >= st);
-			int32_t sc = INT32_MIN, fj = 0;
-			if (inwin) {
-				sc = comput_sc(ax_i, ay_i, anchors_x[j], anchors_y[j], sid_i, sid[j], qspan[j],
-				    max_dist_x, blk_misc.max_dist_y, blk_misc.bw, blk_misc.chn_pen_gap,
-				    blk_misc.chn_pen_skip, blk_misc.is_cdna, blk_misc.n_seg);
-				fj = f[j];
-			}
-			const bool valid = inwin && (sc != INT32_MIN);
-			const int32_t s_val = valid ? sc + fj : INT32_MIN;
-			const int32_t kpos = (int32_t)(chunkStartK + tid); // walk position
-
-			// Scatter markers: CPU sets t[p[j]]=i for every VALID-sc link. Only
-			// p[j] >= st can be re-read in this window; marks at visited
-			// positions are never spurious (a smaller-index j never points up).
-			if (valid) {
-				const uint16_t prel = p[j];
-				if (prel != 0) {
-					const int64_t jp = j - (int64_t)prel;
-					if (jp >= st) markbuf[jp - st] = 1;
+		constexpr int R = PULL_ELEMS;
+		const int64_t chunk = (int64_t)blockDim.x * R;
+		for (int64_t base = i - 1, chunkStartK = 0; base >= st; base -= chunk, chunkStartK += chunk) {
+			// Each thread owns R consecutive walk positions, so a block scan
+			// covers blockDim*R predecessors with one set of barriers.
+			const int32_t kt = (int32_t)(chunkStartK + (int64_t)tid * R);
+			bool inwin[R], valid[R];
+			int32_t s_val[R], ex_v[R], ex_k[R];
+			int32_t lv = INT32_MIN, lk = -1;
+#pragma unroll
+			for (int r = 0; r < R; r++) {
+				const int64_t j = base - ((int64_t)tid * R + r);
+				inwin[r] = (j >= st);
+				int32_t sc = INT32_MIN, fj = 0;
+				if (inwin[r]) {
+					sc = comput_sc(ax_i, ay_i, anchors_x[j], anchors_y[j], sid_i, sid[j], qspan[j],
+					    max_dist_x, blk_misc.max_dist_y, blk_misc.bw, blk_misc.chn_pen_gap,
+					    blk_misc.chn_pen_skip, blk_misc.is_cdna, blk_misc.n_seg);
+					fj = f[j];
+				}
+				valid[r] = inwin[r] && (sc != INT32_MIN);
+				s_val[r] = valid[r] ? sc + fj : INT32_MIN;
+				// Scatter markers: CPU sets t[p[j]]=i for every VALID-sc link. Only
+				// p[j] >= st can be re-read in this window; marks at visited
+				// positions are never spurious (a smaller-index j never points up).
+				if (valid[r]) {
+					const uint16_t prel = p[j];
+					if (prel != 0) {
+						const int64_t jp = j - (int64_t)prel;
+						if (jp >= st) markbuf[jp - st] = 1;
+					}
+				}
+				ex_v[r] = lv;
+				ex_k[r] = lk;
+				if (valid[r] && s_val[r] > lv) {
+					lv = s_val[r];
+					lk = kt + r;
 				}
 			}
 
-			// (1) exclusive prefix-max of s_val over the chunk (tie -> smaller k).
-			int32_t pm_cv, pm_ck, chunk_max_v, chunk_max_k;
-			block_excl_max(s_val, valid ? kpos : -1, pm_cv, pm_ck, chunk_max_v, chunk_max_k, ws_a, ws_b);
-			// pm = max strictly before this position, incl. carry. On a value tie
-			// keep the carry: it is earlier in walk order (smaller k), and CPU
+			// (1) exclusive prefix-max over threads (tie -> smaller k), then the
+			// thread-local exclusive part per element. Ties keep the earlier
+			// (carry, then previous thread, then earlier element) because CPU
 			// only updates the argmax on a strict improvement.
-			int32_t pm_v = sh_cmax, pm_k = sh_cmaxk;
-			if (pm_cv > pm_v) {
-				pm_v = pm_cv;
-				pm_k = pm_ck;
+			int32_t pm_cv, pm_ck, chunk_max_v, chunk_max_k;
+			block_excl_max(lv, lk, pm_cv, pm_ck, chunk_max_v, chunk_max_k, ws_a, ws_b);
+			int32_t tv = sh_cmax, tk = sh_cmaxk;
+			if (pm_cv > tv) {
+				tv = pm_cv;
+				tk = pm_ck;
 			}
 			__syncthreads();
 
-			const bool improving = valid && (s_val > pm_v);
-			const int32_t marked = inwin ? markbuf[j - st] : 0;
-			const int32_t delta = improving ? -1 : ((valid && marked) ? 1 : 0);
+			int32_t pm_v[R], pm_k[R], delta[R], Pl[R], Ml[R];
+			int32_t ps = 0, pmn = PULL_BIG;
+#pragma unroll
+			for (int r = 0; r < R; r++) {
+				int32_t v = tv, k = tk;
+				if (ex_v[r] > v) {
+					v = ex_v[r];
+					k = ex_k[r];
+				}
+				pm_v[r] = v;
+				pm_k[r] = k;
+				const int64_t j = base - ((int64_t)tid * R + r);
+				const bool improving = valid[r] && (s_val[r] > v);
+				const int32_t marked = inwin[r] ? markbuf[j - st] : 0;
+				delta[r] = improving ? -1 : ((valid[r] && marked) ? 1 : 0);
+				ps += delta[r];
+				pmn = pmn < ps ? pmn : ps;
+				Pl[r] = ps;
+				Ml[r] = pmn;
+			}
 
-			// (2+3) fused prefix-sum (Q) and prefix-min-of-prefix-sum in one scan.
-			int32_t P = delta, M = delta;
-			block_incl_summin(P, M, ws_a, ws_b);
+			// (2+3) prefix sum (Q) and prefix-min of Q, from the thread aggregates.
+			int32_t es, em;
+			block_excl_summin(ps, pmn, es, em, ws_a, ws_b);
 			const int32_t nw = blockDim.x / PULL_WARP;
-			const int32_t Q = sh_cQ + P;
-			const int32_t mp = sh_cQ + M; // min prefix of Q over [start..k]
-			const int32_t runminQ = sh_cminQ < mp ? sh_cminQ : mp;
 			const int32_t chunk_sum = sh_cQ + ws_a[nw - 1];
 			const int32_t totMp = sh_cQ + ws_b[nw - 1];
 			const int32_t chunk_minQ = sh_cminQ < totMp ? sh_cminQ : totMp;
-			const int32_t c_k = Q - runminQ; // clamped n_skip at this position
 
 			// (4) break = first (smallest-k) marked non-improving pos over budget.
-			const bool cand = (delta == 1) && (c_k > max_skip);
-			const int32_t bk = block_reduce_min(cand ? kpos : INT32_MAX, ws_c);
+			int32_t cand_k = INT32_MAX;
+#pragma unroll
+			for (int r = 0; r < R; r++) {
+				const int32_t Q = sh_cQ + es + Pl[r];
+				const int32_t mloc = es + Ml[r];
+				const int32_t mp = sh_cQ + (em < mloc ? em : mloc);
+				const int32_t runminQ = sh_cminQ < mp ? sh_cminQ : mp;
+				if (cand_k == INT32_MAX && delta[r] == 1 && (Q - runminQ) > max_skip) cand_k = kt + r;
+			}
+			const int32_t bk = block_reduce_min(cand_k, ws_c);
 			if (bk != INT32_MAX) {
-				if (kpos == bk) {
-					r_max_f = pm_v;
-					r_max_j = (pm_k >= 0) ? (int32_t)(i - 1 - pm_k) : -1;
+				if (cand_k == bk) {
+#pragma unroll
+					for (int r = 0; r < R; r++) {
+						if (kt + r == bk) {
+							r_max_f = pm_v[r];
+							r_max_j = (pm_k[r] >= 0) ? (int32_t)(i - 1 - pm_k[r]) : -1;
+						}
+					}
 					r_end_j = i - 1 - bk;
 					r_broke = 1;
 				}
@@ -1362,7 +1420,7 @@ bool plscore_async_short_mid_forward_dp(const gpu_chain_ctx_t* ctx, deviceMemPtr
 		return false;
 
 #ifdef DEBUG_PRINT
-		// fprintf(stderr, "[Info] %s (%s:%d) short mid score kernel launched\n", __func__, __FILE__, __LINE__);
+	// fprintf(stderr, "[Info] %s (%s:%d) short mid score kernel launched\n", __func__, __FILE__, __LINE__);
 #endif
 
 	return true;
@@ -1434,7 +1492,7 @@ bool plscore_async_long_forward_dp(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev
 		return false;
 
 #ifdef DEBUG_PRINT
-		// fprintf(stderr, "[Info] %s (%s:%d) long score generation launched\n", __func__, __FILE__, __LINE__);
+	// fprintf(stderr, "[Info] %s (%s:%d) long score generation launched\n", __func__, __FILE__, __LINE__);
 #endif
 
 	(void)total_n;

@@ -43,17 +43,19 @@ For architecture details, see [`docs/ARCHITECTURE_GUIDE.md`](./docs/ARCHITECTURE
 | Versioning | [`docs/VERSIONING.md`](./docs/VERSIONING.md) |
 ## Overview
 
-This is the **AMD fork of minimap2** — a sequence alignment tool with GPU acceleration for chaining and alignment stages via ROCm/HIP. The primary development target is AMD MI300X/MI300A (gfx942). The goal is maximum performance improvement over the upstream v2.24 CPU baseline.
+This is the **AMD fork of minimap2** — a sequence alignment tool with GPU acceleration for chaining and alignment stages via ROCm/HIP. The primary development target is AMD MI355X (gfx950); MI300X/MI325X (gfx942) must keep working. The goal is maximum performance improvement over the upstream v2.24 CPU baseline.
+
+**ROCm**: the target is ROCm 10.0 (packages from `stable.repo.amd.com`, installed under `/opt/rocm/core-<X.Y>`); ROCm 7.2 must keep building. See [`BUILD_GUIDE.md`](./BUILD_GUIDE.md) and [`packaging/DOCKER_GUIDE.md`](./packaging/DOCKER_GUIDE.md).
 
 ## Build Commands
 
 CMake Presets are the primary build interface. All build outputs go to `out/<preset>/`.
 
 ```bash
-# Standard AMD GPU build (auto-detects GPU arch)
+# Standard AMD GPU build (auto-detects GPU arch; use this on the MI355X / gfx950)
 cmake --preset amd-default && cmake --build --preset amd-default -j$(nproc)
 
-# gfx942 target (MI300X/MI300A) — most common development target
+# gfx942 target (MI300X/MI325X)
 cmake --preset gfx942 && cmake --build --preset gfx942 -j$(nproc)
 
 # CPU-only build (no GPU)

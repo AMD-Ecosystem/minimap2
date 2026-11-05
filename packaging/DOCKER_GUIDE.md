@@ -42,25 +42,25 @@ The runtime/test image contains:
 # Ubuntu 24.04 (Noble) — default
 docker build -f packaging/Dockerfile.deb \
   --build-arg BASE_IMAGE=ubuntu:noble \
-  --build-arg ROCM_VERSION=7.2.1 \
+  --build-arg ROCM_VERSION=10.0 \
   -t minimap2-deb-test .
 
 # Ubuntu 22.04 (Jammy)
 docker build -f packaging/Dockerfile.deb \
   --build-arg BASE_IMAGE=ubuntu:jammy \
-  --build-arg ROCM_VERSION=7.2.1 \
+  --build-arg ROCM_VERSION=10.0 \
   -t minimap2-deb-test-jammy .
 ```
 
-The Ubuntu codename is derived automatically inside the image via `lsb_release -cs`,
-so you only need to pass the base image tag.
+The ROCm repository distro path (e.g. `ubuntu2404`) is derived automatically
+inside the image from `/etc/os-release`, so you only need to pass the base image tag.
 
 ### DEB build arguments
 
 | Argument | Default | Description |
 |----------|---------|-------------|
 | `BASE_IMAGE` | `ubuntu:noble` | Ubuntu base image (e.g. `ubuntu:noble`, `ubuntu:jammy`) |
-| `ROCM_VERSION` | `7.2.1` | ROCm version (matching packages must exist at `repo.radeon.com`) |
+| `ROCM_VERSION` | `10.0` | ROCm major.minor; selects the versioned `amdrocm-*<major.minor>` packages from `stable.repo.amd.com` |
 | `BUILD_TESTING` | `OFF` | `ON` builds the CTest tree shipped inside `minimap2-tests.tar.gz` (used by CI) |
 | `GPUARCH` | `gfx942;gfx950` | Semicolon-separated list of AMD GPU archs (MI300X/MI325X + MI350X/MI355X) |
 
@@ -70,19 +70,19 @@ so you only need to pass the base image tag.
 # RHEL UBI 9 — default
 docker build -f packaging/Dockerfile.rpm \
   --build-arg RHEL_VERSION=9 \
-  --build-arg ROCM_VERSION=7.2.1 \
+  --build-arg ROCM_VERSION=10.0 \
   -t minimap2-rpm-test .
 
 # RHEL UBI 8
 docker build -f packaging/Dockerfile.rpm \
   --build-arg RHEL_VERSION=8 \
-  --build-arg ROCM_VERSION=7.2.1 \
+  --build-arg ROCM_VERSION=10.0 \
   -t minimap2-rpm-test-el8 .
 
 # RHEL UBI 10
 docker build -f packaging/Dockerfile.rpm \
   --build-arg RHEL_VERSION=10 \
-  --build-arg ROCM_VERSION=7.2.1 \
+  --build-arg ROCM_VERSION=10.0 \
   -t minimap2-rpm-test-el10 .
 ```
 
@@ -91,7 +91,7 @@ docker build -f packaging/Dockerfile.rpm \
 | Argument | Default | Description |
 |----------|---------|-------------|
 | `RHEL_VERSION` | `9` | RHEL major version (`8`, `9`, or `10`) |
-| `ROCM_VERSION` | `7.2.1` | ROCm version |
+| `ROCM_VERSION` | `10.0` | ROCm major.minor |
 | `GPUARCH` | `gfx942;gfx950` | Semicolon-separated list of AMD GPU archs (MI300X/MI325X + MI350X/MI355X) |
 
 ## Building the SLES RPM Image (SLES 15 / SUSE BCI)
@@ -100,7 +100,7 @@ docker build -f packaging/Dockerfile.rpm \
 # SLES-compatible 15.7 — default
 docker build -f packaging/Dockerfile.sles \
   --build-arg SLES_VERSION=15.7 \
-  --build-arg ROCM_VERSION=7.2.1 \
+  --build-arg ROCM_VERSION=10.0 \
   -t minimap2-sles-test .
 ```
 
@@ -109,7 +109,7 @@ docker build -f packaging/Dockerfile.sles \
 | Argument | Default | Description |
 |----------|---------|-------------|
 | `SLES_VERSION` | `15.7` | SLES-compatible SUSE 15.x base version |
-| `ROCM_VERSION` | `7.2.1` | ROCm version (must have SLE packages at `repo.radeon.com`) |
+| `ROCM_VERSION` | `10.0` | ROCm major.minor (repo distro `sles<major>` is derived from `SLES_VERSION`) |
 | `GPUARCH` | `gfx942;gfx950` | Semicolon-separated list of AMD GPU archs (MI300X/MI325X + MI350X/MI355X) |
 
 ## Running the Image
@@ -189,7 +189,7 @@ docker run --rm minimap2-deb-test minimap2 --version
 # Verify GPU access
 docker run --rm --device=/dev/kfd --device=/dev/dri \
   --group-add=44 --group-add=109 \
-  minimap2-deb-test rocminfo | head -10
+  minimap2-deb-test /opt/rocm/core-10.0/bin/rocminfo | head -10
 
 # List installed binaries
 docker run --rm minimap2-deb-test which minimap2 mm2_seed mm2_chain mm2_align
@@ -209,7 +209,7 @@ DOCKER_BUILDKIT=1 docker build -f packaging/Dockerfile.deb \
   --target artifacts \
   --output type=local,dest=./out \
   --build-arg BASE_IMAGE=ubuntu:noble \
-  --build-arg ROCM_VERSION=7.2.1 \
+  --build-arg ROCM_VERSION=10.0 \
   .
 
 ls ./out

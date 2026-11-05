@@ -9,7 +9,7 @@ against a reference genome; (4) aligning Illumina single- or paired-end reads;
 (5) assembly-to-assembly alignment; (6) full-genome alignment between two
 closely related species with divergence below ~15%.
 
-This release is based on [minimap2 v2.28](https://github.com/lh3/minimap2/releases/tag/v2.28) (8170693) upstream with AMD GPU acceleration extensions. Tested on ROCm 7.0.2 and 7.2 on Ubuntu 24.04.
+This release is based on [minimap2 v2.28](https://github.com/lh3/minimap2/releases/tag/v2.28) (8170693) upstream with AMD GPU acceleration extensions. Tested on ROCm 10.0 (primary target) and ROCm 7.2 on Ubuntu 24.04.
 
 Minimap2 also supports **AMD GPU acceleration** for the chaining and alignment
 stages via ROCm/HIP, delivering significant speedups on supported AMD GPUs.
@@ -36,6 +36,7 @@ Detailed evaluations are available from the
   - [Full genome/assembly alignment](#full-genome)
 - [GPU Acceleration](#gpu)
   - [GPU Configuration](#gpu-config)
+  - [GPU Alignment Tuning](#gpu-align-tuning)
   - [Verifying GPU Accuracy](#gpu-verify)
   - [Checking GPU Usage](#gpu-monitor)
   - [GPU Supported Features](#gpu-supported)
@@ -378,6 +379,26 @@ Sample GPU configuration:
 
 Tune these values based on your GPU's memory and compute units.
 
+### <a name="gpu-align-tuning"></a>GPU Alignment Tuning
+
+`--gpu-align` batches alignment tasks per accumulator and flushes a batch to the GPU once it holds
+`--gpu-flush-threshold` tasks (default 512). Smaller values start the GPU earlier and let more
+threads flush in parallel; larger values make bigger kernel launches. Flushes run on background
+threads, so mapping threads keep seeding and chaining while a flush is in progress.
+
+A single very large alignment keeps one GPU block busy for a long time, and a CPU core finishes it
+sooner. Alignments above `--gpu-offload-cells` million DP cells (default 2; negative disables) are
+therefore run on CPU worker threads while the GPU processes the rest of the batch.
+`--gpu-offload-threads` sets how many CPU threads each flush uses for this; by default it is derived
+from the cores left over after the `-t` mapping threads (between 1 and 8). Disabling offload makes
+`--gpu-align` several times slower on long-read data, and it increases the CPU/GPU CIGAR differences described in
+[GPU Known Limitations](#gpu-limitations).
+
+The offload cutoff is a fixed value, not measured at run time, so which alignments go to the CPU
+(and therefore the output) does not depend on timing. The defaults were tuned on an NVIDIA H100 host with
+many cores for `map-hifi` and `map-pb`; on hosts with few cores or a different GPU, try other values
+for `--gpu-offload-cells` and `--gpu-offload-threads`.
+
 ### <a name="gpu-verify"></a>Verifying GPU Accuracy
 
 GPU chaining uses implicitly `max-chain-skip=infinity`, which provides higher
@@ -394,6 +415,15 @@ minimap2 -t 1 --max-chain-skip=infinity ref.fa reads.fq > cpu_out.paf
 
 # Compare — output should be empty (identical results)
 diff cpu_out.paf gpu_out.paf
+```
+
+To match the default CPU configuration instead, use `--gpu-chain-exact`. It keeps
+the preset `--max-chain-skip` and is slower than `--gpu-chain`:
+
+```bash
+minimap2 -t 1 --gpu-chain-exact ref.fa reads.fq > gpu_exact.paf
+minimap2 -t 1 ref.fa reads.fq > cpu_default.paf
+diff cpu_default.paf gpu_exact.paf
 ```
 
 **Note:** When enabling `--gpu-chain`, `--gpu-align`, or both, output may differ slightly from CPU-only results. See [GPU Known Limitations](#gpu-limitations) for details.
@@ -425,6 +455,8 @@ watch -n 1 rocm-smi
 - RMQ mode in chaining runs on the CPU.
 - Spliced mRNA alignment runs on the CPU.
 - GPU chaining supports early stopping via `--max-chain-skip`. The default `--gpu-chain` uses `--max-chain-skip=infinity` (a dedicated forward-push kernel that evaluates every predecessor candidate), which is the fastest GPU chaining mode. Any **finite** `--max-chain-skip` (e.g. `--max-chain-skip=25`) routes through a backward-scan kernel that replicates the CPU algorithm exactly.
+`--gpu-chain-exact` selects that exact mode without having to know the preset's
+`--max-chain-skip` value.
 - **GPU chaining output parity.** A finite `--max-chain-skip` is **bit-exact** with the CPU (byte-identical PAF verified on full map-ont/map-hifi/map-pb). The default `--max-chain-skip=infinity` (push kernel) is bit-exact on the vast majority of reads but **not guaranteed bit-exact**: on a tiny fraction of high-anchor repeat reads (~0.012% on map-ont; none observed on map-hifi/map-pb) it may produce a slightly different chain composition (`cm:i` off by 1–2; same mapping locus, identical `dv:f`) when the `--max-chain-iter` window cap binds and an equal-score predecessor tie is broken differently at the window boundary. This is deterministic and does not affect alignment quality. **Use a finite `--max-chain-skip` when byte-identical output to the CPU is required.**
 - **GPU alignment output parity.** With `--gpu-align`, a small discrepancy (<1%) may be observed in CIGAR strings versus CPU (e.g. on the PacBio dataset), because the tie-breaking logic in the CPU and GPU alignment kernels is not identical. This does not affect mapping correctness — multiple CIGAR strings can validly represent the same alignment.
 - **Limited Testing:** This version has not undergone rigorous validation across diverse datasets and use cases.
@@ -487,11 +519,18 @@ watch -n 1 rocm-smi
 | Option | Description | Default |
 |--------|-------------|---------|
 | `--gpu-chain` | GPU chaining | CPU |
+| `--gpu-chain-exact` | GPU chaining with output identical to the CPU (keeps the preset `--max-chain-skip`; implies `--gpu-chain`) | CPU |
 | `--gpu-align` | GPU alignment | CPU |
 | `--gpu-cfg FILE` | GPU config file (optional; overrides auto-derived defaults) | Auto-derived |
-| `--gpu-flush-threshold INT` | Accumulated tasks before GPU flush; 0 = auto-detect | Auto-derived |
+| `--gpu-chain-workers INT` | GPU chain workers; 0 = auto-detect (2 per XCC, min 8) | Auto-derived |
+| `--gpu-flush-threshold INT` | Accumulated tasks before GPU flush; 0 = auto-detect | 512 (auto) |
 | `--gpu-batch-max-align INT` | Max alignments per GPU batch; 0 = auto-detect | Auto-derived |
-| `--gpu-batch-max-mem NUM` | GPU memory limit per-thread for alignment batching; 0 = auto-detect | Auto-derived |
+| `--gpu-batch-max-mem NUM` | GPU memory budget per alignment accumulator; 0 = auto-detect (free VRAM / accumulators) | Auto-derived |
+| `--gpu-batch-max-mem-cap NUM` | Upper bound on the auto-derived `--gpu-batch-max-mem`; 0 = default | 4G |
+| `--gpu-accum-pool-size INT` | Shared accumulator pool size; 0 = auto-detect | Auto-derived |
+| `--gpu-offload-cells INT` | Alignments above this many million DP cells run on the CPU beside the GPU; 0 = auto, negative = disable | 2 (auto) |
+| `--gpu-offload-threads INT` | CPU threads per GPU flush for offloaded alignments; 0 = auto | Auto (from spare cores, 1-8) |
+| `--multi-gpu[=STR]` | Use several GPUs; STR = comma-separated device ids (e.g. `0,1`), absent = all visible GPUs | Device 0 only |
 
 ### Splicing Options (for splice/splice:hq)
 
@@ -1175,4 +1214,4 @@ If you use the GPU acceleration features, please also cite:
 
 [paf]: https://github.com/lh3/miniasm/blob/master/PAF.md
 [sam]: https://samtools.github.io/hts-specs/SAMv1.pdf
-[issue]: https://github.com/ROCm-LS/minimap2/issues
+[issue]: https://github.com/AMD-Ecosystem/minimap2/issues

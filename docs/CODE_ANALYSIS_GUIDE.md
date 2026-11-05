@@ -44,7 +44,7 @@ minimap2 supports two flavours:
 | Flavour | What is instrumented | Where it runs | Requirements |
 |---------|----------------------|---------------|--------------|
 | **Host ASan** | CPU pipeline + the host side of GPU orchestration code | CPU | Any OS / compiler |
-| **Device ASan** | The above **plus** the GPU (amdgcn) kernels | CPU **and** GPU | Ubuntu 22.04, ROCm `rocm-asan`, the ROCm Clang toolchain, an XNACK‑capable GPU |
+| **Device ASan** | The above **plus** the GPU (amdgcn) kernels | CPU **and** GPU | The ROCm ASan runtime (ROCm 10: `amdrocm-runtime-asan<X.Y>`; ROCm 7: `rocm-asan`, Ubuntu 22.04 only), the ROCm Clang toolchain, an XNACK‑capable GPU (gfx942/gfx950) |
 
 Host ASan already has high ROI: it found a real `heap-buffer-overflow` in
 `plmem_parse_gpu_config` (cJSON parsing an unterminated buffer) and a latent
@@ -60,7 +60,7 @@ cmake --build out/asan/build -j"$(nproc)"
 ./out/asan/build/tests/core/test_core
 ```
 
-Device (GPU) ASan (Ubuntu 22.04 + `rocm-asan`):
+Device (GPU) ASan (ROCm ASan runtime installed, see below):
 
 ```bash
 cmake --preset asan-gpu
@@ -91,29 +91,53 @@ can be supported:
 
 `GPU_ASAN=ON` forces device ASan (warns + falls back if unsupported);
 `GPU_ASAN=OFF` keeps it host-only even on a GPU build. CMake also warns if the
-instrumented ROCm runtime (`/opt/rocm/lib/asan`, from `rocm-asan`) is missing.
+instrumented ROCm runtime is missing (ROCm 10: `/opt/rocm/core-asan-<X.Y>`, or
+`$ROCM_ASAN_PATH` for a tarball install; ROCm 7: `/opt/rocm/lib/asan`).
 
 ### Why device ASan needs a specific environment
 
 1. **The ROCm Clang toolchain** (`amdclang`/`amdclang++`). Mixing GCC's
    `libasan` with Clang's device ASan runtime aborts at startup with
    *"Shadow memory range interleaves with an existing memory mapping"*.
-2. **The instrumented ROCm runtime** (`rocm-asan` → `/opt/rocm/lib/asan/*`).
-   Without it the device-side report cannot be delivered (*"Hostcall: no handler
-   found for service ID 4"*). **These packages are published for Ubuntu 22.04
-   only** (no 24.04 build exists for any ROCm release through 7.2.x).
+2. **The instrumented ROCm runtime.** Without it the device-side report cannot be
+   delivered (*"Hostcall: no handler found for service ID 4"*).
+   - **ROCm 10+**: `amdrocm-runtime-asan<X.Y>` from the separate
+     `https://stable.repo.amd.com/rocm/core/packages-asan/<distro>/` repository
+     (Ubuntu 22.04/24.04, Debian, RHEL 8–10, SLES; gfx942/gfx950 only). It
+     installs to `/opt/rocm/core-asan-<X.Y>`, alongside the regular
+     `/opt/rocm/core-<X.Y>`, and is large (~5 GB download, ~31 GB installed).
+     An ASan tarball (`rocm/core/tarball-asan/`) also works: point
+     `ROCM_ASAN_PATH` at its extracted tree.
+   - **ROCm 7**: `rocm-asan` → `/opt/rocm/lib/asan/*`, published for Ubuntu
+     22.04 only.
 3. **XNACK**: build for `gfx942:xnack+` and run with `HSA_XNACK=1`.
 
-Install the runtime on Ubuntu 22.04 with `sudo apt-get install rocm-asan`. The
-devcontainer can do this at build time on a 22.04 base:
+ROCm 10 install (Ubuntu shown; see AMD's "Install AMD ROCm with ASAN" guide for
+RHEL/SLES repo files):
 
 ```bash
---build-arg BASE_IMAGE=rocm/dev-ubuntu-22.04:7.2-complete \
+. /etc/os-release
+sudo tee /etc/apt/sources.list.d/amdrocm-stable-asan.sources << EOF
+Types: deb
+URIs: https://stable.repo.amd.com/rocm/core/packages-asan/${ID}${VERSION_ID//./}/
+Suites: stable
+Components: main
+Architectures: amd64
+Signed-By: /etc/apt/keyrings/amdrocm.gpg
+EOF
+sudo apt update && sudo apt install amdrocm-runtime-asan10.0
+```
+
+(the `amdrocm.gpg` key is the one registered for the regular ROCm repository).
+On ROCm 7 / Ubuntu 22.04 use `sudo apt-get install rocm-asan`. The devcontainer
+can install the matching runtime at build time:
+
+```bash
 --build-arg INSTALL_ROCM_ASAN=true
 ```
 
-On the default 24.04 base the flag is a safe no-op (logs that device ASan is
-unavailable and continues host-only).
+On a ROCm 7 base other than Ubuntu 22.04 the flag is a safe no-op (logs that
+device ASan is unavailable and continues host-only).
 
 ### Running and reading reports
 
@@ -165,8 +189,8 @@ reproduce it at `-O0` before believing it.
 
 ### Known limitations on AMD GPUs
 
-- **Device ASan is Ubuntu 22.04 only** (`rocm-asan` is not built for 24.04). On
-  24.04 use host-only ASan.
+- **Device ASan needs ROCm 10+ (any supported distro) or ROCm 7 on Ubuntu 22.04**,
+  and gfx942/gfx950. Elsewhere use host-only ASan.
 - **The heavy 1024-thread chain DP kernels cannot be cleanly instrumented.**
   Fully instrumented, `score_generation_long_map`/`_long_push` fail HSA
   `INVALID_ISA` (ASan inflates VGPR usage past what a 1024-thread block allows).
@@ -269,10 +293,15 @@ memory-fault diagnosis. A standard recipe will be added here under AIOSS-5499.
 ## clang-tidy
 
 clang-tidy runs the Clang static-analysis checks over first-party C/C++ and HIP
-translation units. Use **clang-tidy-22** (installed in the devcontainer, from the
-apt.llvm.org `llvm-22` repo) — it is version-matched to the ROCm AMD clang and so
-parses the gfx942 HIP device kernels cleanly; the stock clang-tidy v14 cannot
-find `hip/hip_runtime.h`.
+translation units. It must match the ROCm AMD clang to parse the HIP device
+kernels (the stock clang-tidy v14 cannot even find `hip/hip_runtime.h`):
+
+- **ROCm 10.0** (AMD clang 23): use the bundled `clang-tidy`/`run-clang-tidy` in
+  `/opt/rocm/core-<X.Y>/lib/llvm/bin` (`/opt/rocm/llvm/bin` in the ROCm images).
+- **ROCm 7.2** (AMD clang 22): use **clang-tidy-22** from the apt.llvm.org
+  `llvm-22` repo (installed in the devcontainer).
+
+The commands below use the `-22` names; substitute the ROCm 10 tools there.
 
 The build always exports `compile_commands.json` (`CMAKE_EXPORT_COMPILE_COMMANDS`
 is forced ON), and that database includes **every** first-party TU — the `.cu`

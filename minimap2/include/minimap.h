@@ -238,6 +238,8 @@ typedef struct {
 	const char* gpu_config_file; // GPU config JSON path; NULL = auto-detect from hardware
 	int gpu_chain_workers; // GPU chain: number of GPU workers; 0 = auto-detect
 	int gpu_flush_threshold; // GPU align: accumulated tasks before flush
+	int gpu_offload_cells; // GPU align: tasks above this many million DP cells run on the CPU; 0 = auto, <0 = disabled
+	int gpu_offload_threads; // GPU align: CPU threads per flush for offloaded tasks; 0 = auto
 	int gpu_batch_max_align; // GPU align: max alignments per GPU batch
 	int64_t gpu_batch_max_mem; // GPU align: GPU memory limit for batching in bytes
 	int gpu_accum_pool_size; // GPU align: number of shared accumulators; 0 = auto
