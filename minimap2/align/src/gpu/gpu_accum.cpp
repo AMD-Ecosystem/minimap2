@@ -619,8 +619,14 @@ void mm_gpu_accum_flush(gpu_align_accum_t* accum, mm_stage_timer_t* t_align, con
 	accum->total_tasks = 0;
 
 	if (t_align) mm_stage_timer_record(t_align, realtime() - t1);
-	if (getenv("MM_GPU_FLUSH_STATS"))
-		mm_log_debug("[PHASE] flush_total={:.2f}s execute={:.2f}s host={:.2f}s join_wait={:.2f}s n_ctxs={} gap_tasks={} cpu_fallback={} ({:.2f}s) zdrop_redo={} ({:.2f}s)", realtime() - flush_t0, g_exec_time, realtime() - flush_t0 - g_exec_time, g_join_wait, n_ctxs, g_gap_n, g_fb_n, g_fb_time, g_redo_n, g_redo_time);
+	if (getenv("MM_GPU_FLUSH_STATS")) {
+		const double flush_total = realtime() - flush_t0;
+		mm_log_debug("[PHASE] flush_total={:.2f}s execute={:.2f}s host={:.2f}s "
+			     "join_wait={:.2f}s n_ctxs={} gap_tasks={} "
+			     "cpu_fallback={} ({:.2f}s) zdrop_redo={} ({:.2f}s)",
+		    flush_total, g_exec_time, flush_total - g_exec_time, g_join_wait,
+		    n_ctxs, g_gap_n, g_fb_n, g_fb_time, g_redo_n, g_redo_time);
+	}
 }
 
 void mm_gpu_accum_destroy(gpu_align_accum_t* accum)
