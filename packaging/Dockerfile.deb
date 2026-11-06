@@ -119,6 +119,7 @@ RUN mkdir -p /ci-artifacts && \
     : > /tmp/ctest-files.txt && \
     find /build -name 'CTestTestfile.cmake' | sed 's|^/||' >> /tmp/ctest-files.txt && \
     if [ -d /build/tests ]; then echo "build/tests" >> /tmp/ctest-files.txt; fi && \
+    if [ -d /build/bin ]; then echo "build/bin" >> /tmp/ctest-files.txt; fi && \
     tar -czf /ci-artifacts/minimap2-tests.tar.gz -C / \
         --exclude='src/.git' \
         src \

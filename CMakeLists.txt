@@ -241,9 +241,8 @@ endif()
 
 # Code Coverage
 # LLVM/Clang path supports GPU=AMD: HIP sources are instrumented on the HOST
-# compilation pass only (via -Xarch_host). The device (amdgcn) pass is left
-# uninstrumented because ROCm ships no device-side profile runtime — the bulk
-# of the GPU source files is host-side orchestration code that runs on the CPU.
+# compilation pass only (via -Xarch_host) on ROCm 7, which ships no device-side
+# profile runtime. ROCm 10 also instruments device code (see enable_language(HIP)).
 # GCC path stays CPU-only (GPU=NONE): GCC's gcov cannot consume the .gcno files
 # that ROCm clang emits for HIP sources.
 if(ENABLE_COVERAGE)
@@ -540,6 +539,41 @@ if(GPU STREQUAL "AMD")
         message(STATUS "HIP language enabled (CMake ${CMAKE_VERSION})")
     else()
         message(STATUS "CMake < 3.21: Using hipcc via CXX compiler path")
+    endif()
+
+    # ROCm 10 host code registers device profile sections, so HIP coverage must
+    # instrument the device too (same recipe as rccl's cmake/DeviceLinker.cmake).
+    if(ENABLE_COVERAGE AND CMAKE_HIP_COMPILER AND MM_ROCM_VERSION_MAJOR_MINOR VERSION_GREATER_EQUAL "10.0")
+        execute_process(COMMAND "${CMAKE_HIP_COMPILER}" -print-resource-dir
+            OUTPUT_VARIABLE _mm_clang_res OUTPUT_STRIP_TRAILING_WHITESPACE)
+        set(_mm_dev_prof_rt "${_mm_clang_res}/lib/amdgcn-amd-amdhsa/libclang_rt.profile.a")
+        if(NOT EXISTS "${_mm_dev_prof_rt}")
+            message(FATAL_ERROR "Coverage: device profile runtime not found: ${_mm_dev_prof_rt}")
+        endif()
+        # Empty profile sections so device links of TUs without kernels resolve
+        # __start/__stop___llvm_prf_{cnts,data,names}.
+        set(_mm_prf_anchor_src "${CMAKE_BINARY_DIR}/mm_prf_section_anchor.c")
+        set(_mm_prf_anchor_bc "${CMAKE_BINARY_DIR}/mm_prf_section_anchor.bc")
+        file(WRITE "${_mm_prf_anchor_src}" "")
+        foreach(_mm_prf_sec cnts data names)
+            file(APPEND "${_mm_prf_anchor_src}"
+                "__attribute__((used, retain, section(\"__llvm_prf_${_mm_prf_sec}\"))) static char mm_prf_${_mm_prf_sec}[0];\n")
+        endforeach()
+        execute_process(
+            COMMAND "${CMAKE_HIP_COMPILER}" --target=amdgcn-amd-amdhsa -c -emit-llvm -O1
+                    -o "${_mm_prf_anchor_bc}" "${_mm_prf_anchor_src}"
+            RESULT_VARIABLE _mm_prf_anchor_rc ERROR_VARIABLE _mm_prf_anchor_err)
+        if(NOT _mm_prf_anchor_rc EQUAL 0)
+            message(FATAL_ERROR "Coverage: failed to build profile section anchor:\n${_mm_prf_anchor_err}")
+        endif()
+        # Internalization would drop the runtime's hidden __llvm_profile_instrument_gpu.
+        add_compile_options(
+            "$<$<COMPILE_LANGUAGE:HIP>:SHELL:-fprofile-instr-generate -fcoverage-mapping>"
+            "$<$<COMPILE_LANGUAGE:HIP>:SHELL:-Xoffload-linker -plugin-opt=-amdgpu-internalize-symbols=false>"
+            "$<$<COMPILE_LANGUAGE:HIP>:SHELL:-Xoffload-linker ${_mm_prf_anchor_bc}>"
+            "$<$<COMPILE_LANGUAGE:HIP>:SHELL:-Xoffload-linker ${_mm_dev_prof_rt}>"
+        )
+        message(STATUS "Code coverage: HIP device code instrumented (${_mm_dev_prof_rt})")
     endif()
     
     # Fallback compiler and flags (for CMake < 3.21)
