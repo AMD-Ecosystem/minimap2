@@ -50,7 +50,23 @@
 set(_got_version_from_git FALSE)
 
 find_package(Git QUIET)
-if(GIT_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
+
+# EXISTS .git also matches the gitdir pointer *file* that submodules and worktrees
+# use, which can dangle once the tree is copied away from its parent repository
+# (a container build context, for instance). Ask git whether the repository is
+# actually usable instead of guessing from the path.
+set(_git_repo_ok 1)
+if(GIT_FOUND)
+    execute_process(
+        COMMAND ${GIT_EXECUTABLE} rev-parse --git-dir
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        RESULT_VARIABLE _git_repo_ok
+        OUTPUT_QUIET
+        ERROR_QUIET
+    )
+endif()
+
+if(GIT_FOUND AND _git_repo_ok EQUAL 0)
     # Try git describe --tags --match "v*"
     # Output examples: "v2.24-267-g34cc1a3", "v2.24.0-0-gabcdef0", "v2.24.0-alpha.1-5-g1234abc"
     execute_process(
@@ -125,7 +141,9 @@ if(GIT_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
         RESULT_VARIABLE _git_dirty_result
         ERROR_QUIET
     )
-    if(NOT _git_dirty_result EQUAL 0)
+    # 0 = clean, 1 = dirty, anything else (128) = git could not tell. Reporting
+    # "could not tell" as dirty would brand a clean release build as modified.
+    if(_git_dirty_result EQUAL 1)
         set(MM_GIT_DIRTY TRUE)
     else()
         set(MM_GIT_DIRTY FALSE)
