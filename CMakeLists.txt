@@ -573,6 +573,10 @@ if(GPU STREQUAL "AMD")
             "$<$<COMPILE_LANGUAGE:HIP>:SHELL:-Xoffload-linker ${_mm_prf_anchor_bc}>"
             "$<$<COMPILE_LANGUAGE:HIP>:SHELL:-Xoffload-linker ${_mm_dev_prof_rt}>"
         )
+        # ROCm 10.1+ splits the host device-profile drain into profile_rocm, which the driver links only with --hip-link.
+        if(EXISTS "${_mm_clang_res}/lib/linux/libclang_rt.profile_rocm-x86_64.a")
+            add_link_options(--hip-link)
+        endif()
         message(STATUS "Code coverage: HIP device code instrumented (${_mm_dev_prof_rt})")
     endif()
     
