@@ -162,9 +162,7 @@ void mm_err_puts(const char* str)
 
 void mm_err_fwrite(const void* p, size_t size, size_t nitems, FILE* fp)
 {
-	int ret;
-	ret = fwrite(p, size, nitems, fp);
-	if (ret == EOF) {
+	if (fwrite(p, size, nitems, fp) != nitems) {
 		perror("[ERROR] failed to write data");
 		exit(EXIT_FAILURE);
 	}
@@ -172,10 +170,11 @@ void mm_err_fwrite(const void* p, size_t size, size_t nitems, FILE* fp)
 
 void mm_err_fread(void* p, size_t size, size_t nitems, FILE* fp)
 {
-	int ret;
-	ret = fread(p, size, nitems, fp);
-	if (ret == EOF) {
-		perror("[ERROR] failed to read data");
+	if (fread(p, size, nitems, fp) != nitems) {
+		if (ferror(fp))
+			perror("[ERROR] failed to read data");
+		else
+			fputs("[ERROR] failed to read data: file is truncated or corrupt\n", stderr);
 		exit(EXIT_FAILURE);
 	}
 }

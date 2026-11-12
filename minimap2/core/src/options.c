@@ -260,6 +260,11 @@ int mm_check_opt(const mm_idxopt_t* io, const mm_mapopt_t* mo)
 			mm_log("[ERROR]\033[1;31m -k and -w must be positive\033[0m");
 		return -5;
 	}
+	if (io->k > 28 || io->w >= 256) {
+		if (mm_verbose >= 1)
+			mm_log("[ERROR]\033[1;31m -k must be at most 28 and -w less than 256\033[0m");
+		return -5;
+	}
 	if (mo->best_n < 0) {
 		if (mm_verbose >= 1)
 			mm_log("[ERROR]\033[1;31m -N must be no less than 0\033[0m");

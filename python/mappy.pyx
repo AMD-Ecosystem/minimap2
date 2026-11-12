@@ -229,11 +229,13 @@ cdef class Aligner:
 			if r is not NULL:
 				self._idx = cmappy.mm_idx_reader_read(r, n_threads) # NB: ONLY read the first part
 				cmappy.mm_idx_reader_close(r)
-				cmappy.mm_mapopt_update(&self.map_opt, self._idx)
-				cmappy.mm_idx_index_name(self._idx)
+				if self._idx is not NULL:
+					cmappy.mm_mapopt_update(&self.map_opt, self._idx)
+					cmappy.mm_idx_index_name(self._idx)
 		else:
 			self._idx = cmappy.mappy_idx_seq(self.idx_opt.w, self.idx_opt.k, self.idx_opt.flag&1, self.idx_opt.bucket_bits, str.encode(seq), len(seq))
-			cmappy.mm_mapopt_update(&self.map_opt, self._idx)
+			if self._idx is not NULL:
+				cmappy.mm_mapopt_update(&self.map_opt, self._idx)
 			self.map_opt.mid_occ = 1000 # don't filter high-occ seeds
 
 		# One shared mapping context per Aligner. Holds the core context for

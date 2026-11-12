@@ -453,11 +453,20 @@ static void* worker_pipeline(void* shared, int step, void* in)
 	return 0;
 }
 
+/* mm_sketch's minimizer window and 2-bit k-mer packing cap w and k; out-of-range values overrun its stack buffer. */
+static int mm_idx_kw_valid(int k, int w)
+{
+	if (k > 0 && k <= 28 && w > 0 && w < 256) return 1;
+	if (mm_verbose >= 1)
+		mm_log("[ERROR] invalid index parameters k=%d w=%d: need 0 < k <= 28 and 0 < w < 256", k, w);
+	return 0;
+}
+
 mm_idx_t* mm_idx_gen(mm_bseq_file_t* fp, int w, int k, int b, int flag, int mini_batch_size, int n_threads, uint64_t batch_size)
 {
 	MM_PROFILE_SEED("idx_gen");
 	pipeline_t pl;
-	if (fp == 0 || mm_bseq_eof(fp)) {
+	if (fp == 0 || mm_bseq_eof(fp) || !mm_idx_kw_valid(k, w)) {
 		MM_PROFILE_RANGE_POP();
 		return 0;
 	}
@@ -498,7 +507,7 @@ mm_idx_t* mm_idx_str(int w, int k, int is_hpc, int bucket_bits, int n, const cha
 	khash_t(str) * h;
 	int i, flag = 0;
 
-	if (n <= 0) return 0;
+	if (n <= 0 || !mm_idx_kw_valid(k, w)) return 0;
 	for (i = 0; i < n; ++i) // get the total length
 		sum_len += strlen(seq[i]);
 	if (is_hpc) flag |= MM_I_HPC;
@@ -582,7 +591,10 @@ void mm_idx_dump(FILE* fp, const mm_idx_t* mi)
 	}
 	if (!(mi->flag & MM_I_NO_SEQ))
 		fwrite(mi->S, 4, (sum_len + 7) / 8, fp);
-	fflush(fp);
+	if (fflush(fp) == EOF || ferror(fp)) {
+		perror("[ERROR] failed to write the index");
+		exit(EXIT_FAILURE);
+	}
 }
 
 mm_idx_t* mm_idx_load(FILE* fp)
@@ -599,6 +611,11 @@ mm_idx_t* mm_idx_load(FILE* fp)
 	}
 	if (strncmp(magic, MM_IDX_MAGIC, 4) != 0) return 0;
 	if (fread(x, 4, 5, fp) != 5) return 0;
+	if (!mm_idx_kw_valid(x[1], x[0]) || x[2] > 28) {
+		if (mm_verbose >= 1)
+			mm_log("[ERROR] corrupt index header (w=%u k=%u b=%u)", x[0], x[1], x[2]);
+		return 0;
+	}
 	mi = mm_idx_init(x[0], x[1], x[2], x[4]);
 	mi->n_seq = x[3];
 	mi->seq = (mm_idx_seq_t*)kcalloc(mi->km, mi->n_seq, sizeof(mm_idx_seq_t));

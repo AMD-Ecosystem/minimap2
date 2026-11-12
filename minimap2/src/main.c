@@ -838,7 +838,7 @@ int main(int argc, char* argv[])
 	if (opt.best_n == 0 && (opt.flag & MM_F_CIGAR) && mm_verbose >= 2)
 		mm_log("[WARNING]\033[1;31m `-N 0' reduces alignment accuracy. Please use --secondary=no to suppress secondary alignments.\033[0m");
 
-	/* Hoist the mapping context to process scope: the GPU chaining context
+		/* Hoist the mapping context to process scope: the GPU chaining context
 	 * and core context are created once up front.  mm_mapctx_create
 	 * internally calls mm_core_ctx_create and mm_gpu_chain_ctx_create.
 	 * On CPU-only paths (or if MM_F_GPU_CHAIN is unset) the gpu_chain
@@ -948,14 +948,20 @@ int main(int argc, char* argv[])
 	}
 	n_parts = idx_rdr->n_parts;
 	mm_idx_reader_close(idx_rdr);
+	if (n_parts == 0) {
+		mm_log("[ERROR] failed to load or build an index from '%s'", argv[o.ind]);
+		exit(EXIT_FAILURE);
+	}
 
 	if (opt.split_prefix)
 		mm_split_merge_ctx(argc - (o.ind + 1), (const char**)&argv[o.ind + 1], &opt, n_parts, mapctx);
 
 	mm_timer_stats_t* ts = mapctx->timer_stats;
 
-	if (fflush(stdout) == EOF) {
-		mm_log("[ERROR] failed to write the results: %s", strerror(errno));
+	// The spdlog print sink ignores fwrite errors, so also check the stream error flag.
+	errno = 0;
+	if (fflush(stdout) == EOF || ferror(stdout)) {
+		mm_log("[ERROR] failed to write the results%s%s", errno ? ": " : "", errno ? strerror(errno) : "");
 		exit(EXIT_FAILURE);
 	}
 
