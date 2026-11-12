@@ -46,9 +46,11 @@
  *
  * Behavioral tests (single representative dataset):
  *   MapEdgeCasesAndErrors, MapDeterminismAndQuality,
- *   MapAlignmentVariants, MapModeTests, MapPairedEnd
+ *   MapAlignmentVariants, MapModeTests, MapPairedEnd, MapFileEntryPoints
  */
 #include "test_map_common.h"
+#include "mm_log.h"
+#include <string>
 #include <vector>
 
 // ============================================================================
@@ -702,6 +704,19 @@ TEST_F(MapBehavioralTest, MapPairedEnd)
 		cleanupPE(regs, n_regs);
 	}
 
+	// --- Weak pairing (segments mapped independently, then paired) ---
+	{
+		int n_regs[2] = {0, 0};
+		mm_reg1_t* regs[2] = {nullptr, nullptr};
+		mm_mapopt_t opt_pe = opt;
+		opt_pe.flag |= MM_F_WEAK_PAIRING | MM_F_CIGAR;
+		opt_pe.pe_ori = 0;
+		mm_map_frag(mi, 2, qlens, seqs, n_regs, regs, tbuf, &opt_pe, getQueryName());
+		EXPECT_GT(n_regs[0], 0) << "Weak pairing R1";
+		EXPECT_GT(n_regs[1], 0) << "Weak pairing R2";
+		cleanupPE(regs, n_regs);
+	}
+
 	// --- PE + splice mode (RNA-seq paired-end) ---
 	{
 		int n_regs[2] = {0, 0};
@@ -716,4 +731,36 @@ TEST_F(MapBehavioralTest, MapPairedEnd)
 		EXPECT_GE(n_regs[1], 0) << "PE+splice R2";
 		cleanupPE(regs, n_regs);
 	}
+}
+
+// mm_map_file / mm_map_file_frag: public file-based entry points that print PAF
+// to stdout and must leave the caller's thread-local logger binding intact.
+TEST_F(MapBehavioralTest, MapFileEntryPoints)
+{
+	ASSERT_NE(mi, nullptr) << "Index should be loaded";
+	const char* qpath = getTestData().query_path;
+	const std::string qname = getQueryName();
+	mm_logger_t* prev = mm_tl_logger();
+
+	testing::internal::CaptureStdout();
+	int ret = mm_map_file(mi, qpath, &opt, 2);
+	std::string out = testing::internal::GetCapturedStdout();
+	EXPECT_EQ(ret, 0);
+	EXPECT_EQ(out.rfind(qname + "\t", 0), 0u) << "PAF output should start with the query name";
+	EXPECT_EQ(mm_tl_logger(), prev) << "mm_map_file must restore the caller's logger";
+
+	const char* fns[2] = {qpath, qpath};
+	testing::internal::CaptureStdout();
+	ret = mm_map_file_frag(mi, 2, fns, &opt, 2);
+	out = testing::internal::GetCapturedStdout();
+	EXPECT_EQ(ret, 0);
+	EXPECT_NE(out.find(qname + "\t"), std::string::npos);
+	EXPECT_EQ(mm_tl_logger(), prev) << "mm_map_file_frag must restore the caller's logger";
+
+	int old_verbose = mm_verbose;
+	mm_verbose = 0;
+	EXPECT_EQ(mm_map_file(mi, "/nonexistent/query.fa", &opt, 1), -1);
+	EXPECT_EQ(mm_map_file_frag(mi, 0, fns, &opt, 1), -1);
+	mm_verbose = old_verbose;
+	EXPECT_EQ(mm_tl_logger(), prev);
 }

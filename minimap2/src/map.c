@@ -1769,11 +1769,13 @@ fail:
 
 int mm_map_file_frag(const mm_idx_t* idx, int n_segs, const char** fn, const mm_mapopt_t* opt, int n_threads)
 {
+	mm_logger_t* prev_tl = mm_tl_logger();
 	mm_logger_t* log = mm_logger_create(0, NULL);
 	mm_set_tl_logger(log);
 	mm_mapctx_t* ctx = mm_mapctx_create(log, opt, n_threads);
 	int ret = mm_map_file_frag_ctx(idx, n_segs, fn, opt, n_threads, ctx);
 	mm_mapctx_destroy(ctx);
+	mm_set_tl_logger(prev_tl);
 	mm_logger_destroy(log);
 	return ret;
 }
@@ -1797,11 +1799,13 @@ int mm_map_file_ctx(const mm_idx_t* idx, const char* fn, const mm_mapopt_t* opt,
 
 int mm_map_file(const mm_idx_t* idx, const char* fn, const mm_mapopt_t* opt, int n_threads)
 {
+	mm_logger_t* prev_tl = mm_tl_logger();
 	mm_logger_t* log = mm_logger_create(0, NULL);
 	mm_set_tl_logger(log);
 	mm_mapctx_t* ctx = mm_mapctx_create(log, opt, n_threads);
 	int ret = mm_map_file_ctx(idx, fn, opt, n_threads, ctx);
 	mm_mapctx_destroy(ctx);
+	mm_set_tl_logger(prev_tl);
 	mm_logger_destroy(log);
 	return ret;
 }
@@ -1889,11 +1893,13 @@ int mm_split_merge_ctx(int n_segs, const char** fn, const mm_mapopt_t* opt, int 
  * process-scope GPU chain ctx across the split-merge phase. */
 int mm_split_merge(int n_segs, const char** fn, const mm_mapopt_t* opt, int n_split_idx)
 {
+	mm_logger_t* prev_tl = mm_tl_logger();
 	mm_logger_t* log = mm_logger_create(0, NULL);
 	mm_set_tl_logger(log);
 	mm_mapctx_t* ctx = mm_mapctx_create(log, opt, 1);
 	int ret = mm_split_merge_ctx(n_segs, fn, opt, n_split_idx, ctx);
 	mm_mapctx_destroy(ctx);
+	mm_set_tl_logger(prev_tl);
 	mm_logger_destroy(log);
 	return ret;
 }
