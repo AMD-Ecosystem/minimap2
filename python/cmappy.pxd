@@ -179,7 +179,6 @@ cdef extern from "cmappy.h":
 
 	void mm_reg2hitpy(const mm_idx_t *mi, mm_reg1_t *r, mm_hitpy_t *h)
 	void mm_free_reg1(mm_reg1_t *r)
-	mm_reg1_t *mm_map_aux(const mm_idx_t *mi, const char* seqname, const char *seq1, const char *seq2, int *n_regs, mm_tbuf_t *b, const mm_mapopt_t *opt)
 	mm_reg1_t *mm_map_aux_ctx(const mm_idx_t *mi, const char* seqname, const char *seq1, const char *seq2, int *n_regs, mm_tbuf_t *b, const mm_mapopt_t *opt, mm_mapctx_t *mapctx, int slot)
 	int mm_map_batch_ctx(const mm_idx_t *mi, int n_seqs, const char *const *names, const char *const *seqs, const mm_mapopt_t *opt, int n_threads, mm_mapctx_t *mapctx, int *out_n_regs, mm_reg1_t **out_regs) nogil
 	char *mappy_fetch_seq(const mm_idx_t *mi, const char *name, int st, int en, int *l)
