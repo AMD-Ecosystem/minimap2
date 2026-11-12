@@ -71,9 +71,9 @@ class Env:
     def data(self, name):
         return os.path.join(self.test, name)
 
-    def run(self, *args, rc=0, stdin=None):
+    def run(self, *args, rc=0, stdin=None, extra_env=None):
         cmd = [self.mm2, *map(str, args)]
-        env = dict(os.environ, MM_LOG_LEVEL="warn")
+        env = dict(os.environ, MM_LOG_LEVEL="warn", **(extra_env or {}))
         p = subprocess.run(cmd, input=stdin, capture_output=True, text=True,
                            env=env, timeout=240)
         ok = rc == "any" or (p.returncode == rc if rc is not None else p.returncode != 0)
@@ -710,6 +710,15 @@ def dump_intermediates_json(env):
                      "-x", "sr", env.ref, env.path("r1.fq"), env.path("r2.fq"))
     check_sam(out)
 
+    bad = env.path("json_bad")
+    os.makedirs(os.path.join(bad, "seeds", "MT_orang.json"))
+    os.makedirs(os.path.join(bad, "chains"))
+    os.symlink("/dev/full", os.path.join(bad, "chains", "MT_orang.json"))
+    out, err = env.run("-c", "--extra-out-dir", bad, "--dump-intermediates=JSON", env.ref, env.qry)
+    check_paf(out)
+    expect("Failed to open file for writing" in err, "unwritable seeds dump not reported")
+    expect("Failed to write JSON" in err or "Failed to flush/close" in err, "full-device chains dump not reported")
+
 
 @case
 def dump_intermediates_flatbuf(env):
@@ -785,9 +794,7 @@ def gpu_align_multipart_index(env):
     expect(strip(cpu) == strip(gpu), "--gpu-align output differs from CPU on a multi-part index")
 
 
-@case
-def gpu_align_accumulator_fallbacks(env):
-    _need_gpu(env)
+def _stress_data(env):
     rng = random.Random(7)
     ref = "".join(rng.choice("ACGT") for _ in range(160000))
     reads = [("long", mutate(rng, ref[20000:130000], 0.02, 0.02), None)]
@@ -805,18 +812,74 @@ def gpu_align_accumulator_fallbacks(env):
     with open(env.path("stress_ref.fa"), "w") as f:
         f.write(f">stress\n{ref}\n")
     write_fastq(env.path("stress.fq"), reads)
-    args = ("-t", 1, "-a", env.path("stress_ref.fa"), env.path("stress.fq"))
-    primary = lambda t: sorted((r[0], r[1], r[3]) for r in mapped(check_sam(t)) if not int(r[1]) & 0x900)
+    return env.path("stress_ref.fa"), env.path("stress.fq")
+
+
+def _primary(sam):
+    return sorted((r[0], r[1], r[3]) for r in mapped(check_sam(sam)) if not int(r[1]) & 0x900)
+
+
+@case
+def gpu_align_accumulator_fallbacks(env):
+    _need_gpu(env)
+    args = ("-t", 1, "-a", *_stress_data(env))
     cpu, _ = env.run(*args)
     for extra in (("--gpu-flush-threshold", 1000000), ("--gpu-flush-threshold", 1),
                   ("--gpu-batch-max-mem", "2m", "--gpu-offload-cells", -1)):
         gpu, _ = env.run("--gpu-align", *extra, *args)
-        expect(primary(cpu) == primary(gpu), f"--gpu-align {extra}: primary placements differ from CPU")
+        expect(_primary(cpu) == _primary(gpu), f"--gpu-align {extra}: primary placements differ from CPU")
     expect(len([r for r in records(gpu) if r[0].startswith("inv") and int(r[1]) & 0x800]) > 0,
            "inverted segments produced no supplementary alignment")
     cpu, _ = env.run("--cap-sw-mem", "50m", *args)
     gpu, _ = env.run("--gpu-align", "--cap-sw-mem", "50m", *args)
-    expect(primary(cpu) == primary(gpu), "--cap-sw-mem: GPU primary placements differ from CPU")
+    expect(_primary(cpu) == _primary(gpu), "--cap-sw-mem: GPU primary placements differ from CPU")
+
+
+@case
+def gpu_chain_config_and_post_chain(env):
+    _need_gpu(env)
+    args = ("-t", 2, "-a", *_stress_data(env))
+    cpu = _primary(env.run(*args)[0])
+
+    def cfg(name, body):
+        with open(env.path(name), "w") as f:
+            f.write(body if isinstance(body, str) else json.dumps(body))
+        return env.path(name)
+
+    for name, body, warning in (
+        ("mid128", {"min_n": 16, "score_kernel": {"mid_blockdim": 128}}, None),
+        ("mid256", {"min_n": 16, "score_kernel": {"mid_blockdim": 256}}, None),
+        ("mid1024", {"min_n": 16, "score_kernel": {"mid_blockdim": 1024}}, None),
+        ("mid_bad", {"min_n": 16, "score_kernel": {"mid_blockdim": 100}}, "Unsupported mid_blockdim"),
+        ("uneven", {"min_n": 16, "range_kernel": {"blockdim": 512, "anchor_per_block": 1000}}, "not evenly divisible"),
+        ("neg_mb", {"min_n": 16, "score_kernel": {"micro_batch": -1}}, "defaulting to 1"),
+        ("tiny", {"min_n": 16, "max_total_n": 900, "max_read": 4, "long_seg_buffer_size": 5000,
+                  "score_kernel": {"micro_batch": 2, "long_seg_cutoff": 2, "mid_seg_cutoff": 1}},
+         "too small"),
+    ):
+        out, err = env.run("--gpu-chain", "--gpu-cfg", cfg(name + ".json", body), *args)
+        expect(_primary(out) == cpu, f"{name}: GPU-chain primary placements differ from CPU")
+        expect(warning is None or warning in err, f"{name}: expected '{warning}' in stderr")
+
+    for name, body, error in (
+        ("bad_json", '{"min_n": 5,', "cJSON error"),
+        ("neg_block", {"range_kernel": {"blockdim": -1}}, "blockdim must be positive"),
+        ("neg_apb", {"range_kernel": {"anchor_per_block": -4}}, "anchor_per_block must be positive"),
+        ("big_mb", {"score_kernel": {"micro_batch": 999}}, "micro_batch should be less than"),
+    ):
+        _, err = env.run("--gpu-chain", "--gpu-cfg", cfg(name + ".json", body), *args, rc=None)
+        expect(error in err, f"{name}: expected '{error}' in stderr")
+    _, err = env.run("--gpu-chain", "-c", env.ref, env.qry, rc=None, extra_env={"HIP_VISIBLE_DEVICES": "-1"})
+    expect("no AMD GPU detected" in err, "missing GPU not reported")
+    out, err = env.run("--gpu-chain", "--gpu-cfg", env.path("missing.json"), "-c", env.ref, env.qry)
+    expect("cannot open --gpu-cfg" in err and check_paf(out), "missing --gpu-cfg not reported")
+
+    min16 = cfg("min16.json", {"min_n": 16})
+    out, _ = env.run("-t", 2, "-x", "sr", "-f", "3,1000", "-a", "--gpu-chain", "--gpu-cfg", min16,
+                     env.path("repeat.fa"), env.path("rep1.fq"), env.path("rep2.fq"))
+    check_sam(out, min_records=240)
+    out, _ = env.run("-t", 2, "-c", "--gpu-chain", "--gpu-cfg", min16, env.ref, env.path("lr.fq"))
+    check_paf(out)
 
 
 def main():

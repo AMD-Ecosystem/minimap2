@@ -257,6 +257,16 @@ TEST_F(MapSeedBehavioralTest, SeedEdgeCases)
 	mm_map_seed(mi, &opt, &read_lowcplx, &tbuf->timers.seed, km, NULL);
 
 	EXPECT_GE(read_lowcplx.n, 0) << "Low complexity should not crash";
+
+	chain_read_t read_empty = createRead("empty", "", km, 0);
+	mm_map_seed(mi, &opt, &read_empty, &tbuf->timers.seed, km, NULL);
+	EXPECT_EQ(read_empty.n, 0) << "Zero-length query must produce no anchors";
+
+	mm_mapopt_t opt_short = opt;
+	opt_short.max_qlen = getQueryLen() - 1;
+	chain_read_t read_long = createRead("too_long", getQuerySeq(), km, getQueryLen());
+	mm_map_seed(mi, &opt_short, &read_long, &tbuf->timers.seed, km, NULL);
+	EXPECT_EQ(read_long.n, 0) << "Query longer than max_qlen must be skipped";
 }
 
 // Test collect_minimizers with sdust filtering, strand filtering, heap-based collection,

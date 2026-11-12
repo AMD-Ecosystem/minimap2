@@ -80,6 +80,21 @@ TEST(TbufTest, BufferLifecycle)
 	mm_tbuf_destroy(b);
 }
 
+TEST(MapCtxTest, CreateResetDestroy)
+{
+	mm_mapopt_t opt;
+	mm_mapopt_init(&opt);
+	mm_logger_t* log = mm_logger_create(0, NULL);
+	mm_logger_t* prev = mm_tl_logger();
+	mm_mapctx_t* ctx = mm_mapctx_create(log, &opt, 2);
+	ASSERT_NE(ctx, nullptr);
+	mm_mapctx_reset(ctx);
+	mm_mapctx_reset(nullptr);
+	mm_mapctx_destroy(ctx);
+	EXPECT_EQ(mm_tl_logger(), prev);
+	mm_logger_destroy(log);
+}
+
 // ============================================================================
 // Parameterized exact-match tests (run against ALL datasets)
 // ============================================================================
