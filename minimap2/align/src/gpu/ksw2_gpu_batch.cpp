@@ -28,6 +28,7 @@
 #include "gpu/gpu_hip_compat.h"
 #include <vector>
 #include <algorithm>
+#include <atomic>
 #include <numeric>
 #include <cstdlib>
 #include <cstring>
@@ -637,38 +638,15 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 		return -1; \
 	} while (0)
 
-#ifdef DEBUG_PRINT
-	{
-		static int flush_count = 0;
-		static void* oom_poison = nullptr;
-		/* Free any previous poison block so retry/next batch can succeed */
-		if (oom_poison) {
-			(void)hipFree(oom_poison);
-			oom_poison = nullptr;
-		}
-		const char* sim = getenv("MM_GPU_SIMULATE_OOM");
-		if (sim) {
-			int every_n = atoi(sim);
-			if (every_n > 0 && (++flush_count % every_n) == 0) {
-				/* Grab most free VRAM to pressure the allocator, then
-				 * force-fail.  Pool-async allocs would recycle cached pages
-				 * and survive even with 0 free VRAM, so we must also force
-				 * the FAIL_FLUSH to exercise the recovery path. */
-				size_t oom_free = 0, oom_total = 0;
-				(void)hipMemGetInfo(&oom_free, &oom_total);
-				size_t grab = oom_free > (64ULL << 20) ? oom_free - (64ULL << 20) : 0;
-				if (grab > 0)
-					(void)hipMalloc(&oom_poison, grab);
-				mm_log_warn("[GPU Batch] SIMULATED OOM on flush #{}: "
-					    "poisoned {:.1f}GB, free was {:.1f}GB, forcing FAIL_FLUSH",
-				    flush_count,
-				    grab / (1024.0 * 1024 * 1024),
-				    oom_free / (1024.0 * 1024 * 1024));
-				FAIL_FLUSH();
-			}
+	// Fault injection for tests: MM_GPU_SIMULATE_OOM=N fails every Nth flush to exercise CPU fallback.
+	if (const char* sim = getenv("MM_GPU_SIMULATE_OOM")) {
+		static std::atomic<int> flush_count{0};
+		const int every_n = atoi(sim);
+		if (every_n > 0 && (flush_count.fetch_add(1) + 1) % every_n == 0) {
+			mm_log_warn("[GPU Batch] simulated flush failure (MM_GPU_SIMULATE_OOM={})", every_n);
+			FAIL_FLUSH();
 		}
 	}
-#endif
 
 	if (!HIP_OK(batch->w_d.grow(num_align)))
 		FAIL_FLUSH();
