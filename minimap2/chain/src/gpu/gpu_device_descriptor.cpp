@@ -45,13 +45,13 @@ static int gpu_devices_homogeneous(const hipDeviceProp_t* prop1, const char* nam
 {
 	/* Compare device name (product model) */
 	if (strcmp(name1, name2) != 0) {
-		mm_log_warn("[GPU] Device heterogeneity detected: '%s' vs '%s'", name1, name2);
+		mm_log_warn("[GPU] Device heterogeneity detected: '{}' vs '{}'", name1, name2);
 		return 0;
 	}
 
 	/* Compare compute capability */
 	if (prop1->major != prop2->major || prop1->minor != prop2->minor) {
-		mm_log_warn("[GPU] Device heterogeneity detected: compute capability %d.%d vs %d.%d",
+		mm_log_warn("[GPU] Device heterogeneity detected: compute capability {}.{} vs {}.{}",
 		    prop1->major, prop1->minor, prop2->major, prop2->minor);
 		return 0;
 	}
@@ -139,7 +139,7 @@ gpu_device_list_t mm_gpu_create_device_list(const int* device_ids, int num_devic
 	char baseline_name[256];
 	if (hipSetDevice(devices_to_use[0]) != hipSuccess ||
 	    hipGetDeviceProperties(&baseline_prop, devices_to_use[0]) != hipSuccess) {
-		mm_log_error("[GPU] Failed to query properties for device %d", devices_to_use[0]);
+		mm_log_error("[GPU] Failed to query properties for device {}", devices_to_use[0]);
 		if (should_free_devices) free(devices_to_use);
 		return {};
 	}
@@ -150,14 +150,14 @@ gpu_device_list_t mm_gpu_create_device_list(const int* device_ids, int num_devic
 		int dev_id = devices_to_use[i];
 
 		if (hipSetDevice(dev_id) != hipSuccess) {
-			mm_log_error("[GPU] Failed to set device %d", dev_id);
+			mm_log_error("[GPU] Failed to set device {}", dev_id);
 			if (should_free_devices) free(devices_to_use);
 			return {};
 		}
 
 		hipDeviceProp_t prop;
 		if (hipGetDeviceProperties(&prop, dev_id) != hipSuccess) {
-			mm_log_error("[GPU] Failed to query properties for device %d", dev_id);
+			mm_log_error("[GPU] Failed to query properties for device {}", dev_id);
 			if (should_free_devices) free(devices_to_use);
 			return {};
 		}
@@ -176,13 +176,13 @@ gpu_device_list_t mm_gpu_create_device_list(const int* device_ids, int num_devic
 		hipMemPool_t mempool = NULL;
 		if (prop.memoryPoolsSupported) {
 			if (hipDeviceGetDefaultMemPool(&mempool, dev_id) != hipSuccess) {
-				mm_log_error("[GPU] Failed to get mempool for device %d", dev_id);
+				mm_log_error("[GPU] Failed to get mempool for device {}", dev_id);
 				if (should_free_devices) free(devices_to_use);
 				return {};
 			}
 			uint64_t threshold = UINT64_MAX;
 			if (hipMemPoolSetAttribute(mempool, hipMemPoolAttrReleaseThreshold, &threshold) != hipSuccess) {
-				mm_log_warn("[GPU] Failed to set mempool threshold for device %d (non-critical)", dev_id);
+				mm_log_warn("[GPU] Failed to set mempool threshold for device {} (non-critical)", dev_id);
 			}
 		}
 

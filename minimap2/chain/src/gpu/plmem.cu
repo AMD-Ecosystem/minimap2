@@ -758,9 +758,14 @@ static bool plmem_apply_stream_config(gpu_chain_ctx_t* ctx, const cudaDeviceProp
 	ctx->score_config.mid_seg_cutoff = config->score_mid_seg_cutoff;
 	ctx->score_config.cut_unit = ctx->range_config.blockdim;
 	ctx->score_config.micro_batch = config->score_micro_batch;
+	if (ctx->score_config.micro_batch <= 0) {
+		mm_log_warn("[gpu config] invalid score_kernel:micro_batch ({}), defaulting to 1",
+		    ctx->score_config.micro_batch);
+		ctx->score_config.micro_batch = 1;
+	}
 	if (ctx->score_config.micro_batch > MAX_MICRO_BATCH) {
 		mm_log_error("[gpu config] score_kernel:micro_batch should be less than {}"
-			     " or recompile with MAX_MICRO_BATCH=%d",
+			     " or recompile with MAX_MICRO_BATCH={}",
 		    MAX_MICRO_BATCH, ctx->score_config.micro_batch);
 		return false;
 	}
@@ -1135,13 +1140,6 @@ bool plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 	mm_gpu_log_info("GPU free mem: {:.2f} GB, total mem: {:.2f} GB", (float)gpu_free_mem / OneG, (float)gpu_total_mem / OneG);
 #endif
 
-	// Validate micro_batch before using it in calculations
-	if (ctx->score_config.micro_batch <= 0) {
-		mm_log_warn("Invalid micro_batch (%d), defaulting to 1",
-		    ctx->score_config.micro_batch);
-		ctx->score_config.micro_batch = 1;
-	}
-
 	const size_t resolved_max_total_n = max_anchors_stream * ctx->score_config.micro_batch;
 	const int resolved_max_read = max_read_local * ctx->score_config.micro_batch;
 
@@ -1163,13 +1161,13 @@ bool plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 
 	// Enforce minimum threshold to prevent starvation with pathological configs
 	if (ctx->target_batch_anchors < 1000) {
-		mm_log_warn("Auto-derived target_batch_anchors (%zu) too small, using minimum 1000",
+		mm_log_warn("Auto-derived target_batch_anchors ({}) too small, using minimum 1000",
 		    ctx->target_batch_anchors);
 		ctx->target_batch_anchors = 1000;
 	}
 
 #ifdef DEBUG_PRINT
-	mm_gpu_log_info("Auto-derived target_batch_anchors: %zu (max_total_n=%zu, micro_batch=%d)",
+	mm_gpu_log_info("Auto-derived target_batch_anchors: {} (max_total_n={}, micro_batch={})",
 	    ctx->target_batch_anchors, resolved_max_total_n, ctx->score_config.micro_batch);
 #endif
 
