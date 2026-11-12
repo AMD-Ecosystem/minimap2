@@ -997,6 +997,7 @@ int mm_idx_jjump_read(mm_idx_t* mi, const char* fn, int flag, int min_sc)
 	mm_idx_jjump_t* J;
 	if (mi->h == 0) mm_idx_index_name(mi);
 	I = mm_idx_bed_read_merge(mi, fn, 1, min_sc);
+	if (I == 0) return -1;
 	J = mm_idx_bed2jjump(mi, I, flag);
 	for (i = 0; i < mi->n_seq; ++i) free(I[i].a);
 	free(I);

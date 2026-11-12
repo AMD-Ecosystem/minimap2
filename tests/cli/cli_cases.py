@@ -318,6 +318,9 @@ def splice_junctions(env):
     check_paf(out)
     _, err = env.run("-x", "splice", "--junc-bed", env.path("missing.bed"), "-c", ref, qry)
     expect("WARNING" in err, "missing junction BED was not reported")
+    for opt in ("-j", "--pass1"):
+        _, err = env.run("-x", "splice:sr", opt, env.path("missing.bed"), "-c", ref, qry)
+        expect("WARNING" in err, f"missing {opt} BED was not reported")
 
 
 @case
