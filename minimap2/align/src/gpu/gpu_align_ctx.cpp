@@ -286,6 +286,7 @@ gpu_align_accum_t* mm_gpu_align_ctx_acquire_accum(mm_gpu_align_ctx_t* ctx,
 					return NULL;
 				}
 			}
+			mm_gpu_accum_set_index(ctx->pool[i].accum, mi);
 			return ctx->pool[i].accum;
 		}
 	}

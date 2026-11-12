@@ -610,10 +610,20 @@ def gpu_both_and_device_selection(env):
     _need_gpu(env)
     out, _ = env.run("-t", 3, "-a", "--gpu-chain", "--gpu-align", "--multi-gpu=0", env.ref, env.path("lr.fq"))
     check_sam(out)
-    out, _ = env.run("-t", 2, "-c", "--gpu-chain", "--multi-gpu", "-I", "20k",
+    out, _ = env.run("-t", 2, "-c", "--gpu-chain", "--gpu-align", "--multi-gpu", "-I", "20k",
                      env.path("cat.fa"), env.path("lr.fq"))
     check_paf(out)
     env.run("--gpu-chain", "--multi-gpu=999", "-c", env.ref, env.qry, rc=None)
+
+
+@case
+def gpu_align_multipart_index(env):
+    _need_gpu(env)
+    args = ("-t", 3, "-a", "-I", "20k", env.path("cat.fa"), env.path("lr.fq"))
+    cpu, _ = env.run(*args)
+    gpu, _ = env.run("--gpu-align", *args)
+    strip = lambda t: sorted(l for l in t.splitlines() if not l.startswith("@PG"))
+    expect(strip(cpu) == strip(gpu), "--gpu-align output differs from CPU on a multi-part index")
 
 
 def main():

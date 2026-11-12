@@ -158,6 +158,9 @@ MM_ALIGN_API void mm_gpu_accum_add_read(gpu_align_accum_t* accum,
 
 MM_ALIGN_API int mm_gpu_accum_should_flush(const gpu_align_accum_t* accum);
 
+/** Point an empty accumulator at the index part being mapped (multi-part indexes). */
+MM_ALIGN_API void mm_gpu_accum_set_index(gpu_align_accum_t* accum, const mm_idx_t* mi);
+
 /** Set the CPU-offload cutoff (million DP cells, 0 = off) and thread count used by GPU alignment batches. */
 MM_ALIGN_API void mm_gpu_align_set_offload(int cutoff_mcells, int n_threads);
 

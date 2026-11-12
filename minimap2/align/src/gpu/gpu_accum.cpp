@@ -163,6 +163,13 @@ gpu_align_accum_t* mm_gpu_accum_init(const mm_mapopt_t* opt, const mm_idx_t* mi,
 	return accum;
 }
 
+void mm_gpu_accum_set_index(gpu_align_accum_t* accum, const mm_idx_t* mi)
+{
+	if (accum->mi == mi) return;
+	assert(accum->n_ctxs == 0);
+	accum->mi = mi;
+}
+
 void mm_gpu_accum_add_read(gpu_align_accum_t* accum, chain_read_t* rd,
     mm_reg1_t** out_regs, int* out_n_regs,
     mm_stage_timer_t* t_align, void* batch_km, const mm_core_ctx_t* core_ctx)
