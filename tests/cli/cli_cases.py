@@ -435,7 +435,7 @@ def options_rejected(env):
         ("-r", "1000,500"), ("-x", "sr", "--rmq=yes"), ("--split-prefix", env.path("sp"), "--cs"),
         ("-k", 0), ("-N", -1), ("-p", 1.5), ("--for-only", "--rev-only"), ("-O", 0),
         ("-O", "4,24", "-E", "1,2"), ("-O", "60,60", "-E", "10,10"), ("-z", "100,200"),
-        ("--secondary=no", "-P"), ("-u", "x"),
+        ("--secondary=no", "-P"), ("-u", "x"), ("-k", 29), ("-w", 256), ("-w", 300),
     ):
         _, err = env.run(*args, "-c", env.ref, env.qry, rc=None)
         expect("ERROR" in err, f"{args}: rejected without an [ERROR] message")
@@ -461,6 +461,42 @@ def main_error_paths(env):
     expect("doesn't contain sequences" in err, "CIGAR request on a sequence-less index was not reported")
     _, err = env.run("-a", "-I", "20k", env.path("cat.fa"), env.qry)
     expect("multi-part index" in err, "missing @SQ warning for multi-part index")
+
+
+@case
+def corrupt_index_and_output_failures(env):
+    good = env.path("ref.mmi")
+    env.run("-d", good, env.ref)
+    data = open(good, "rb").read()
+    for name, blob, msg in (("trunc.mmi", data[:len(data) // 2], "truncated or corrupt"),
+                            ("magic.mmi", data[:4], "failed to load or build an index"),
+                            ("garbage.mmi", data[:4] + b"\xff" * 64, "corrupt index header")):
+        with open(env.path(name), "wb") as f:
+            f.write(blob)
+        out, err = env.run("-c", env.path(name), env.qry, rc=None)
+        expect(msg in err and not out, f"{name}: corrupt index not reported")
+    if os.path.exists("/dev/full"):
+        _, err = env.run("-c", "-o", "/dev/full", env.ref, env.qry, rc=None)
+        expect("failed to write the results" in err, "output write failure not reported")
+        _, err = env.run("-d", "/dev/full", env.ref, rc=None)
+        expect("failed to write the index" in err, "index write failure not reported")
+
+
+@case
+def long_read_names(env):
+    name = "r" + "x" * 600
+    seq = read_fasta(env.ref)[0][1]
+    write_fastq(env.path("long1.fq"), [(name + "/1", seq[1000:1150], None)])
+    write_fastq(env.path("long2.fq"), [(name + "/2", revcomp(seq[1300:1450]), None)])
+    write_fastq(env.path("long_lr.fq"), [(name, seq[2000:6000], None)])
+    gpu = ("--gpu-chain", "--gpu-align") if env.gpu and os.path.exists("/dev/kfd") else ()
+    for extra in ((), gpu):
+        rows = mapped(check_sam(env.run(*extra, "-a", env.ref, env.path("long_lr.fq"))[0]))
+        expect([r[0] for r in rows] == [name], f"long read name mangled {extra}")
+        rows = check_paf(env.run(*extra, "-c", env.ref, env.path("long_lr.fq"))[0])
+        expect(rows[0][0] == name, f"long read name mangled in PAF {extra}")
+    rows = mapped(check_sam(env.run("-x", "sr", "-a", env.ref, env.path("long1.fq"), env.path("long2.fq"))[0]))
+    expect(len(rows) == 2 and all(r[0] == name for r in rows), "long paired read name mangled")
 
 
 @case

@@ -109,6 +109,21 @@ def test_missing_index_is_falsy(tmp_path):
     assert a.map_batch(["ACGT" * 50]) == []
 
 
+def test_unbuildable_index_is_falsy(ref):
+    _name, seq = ref
+    for a in (mappy.Aligner(REF, k=29), mappy.Aligner(REF, w=300), mappy.Aligner(seq=seq[:5000], k=29)):
+        assert not a
+        assert list(a.map(seq[100:1100])) == []
+
+
+def test_long_query_name(aligner, ref):
+    _name, seq = ref
+    name = "q" * 1000
+    hits = list(aligner.map(seq[2000:6000], name=name))
+    assert hits and hits[0].r_st == 2000
+    assert len(aligner.map_batch([seq[2000:6000]], names=[name])[0]) == len(hits)
+
+
 def test_map_tags(aligner, orang):
     name, seq = orang
     hits = list(aligner.map(seq[2000:6000], name=name, cs=True, ds=True, MD=True))
