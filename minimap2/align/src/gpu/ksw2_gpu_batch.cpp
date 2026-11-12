@@ -997,22 +997,9 @@ int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch)
 	return result;
 }
 
-int ksw_extd2_gpu_batch_pending(gpu_batch_t* batch)
-{
-	if (!batch) return 0;
-	return (int)batch->tasks.size();
-}
-
 void ksw_extd2_gpu_batch_destroy(gpu_batch_t* batch)
 {
 	delete batch;
 }
 
 } /* extern "C" */
-
-extern "C" void ksw_gpu_warmup(void)
-{
-	void* dummy = NULL;
-	if (hipMalloc(&dummy, 1) == hipSuccess)
-		HIP_OK(hipFree(dummy));
-}

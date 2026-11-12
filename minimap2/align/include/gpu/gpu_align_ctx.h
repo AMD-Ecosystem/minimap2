@@ -43,8 +43,6 @@ extern "C" {
 /* ---- Context lifecycle ---- */
 void mm_gpu_align_ctx_destroy(mm_gpu_align_ctx_t* ctx);
 
-/** Return the resolved per-thread VRAM budget (auto-derived or user-set). */
-int64_t mm_gpu_align_ctx_get_mem_budget(const mm_gpu_align_ctx_t* ctx);
 
 /** Acquire a shared accumulator from the pool (blocks if all busy flushing). */
 gpu_align_accum_t* mm_gpu_align_ctx_acquire_accum(mm_gpu_align_ctx_t* ctx,

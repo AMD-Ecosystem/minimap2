@@ -318,11 +318,6 @@ extern "C" void mm_logger_shutdown_all(void)
 	spdlog::shutdown();
 }
 
-extern "C" mm_logger_t* mm_get_default_logger(void)
-{
-	return static_cast<mm_logger_t*>(mm_get_or_create_default_logger());
-}
-
 static thread_local mm_logger_t* tl_logger = nullptr;
 
 extern "C" void mm_set_tl_logger(mm_logger_t* logger)

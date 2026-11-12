@@ -129,13 +129,6 @@ int ksw_extd2_gpu_task_fits(gpu_batch_t* batch, int qlen, int tlen, int w, int f
  */
 int ksw_extd2_gpu_batch_flush(gpu_batch_t* batch);
 
-/**
- * Get the number of pending alignments in the batch
- *
- * @param batch      Batch handle
- * @return           Number of alignments waiting to be executed
- */
-int ksw_extd2_gpu_batch_pending(gpu_batch_t* batch);
 
 /**
  * Destroy a GPU batch and free all associated resources
@@ -146,10 +139,6 @@ int ksw_extd2_gpu_batch_pending(gpu_batch_t* batch);
  */
 void ksw_extd2_gpu_batch_destroy(gpu_batch_t* batch);
 
-/**
- * Warm up the GPU context (trigger lazy ROCm initialization).
- */
-void ksw_gpu_warmup(void);
 
 #ifdef __cplusplus
 }

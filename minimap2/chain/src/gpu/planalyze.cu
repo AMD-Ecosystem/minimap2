@@ -108,55 +108,6 @@ void planalyze_short_kernel(const gpu_worker_t* w, int uid, float throughput[])
 	mm_log_debug("Short Seg kernel #{} throughput: {:.2f} Mpairs/s", uid, throughput[uid]);
 #endif // DEBUG_VERBOSE
 
-// Check range w.r.t input (MAKE SURE INPUT RANGE EXISTS)
-#if 0
-    int64_t read_start = 0;
-    for (int i = 0; i < dev_mem->size; i++) {
-// DEBUG: print range
-#if defined(DEBUG_VERBOSE) && 0
-        debug_print_successor_range(range + read_start, reads[i].n);
-#endif
-        debug_check_range(range + read_start, input_arr[i].range, input_arr[i].n);
-        read_start += reads[i].n;
-    }
-#endif
-
-// DEBUG: Check voilation of cut
-#if defined(DEBUG_CHECK) && 0
-	for (int readid = 0, cid = 0, idx = 0; readid < dev_mem->size; readid++) {
-// DEBUG: Print cuts
-#if defined(DEBUG_VERBOSE) && 0
-		debug_print_cut(cut + cid, cut_num - cid, reads[readid].n, idx, reads[readid].seq.name);
-#endif
-		cid += debug_check_cut(cut + cid, range, cut_num - cid, reads[readid].n, idx);
-		idx += reads[readid].n;
-	}
-#endif
-
-#if defined(DEBUG_VERBOSE) && 0
-	int32_t* ax = (int32_t*)malloc(sizeof(int32_t) * dev_mem->buffer_size_long);
-	cudaMemcpy(ax, dev_mem->d_ax_long, sizeof(int32_t) * dev_mem->buffer_size_long, cudaMemcpyDeviceToHost);
-	debug_print_segs(host_mem->long_segs, reads, host_mem->long_segs_num[0], w->host_mems[uid].size);
-	debug_check_anchors(host_mem->long_segs, host_mem->long_segs_num[0], ax, host_mem->ax);
-#endif
-
-//DEBUG: Calculate range distribution
-#if defined(DEBUG_VERBOSE) && 0
-	debug_cal_range_dis(total_n, cut_num, range);
-#endif // DEBUG_VERBOSE
-
-// Calculate range distribution for mid segs
-#if defined(DEBUG_VERBOSE) && 0
-	for (int seg_id = 0; seg_id < num_mid_seg; seg_id++) {
-		debug_cal_mid_range_dis(mid_segs[seg_id].end_idx - mid_segs[seg_id].start_idx, 1, range + mid_segs[seg_id].start_idx);
-	}
-#endif // DEBUG_VERBOSE
-
-// DEBUG: Calculate workload distribution
-#if defined(DEBUG_VERBOSE) && 0
-	debug_cal_sc_pair_density(total_n, cut_num, cut, range);
-#endif // DEBUG_VERBOSE
-
 	free(cut);
 	free(range);
 }
@@ -203,16 +154,6 @@ void planalyze_long_kernel(const gpu_worker_t* w, float* throughput)
 	mm_log_debug("Long Seg kernel throughput: {:.2f} Mpairs/s", long_kernel_througput);
 #endif // DEBUG_VERBOSE
 	throughput[w->parent_ctx->score_config.micro_batch] = long_kernel_througput;
-
-// Check range w.r.t input (MAKE SURE INPUT RANGE EXISTS)
-#if defined(DEBUG_VERBOSE) && 0
-	debug_print_successor_range(long_range, *long_mem->total_long_segs_n);
-#endif
-
-//DEBUG: Calculate range distribution
-#if defined(DEBUG_VERBOSE) && 0
-	debug_cal_long_seg_range_dis(*long_mem->total_long_segs_n, num_long_seg, long_range);
-#endif // DEBUG_VERBOSE
 
 	free(long_segs);
 	free(long_range);

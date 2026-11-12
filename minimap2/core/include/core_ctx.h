@@ -66,12 +66,8 @@ mm_core_ctx_t* mm_core_ctx_create(mm_logger_t* log);
 void mm_core_ctx_destroy(mm_core_ctx_t* ctx);
 void mm_core_ctx_reset(mm_core_ctx_t* ctx);
 
-void mm_core_ctx_set_verbose(mm_core_ctx_t* ctx, int verbose);
-void mm_core_ctx_set_dbg_flag(mm_core_ctx_t* ctx, int dbg_flag);
-void mm_core_ctx_set_log(mm_core_ctx_t* ctx, mm_logger_t* log);
 
 void mm_core_ctx_set_dump(mm_core_ctx_t* ctx, mm_dump_format_t format, const char* dir);
-const mm_dump_cfg_t* mm_core_ctx_dump_cfg(const mm_core_ctx_t* ctx);
 
 #ifdef __cplusplus
 }

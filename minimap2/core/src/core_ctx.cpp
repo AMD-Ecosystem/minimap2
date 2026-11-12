@@ -52,21 +52,6 @@ void mm_core_ctx_reset(mm_core_ctx_t* ctx)
 	ctx->dbg_flag = mm_dbg_flag;
 }
 
-void mm_core_ctx_set_verbose(mm_core_ctx_t* ctx, int verbose)
-{
-	if (ctx) ctx->verbose = verbose;
-}
-
-void mm_core_ctx_set_dbg_flag(mm_core_ctx_t* ctx, int dbg_flag)
-{
-	if (ctx) ctx->dbg_flag = dbg_flag;
-}
-
-void mm_core_ctx_set_log(mm_core_ctx_t* ctx, mm_logger_t* log)
-{
-	if (ctx && log) ctx->log = log;
-}
-
 void mm_core_ctx_set_dump(mm_core_ctx_t* ctx, mm_dump_format_t format, const char* dir)
 {
 	if (!ctx) return;
@@ -79,11 +64,6 @@ void mm_core_ctx_set_dump(mm_core_ctx_t* ctx, mm_dump_format_t format, const cha
 	} else {
 		ctx->dump_cfg.dir[0] = '\0';
 	}
-}
-
-const mm_dump_cfg_t* mm_core_ctx_dump_cfg(const mm_core_ctx_t* ctx)
-{
-	return ctx ? &ctx->dump_cfg : NULL;
 }
 
 } // extern "C"

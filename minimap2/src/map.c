@@ -55,12 +55,6 @@ static inline void free_read(chain_read_t* in, void* km)
 	if (in->qlens) kfree(km, in->qlens);
 	if (in->minimizers_a) kfree(km, in->minimizers_a);
 
-//DEBUG: for SCORE CHECK after chaining
-#if defined(DEBUG_CHECK) && 0
-	if (in->f) kfree(km, in->f);
-	if (in->p) kfree(km, in->p);
-	in->f = 0, in->p = 0;
-#endif
 	in->qseqs = 0, in->qlens = 0;
 	in->minimizers_a = 0, in->minimizers_n = 0;
 	in->a = 0, in->u = 0;
@@ -278,7 +272,7 @@ static step_t* init_step(pipeline_t* p)
 				s->seg_off[s->n_frag++] = j;
 				j = i;
 			}
-		// MM_F_GPU_CHAIN flag indicates --gpu-chain CLI flag was provided
+			// MM_F_GPU_CHAIN flag indicates --gpu-chain CLI flag was provided
 #ifdef MM_ENABLE_HIP
 		if (s->p->opt->flag & MM_F_GPU_CHAIN && s->p->chain_ctx && s->p->chain_ctx->gpu_chain) {
 			// GPU mode: use auto-derived anchor threshold, increase batch size
@@ -334,38 +328,6 @@ static void free_step(step_t* s)
 	if (mm_core_ctx_verbose(ctx) >= 3)
 		mm_log("[M::%s::%.3f*%.2f] mapped %d sequences", __func__, realtime() - mm_realtime0, cputime() / (realtime() - mm_realtime0), s->n_seq);
 	free(s);
-}
-
-/**
- * align_regs: Perform sequence alignment on regions to generate CIGAR strings
- * @param opt mapping options
- * @param mi minimap2 index
- * @param km memory pool for allocation
- * @param qlen query length
- * @param seq query sequence
- * @param n_regs pointer to number of regions
- * @param regs array of mapping regions
- * @param a array of anchors
- * @return aligned regions with CIGAR strings (if MM_F_CIGAR flag set)
- *
- * Performs fine-grained dynamic programming alignment on chain regions if
- * CIGAR strings are requested. Also applies post-chain filtering and selects
- * primary mappings based on score and quality metrics.
- *
- * NOTE: This is only used by mm_map_frag (public API without context).
- * The pipeline path uses align_regs() inside align.c which receives ctx.
- */
-static mm_reg1_t* align_regs(const mm_mapopt_t* opt, const mm_idx_t* mi, void* km, int qlen, const char* seq, int* n_regs, mm_reg1_t* regs, mm128_t* a)
-{
-	if (!(opt->flag & MM_F_CIGAR))
-		return regs;
-	regs = mm_align_skeleton(km, opt, mi, qlen, seq, n_regs, regs, a, NULL, NULL, 0); // this calls mm_filter_regs()
-	if (!(opt->flag & MM_F_ALL_CHAINS)) { // don't choose primary mapping(s)
-		mm_set_parent(km, opt->mask_level, opt->mask_len, *n_regs, regs, opt->a * 2 + opt->b, opt->flag & MM_F_HARD_MLEVEL, opt->alt_drop);
-		mm_select_sub(km, opt->pri_ratio, mi->k * 2, opt->best_n, 0, opt->max_gap * 0.8, n_regs, regs);
-		mm_set_sam_pri(*n_regs, regs);
-	}
-	return regs;
 }
 
 static void mm_timer_stats_record_batch(mm_timer_stats_t* ts,

@@ -118,11 +118,6 @@ int align_batch_execute(const mm_mapopt_t* opt, gpu_batch_t* gpu_batch, align_ba
 
 mm_reg1_t* mm_insert_reg(const mm_reg1_t* r, int i, int* n_regs, mm_reg1_t* regs);
 
-mm_reg1_t* mm_align_batched(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
-    int qlen, uint8_t* qseq0[2], int* n_regs_,
-    mm_reg1_t* regs, mm128_t* a, int n_a,
-    gpu_batch_t* gpu_batch, align_batch_t* batch,
-    int splice_flag, const mm_core_ctx_t* core_ctx);
 
 #ifdef __cplusplus
 }

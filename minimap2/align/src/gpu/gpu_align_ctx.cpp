@@ -386,12 +386,6 @@ void mm_gpu_align_ctx_flush_all(mm_gpu_align_ctx_t* ctx,
 		}
 }
 
-extern "C" int64_t mm_gpu_align_ctx_get_mem_budget(const mm_gpu_align_ctx_t* ctx)
-{
-	if (!ctx) return MM_GPU_BATCH_DEFAULT_MEM;
-	return ctx->resolved_batch_max_mem;
-}
-
 extern "C" int mm_gpu_align_ctx_pool_size(const mm_gpu_align_ctx_t* ctx)
 {
 	return ctx ? (int)ctx->pool.size() : 0;

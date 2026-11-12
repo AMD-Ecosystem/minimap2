@@ -56,7 +56,6 @@ extern "C" {
  * that every function on that thread automatically uses it.
  * ============================================================================ */
 
-mm_logger_t* mm_get_default_logger(void);
 
 void mm_set_tl_logger(mm_logger_t* logger);
 mm_logger_t* mm_tl_logger(void);
@@ -258,7 +257,10 @@ void mm_trace_log_msg(const char* file, int line, const char* fmt, ...);
 #ifdef MM_TRACE
 int mm_trace_get_depth(void);
 #else
-static inline int mm_trace_get_depth(void) { return 0; }
+static inline int mm_trace_get_depth(void)
+{
+	return 0;
+}
 #endif
 
 #ifdef __cplusplus

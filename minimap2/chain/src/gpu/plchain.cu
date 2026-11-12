@@ -85,28 +85,6 @@ void p_rel2idx(const uint16_t* rel, int64_t* p, size_t n)
  * @return min_i minmute score location in the chain
  */
 
-static int64_t mg_chain_bk_end(int32_t max_drop, const mm128_t* z,
-    const int32_t* f, const int64_t* p, int32_t* t,
-    int64_t k)
-{
-	int64_t i = z[k].y, end_i = -1, max_i = i;
-	int32_t max_s = 0;
-	if (i < 0 || t[i] != 0) return i;
-	do {
-		int32_t s;
-		t[i] = 2;
-		end_i = i = p[i];
-		s = i < 0 ? (int32_t)z[k].x : (int32_t)z[k].x - f[i];
-		if (s > max_s)
-			max_s = s, max_i = i;
-		else if (max_s - s > max_drop)
-			break;
-	} while (i >= 0 && t[i] == 0);
-	for (i = z[k].y; i >= 0 && i != end_i; i = p[i]) // reset modified t[]
-		t[i] = 0;
-	return max_i;
-}
-
 void plchain_backtracking(hostMemPtr* host_mem, chain_read_t* reads, Misc misc, void* km)
 {
 	int max_drop = misc.bw;
@@ -122,14 +100,6 @@ void plchain_backtracking(hostMemPtr* host_mem, chain_read_t* reads, Misc misc, 
 		int64_t* p;
 		KMALLOC(km, p, reads[i].n);
 		p_rel2idx(p_hostmem, p, reads[i].n);
-// print scores
-#if defined(DEBUG_VERBOSE) && 0
-		debug_print_score(p, f, reads[i].n);
-#endif
-// Check score w.r.t to input (MAKE SURE INPUT SCORE EXISTS: search for SCORE CHECK)
-#if defined(DEBUG_CHECK) && 0
-		debug_check_score(p, f, reads[i].p, reads[i].f, reads[i].n);
-#endif
 
 		/* Backtracking */
 		uint64_t* u;

@@ -628,27 +628,6 @@ bool plmem_config_stream(const gpu_chain_ctx_t* ctx,
 	return true;
 }
 
-// plmem_initialize / plmem_config_kernels / plmem_config_batch have been
-// retired. They were the legacy non-streaming init path which referenced
-// the now-removed file-scope globals score_kernel_config /
-// range_kernel_config and was never called by any caller after the streaming
-// pipeline became the default.
-#if 0 // legacy init disabled: kept here as a comment for archaeology.
-void plmem_initialize(size_t *max_total_n_, int *max_read_,
-                      int *min_anchors_) {
-#ifndef GPU_CONFIG
-    cJSON *json = plmem_parse_gpu_config("gpu/gpu_config.json");
-#else
-    cJSON *json = plmem_parse_gpu_config(GPU_CONFIG);
-#endif
-    plmem_config_kernels(json);
-    int num_streams;
-    size_t buffer_size_long;
-    plmem_config_batch<true>(json, &num_streams, min_anchors_, max_total_n_,
-                             max_read_, &buffer_size_long);
-}
-#endif // legacy init disabled
-
 // Populate a gpu_stream_config_t with sensible defaults derived from GPU
 // hardware properties. Called before any JSON overrides so every field has
 // a valid baseline. Batch-size fields (max_total_n, max_read,
