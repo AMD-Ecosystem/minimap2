@@ -830,6 +830,19 @@ def gpu_align_multipart_index(env):
     expect(strip(cpu) == strip(gpu), "--gpu-align output differs from CPU on a multi-part index")
 
 
+@case
+def gpu_align_flush_failure_falls_back(env):
+    _need_gpu(env)
+    strip = lambda t: sorted(l for l in t.splitlines() if not l.startswith("@PG"))
+    for args in (("-t", 2, "-a", env.ref, env.path("lr.fq")), ("-t", 2, "-a", "-x", "splice", *_x3s(env))):
+        cpu, _ = env.run(*args)
+        for every_n in (1, 3):
+            gpu, err = env.run("--gpu-align", *args, extra_env={"MM_GPU_SIMULATE_OOM": str(every_n)})
+            expect("simulated flush failure" in err and "falling back to CPU" in err,
+                   f"MM_GPU_SIMULATE_OOM={every_n}: fault not injected or fallback not logged")
+            expect(strip(cpu) == strip(gpu), f"MM_GPU_SIMULATE_OOM={every_n} {args[3:5]}: output differs from CPU")
+
+
 def _stress_data(env):
     rng = random.Random(7)
     ref = "".join(rng.choice("ACGT") for _ in range(160000))

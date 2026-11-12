@@ -29,6 +29,7 @@ add_executable(test_gpu
     test_gpu_align.cpp
     test_gpu_align_context.cpp
     test_gpu_combined.cpp
+    test_gpu_ksw2_parity.cpp
     test_gpu_mapctx_concurrency.cpp
     # Reuse core test infrastructure (data loader, JSON loader)
     ${CMAKE_SOURCE_DIR}/tests/core/test_data_loader.cpp
