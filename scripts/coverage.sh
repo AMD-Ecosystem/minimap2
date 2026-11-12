@@ -459,7 +459,8 @@ if [[ "$COMPILER" == "clang" ]]; then
     PROFDATA="${COVERAGE_DIR}/coverage.profdata"
     TEST_BINARY="tests/core/test_core"
 
-    IGNORE_REGEX='tests/|external/|googletest|googlemock|_deps|python/mappy\.c'
+    # Vendored klib headers and generated code are not counted toward coverage.
+    IGNORE_REGEX='tests/|external/|googletest|googlemock|_deps|python/mappy\.c|/generated/|core/include/k(hash|dq|rmq|seq|sort|vec|etopt)\.h'
 
     # llvm-cov needs every instrumented binary/shared library passed as -object
     # (unlike gcovr, which reads .gcda files from the build tree). Most of the
@@ -648,6 +649,8 @@ else
         --exclude ".*/googlemock.*"
         --exclude ".*/_deps/.*"
         --exclude ".*/python/mappy\\.c"
+        --exclude ".*/generated/.*"
+        --exclude ".*/core/include/k(hash|dq|rmq|seq|sort|vec|etopt)\\.h"
         --merge-mode-functions=merge-use-line-0
         --gcov-ignore-parse-errors=negative_hits.warn
     )

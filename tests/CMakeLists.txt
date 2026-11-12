@@ -25,6 +25,9 @@
 # Core functionality tests
 add_subdirectory(core)
 
+# End-to-end command-line tests
+add_subdirectory(cli)
+
 # GPU tests (only if GPU support is enabled)
 if(GPU STREQUAL "AMD" OR GPU STREQUAL "NVIDIA")
     add_subdirectory(gpu)

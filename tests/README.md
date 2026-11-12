@@ -22,6 +22,9 @@ tests/
 │   ├── test_data_types.h            # MappingTestData type definitions
 │   ├── test_data_loader.cpp/.h      # JSON test data loader
 │   └── test_json_loader.cpp         # Loader/registry validation tests
+├── cli/                             # End-to-end tests that run the minimap2 binary
+│   ├── CMakeLists.txt               # Registers one CTest (cli.<case>) per case
+│   └── cli_cases.py                 # Case definitions and output checks
 └── gpu/                             # GPU tests (test_gpu binary, AMD/HIP only)
     ├── CMakeLists.txt
     ├── test_gpu_main.cpp            # Custom main() with GpuEnvironment registration
@@ -77,6 +80,16 @@ Tests follow a dual-pattern architecture:
 | `VerifyAllAlignmentsVsCpuBaseline` | CPU | CPU | **GPU** |
 | `VerifyGpuChainCpuAlignVsBaseline` | CPU | **GPU** | CPU |
 | `VerifyFullGpuPipelineVsCpuBaseline` | CPU | **GPU** | **GPU** |
+
+### CLI Tests (cli.*)
+
+`tests/cli/cli_cases.py` runs the built `minimap2` binary with one option set per case (presets, SAM/PAF tags, paired-end, splice/junction files, index dump/reload, multi-part and `--split-prefix` indexes, intermediate dumps, error paths, GPU modes) and checks output structure and behavior. Inputs are the files in `test/` plus reads simulated deterministically from `test/MT-human.fa`. `gpu_*` cases exit 77 (skipped) on builds without GPU support or without `/dev/kfd`.
+
+```bash
+ctest --test-dir out/amd-default/build -L cli --output-on-failure
+python3 tests/cli/cli_cases.py --list
+python3 tests/cli/cli_cases.py --mm2 out/amd-default/build/bin/minimap2 --src . --workdir /tmp/cli --case sam_all_tags --gpu
+```
 
 ## Test Data
 
@@ -194,6 +207,8 @@ The script will:
 2. Run all unit tests
 3. Capture coverage data
 4. Generate reports: HTML, XML (Cobertura), JSON, Markdown
+
+Generated code (`*/generated/*`) and the vendored klib headers (`khash.h`, `kdq.h`, `krmq.h`, `kseq.h`, `ksort.h`, `kvec.h`, `ketopt.h`) are excluded from the totals, along with `external/` and the tests themselves.
 
 ### Coverage Output
 
