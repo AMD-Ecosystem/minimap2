@@ -264,3 +264,63 @@ TEST(MetagenomicsTest, MultiSeqReferenceMapPb)
 	    << "T4: no queries mapped against multi-sequence MAG reference. "
 	       "Jianshu Zhao's metagenomics workload requires correct multi-seq reference handling.";
 }
+// ============================================================================
+// Library-level writers and tag generators
+// ============================================================================
+
+class FormatWriterTest : public BehavioralTestFixture
+{
+      protected:
+	void SetUp() override
+	{
+		BehavioralTestFixture::SetUp();
+		opt.flag |= MM_F_CIGAR;
+	}
+};
+
+// mm_write_paf / mm_write_sam and mm_gen_cs / mm_gen_ds / mm_gen_MD are public
+// helpers that the CLI pipeline doesn't call directly. Their tag output must
+// match what the PAF writer embeds.
+TEST_F(FormatWriterTest, PafSamWritersAndTagGenerators)
+{
+	ASSERT_NE(mi, nullptr);
+	ScopedAlignments r;
+	r.regs() = mm_map(mi, getQueryLen(), getQuerySeq(), &r.count(), tbuf, &opt, getQueryName());
+	ASSERT_GT(r.size(), 0);
+
+	mm_bseq1_t t = {};
+	t.l_seq = getQueryLen();
+	t.name = const_cast<char*>(getQueryName());
+	t.seq = const_cast<char*>(getQuerySeq());
+	void* km = mm_tbuf_get_km(tbuf);
+	const std::string qname = getQueryName();
+	kstring_t s = {0, 0, nullptr};
+
+	mm_write_paf(&s, mi, &t, &r[0], km, MM_F_OUT_CG | MM_F_OUT_CS);
+	const std::string paf_cs(s.s, s.l);
+	mm_write_paf(&s, mi, &t, &r[0], km, MM_F_OUT_DS);
+	const std::string paf_ds(s.s, s.l);
+	mm_write_paf(&s, mi, &t, &r[0], km, MM_F_OUT_MD);
+	const std::string paf_md(s.s, s.l);
+	EXPECT_EQ(paf_cs.rfind(qname + "\t" + std::to_string(t.l_seq) + "\t", 0), 0u);
+	EXPECT_NE(paf_cs.find("\tcg:Z:"), std::string::npos);
+
+	mm_write_sam(&s, mi, &t, &r[0], r.size(), r.regs());
+	const std::string sam(s.s, s.l);
+	EXPECT_EQ(sam.rfind(qname + "\t" + (r[0].rev ? "16" : "0") + "\t" + mi->seq[r[0].rid].name + "\t", 0), 0u) << sam;
+	EXPECT_NE(sam.find("\tNM:i:"), std::string::npos);
+	free(s.s);
+
+	char* buf = nullptr;
+	int max_len = 0;
+	int l = mm_gen_cs(km, &buf, &max_len, mi, &r[0], getQuerySeq(), 1);
+	ASSERT_GT(l, 0);
+	EXPECT_NE(paf_cs.find("\tcs:Z:" + std::string(buf, l)), std::string::npos);
+	l = mm_gen_ds(km, &buf, &max_len, mi, &r[0], getQuerySeq(), 1);
+	ASSERT_GT(l, 0);
+	EXPECT_NE(paf_ds.find("\tds:Z:" + std::string(buf, l)), std::string::npos);
+	l = mm_gen_MD(km, &buf, &max_len, mi, &r[0], getQuerySeq());
+	ASSERT_GT(l, 0);
+	EXPECT_NE(paf_md.find("\tMD:Z:" + std::string(buf, l)), std::string::npos);
+	free(buf);
+}

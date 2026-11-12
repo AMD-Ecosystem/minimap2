@@ -76,7 +76,7 @@ class Env:
         env = dict(os.environ, MM_LOG_LEVEL="warn")
         p = subprocess.run(cmd, input=stdin, capture_output=True, text=True,
                            env=env, timeout=240)
-        ok = p.returncode == rc if rc is not None else p.returncode != 0
+        ok = rc == "any" or (p.returncode == rc if rc is not None else p.returncode != 0)
         if not ok:
             raise Failure(f"exit {p.returncode} (expected {'non-zero' if rc is None else rc}): "
                           f"{' '.join(cmd)}\n{p.stderr[-2000:]}")
@@ -204,6 +204,32 @@ def simulate(env):
         f.write(phage)
         f.write(open(env.qry).read())
 
+    rs = lambda k: "".join(rng.choice("ACGT") for _ in range(k))
+    gene = rs(1000) + rs(400) + "GT" + rs(996) + "AG" + rs(400) + rs(1500)
+    e1, e2 = gene[1000:1400], gene[2400:2800]
+    with open(env.path("gene.fa"), "w") as f:
+        f.write(f">gene\n{gene}\n")
+    jreads = []
+    for k in range(6, 16):
+        for tag, s in (("R", e1[-(100 - k):] + e2[:k]), ("L", e1[-k:] + e2[:100 - k])):
+            jreads += [(f"{tag}{k}", s, None), (f"r{tag}{k}", revcomp(s), None)]
+    write_fastq(env.path("jump.fq"), jreads)
+    with open(env.path("anno.bed"), "w") as f:
+        f.write("gene\t1000\t2800\ttx1\t0\t+\t1000\t2800\t0\t2\t400,400,\t0,1400,\n")
+
+    unit = rs(800)
+    rep = rs(4000) + "".join(mutate(rng, unit, 0.005, 0) for _ in range(12)) + rs(4000)
+    with open(env.path("repeat.fa"), "w") as f:
+        f.write(f">rep\n{rep}\n")
+    p1, p2 = [], []
+    for i in range(120):
+        s = rng.randint(3400, 3900) if i % 2 else rng.randint(4000, 4000 + 12 * 800 - 500)
+        a, b = rep[s:s + 150], revcomp(rep[s + 250:s + 400])
+        p1.append((f"q{i}/1", a, None))
+        p2.append((f"q{i}/2", b, None))
+    write_fastq(env.path("rep1.fq"), p1)
+    write_fastq(env.path("rep2.fq"), p2)
+
 
 # ---------------------------------------------------------------------------
 # Presets
@@ -278,6 +304,19 @@ def preset_sr_frag_interleaved(env):
     check_paf(out)
 
 
+@case
+def frag_three_segments(env):
+    rng = random.Random(3)
+    junk = [(f"p{i}/3", "".join(rng.choice("ACGT") for _ in range(150)), None) for i in range(150)]
+    write_fastq(env.path("r3.fq"), junk)
+    out, _ = env.run("-t", 2, "--frag=yes", "-a", env.ref, env.path("r1.fq"), env.path("r2.fq"), env.path("r3.fq"))
+    rows = check_sam(out, min_records=450)
+    seg3 = [r for r in rows if "FI:i:2" in r]
+    expect(len(seg3) >= 150 and all(int(r[1]) & 0x80 for r in seg3), "third segment not flagged as last")
+    expect(any(int(r[1]) & 0x4 and r[2] != "*" for r in seg3), "unmapped segment did not inherit a mate position")
+    expect(all(r[0].startswith("p") and "/" not in r[0] for r in rows), "segment suffix not trimmed")
+
+
 # ---------------------------------------------------------------------------
 # Spliced alignment
 # ---------------------------------------------------------------------------
@@ -321,6 +360,123 @@ def splice_junctions(env):
     for opt in ("-j", "--pass1"):
         _, err = env.run("-x", "splice:sr", opt, env.path("missing.bed"), "-c", ref, qry)
         expect("WARNING" in err, f"missing {opt} BED was not reported")
+
+
+@case
+def splice_jump_annotation(env):
+    gene, reads, bed = env.path("gene.fa"), env.path("jump.fq"), env.path("anno.bed")
+    plain, _ = env.run("-x", "splice:sr", "-a", gene, reads)
+    expect(not any("N" in r[5] for r in mapped(records(plain))), "overhang reads spliced without -j")
+    out, _ = env.run("-x", "splice:sr", "-j", bed, "-a", gene, reads)
+    rows = mapped(check_sam(out, min_records=40))
+    expect(all(r[5].count("1000N") == 1 for r in rows), "-j did not splice every junction overhang read")
+    expect({int(r[3]) for r in rows if r[0].startswith(("L", "rL"))} <= set(range(1386, 1396)),
+           "left-overhang reads not moved onto the upstream exon")
+    out, _ = env.run("-x", "splice:sr", "-j", bed, "--jump-min-match", 50, "-a", gene, reads)
+    expect(not any("N" in r[5] for r in mapped(records(out))), "--jump-min-match did not suppress short jumps")
+    out, _ = env.run("-x", "splice:sr", "--pass1", bed, "-c", gene, reads)
+    check_paf(out)
+    out, _ = env.run("-x", "splice:sr", "-j", bed, "--eqx", "-a", gene, reads)
+    check_sam(out)
+
+
+@case
+def splice_short_terminal_exons(env):
+    rng = random.Random(5)
+    rs = lambda k: "".join(rng.choice("ACGT") for _ in range(k))
+    ex = [rs(40), rs(400), rs(40)]
+    gene = rs(500) + ex[0] + "GT" + rs(11996) + "AG" + ex[1] + "GT" + rs(11996) + "AG" + ex[2] + rs(500)
+    with open(env.path("long_intron.fa"), "w") as f:
+        f.write(f">lg\n{gene}\n")
+    tx = "".join(ex)
+    write_fastq(env.path("tx.fq"), [("tx", tx, None), ("tx_rc", revcomp(tx), None)])
+    out, _ = env.run("-x", "splice", "-k", 12, "-a", env.path("long_intron.fa"), env.path("tx.fq"))
+    rows = mapped(check_sam(out))
+    expect({r[0] for r in rows} == {"tx", "tx_rc"}, "transcript did not map")
+    out, _ = env.run("-x", "splice", "-k", 12, "--end-seed-pen", 30, "-a", env.path("long_intron.fa"), env.path("tx.fq"))
+    check_sam(out)
+
+
+@case
+def sr_repeats_rechain_and_pairing(env):
+    ref, r1, r2 = env.path("repeat.fa"), env.path("rep1.fq"), env.path("rep2.fq")
+    for extra in ((), ("-U", "2,5", "--q-occ-frac", 0), ("-f", "3,1000"), ("-f", "3,1000", "--heap-sort=yes"),
+                  ("--pairing=weak",), ("--heap-sort=yes", "-N", 3)):
+        out, _ = env.run("-t", 2, "-x", "sr", "-a", *extra, ref, r1, r2)
+        rows = check_sam(out, min_records=240)
+        flag = 0x1 if "--pairing=weak" in extra else 0x2
+        expect(any(int(r[1]) & flag for r in rows), f"pair flag {flag:#x} missing with {extra}")
+    out, _ = env.run("-t", 2, "-x", "sr", "-c", "--secondary=yes", "-p", 0.5, ref, r1, r2)
+    check_paf(out)
+
+
+@case
+def long_reads_in_repeats(env):
+    rep = read_fasta(env.path("repeat.fa"))[0][1]
+    rng = random.Random(11)
+    src = {f"u{i}": s for i, s in enumerate(range(4050, 4000 + 11 * 800, 800))}
+    reads = [(n, rep[s:s + 700], None) for n, s in src.items()]
+    reads += [(f"j{i}", mutate(rng, rep[s:s + 3000], 0.01, 0), None) for i, s in enumerate((2500, 11000))]
+    write_fastq(env.path("rep_lr.fq"), reads)
+    out, _ = env.run("-t", 2, "-f", 3, "-c", env.path("repeat.fa"), env.path("rep_lr.fq"))
+    rows = check_paf(out, min_lines=0)
+    expect({r[0] for r in rows} >= {"j0", "j1"}, "reads spanning unique flanks lost with -f 3")
+    out, _ = env.run("-t", 2, "-f", 100, "-N", 5, "-c", env.path("repeat.fa"), env.path("rep_lr.fq"))
+    rows = check_paf(out)
+    multi = [n for n in {r[0] for r in rows if r[0].startswith("u")} if sum(r[0] == n for r in rows) > 1]
+    expect(len(multi) >= 5, "repeat-unit reads did not report secondary placements")
+    expect(all(int(r[7]) == src[r[0]] for r in rows if r[0] in src and "tp:A:P" in r),
+           "repeat-unit reads not placed on their source copy")
+
+
+@case
+def options_rejected(env):
+    for args in (
+        ("-r", "1000,500"), ("-x", "sr", "--rmq=yes"), ("--split-prefix", env.path("sp"), "--cs"),
+        ("-k", 0), ("-N", -1), ("-p", 1.5), ("--for-only", "--rev-only"), ("-O", 0),
+        ("-O", "4,24", "-E", "1,2"), ("-O", "60,60", "-E", "10,10"), ("-z", "100,200"),
+        ("--secondary=no", "-P"), ("-u", "x"),
+    ):
+        _, err = env.run(*args, "-c", env.ref, env.qry, rc=None)
+        expect("ERROR" in err, f"{args}: rejected without an [ERROR] message")
+
+
+@case
+def options_accepted_variants(env):
+    for args in (("--sr=rna",), ("--sr=no",), ("--sr=bogus",), ("--pairing=strong",), ("--pairing=bogus",),
+                 ("-f", "5,100"), ("-f", "0.001,500"), ("-u", "r"), ("-u", "f"), ("-N", 0), ("--lj-min-ratio", 0.5)):
+        out, _ = env.run("-t", 2, "-c", *args, env.ref, env.qry)
+        check_paf(out, min_lines=0)
+
+
+@case
+def main_error_paths(env):
+    _, err = env.run(env.ref, rc=None)
+    expect("missing input" in err, "missing query file was not reported")
+    _, err = env.run("--dump-intermediates", "-c", env.ref, env.qry, rc=None)
+    expect("--extra-out-dir" in err, "--dump-intermediates without --extra-out-dir was not reported")
+    noseq = env.path("noseq.mmi")
+    env.run("--idx-no-seq", "-d", noseq, env.ref)
+    _, err = env.run("-c", noseq, env.qry, rc="any")
+    expect("doesn't contain sequences" in err, "CIGAR request on a sequence-less index was not reported")
+    _, err = env.run("-a", "-I", "20k", env.path("cat.fa"), env.qry)
+    expect("multi-part index" in err, "missing @SQ warning for multi-part index")
+
+
+@case
+def fragment_chunking_and_bad_input(env):
+    out, _ = env.run("-t", 2, "-x", "sr", "--frag=yes", "-K", 2000, "-a", env.ref, env.path("inter.fq"))
+    rows = mapped(check_sam(out, min_records=200))
+    expect(sum(1 for r in rows if int(r[1]) & 0x2) > 0.9 * len(rows), "pairs split across -K chunks")
+    bad = env.path("bad.fq")
+    with open(bad, "w") as f:
+        f.write("@ok\nACGTACGTACGTACGTACGTACGTACGT\n+\nIIIIIIIIIIIIIIIIIIIIIIIIIIII\n@bad\nACGT\n+\nII\n")
+    _, err = env.run("-c", env.ref, bad, rc="any")
+    expect("failed to parse" in err, "malformed FASTQ was not reported")
+    with open(bad, "w") as f:
+        f.write("@bad\nACGT\n+\nII\n")
+    _, err = env.run("-c", env.ref, bad, rc="any")
+    expect("first FASTA/FASTQ record" in err, "malformed first record was not reported")
 
 
 @case
@@ -627,6 +783,40 @@ def gpu_align_multipart_index(env):
     gpu, _ = env.run("--gpu-align", *args)
     strip = lambda t: sorted(l for l in t.splitlines() if not l.startswith("@PG"))
     expect(strip(cpu) == strip(gpu), "--gpu-align output differs from CPU on a multi-part index")
+
+
+@case
+def gpu_align_accumulator_fallbacks(env):
+    _need_gpu(env)
+    rng = random.Random(7)
+    ref = "".join(rng.choice("ACGT") for _ in range(160000))
+    reads = [("long", mutate(rng, ref[20000:130000], 0.02, 0.02), None)]
+    for i in range(6):
+        s = 2000 + i * 3000
+        ins = "".join(rng.choice("ACGT") for _ in range(700))
+        reads.append((f"ins{i}", mutate(rng, ref[s:s + 1200], 0.01, 0) + ins + mutate(rng, ref[s + 1200:s + 2400], 0.01, 0), None))
+        reads.append((f"inv{i}", ref[s:s + 1500] + revcomp(ref[s + 1500:s + 2300]) + ref[s + 2300:s + 3800], None))
+        t = 60000 + i * 8000
+        reads.append((f"rext{i}", ref[t:t + 2000] + mutate(rng, ref[t + 2000:t + 5000], 0.15, 0.05), None))
+        reads.append((f"lext{i}", mutate(rng, ref[t - 3000:t], 0.15, 0.05) + ref[t:t + 2000], None))
+    for i in range(300):
+        s = rng.randint(0, len(ref) - 1000)
+        reads.append((f"s{i}", mutate(rng, ref[s:s + 1000], 0.02, 0.01), None))
+    with open(env.path("stress_ref.fa"), "w") as f:
+        f.write(f">stress\n{ref}\n")
+    write_fastq(env.path("stress.fq"), reads)
+    args = ("-t", 1, "-a", env.path("stress_ref.fa"), env.path("stress.fq"))
+    primary = lambda t: sorted((r[0], r[1], r[3]) for r in mapped(check_sam(t)) if not int(r[1]) & 0x900)
+    cpu, _ = env.run(*args)
+    for extra in (("--gpu-flush-threshold", 1000000), ("--gpu-flush-threshold", 1),
+                  ("--gpu-batch-max-mem", "2m", "--gpu-offload-cells", -1)):
+        gpu, _ = env.run("--gpu-align", *extra, *args)
+        expect(primary(cpu) == primary(gpu), f"--gpu-align {extra}: primary placements differ from CPU")
+    expect(len([r for r in records(gpu) if r[0].startswith("inv") and int(r[1]) & 0x800]) > 0,
+           "inverted segments produced no supplementary alignment")
+    cpu, _ = env.run("--cap-sw-mem", "50m", *args)
+    gpu, _ = env.run("--gpu-align", "--cap-sw-mem", "50m", *args)
+    expect(primary(cpu) == primary(gpu), "--cap-sw-mem: GPU primary placements differ from CPU")
 
 
 def main():
