@@ -46,6 +46,13 @@ __device__ __inline__ int ksw_apply_zdrop_gpu(ksw_extz_t* const ez, const int is
 	return 0;
 }
 
+// Orders row-max ties like SSE: 4-lane class over [st0, en1), then earliest t; tail [en1, en0) last.
+#define MAX_TIE_KEY_T_MASK ((1 << 28) - 1)
+__device__ __forceinline__ int32_t max_tie_key(int t, int st0, int en1)
+{
+	return (t < en1 ? (t - st0) & 3 : 4) << 28 | t;
+}
+
 __global__ void ksw_extz2_gpu_multialign( //void *km,
     int8_t* __restrict__ const u_d,
     int8_t* __restrict__ const v_d,
@@ -138,6 +145,12 @@ __global__ void ksw_extz2_gpu_multialign( //void *km,
 	for (int i = 0; i < tlen_ * 16; i += blockDim.x)
 		if (threadIdx.x + i < tlen_ * 16)
 			y[threadIdx.x + i] = 0;
+	__syncthreads();
+
+	// Lanes outside the scored band read stale s[]; the SSE kernel starts them at zero.
+	for (int i = 0; i < tlen_ * 16; i += blockDim.x)
+		if (threadIdx.x + i < tlen_ * 16)
+			s[threadIdx.x + i] = 0;
 	__syncthreads();
 
 	if (-min_sc > 2 * (q + e)) return; // otherwise, we won't see any mismatches
@@ -378,18 +391,20 @@ __global__ void ksw_extz2_gpu_multialign( //void *km,
 			if (r > 0) {
 
 				int32_t max_H_local, max_t_local;
+				const int en1 = st0 + (en0 - st0) / 4 * 4;
 
 				max_H = max_H_local = en0 > 0 ? H[en0 - 1] + u[en0] - qe : H[en0] + v[en0] - qe; /* special casing the last element */
 				H[en0] = en0 > 0 ? H[en0 - 1] + u[en0] - qe : H[en0] + v[en0] - qe;
-				max_t = max_t_local = en0;
+				max_t = en0;
+				max_t_local = -1;
 
 				for (t = st0; t < en0; t += blockDim.x) { /* this implements: H[t]+=v8[t]-qe; if(H[t]>max_H) max_H=H[t],max_t=t; */
 					const int tid = threadIdx.x + t;
 					if (tid < en0) {
 						H[tid] += v[tid] - qe;
-						const int32_t tmp = H[tid] > max_H_local ? 1 : 0;
-						max_H_local = tmp ? H[tid] : max_H_local;
-						max_t_local = tmp ? tid : max_t_local;
+						const int32_t key = max_tie_key(tid, st0, en1);
+						if (H[tid] > max_H_local || (H[tid] == max_H_local && max_t_local >= 0 && key < max_t_local))
+							max_H_local = H[tid], max_t_local = key;
 					}
 				}
 				__syncthreads();
@@ -399,14 +414,14 @@ __global__ void ksw_extz2_gpu_multialign( //void *km,
 					int tmp_H = __shfl_down(max_H_local, offset);
 					int tmp_t = __shfl_down(max_t_local, offset);
 
-					if (tmp_H > max_H_local) max_H_local = tmp_H, max_t_local = tmp_t;
+					if (tmp_H > max_H_local || (tmp_H == max_H_local && tmp_t < max_t_local)) max_H_local = tmp_H, max_t_local = tmp_t;
 				}
 
 				// Lanes that did not beat H[en0] were cleared to INT32_MIN, so only
 				// adopt the reduction when it actually improves on it.
 				const int32_t best_H = __shfl(max_H_local, 0);
 				const int32_t best_t = __shfl(max_t_local, 0);
-				if (best_H > max_H) max_H = best_H, max_t = best_t;
+				if (best_H > max_H) max_H = best_H, max_t = best_t & MAX_TIE_KEY_T_MASK;
 
 				__syncthreads();
 

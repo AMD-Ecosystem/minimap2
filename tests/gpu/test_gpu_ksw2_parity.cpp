@@ -89,7 +89,7 @@ class KswParity
 		if (opt_.transition != 0 && opt_.b != opt_.transition) extra_flag_ |= KSW_EZ_GENERIC_SC;
 	}
 
-	// stress adds the narrow band, aggressive z-drop and 40% divergence where the kernels are known to diverge.
+	// stress adds the narrow band, aggressive z-drop and 40% divergence.
 	std::vector<Task> makeTasks(bool stress)
 	{
 		static const int lengths[] = {1, 2, 17, 63, 64, 65, 127, 128, 129, 300, 1000, 2500};
@@ -300,9 +300,9 @@ TEST_P(GpuKswParityTest, MatchesSseKernels)
 	runSweep(false);
 }
 
-// Known divergences (narrow band under GENERIC_SC, z-drop at 50, 40% divergence,
-// splice z-drop at an intron). Run with --gtest_also_run_disabled_tests.
-TEST_P(GpuKswParityTest, DISABLED_StressMatchesSseKernels)
+// Narrow band, aggressive z-drop and 40% divergence: exercises the out-of-band
+// substitution scores, the row-max tie-break and z-drop on the final row.
+TEST_P(GpuKswParityTest, StressMatchesSseKernels)
 {
 	runSweep(true);
 }

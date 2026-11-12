@@ -169,6 +169,32 @@ __device__ __forceinline__ void swap_pointers(int8_t*& src, int8_t*& dest)
 	dest = tmp;
 }
 
+__device__ __forceinline__ int8_t sub_score(int8_t tc, int8_t qc, int flag, const int8_t* mat, int8_t sc_mch, int8_t sc_mis, int8_t sc_N)
+{
+	if (flag & KSW_EZ_GENERIC_SC) return mat[tc * m + qc];
+	return tc == m1 || qc == m1 ? sc_N : tc == qc ? sc_mch
+						      : sc_mis;
+}
+
+// SSE leaves stale s[] outside [st0, s_end): left lanes get it via the row's query load, right lanes via the ring.
+__device__ __forceinline__ int8_t lane_score(int t, int en0, int s_end, int8_t t_char, int8_t q_char,
+    int8_t* ring_val, int* ring_pos, int flag, const int8_t* mat, int8_t sc_mch, int8_t sc_mis, int8_t sc_N)
+{
+	if (t < s_end) {
+		const int8_t z = sub_score(t_char, q_char, flag, mat, sc_mch, sc_mis, sc_N);
+		if (t > en0) ring_val[t & 31] = z, ring_pos[t & 31] = t;
+		return z;
+	}
+	return ring_pos[t & 31] == t ? ring_val[t & 31] : 0;
+}
+
+// Orders row-max ties like SSE: 4-lane class over [st0, en1), then earliest t; tail [en1, en0) last.
+#define MAX_TIE_KEY_T_MASK ((1 << 28) - 1)
+__device__ __forceinline__ int32_t max_tie_key(int t, int st0, int en1)
+{
+	return (t < en1 ? (t - st0) & 3 : 4) << 28 | t;
+}
+
 // __launch_bounds__(64)
 __global__ void ksw_extd2_gpu_multialign( // void *km,
     int8_t* __restrict__ const u_d,
@@ -248,6 +274,10 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 
 	__shared__ int32_t reduce_H[MAX_WARPS];
 	__shared__ int32_t reduce_t[MAX_WARPS];
+
+	__shared__ int8_t s_ring_val[32];
+	__shared__ int s_ring_pos[32];
+	if (tid < 32) s_ring_pos[tid] = -1;
 
 	const int warp_id = tid / WARP_SIZE;
 	const int lane_id = tid % WARP_SIZE;
@@ -330,7 +360,6 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 
 	int32_t last_st = -1;
 	int32_t last_en = -1;
-	int32_t s_local = 0;
 	int32_t H0 = 0, last_H0_t = 0;
 
 	// alignment main loop
@@ -354,6 +383,16 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 
 		st0 = st, en0 = en;
 		st = (st >> 4) << 4, en = (((en + 16) >> 4) << 4) - 1;
+		const int s_end = (flag & KSW_EZ_GENERIC_SC) ? en0 + 1 : ((en0 - st0) / 16 + 1) * 16 + st0;
+		// Ring writes past en0 come from the row's lanes; only those past the last lane chunk need a load here.
+		if (s_end > en + 1) {
+			const int chunk_end = st + ((en - st) / (int)blockDim.x + 1) * (int)blockDim.x - 1;
+			if (tid < 16 && chunk_end + 1 + tid < s_end) {
+				const int pos = chunk_end + 1 + tid, q_idx = qlen - 1 - r + pos;
+				s_ring_val[pos & 31] = sub_score(pos < tlen ? target[pos] : 0, q_idx < qlen ? query[q_idx] : 0, flag, mat, sc_mch, sc_mis, sc_N);
+				s_ring_pos[pos & 31] = pos;
+			}
+		}
 
 		int8_t x1 = (int8_t)-qe, x21 = (int8_t)-qe2;
 		int8_t v1 = (int8_t)-qe;
@@ -412,7 +451,8 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 
 		int32_t max_H = !(flag & KSW_EZ_APPROX_MAX) ? (en0 > 0 ? H[en0 - 1] : H[en0]) : 0; /* special casing the last element */
 		int32_t max_H_local = KSW_NEG_INF;
-		int32_t max_t_local = -1;
+		int32_t max_t_local = INT32_MAX;
+		const int en1 = st0 + (en0 - st0) / 4 * 4;
 
 		int en0_rounded = ((en0 - st0) / 16 + 1) * 16 + st0;
 
@@ -424,15 +464,14 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 		/* Initial loading with bounds checking to prevent illegal memory access */
 		for (int i = 0; i < NUM_SEGMENTS; i++) {
 			int id = st + tid + i * blockDim.x;
-			int q_idx = q_start + id;
+			int q_idx = id < st0 ? min(id + qlen - 1, 2 * id + w) : r;
+			q_idx = qlen - 1 - q_idx + id;
 			/* Only load if within valid bounds; use safe defaults otherwise */
 			if (id < (tlen_ << 4)) {
 				t_char_local[i] = target[id];
 				if (!(flag & KSW_EZ_APPROX_MAX)) H_local[i] = H[id];
 			}
-			if (q_idx >= 0 && q_idx < (qlen_ << 4)) {
-				q_char_local[i] = query[q_idx];
-			}
+			q_char_local[i] = q_idx >= 0 && q_idx < qlen ? query[q_idx] : 0;
 		}
 
 		if (over_shmem) {
@@ -474,7 +513,7 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 					int8_t t_char = t_char_local[idx];
 					int32_t H_val = H_local[idx];
 
-					int8_t z = (int8_t)s_local;
+					int8_t z = lane_score(global_idx, en0, s_end, t_char, q_char, s_ring_val, s_ring_pos, flag, mat, sc_mch, sc_mis, sc_N);
 
 					int cshmem_idx = curr_off + shmem_idx;
 					// In the !over_shmem path the loop scans a full SEGMENT_SIZE chunk, so for
@@ -488,17 +527,6 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 					int8_t y_val = y_shmem[cshmem_idx];
 					int8_t x2_val = x2_shmem[cshmem_idx];
 					int8_t y2_val = y2_shmem[cshmem_idx];
-
-					if (global_idx >= st0 && global_idx < en0_rounded) {
-						if (!(flag & KSW_EZ_GENERIC_SC)) {
-							z = t_char == q_char ? sc_mch : sc_mis;
-							z = t_char == m1 || q_char == m1 ? sc_N : z;
-							if (t == st) s_local = z;
-						} else {
-							z = mat[t_char * m + q_char]; // ((uint8_t*)s)[t] = mat[sf[t] * m + qrr[t]];
-							if (t == st) s_local = z;
-						}
-					}
 
 					// Step 1: last lane of each wavefront publishes its OLD value
 					if (lane_id == WARP_SIZE - 1) {
@@ -553,11 +581,8 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 					v_val = z - ut;
 					H_val += v_val;
 
-					if (global_idx >= st0 && global_idx < en0) {
-						int32_t tmp = H_val > max_H_local ? 1 : 0;
-						max_H_local = tmp ? H_val : max_H_local;
-						max_t_local = tmp ? global_idx : max_t_local;
-					}
+					if (global_idx >= st0 && global_idx < en0 && H_val > max_H_local)
+						max_H_local = H_val, max_t_local = global_idx;
 					H_local[idx] = H_val;
 
 					a = a - (z - q);
@@ -629,7 +654,7 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 					int8_t t_char = t_char_local[idx];
 					int32_t H_val = H_local[idx];
 
-					int8_t z = (int8_t)s_local;
+					int8_t z = lane_score(global_idx, en0, s_end, t_char, q_char, s_ring_val, s_ring_pos, flag, mat, sc_mch, sc_mis, sc_N);
 
 					int cshmem_idx = curr_off + shmem_idx;
 					// See note at the score-only loop: clamp out-of-band cshmem_idx to a valid
@@ -641,17 +666,6 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 					int8_t y_val = y_shmem[cshmem_idx];
 					int8_t x2_val = x2_shmem[cshmem_idx];
 					int8_t y2_val = y2_shmem[cshmem_idx];
-
-					if (global_idx >= st0 && global_idx < en0_rounded) {
-						if (!(flag & KSW_EZ_GENERIC_SC)) {
-							z = t_char == q_char ? sc_mch : sc_mis;
-							z = t_char == m1 || q_char == m1 ? sc_N : z;
-							if (t == st) s_local = z;
-						} else {
-							z = mat[t_char * m + q_char]; // ((uint8_t*)s)[t] = mat[sf[t] * m + qrr[t]];
-							if (t == st) s_local = z;
-						}
-					}
 
 					// Step 1: last lane of each wavefront publishes its OLD value
 					if (lane_id == WARP_SIZE - 1) {
@@ -719,11 +733,8 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 
 					// if(blockIdx.x == 2 && threadIdx.x == 0 && i == 0) printf("%d\n", z);
 
-					if (global_idx >= st0 && global_idx < en0) {
-						int32_t tmp = H_val > max_H_local ? 1 : 0;
-						max_H_local = tmp ? H_val : max_H_local;
-						max_t_local = tmp ? global_idx : max_t_local;
-					}
+					if (global_idx >= st0 && global_idx < en0 && H_val > max_H_local)
+						max_H_local = H_val, max_t_local = global_idx;
 					H_local[idx] = H_val;
 
 					// OR the bits together for traceback (was incorrectly overwriting d)
@@ -802,7 +813,7 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 					int8_t t_char = t_char_local[idx];
 					int32_t H_val = H_local[idx];
 
-					int8_t z = (int8_t)s_local;
+					int8_t z = lane_score(global_idx, en0, s_end, t_char, q_char, s_ring_val, s_ring_pos, flag, mat, sc_mch, sc_mis, sc_N);
 
 					int cshmem_idx = curr_off + shmem_idx;
 					// See note at the score-only loop: clamp out-of-band cshmem_idx to a valid
@@ -814,17 +825,6 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 					int8_t y_val = y_shmem[cshmem_idx];
 					int8_t y2_val = y2_shmem[cshmem_idx];
 					int8_t ut = u_shmem[cshmem_idx];
-
-					if (global_idx >= st0 && global_idx < en0_rounded) {
-						if (!(flag & KSW_EZ_GENERIC_SC)) {
-							z = t_char == q_char ? sc_mch : sc_mis;
-							z = t_char == m1 || q_char == m1 ? sc_N : z;
-							if (t == st) s_local = z;
-						} else {
-							z = mat[t_char * m + q_char]; // ((uint8_t*)s)[t] = mat[sf[t] * m + qrr[t]];
-							if (t == st) s_local = z;
-						}
-					}
 
 					// Step 1: last lane of each wavefront publishes its OLD value
 					if (lane_id == WARP_SIZE - 1) {
@@ -892,11 +892,8 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 
 					H_val += z - ut;
 					H_local[idx] = H_val;
-					if (global_idx >= st0 && global_idx < en0) {
-						int32_t tmp = H_val > max_H_local ? 1 : 0;
-						max_H_local = tmp ? H_val : max_H_local;
-						max_t_local = tmp ? global_idx : max_t_local;
-					}
+					if (global_idx >= st0 && global_idx < en0 && H_val > max_H_local)
+						max_H_local = H_val, max_t_local = global_idx;
 
 					p_local[idx] = (global_idx <= en) ? d : 0;
 
@@ -954,6 +951,9 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 				max_H = en0 > 0 ? max_H + u_en0 : max_H + v_en0; /* special casing the last element */
 				H[en0] = max_H;
 
+				// Per-thread positions share one SSE lane class, so only cross-thread ties need the key.
+				if (max_t_local != INT32_MAX) max_t_local = max_tie_key(max_t_local, st0, en1);
+
 				// Intra-wavefront reduction via shuffle
 				for (int offset = WARP_SIZE / 2; offset > 0; offset /= 2) {
 					int tmp_H = __shfl_down(max_H_local, offset);
@@ -980,7 +980,7 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 							best_t = reduce_t[w];
 						}
 					}
-					if (best_H > max_H) max_H = best_H, max_t = best_t;
+					if (best_H > max_H) max_H = best_H, max_t = best_t & MAX_TIE_KEY_T_MASK;
 				}
 
 				/*for (t = en1; t < en0; ++t) {  // for the rest of values that haven't been computed with SSE 
@@ -999,7 +999,7 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 				if (r - st0 == qlen - 1 && H[st0] > ez_local.mqe)
 					ez_local.mqe = H[st0], ez_local.mqe_t = st0;
 				should_break = ksw_apply_zdrop_gpu(&ez_local, max_H, r, max_t, zdrop, e2);
-				if (r == qlen + tlen - 2 && en0 == tlen - 1)
+				if (!should_break && r == qlen + tlen - 2 && en0 == tlen - 1)
 					ez_local.score = H[tlen - 1];
 			}
 			__syncthreads();
@@ -1031,7 +1031,7 @@ __global__ void ksw_extd2_gpu_multialign( // void *km,
 			if (tid == 0) {
 				if (flag & KSW_EZ_APPROX_DROP)
 					should_break = ksw_apply_zdrop_gpu(&ez_local, H0, r, last_H0_t, zdrop, e2);
-				if (r == qlen + tlen - 2 && en0 == tlen - 1)
+				if (!should_break && r == qlen + tlen - 2 && en0 == tlen - 1)
 					ez_local.score = H0;
 			}
 			__syncthreads();
