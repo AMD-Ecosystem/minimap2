@@ -44,7 +44,7 @@ extern "C" {
 typedef struct {
 	long i; /**< Read id */
 	int seg_id; /**< Segment id */
-	char name[200]; /**< Name of the sequence */
+	const char* name; /**< Name of the sequence (borrowed; owned by the input record) */
 	uint32_t len; /**< Length of the sequence */
 
 	/* Index metadata */

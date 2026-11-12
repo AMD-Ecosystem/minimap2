@@ -216,10 +216,7 @@ class MapTestFixture : public ::testing::Test
 		read.qseqs = (const char**)kmalloc(km, sizeof(char*));
 		read.qseqs[0] = seq;
 
-		if (name) {
-			strncpy(read.seq.name, name, 199);
-			read.seq.name[199] = '\0';
-		}
+		read.seq.name = name ? name : "";
 		read.seq.qlen_sum = read.qlens[0];
 
 		return read;
@@ -239,8 +236,7 @@ class MapTestFixture : public ::testing::Test
 		read.qlens[0] = seq.l_seq;
 		read.qseqs[0] = seq.seq;
 		read.seq.qlen_sum = seq.l_seq;
-		strncpy(read.seq.name, seq.name, 199);
-		read.seq.name[199] = '\0';
+		read.seq.name = seq.name;
 		return read;
 	}
 
@@ -255,8 +251,7 @@ class MapTestFixture : public ::testing::Test
 		read.qlens = (int*)kmalloc(km, sizeof(int));
 		read.qlens[0] = qlen;
 		read.seq.qlen_sum = qlen;
-		strncpy(read.seq.name, name, 199);
-		read.seq.name[199] = '\0';
+		read.seq.name = name;
 		return read;
 	}
 
@@ -302,7 +297,7 @@ class MapTestFixture : public ::testing::Test
 		read.qlens = (int*)kmalloc(km, sizeof(int));
 		read.qlens[0] = seq.l_seq;
 		read.seq.qlen_sum = seq.l_seq;
-		strncpy(read.seq.name, seq.name, 199);
+		read.seq.name = seq.name;
 
 		// Set up sequence pointers (needed for DP alignment)
 		read.qseqs = (const char**)kmalloc(km, sizeof(char*));

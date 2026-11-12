@@ -431,8 +431,7 @@ int main(int argc, char* argv[])
 		memset(&read, 0, sizeof(read));
 		read.n_seg = 1;
 		read.seq.qlen_sum = qlen;
-		strncpy(read.seq.name, qname, sizeof(read.seq.name) - 1);
-		read.seq.name[sizeof(read.seq.name) - 1] = '\0';
+		read.seq.name = qname;
 
 		/* Load seeds into chain_read_t */
 		read.n = load_seeds_from_json(query_in, &read.a, km.get());

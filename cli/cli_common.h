@@ -146,7 +146,7 @@ static inline void init_chain_read(chain_read_t* read, const mm_bseq1_t* seq, vo
 	(void)km;
 	memset(read, 0, sizeof(*read));
 	if (seq) {
-		strncpy(read->seq.name, seq->name ? seq->name : "", sizeof(read->seq.name) - 1);
+		read->seq.name = seq->name ? seq->name : "";
 		read->seq.len = seq->l_seq;
 		read->seq.qlen_sum = seq->l_seq;
 		read->n_seg = 1;

@@ -144,16 +144,17 @@ static void mm_trbuf_batch_reset(mm_batch_trbuf_t* batch_, int batch_max_reads, 
 	/* reset memory pool km */
 	km_stat_t kmst;
 	if (batch_->km) {
-		chain_read_t* last_read = batch_->reads + batch_->count;
+		const char* last_name = batch_->count > 0 ? batch_->reads[batch_->count - 1].seq.name : "";
+		int last_qlen = batch_->count > 0 ? batch_->reads[batch_->count - 1].seq.qlen_sum : 0;
 		km_stat(batch_->km, &kmst);
 		if (mm_core_ctx_dbg_flag(ctx) & MM_DBG_PRINT_QNAME)
 			mm_log_debug("QM\t%s\t%d\tBid=%d\tcap=%ld,avail=%ld,nCore=%ld,largest=%ld",
-			    last_read->seq.name, last_read->seq.qlen_sum, batch_->batchid, kmst.capacity, kmst.available, kmst.n_cores, kmst.largest);
+			    last_name, last_qlen, batch_->batchid, kmst.capacity, kmst.available, kmst.n_cores, kmst.largest);
 		assert(kmst.n_blocks == kmst.n_cores); // memory leak if not equal
 		assert(kmst.capacity == kmst.meta_size + kmst.available); // memory accounting error
 		if ((opt->cap_kalloc_largest > 0 && kmst.largest > (size_t)opt->cap_kalloc_largest) || (opt->cap_kalloc > 0 && kmst.capacity > opt->cap_kalloc)) {
 			if (mm_core_ctx_dbg_flag(ctx) & MM_DBG_PRINT_QNAME)
-				mm_log("[W::%s] reset thread-local memory after read %s", __func__, last_read->seq.name);
+				mm_log("[W::%s] reset thread-local memory after read %s", __func__, last_name);
 			km_destroy(batch_->km);
 			batch_->km = km_init();
 			batch_->pool_reset_count++;
@@ -431,13 +432,7 @@ static void mm_map_frag_core(const mm_idx_t* mi, int n_segs, const int* qlens, c
 	read.qlens = (int*)qlens;
 	read.qseqs = seqs;
 	read.seq.qlen_sum = qlen_sum;
-
-	if (qname) {
-		strncpy(read.seq.name, qname, sizeof(read.seq.name) - 1);
-		read.seq.name[sizeof(read.seq.name) - 1] = '\0';
-	} else {
-		read.seq.name[0] = '\0';
-	}
+	read.seq.name = qname ? qname : "";
 
 	// Stage 1: Seed - Find k-mer matches
 	MM_PROFILE_SEED("mm_map_seed");
@@ -750,7 +745,7 @@ static void mm_trbuf_is_full(mm_trbuf_t* tr, step_t* s)
 		read_ptr_pending_batch->a = (mm128_t*)kmalloc(tr->pending_batch.km, read_ptr_acc_batch->n * sizeof(mm128_t));
 		memcpy(read_ptr_pending_batch->mini_pos, read_ptr_acc_batch->mini_pos, read_ptr_acc_batch->n_mini_pos * sizeof(uint64_t));
 		memcpy(read_ptr_pending_batch->a, read_ptr_acc_batch->a, read_ptr_acc_batch->n * sizeof(mm128_t));
-		strcpy(read_ptr_pending_batch->seq.name, read_ptr_acc_batch->seq.name);
+		read_ptr_pending_batch->seq.name = read_ptr_acc_batch->seq.name;
 		tr->pending_batch.count++;
 		tr->pending_batch.total_n += read_ptr_acc_batch->n;
 
@@ -828,7 +823,7 @@ static int prepare_read_for_batch(step_t* s, long i, chain_read_t* read_ptr, voi
 			read_ptr->n_seg = 1;
 			read_ptr->seq.i = i;
 			read_ptr->seq.seg_id = j;
-			strcpy(read_ptr->seq.name, s->seq[off + j].name);
+			read_ptr->seq.name = s->seq[off + j].name;
 			read_ptr->seq.n_alt = s->p->mi->n_alt;
 			read_ptr->seq.is_alt = 0;
 			read_ptr++;
@@ -848,7 +843,7 @@ static int prepare_read_for_batch(step_t* s, long i, chain_read_t* read_ptr, voi
 
 		read_ptr->seq.i = i;
 		read_ptr->seq.seg_id = 0;
-		strcpy(read_ptr->seq.name, s->seq[off].name);
+		read_ptr->seq.name = s->seq[off].name;
 		read_ptr->seq.n_alt = s->p->mi->n_alt;
 		read_ptr->seq.is_alt = 0;
 	}

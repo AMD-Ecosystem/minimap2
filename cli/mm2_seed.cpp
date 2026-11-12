@@ -260,8 +260,7 @@ int main(int argc, char* argv[])
 		read.n_seg = 1;
 		read.qlens = qlens;
 		read.qseqs = qseqs;
-		strncpy(read.seq.name, seqs[i].name, sizeof(read.seq.name) - 1);
-		read.seq.name[sizeof(read.seq.name) - 1] = '\0';
+		read.seq.name = seqs[i].name;
 
 		// Call mm_map_seed
 		mm_stage_timer_t t_seed = {};
