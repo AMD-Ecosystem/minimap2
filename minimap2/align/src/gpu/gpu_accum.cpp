@@ -78,7 +78,7 @@ int mm_batch_collect_gaps(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
     align_batch_t* batch, int reg_idx);
 void mm_process_gap_fill_results(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
     int qlen, uint8_t* qseq0[2], mm128_t* a,
-    align_state_t* st, align_batch_t* batch, ksw_extz_t* ez_scratch, const mm_core_ctx_t* core_ctx);
+    align_state_t* st, align_batch_t* batch, const mm_core_ctx_t* core_ctx);
 int mm_batch_add_right_ext(const mm_mapopt_t* opt, const mm_idx_t* mi,
     int qlen, uint8_t* qseq0[2],
     align_state_t* st, align_batch_t* batch, int reg_idx);
@@ -413,7 +413,7 @@ void mm_gpu_accum_flush(gpu_align_accum_t* accum, mm_stage_timer_t* t_align, con
 					for (int ii = 0; ii < ilim; ii++) {
 						if (ctxs[rr].states[ii].completed || ctxs[rr].states[ii].gap_task_count == 0) continue;
 						mm_process_gap_fill_results(km, opt, mi, ctxs[rr].qlen,
-						    ctxs[rr].qseq0, ctxs[rr].a, &ctxs[rr].states[ii], batch, NULL, core_ctx);
+						    ctxs[rr].qseq0, ctxs[rr].a, &ctxs[rr].states[ii], batch, core_ctx);
 					}
 				}
 				align_batch_reset(batch);
@@ -446,7 +446,7 @@ void mm_gpu_accum_flush(gpu_align_accum_t* accum, mm_stage_timer_t* t_align, con
 			for (i = 0; i < ctx->n_regs0; i++) {
 				if (ctx->states[i].completed || ctx->states[i].gap_task_count == 0) continue;
 				mm_process_gap_fill_results(km, opt, mi, ctx->qlen,
-				    ctx->qseq0, ctx->a, &ctx->states[i], batch, NULL, core_ctx);
+				    ctx->qseq0, ctx->a, &ctx->states[i], batch, core_ctx);
 			}
 		}
 	}
@@ -1000,7 +1000,7 @@ int mm_align1_prepare_state(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi
     int qlen, uint8_t* qseq0[2], mm_reg1_t* r,
     int n_a, mm128_t* a, int splice_flag, align_state_t* st)
 {
-	int is_sr = !!(opt->flag & MM_F_SR), is_splice = !!(opt->flag & MM_F_SPLICE);
+	int is_splice = !!(opt->flag & MM_F_SPLICE);
 	int32_t i, l;
 
 	if (r->cnt == 0) return -1;
@@ -1018,25 +1018,17 @@ int mm_align1_prepare_state(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi
 	st->bw_long = (int)(opt->bw_long * 1.5 + 1.);
 	if (st->bw_long < st->bw) st->bw_long = st->bw;
 
-	if (is_sr && !(mi->flag & MM_I_HPC)) {
-		mm_max_stretch(r, a, &st->as1, &st->cnt1);
-		st->rs = (int32_t)a[st->as1].x + 1 - (int32_t)(a[st->as1].y >> 32 & 0xff);
-		st->qs = (int32_t)a[st->as1].y + 1 - (int32_t)(a[st->as1].y >> 32 & 0xff);
-		st->re = (int32_t)a[st->as1 + st->cnt1 - 1].x + 1;
-		st->qe = (int32_t)a[st->as1 + st->cnt1 - 1].y + 1;
-	} else {
-		if (!(opt->flag & MM_F_NO_END_FLT)) {
-			if (is_splice)
-				mm_fix_bad_ends_splice(km, opt, mi, r, st->mat, qlen, qseq0, a, &st->as1, &st->cnt1);
-			else
-				mm_fix_bad_ends(r, a, opt->bw, opt->min_chain_score * 2, &st->as1, &st->cnt1);
-		} else
-			st->as1 = r->as, st->cnt1 = r->cnt;
-		mm_filter_bad_seeds(km, st->as1, st->cnt1, a, 10, 40, opt->max_gap >> 1, 10);
-		mm_filter_bad_seeds_alt(km, st->as1, st->cnt1, a, 30, opt->max_gap >> 1);
-		mm_adjust_minier(mi, qseq0, &a[st->as1], &st->rs, &st->qs);
-		mm_adjust_minier(mi, qseq0, &a[st->as1 + st->cnt1 - 1], &st->re, &st->qe);
-	}
+	if (!(opt->flag & MM_F_NO_END_FLT)) {
+		if (is_splice)
+			mm_fix_bad_ends_splice(km, opt, mi, r, st->mat, qlen, qseq0, a, &st->as1, &st->cnt1);
+		else
+			mm_fix_bad_ends(r, a, opt->bw, opt->min_chain_score * 2, &st->as1, &st->cnt1);
+	} else
+		st->as1 = r->as, st->cnt1 = r->cnt;
+	mm_filter_bad_seeds(km, st->as1, st->cnt1, a, 10, 40, opt->max_gap >> 1, 10);
+	mm_filter_bad_seeds_alt(km, st->as1, st->cnt1, a, 30, opt->max_gap >> 1);
+	mm_adjust_minier(mi, qseq0, &a[st->as1], &st->rs, &st->qs);
+	mm_adjust_minier(mi, qseq0, &a[st->as1 + st->cnt1 - 1], &st->re, &st->qe);
 	if (st->cnt1 <= 0) return -1;
 
 	st->extra_flag = 0;
@@ -1051,74 +1043,63 @@ int mm_align1_prepare_state(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi
 	if (opt->transition != 0 && opt->b != opt->transition) st->extra_flag |= KSW_EZ_GENERIC_SC;
 
 	/* Compute region boundaries */
-	if (is_sr) {
-		st->qs0 = 0;
-		st->qe0 = qlen;
-		l = st->qs;
-		l += l * opt->a + opt->end_bonus > opt->q ? (l * opt->a + opt->end_bonus - opt->q) / opt->e : 0;
-		st->rs0 = st->rs - l > 0 ? st->rs - l : 0;
-		l = qlen - st->qe;
-		l += l * opt->a + opt->end_bonus > opt->q ? (l * opt->a + opt->end_bonus - opt->q) / opt->e : 0;
-		st->re0 = st->re + l < (int32_t)mi->seq[st->rid].len ? st->re + l : mi->seq[st->rid].len;
-	} else {
-		st->rs0 = (int32_t)a[r->as].x + 1 - (int32_t)(a[r->as].y >> 32 & 0xff);
-		st->qs0 = (int32_t)a[r->as].y + 1 - (int32_t)(a[r->as].y >> 32 & 0xff);
-		if (st->rs0 < 0) st->rs0 = 0;
-		st->rs1 = st->qs1 = 0;
-		for (i = r->as - 1, l = 0; i >= 0 && a[i].x >> 32 == a[r->as].x >> 32; --i) {
-			int32_t x = (int32_t)a[i].x + 1 - (int32_t)(a[i].y >> 32 & 0xff);
-			int32_t y = (int32_t)a[i].y + 1 - (int32_t)(a[i].y >> 32 & 0xff);
-			if (x < st->rs0 && y < st->qs0) {
-				if (++l > opt->min_cnt) {
-					l = st->rs0 - x > st->qs0 - y ? st->rs0 - x : st->qs0 - y;
-					st->rs1 = st->rs0 - l;
-					st->qs1 = st->qs0 - l;
-					if (st->rs1 < 0) st->rs1 = 0;
-					break;
-				}
+	st->rs0 = (int32_t)a[r->as].x + 1 - (int32_t)(a[r->as].y >> 32 & 0xff);
+	st->qs0 = (int32_t)a[r->as].y + 1 - (int32_t)(a[r->as].y >> 32 & 0xff);
+	if (st->rs0 < 0) st->rs0 = 0;
+	st->rs1 = st->qs1 = 0;
+	for (i = r->as - 1, l = 0; i >= 0 && a[i].x >> 32 == a[r->as].x >> 32; --i) {
+		int32_t x = (int32_t)a[i].x + 1 - (int32_t)(a[i].y >> 32 & 0xff);
+		int32_t y = (int32_t)a[i].y + 1 - (int32_t)(a[i].y >> 32 & 0xff);
+		if (x < st->rs0 && y < st->qs0) {
+			if (++l > opt->min_cnt) {
+				l = st->rs0 - x > st->qs0 - y ? st->rs0 - x : st->qs0 - y;
+				st->rs1 = st->rs0 - l;
+				st->qs1 = st->qs0 - l;
+				if (st->rs1 < 0) st->rs1 = 0;
+				break;
 			}
 		}
-		if (st->qs > 0 && st->rs > 0) {
-			l = st->qs < opt->max_gap ? st->qs : opt->max_gap;
-			st->qs1 = st->qs1 > st->qs - l ? st->qs1 : st->qs - l;
-			st->qs0 = st->qs0 < st->qs1 ? st->qs0 : st->qs1;
-			l += l * opt->a > opt->q ? (l * opt->a - opt->q) / opt->e : 0;
-			l = l < opt->max_gap ? l : opt->max_gap;
-			l = l < st->rs ? l : st->rs;
-			st->rs1 = st->rs1 > st->rs - l ? st->rs1 : st->rs - l;
-			st->rs0 = st->rs0 < st->rs1 ? st->rs0 : st->rs1;
-			st->rs0 = st->rs0 < st->rs ? st->rs0 : st->rs;
-		} else
-			st->rs0 = st->rs, st->qs0 = st->qs;
-
-		st->re0 = (int32_t)a[r->as + r->cnt - 1].x + 1;
-		st->qe0 = (int32_t)a[r->as + r->cnt - 1].y + 1;
-		st->re1 = mi->seq[st->rid].len;
-		st->qe1 = qlen;
-		for (i = r->as + r->cnt, l = 0; i < n_a && a[i].x >> 32 == a[r->as].x >> 32; ++i) {
-			int32_t x = (int32_t)a[i].x + 1;
-			int32_t y = (int32_t)a[i].y + 1;
-			if (x > st->re0 && y > st->qe0) {
-				if (++l > opt->min_cnt) {
-					l = x - st->re0 > y - st->qe0 ? x - st->re0 : y - st->qe0;
-					st->re1 = st->re0 + l;
-					st->qe1 = st->qe0 + l;
-					break;
-				}
-			}
-		}
-		if (st->qe < qlen && st->re < (int32_t)mi->seq[st->rid].len) {
-			l = qlen - st->qe < opt->max_gap ? qlen - st->qe : opt->max_gap;
-			st->qe1 = st->qe1 < st->qe + l ? st->qe1 : st->qe + l;
-			st->qe0 = st->qe0 > st->qe1 ? st->qe0 : st->qe1;
-			l += l * opt->a > opt->q ? (l * opt->a - opt->q) / opt->e : 0;
-			l = l < opt->max_gap ? l : opt->max_gap;
-			l = l < (int32_t)mi->seq[st->rid].len - st->re ? l : mi->seq[st->rid].len - st->re;
-			st->re1 = st->re1 < st->re + l ? st->re1 : st->re + l;
-			st->re0 = st->re0 > st->re1 ? st->re0 : st->re1;
-		} else
-			st->re0 = st->re, st->qe0 = st->qe;
 	}
+	if (st->qs > 0 && st->rs > 0) {
+		l = st->qs < opt->max_gap ? st->qs : opt->max_gap;
+		st->qs1 = st->qs1 > st->qs - l ? st->qs1 : st->qs - l;
+		st->qs0 = st->qs0 < st->qs1 ? st->qs0 : st->qs1;
+		l += l * opt->a > opt->q ? (l * opt->a - opt->q) / opt->e : 0;
+		l = l < opt->max_gap ? l : opt->max_gap;
+		l = l < st->rs ? l : st->rs;
+		st->rs1 = st->rs1 > st->rs - l ? st->rs1 : st->rs - l;
+		st->rs0 = st->rs0 < st->rs1 ? st->rs0 : st->rs1;
+		st->rs0 = st->rs0 < st->rs ? st->rs0 : st->rs;
+	} else
+		st->rs0 = st->rs, st->qs0 = st->qs;
+
+	st->re0 = (int32_t)a[r->as + r->cnt - 1].x + 1;
+	st->qe0 = (int32_t)a[r->as + r->cnt - 1].y + 1;
+	st->re1 = mi->seq[st->rid].len;
+	st->qe1 = qlen;
+	for (i = r->as + r->cnt, l = 0; i < n_a && a[i].x >> 32 == a[r->as].x >> 32; ++i) {
+		int32_t x = (int32_t)a[i].x + 1;
+		int32_t y = (int32_t)a[i].y + 1;
+		if (x > st->re0 && y > st->qe0) {
+			if (++l > opt->min_cnt) {
+				l = x - st->re0 > y - st->qe0 ? x - st->re0 : y - st->qe0;
+				st->re1 = st->re0 + l;
+				st->qe1 = st->qe0 + l;
+				break;
+			}
+		}
+	}
+	if (st->qe < qlen && st->re < (int32_t)mi->seq[st->rid].len) {
+		l = qlen - st->qe < opt->max_gap ? qlen - st->qe : opt->max_gap;
+		st->qe1 = st->qe1 < st->qe + l ? st->qe1 : st->qe + l;
+		st->qe0 = st->qe0 > st->qe1 ? st->qe0 : st->qe1;
+		l += l * opt->a > opt->q ? (l * opt->a - opt->q) / opt->e : 0;
+		l = l < opt->max_gap ? l : opt->max_gap;
+		l = l < (int32_t)mi->seq[st->rid].len - st->re ? l : mi->seq[st->rid].len - st->re;
+		st->re1 = st->re1 < st->re + l ? st->re1 : st->re + l;
+		st->re0 = st->re0 > st->re1 ? st->re0 : st->re1;
+	} else
+		st->re0 = st->re, st->qe0 = st->qe;
 
 	if (a[r->as].y & MM_SEED_SELF) {
 		int max_ext = r->qs > r->rs ? r->qs - r->rs : r->rs - r->qs;
@@ -1272,7 +1253,6 @@ void mm_region_gap_fill(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
     int qlen, uint8_t* qseq0[2], mm128_t* a, align_state_t* st,
     ksw_extz_t* ez, int n_a, const mm_core_ctx_t* core_ctx)
 {
-	int is_sr = !!(opt->flag & MM_F_SR);
 	int32_t i, j;
 	int32_t rs = st->rs, qs = st->qs;
 	int32_t re, qe, re1 = st->rs, qe1 = st->qs;
@@ -1281,13 +1261,9 @@ void mm_region_gap_fill(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
 	(void)n_a;
 	(void)qlen;
 
-	for (i = is_sr ? st->cnt1 - 1 : 1; i < st->cnt1; ++i) {
+	for (i = 1; i < st->cnt1; ++i) {
 		if ((a[st->as1 + i].y & (MM_SEED_IGNORE | MM_SEED_TANDEM)) && i != st->cnt1 - 1) continue;
-		if (is_sr && !(mi->flag & MM_I_HPC)) {
-			re = (int32_t)a[st->as1 + i].x + 1;
-			qe = (int32_t)a[st->as1 + i].y + 1;
-		} else
-			mm_adjust_minier(mi, qseq0, &a[st->as1 + i], &re, &qe);
+		mm_adjust_minier(mi, qseq0, &a[st->as1 + i], &re, &qe);
 		re1 = re;
 		qe1 = qe;
 
@@ -1307,23 +1283,7 @@ void mm_region_gap_fill(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
 			mm_gpu_get_junc(mi, st->rid, rs, re,
 			    !!(st->extra_flag & KSW_EZ_SPLICE_REV), st->junc);
 
-			if (is_sr) {
-				if (qe - qs != re - rs) continue;
-				int32_t max_gapped_score = (qe - qs - 2) * opt->a - 2 * (opt->q + opt->e);
-				ksw_reset_extz(ez);
-				for (j = 0, ez->score = 0; j < qe - qs; ++j) {
-					if (qseq[j] >= 4 || st->tseq[j] >= 4)
-						ez->score += opt->sc_ambi > 0 ? -opt->sc_ambi : opt->sc_ambi;
-					else
-						ez->score += qseq[j] == st->tseq[j] ? opt->a : -opt->b;
-				}
-				if (ez->score > max_gapped_score)
-					ez->cigar = ksw_push_cigar(km, &ez->n_cigar, &ez->m_cigar, ez->cigar, MM_CIGAR_MATCH, qe - qs);
-				else
-					mm_align_pair(km, opt, qe - qs, qseq, re - rs, st->tseq, st->junc, st->mat, bw1, -1, opt->zdrop, st->extra_flag | KSW_EZ_APPROX_MAX, ez, core_ctx, NULL);
-			} else {
-				mm_align_pair(km, opt, qe - qs, qseq, re - rs, st->tseq, st->junc, st->mat, bw1, -1, opt->zdrop, st->extra_flag | KSW_EZ_APPROX_MAX, ez, core_ctx, NULL);
-			}
+			mm_align_pair(km, opt, qe - qs, qseq, re - rs, st->tseq, st->junc, st->mat, bw1, -1, opt->zdrop, st->extra_flag | KSW_EZ_APPROX_MAX, ez, core_ctx, NULL);
 
 			// NOLINTNEXTLINE(bugprone-assignment-in-if-condition): intentional, matches the CPU align z-drop idiom in align.c
 			if ((zdrop_code = mm_test_zdrop(km, opt, qseq, st->tseq, ez->n_cigar, ez->cigar, st->mat)) != 0) {
@@ -1371,7 +1331,6 @@ int mm_batch_collect_gaps(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
     int qlen, uint8_t* qseq0[2], mm128_t* a, align_state_t* st,
     align_batch_t* batch, int reg_idx)
 {
-	int is_sr = !!(opt->flag & MM_F_SR);
 	int32_t i;
 	int32_t rs = st->rs, qs = st->qs;
 	int32_t re, qe;
@@ -1383,8 +1342,6 @@ int mm_batch_collect_gaps(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
 
 	st->gap_task_start = batch->n_tasks;
 	st->gap_task_count = 0;
-
-	if (is_sr) return 0;
 
 	for (i = 1; i < st->cnt1; ++i) {
 		if ((a[st->as1 + i].y & (MM_SEED_IGNORE | MM_SEED_TANDEM)) && i != st->cnt1 - 1) continue;
@@ -1459,21 +1416,12 @@ int mm_batch_collect_gaps(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
 
 void mm_process_gap_fill_results(void* km, const mm_mapopt_t* opt, const mm_idx_t* mi,
     int qlen, uint8_t* qseq0[2], mm128_t* a,
-    align_state_t* st, align_batch_t* batch, ksw_extz_t* ez_scratch, const mm_core_ctx_t* core_ctx)
+    align_state_t* st, align_batch_t* batch, const mm_core_ctx_t* core_ctx)
 {
-	int is_sr = !!(opt->flag & MM_F_SR);
 	int32_t rs = st->rs, qs = st->qs;
 	int32_t re1 = st->rs, qe1 = st->qs;
 	uint8_t* qseq;
 	int32_t j;
-
-	if (is_sr) {
-		ksw_extz_t ez_local;
-		memset(&ez_local, 0, sizeof(ksw_extz_t));
-		mm_region_gap_fill(km, opt, mi, qlen, qseq0, a, st, ez_scratch ? ez_scratch : &ez_local, 0, core_ctx);
-		if (!ez_scratch && ez_local.cigar) free(ez_local.cigar);
-		return;
-	}
 
 	for (int g = 0; g < st->gap_task_count; ++g) {
 		align_task_t* t = &batch->tasks[st->gap_task_start + g];
