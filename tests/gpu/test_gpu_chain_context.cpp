@@ -242,6 +242,53 @@ TEST_F(GpuChainContextLifecycleTest, ContextReuse_SequentialRuns)
 	mm_gpu_chain_ctx_destroy(ctx);
 }
 
+// A batch whose GPU work fails must come back unchained (out_n == 0, anchors
+// untouched) so the caller CPU-chains it, and the worker must stay usable.
+TEST_F(GpuChainContextLifecycleTest, FailedBatchReturnsReadsUnchained)
+{
+	mm_gpu_chain_ctx_t* ctx = mm_gpu_chain_ctx_create(&opt, /*n_threads=*/1, make_test_device_list());
+	ASSERT_NE(ctx, nullptr);
+
+	const MappingTestData& tc = getTestData();
+	if (tc.n_expected_anchors < (size_t)gpu_chain_ctx_min_n(ctx)) {
+		mm_gpu_chain_ctx_destroy(ctx);
+		GTEST_SKIP() << "Dataset too small for GPU chaining";
+	}
+
+	{
+		ScopedMemPool km;
+		chain_read_t read = createMinimalRead(getQueryName(), getQueryLen(), km);
+		populateAnchorsFromConstants(read, km, tc);
+		const int64_t n0 = read.n;
+		const mm128_t* a0 = read.a;
+
+		setenv("MM_GPU_CHAIN_SIMULATE_FAIL", "1", 1);
+		chain_read_t* batch = &read;
+		int n = 1;
+		gpu_chain_submit(ctx, mi, &opt, &batch, &n, /*thread_id=*/0, km);
+		chain_read_t* out = nullptr;
+		int out_n = -1;
+		gpu_chain_finish(ctx, mi, &opt, &out, &out_n, /*thread_id=*/0, km);
+		unsetenv("MM_GPU_CHAIN_SIMULATE_FAIL");
+
+		EXPECT_EQ(out, &read);
+		EXPECT_EQ(out_n, 0);
+		EXPECT_EQ(read.n, n0);
+		EXPECT_EQ(read.a, a0);
+		EXPECT_EQ(read.n_u, 0);
+	}
+
+	{
+		ScopedMemPool km;
+		chain_read_t read = createMinimalRead(getQueryName(), getQueryLen(), km);
+		populateAnchorsFromConstants(read, km, tc);
+		runGpuChainingWithCtx(ctx, mi, &opt, &read, 1, km);
+		EXPECT_GT(read.n_u, 0) << "worker must recover after a failed batch";
+	}
+
+	mm_gpu_chain_ctx_destroy(ctx);
+}
+
 TEST_F(GpuChainContextLifecycleTest, ContextIsolation_SequentialContexts)
 {
 	const MappingTestData& tc = getTestData();

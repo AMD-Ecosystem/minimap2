@@ -364,7 +364,7 @@ static void mm_timer_stats_record_batch(mm_timer_stats_t* ts,
  * launches `read` on the GPU and returns the previously launched batch (NULL on
  * a fresh slot, which we ignore); gpu_chain_finish then synchronizes and drains
  * `read` in place, populating read->u / read->n_u for the alignment stage. */
-static void mm_chain_one_gpu(gpu_chain_ctx_t* gctx, const mm_idx_t* mi, const mm_mapopt_t* opt, chain_read_t* read, int slot, void* km)
+static void mm_chain_one_gpu(gpu_chain_ctx_t* gctx, const mm_idx_t* mi, const mm_mapopt_t* opt, chain_read_t* read, int slot, void* km, const mm_core_ctx_t* core_ctx)
 {
 	chain_read_t* arr = read;
 	int n = 1;
@@ -372,6 +372,8 @@ static void mm_chain_one_gpu(gpu_chain_ctx_t* gctx, const mm_idx_t* mi, const mm
 	chain_read_t* out = NULL;
 	int n_out = 0;
 	gpu_chain_finish(gctx, mi, opt, &out, &n_out, slot, km); // drains `read` in place
+	if (n_out < 1)
+		mm_map_chain(mi, opt, read, NULL, km, core_ctx);
 }
 #endif
 
@@ -444,7 +446,7 @@ static void mm_map_frag_core(const mm_idx_t* mi, int n_segs, const int* qlens, c
 		MM_PROFILE_CHAIN("mm_map_chain");
 #ifdef MM_ENABLE_HIP
 		if ((opt->flag & MM_F_GPU_CHAIN) && !(opt->flag & MM_F_RMQ) && n_segs == 1 && opt->max_frag_len <= 0 && mapctx && mapctx->chain_ctx && mapctx->chain_ctx->gpu_chain) {
-			mm_chain_one_gpu(mapctx->chain_ctx->gpu_chain, mi, opt, &read, slot, b->km);
+			mm_chain_one_gpu(mapctx->chain_ctx->gpu_chain, mi, opt, &read, slot, b->km, core_ctx);
 		} else
 #endif
 		{
@@ -919,7 +921,7 @@ static int process_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_
 		// GPU returned results - process any CPU fallback reads
 		assert(tr->has_launched);
 		for (; kernel_batch.count < tr->launched_batch.count; kernel_batch.count++) {
-			mm_log_debug("[gpu-chain] read '%s' exceeded GPU microbatch capacity; chaining on CPU",
+			mm_log_debug("[gpu-chain] read '%s' was not chained on GPU; chaining on CPU",
 			    kernel_batch.reads[kernel_batch.count].seq.name);
 			mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], NULL, tr->launched_batch.km, s->p->core_ctx);
 		}
@@ -976,9 +978,9 @@ static void finish_chaining_batch_gpu(step_t* s, mm_trbuf_t* tr, mm_stage_timer_
 	mm_batch_trbuf_t kernel_batch;
 	gpu_chain_finish(s->p->chain_ctx ? s->p->chain_ctx->gpu_chain : NULL, s->p->mi, s->p->opt, &kernel_batch.reads, &kernel_batch.count, tid, tr->launched_batch.km);
 
-	// CPU fallback for reads that didn't fit in microbatch
+	// CPU fallback for reads that didn't fit in microbatch or whose GPU batch failed
 	for (; kernel_batch.count < tr->launched_batch.count; kernel_batch.count++) {
-		mm_log_debug("[gpu-chain] read '%s' exceeded GPU microbatch capacity; chaining on CPU",
+		mm_log_debug("[gpu-chain] read '%s' was not chained on GPU; chaining on CPU",
 		    kernel_batch.reads[kernel_batch.count].seq.name);
 		mm_map_chain(s->p->mi, s->p->opt, &kernel_batch.reads[kernel_batch.count], NULL, tr->launched_batch.km, s->p->core_ctx);
 	}

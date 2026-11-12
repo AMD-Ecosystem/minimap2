@@ -155,6 +155,7 @@ typedef struct gpu_worker_t {
 	deviceMemPtr dev_mem;
 	cudaStream_t cudastream;
 	bool busy = false;
+	bool failed = false; // in-flight batch hit a GPU error; reads must be chained on CPU
 	size_t max_long_segs; // capacity of long-seg device sort buffers
 
 	int device_id; // HIP device id this worker is assigned to (multi-GPU support)

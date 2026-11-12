@@ -21,6 +21,7 @@
 // SOFTWARE.
 
 #include <assert.h>
+#include <atomic>
 #include <cstdlib>
 #include <stdint.h>
 #include <stdio.h>
@@ -156,6 +157,12 @@ int plchain_post_gpu_helper(gpu_chain_ctx_t* ctx, int wid, Misc misc, void* km)
 	HIP_OK(hipSetDevice(w->device_id));
 	int n_reads = 0; // Number of reads in the batch
 
+	if (w->failed) {
+		mm_log_warn("[gpu-chain] GPU chaining failed for a batch of {} reads; chaining on CPU", w->n_read);
+		w->failed = false;
+		return 0;
+	}
+
 	seg_t* long_segs = w->long_mem.long_segs_og_idx;
 	seg_t* long_segs_buf = w->long_mem.long_segs_buf_idx;
 	size_t long_seg_idx = 0;
@@ -205,7 +212,8 @@ void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu
 	/* sync worker and process previous batch */
 	if (w->busy) {
 		double t0 = gpu_chain_wtime();
-		HIP_OK(cudaStreamSynchronize(w->cudastream));
+		if (!HIP_OK(cudaStreamSynchronize(w->cudastream)) || !HIP_OK(hipGetLastError()))
+			w->failed = true;
 		double t1 = gpu_chain_wtime();
 		*n_read_ = plchain_post_gpu_helper(ctx, wid, misc, km);
 		double t2 = gpu_chain_wtime();
@@ -220,10 +228,21 @@ void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu
 		total_n += reads[i].n;
 	}
 
+	bool ok = true;
+	// Fault injection for tests: MM_GPU_CHAIN_SIMULATE_FAIL=N fails every Nth batch to exercise CPU fallback.
+	if (const char* sim = getenv("MM_GPU_CHAIN_SIMULATE_FAIL")) {
+		static std::atomic<int> batch_count{0};
+		const int every_n = atoi(sim);
+		if (n_read > 0 && every_n > 0 && (batch_count.fetch_add(1) + 1) % every_n == 0) {
+			mm_log_warn("[gpu-chain] simulated batch failure (MM_GPU_CHAIN_SIMULATE_FAIL={})", every_n);
+			ok = false;
+		}
+	}
+
 	// reset long seg counters
-	HIP_OK(cudaMemsetAsync(w->dev_mem.d_long_seg_count, 0, sizeof(unsigned int), w->cudastream));
-	HIP_OK(cudaMemsetAsync(w->dev_mem.d_total_n_long, 0, sizeof(size_t), w->cudastream));
-	HIP_OK(hipGetLastError());
+	ok = ok && HIP_OK(cudaMemsetAsync(w->dev_mem.d_long_seg_count, 0, sizeof(unsigned int), w->cudastream));
+	ok = ok && HIP_OK(cudaMemsetAsync(w->dev_mem.d_total_n_long, 0, sizeof(size_t), w->cudastream));
+	ok = ok && HIP_OK(hipGetLastError());
 	w->long_mem.total_long_segs_num[0] = 0;
 	w->long_mem.total_long_segs_n[0] = 0;
 
@@ -242,7 +261,7 @@ void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu
 
 	double t_reorg_sum = 0, t_queue_sum = 0;
 
-	for (int uid = 0; uid < ctx->score_config.micro_batch; uid++) {
+	for (int uid = 0; uid < ctx->score_config.micro_batch && ok; uid++) {
 		if (read_start == n_read) continue;
 		MM_PROFILE_CHAIN("microbatch");
 		// decide the size of micro batch
@@ -273,11 +292,11 @@ void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu
 		double t_r1 = gpu_chain_wtime();
 		MM_PROFILE_RANGE_POP();
 
-		plmem_async_h2d_short_memcpy(w, uid);
-		plmem_async_soa_extract(w, uid);
-		plrange_async_range_selection(ctx, &w->dev_mem, &w->cudastream, misc);
-		plscore_async_short_mid_forward_dp(ctx, &w->dev_mem, &w->cudastream, misc);
-		plmem_async_d2h_short_memcpy(w, uid);
+		ok = plmem_async_h2d_short_memcpy(w, uid) &&
+		    plmem_async_soa_extract(w, uid) &&
+		    plrange_async_range_selection(ctx, &w->dev_mem, &w->cudastream, misc) &&
+		    plscore_async_short_mid_forward_dp(ctx, &w->dev_mem, &w->cudastream, misc) &&
+		    plmem_async_d2h_short_memcpy(w, uid);
 		double t_r2 = gpu_chain_wtime();
 
 		t_reorg_sum += t_r1 - t_r0;
@@ -287,19 +306,19 @@ void plchain_cal_score_async(chain_read_t** reads_, int* n_read_, Misc misc, gpu
 		MM_PROFILE_RANGE_POP();
 	}
 
-	if (read_start < n_read) {
+	if (ok && read_start < n_read) {
 		mm_log_warn("Unable to fit reads {} - {} into a microbatch. Fall back to cpu chaining", read_start, n_read - 1);
 	}
 
 	// step6: sort long segments on device and launch long kernel (all on-stream, no CPU sync)
 	double t_long0 = gpu_chain_wtime();
-	plmem_async_sort_long_segs(w, (unsigned int)w->max_long_segs);
-	plscore_async_long_forward_dp(ctx, &w->dev_mem, &w->cudastream, misc);
-	plmem_async_d2h_long_memcpy(w);
+	ok = ok && plmem_async_sort_long_segs(w, (unsigned int)w->max_long_segs) &&
+	    plscore_async_long_forward_dp(ctx, &w->dev_mem, &w->cudastream, misc) &&
+	    plmem_async_d2h_long_memcpy(w);
 	double t_long_queue = gpu_chain_wtime();
 
 	w->busy = true;
-	HIP_OK(hipGetLastError());
+	w->failed = !(ok && HIP_OK(hipGetLastError()));
 
 	mm_log_debug("[gpu-chain] cal_score: sync_prev={:.3f}s backtrack={:.3f}s "
 		     "reorg={:.3f}s queue_short={:.3f}s queue_long={:.3f}s | "
@@ -542,8 +561,8 @@ void gpu_chain_finish(gpu_chain_ctx_t* ctx, const mm_idx_t* mi, const mm_mapopt_
 	chain_read_t* reads;
 	int n_read = 0;
 	HIP_OK(hipSetDevice(ctx->workers[wid].device_id));
-	HIP_OK(cudaStreamSynchronize(ctx->workers[wid].cudastream));
-	HIP_OK(hipGetLastError());
+	if (!HIP_OK(cudaStreamSynchronize(ctx->workers[wid].cudastream)) || !HIP_OK(hipGetLastError()))
+		ctx->workers[wid].failed = true;
 
 	n_read = plchain_post_gpu_helper(ctx, wid, misc, km);
 	reads = ctx->workers[wid].reads;

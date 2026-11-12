@@ -118,6 +118,12 @@ def test_modes_match_cpu(queries, cpu_baseline, mode):
     assert batch_keys == cpu_baseline
 
 
+@pytest.mark.skipif(not HAVE_GPU, reason="no GPU available")
+def test_gpu_chain_failure_falls_back(queries, cpu_baseline, monkeypatch):
+    monkeypatch.setenv("MM_GPU_CHAIN_SIMULATE_FAIL", "1")
+    test_modes_match_cpu(queries, cpu_baseline, "gpu_chain")
+
+
 
 @pytest.mark.skipif(not HAVE_GPU, reason="no GPU available")
 def test_threadpool_concurrent_aligners(queries):

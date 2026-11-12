@@ -785,6 +785,13 @@ def gpu_chain_modes(env):
     cpu, _ = env.run("-t", 2, "-c", env.ref, env.path("lr.fq"))
     exact, _ = env.run("-t", 2, "-c", "--gpu-chain-exact", env.ref, env.path("lr.fq"))
     expect(sorted(cpu.splitlines()) == sorted(exact.splitlines()), "--gpu-chain-exact differs from CPU")
+    for every_n in (1, 3):
+        out, err = env.run("-t", 2, "-K", "20k", "-c", "--gpu-chain-exact", env.ref, env.path("lr.fq"),
+                           extra_env={"MM_GPU_CHAIN_SIMULATE_FAIL": str(every_n)})
+        expect("simulated batch failure" in err and "chaining on CPU" in err,
+               f"MM_GPU_CHAIN_SIMULATE_FAIL={every_n}: fault not injected or fallback not logged")
+        expect(sorted(cpu.splitlines()) == sorted(out.splitlines()),
+               f"MM_GPU_CHAIN_SIMULATE_FAIL={every_n}: output differs from CPU")
     out, _ = env.run("-t", 2, "-c", "--gpu-chain", "--gpu-cfg", cfg, "--gpu-chain-workers", 1,
                      env.ref, env.path("lr.fq"))
     check_paf(out)
