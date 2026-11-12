@@ -923,101 +923,6 @@ MM_GPU_NO_ASAN inline __device__ void compute_sc_seg_push(const int32_t* anchors
 	}
 }
 
-// inline __device__ void compute_sc_seg_shared(const int64_t* anchors_x, const int64_t* anchors_y, int32_t* range,
-//                     size_t start_idx, size_t end_idx,
-//                     int32_t* f, uint16_t* p
-// ){
-//     Misc blk_misc = misc;
-//     int tid = threadIdx.x;
-//     int bid = blockIdx.x;
-//     // init f and p
-//     for (size_t i=start_idx+tid; i < end_idx; i += blockDim.x) {
-//         f[i] = anchors_y[i] >> 32 & 0xff;
-//         p[i] = 0;
-//     }
-//     __syncthreads();
-//     // assert(range[end_idx-1] == 0);
-//     __shared__ int64_t anchors_x_shared[NUM_ANCHORS_PREFETCH];
-
-//     __shared__ int64_t anchors_y_shared[NUM_ANCHORS_PREFETCH];
-//     size_t prefetch_end_idx = 0;
-//     unsigned int prefetch_smem_offset = 0;
-//     for (size_t i = start_idx; i < end_idx; i++) {
-//         int32_t range_i = range[i];
-//         // if (range_i + i >= end_idx)
-//         //     printf("range_i %d i %lu start_idx %lu, end_idx %lu\n", range_i, i, start_idx, end_idx);
-//         // assert(range_i + i < end_idx);
-//         for (int32_t j = tid; j < range_i; j += blockDim.x) {
-//             int32_t sc = comput_sc(
-//                                 anchors_x[i+j+1],
-//                                 anchors_y[i+j+1],
-//                                 anchors_x[i],
-//                                 anchors_y[i],
-//                                 blk_misc.max_dist_x, blk_misc.max_dist_y, blk_misc.bw, blk_misc.chn_pen_gap,
-//                                 blk_misc.chn_pen_skip, blk_misc.is_cdna, blk_misc.n_seg);
-//             if (sc == INT32_MIN) continue;
-//             sc += f[i];
-//             if (sc >= f[i+j+1] && sc != (anchors_y[i+j+1]>>32 & 0xff)) {
-//                 f[i+j+1] = sc;
-//                 p[i+j+1] = j+1;
-
-//             }
-//         }
-//         __syncthreads();
-//     }
-// }
-
-// inline __device__ void compute_sc_long_seg_one_wf(const int64_t* anchors_x, const int64_t* anchors_y, int32_t* range,
-//                     size_t start_idx, size_t end_idx,
-//                     int32_t* f, uint16_t* p
-// ){
-//     Misc blk_misc = misc;
-//     int tid = threadIdx.x;
-//     // int bid = blockIdx.x;
-//     // NOTE: smallest alignd offset that is greater than start_idx
-//     //      anchor_offset = tid;
-//     //      while (anchor_offset <= start_idx) anchor_offset += blockDim.x;
-//     int anchor_offset = tid + (start_idx - tid + blockDim.x) / blockDim.x * blockDim.x;
-//     // init f and p
-//     for (size_t i=anchor_offset; i < end_idx; i += blockDim.x) {
-//         f[i] = anchors_y[i] >> 32 & 0xff;
-//         p[i] = 0;
-//     }
-//     // int64_t local_anchors[10];
-//     int64_t anchor_x = anchors_x[anchor_offset];
-//     int64_t anchor_y = anchors_y[anchor_offset];
-//     __syncthreads();
-//     // assert(range[end_idx-1] == 0);
-//     for (size_t i=start_idx; i < end_idx; i++) {
-//         int32_t range_i = range[i];
-//         // if (range_i + i >= end_idx)
-//         //     printf("range_i %d i %lu start_idx %lu, end_idx %lu\n", range_i, i, start_idx, end_idx);
-//         // assert(range_i + i < end_idx);
-//         // for (int32_t j = tid; j < range_i; j += blockDim.x) {
-//         for (unsigned j = anchor_offset; j < i+range_i+1; j += blockDim.x) {
-//             anchor_x = anchors_x[j];
-//             anchor_y = anchors_y[j];
-//             int32_t sc = comput_sc(
-//                                 anchor_x,
-//                                 anchor_y,
-//                                 anchors_x[i],
-//                                 anchors_y[i],
-//                                 blk_misc.max_dist_x, blk_misc.max_dist_y, blk_misc.bw, blk_misc.chn_pen_gap,
-//                                 blk_misc.chn_pen_skip, blk_misc.is_cdna, blk_misc.n_seg);
-//             if (sc == INT32_MIN) continue;
-//             sc += f[i];
-//             if (sc >= f[j] && sc != (anchors_y[j]>>32 & 0xff)) {
-//                 f[j] = sc;
-//                 p[j] = j+1;
-//             }
-//         }
-//         anchor_offset += (anchor_offset <= i+1) * blockDim.x; // update anchor offset
-//         __syncthreads();
-//     }
-
-// }
-
-
 /* kernels begin */
 
 
@@ -1301,39 +1206,6 @@ __launch_bounds__(block_size)
 	}
 }
 
-__global__ void score_generation_naive(int32_t* anchors_x, int32_t* anchors_y, int8_t* sid, uint8_t* qspan, int32_t* xrev, int32_t* range,
-    size_t* seg_start_arr,
-    int32_t* f, uint16_t* p, size_t total_n, size_t seg_count, Misc misc)
-{
-
-	// NOTE: each block deal with one batch
-	// the number of threads in a block is fixed, so we need to calculate iter
-	// n = end_idx_arr - start_idx_arr
-	// iter = (range[i] - 1) / num_threads + 1
-
-	int bid = blockIdx.x;
-	for (int segid = bid; (size_t)segid < seg_count; segid += gridDim.x) {
-		/* calculate the segement for current block */
-		size_t start_idx = seg_start_arr[segid];
-		if (start_idx == SIZE_MAX) continue; // start at a failed cut: continue to next iteration
-		size_t end_idx = SIZE_MAX;
-		int end_segid = segid + 1;
-		while (true) {
-			if ((size_t)end_segid >= seg_count) {
-				end_idx = total_n;
-				break;
-			}
-			if (seg_start_arr[end_segid] != SIZE_MAX) {
-				end_idx = seg_start_arr[end_segid];
-				break;
-			}
-			++end_segid;
-		}
-		// assert(end_idx <= total_n);
-		compute_sc_seg_one_wf(anchors_x, anchors_y, sid, qspan, xrev, range, start_idx, end_idx, f, p, misc);
-	}
-}
-
 /* kernels end */
 
 /* host functions begin */
@@ -1420,7 +1292,7 @@ bool plscore_async_short_mid_forward_dp(const gpu_chain_ctx_t* ctx, deviceMemPtr
 		return false;
 
 #ifdef DEBUG_PRINT
-	// fprintf(stderr, "[Info] %s (%s:%d) short mid score kernel launched\n", __func__, __FILE__, __LINE__);
+		// fprintf(stderr, "[Info] %s (%s:%d) short mid score kernel launched\n", __func__, __FILE__, __LINE__);
 #endif
 
 	return true;
@@ -1492,35 +1364,11 @@ bool plscore_async_long_forward_dp(const gpu_chain_ctx_t* ctx, deviceMemPtr* dev
 		return false;
 
 #ifdef DEBUG_PRINT
-	// fprintf(stderr, "[Info] %s (%s:%d) long score generation launched\n", __func__, __FILE__, __LINE__);
+		// fprintf(stderr, "[Info] %s (%s:%d) long score generation launched\n", __func__, __FILE__, __LINE__);
 #endif
 
 	(void)total_n;
 	(void)cut_num;
 	(void)buffer_size_long;
-	return true;
-}
-
-bool plscore_async_naive_forward_dp(const gpu_chain_ctx_t* ctx,
-    deviceMemPtr* dev_mem,
-    cudaStream_t* stream, Misc misc)
-{
-	size_t total_n = dev_mem->total_n;
-	size_t cut_num = dev_mem->num_cut;
-	dim3 DimBlock(ctx->score_config.long_blockdim, 1, 1);
-	dim3 longDimGrid(ctx->score_config.long_griddim, 1, 1);
-	dim3 shortDimGrid(ctx->score_config.short_griddim, 1, 1);
-
-	// Run kernel
-	// printf("Grid Dim, %d\n", DimGrid.x);
-	score_generation_naive<<<shortDimGrid, DimBlock, 0, *stream>>>(
-	    dev_mem->d_ax, dev_mem->d_ay, dev_mem->d_sid, dev_mem->d_qspan, dev_mem->d_xrev, dev_mem->d_range, dev_mem->d_cut,
-	    dev_mem->d_f, dev_mem->d_p, total_n, cut_num, misc);
-	if (!HIP_OK(hipGetLastError()))
-		return false;
-#ifdef DEBUG_VERBOSE
-	mm_log_debug("[M::{}] score generation kernel launch success", __func__);
-#endif
-
 	return true;
 }

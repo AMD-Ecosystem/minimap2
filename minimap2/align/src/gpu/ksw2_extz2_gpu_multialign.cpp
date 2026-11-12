@@ -94,7 +94,7 @@ __global__ void ksw_extz2_gpu_multialign( //void *km,
 
 	ksw_extz_t ez_local;
 
-	int r, t, qe = q + e, n_col_, tlen_, qlen_, last_st, last_en, wl, wr, max_sc, min_sc;
+	int r, t, qe = q + e, n_col_, tlen_, last_st, last_en, wl, wr, max_sc, min_sc;
 	const int with_cigar = !(flag & KSW_EZ_SCORE_ONLY), approx_max = !!(flag & KSW_EZ_APPROX_MAX);
 	int32_t H0 = 0, last_H0_t = 0;
 
@@ -114,7 +114,6 @@ __global__ void ksw_extz2_gpu_multialign( //void *km,
 	tlen_ = (tlen + 15) / 16; // round to multiple of 16
 	n_col_ = qlen < tlen ? qlen : tlen;
 	n_col_ = ((n_col_ < w + 1 ? n_col_ : w + 1) + 15) / 16 + 1; // round to multiple of 16
-	qlen_ = (qlen + 15) / 16; // round to multiple of 16
 
 	for (t = 1, max_sc = mat[0], min_sc = mat[1]; t < m * m; ++t) {
 		max_sc = max_sc > mat[t] ? max_sc : mat[t];

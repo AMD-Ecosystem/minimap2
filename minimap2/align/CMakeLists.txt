@@ -210,16 +210,6 @@ if(GPU STREQUAL "AMD" OR GPU STREQUAL "NVIDIA")
         set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/src/align_ctx.cpp PROPERTIES COMPILE_DEFINITIONS USEHIP)
     endif()
 
-    # The extd2 dual-affine, extz2 affine and exts2 spliced multialign kernels are
-    # live. The single/bare exts2 and extz2 variants remain prototypes; suppress
-    # their warnings until they are integrated.
-    set_source_files_properties(
-        ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/ksw2_exts2_gpu.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/ksw2_exts2_gpu_single.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/ksw2_extz2_gpu.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/ksw2_extz2_gpu_single.cpp
-        PROPERTIES COMPILE_OPTIONS "-w")
-
     # Build GPU object library using modern CMake HIP/CUDA support
     add_library(mm2_align_gpu_objects OBJECT ${MM2_ALIGN_GPU_SOURCES})
     
