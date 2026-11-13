@@ -14,6 +14,17 @@
     {"name": "inversion", "args": ["-c", "--cs", "{src}/test/t-inv.fa", "{src}/test/q-inv.fa"]},
     {"name": "splice_sam", "args": ["-x", "splice", "-a", "--cs", "{src}/test/x3s-ref.fa", "{src}/test/x3s-qry.fa"]},
     {"name": "splice_junction_bed", "args": ["-x", "splice", "-c", "-j", "{work}/anno.bed", "{work}/gene.fa", "{work}/jump.fq"]},
-    {"name": "small_pair_gz", "args": ["-c", "--cs", "{src}/test/t2.fa.gz", "{src}/test/q2.fa.gz"]}
+    {"name": "small_pair_gz", "args": ["-c", "--cs", "{src}/test/t2.fa.gz", "{src}/test/q2.fa.gz"]},
+    {"name": "splice_hq_gene", "args": ["-x", "splice:hq", "-c", "{work}/gene.fa", "{work}/jump.fq"]},
+    {"name": "splice_junc_bed_sam", "args": ["-x", "splice", "-a", "--junc-bed", "{work}/anno.bed", "{work}/gene.fa", "{work}/jump.fq"]},
+    {"name": "ava_ont", "args": ["-x", "ava-ont", "{work}/lr.fq", "{work}/lr.fq"]},
+    {"name": "ava_pb_cigar", "args": ["-x", "ava-pb", "-c", "{work}/lr.fq", "{work}/lr.fq"]},
+    {"name": "qstrand", "args": ["--qstrand", "-c", "{src}/test/MT-human.fa", "{work}/lr.fq"]},
+    {"name": "sam_soft_clip_long_cigar", "args": ["-x", "map-ont", "-a", "-Y", "-L", "{src}/test/MT-human.fa", "{work}/lr.fq"]},
+    {"name": "paf_no_hit", "args": ["-x", "map-ont", "-c", "--paf-no-hit", "{src}/test/MT-human.fa", "{work}/lr.fq"]},
+    {"name": "sam_hit_only", "args": ["-x", "map-ont", "-a", "--sam-hit-only", "{src}/test/MT-human.fa", "{work}/lr.fq"]},
+    {"name": "read_group_comment_tags", "args": ["-x", "map-ont", "-a", "-R", "@RG\\tID:g1\\tSM:s", "-y", "{src}/test/MT-human.fa", "{work}/lr.fq"]},
+    {"name": "map_hifi_ds", "args": ["-x", "map-hifi", "-c", "--ds", "{src}/test/MT-human.fa", "{work}/lr.fq"]},
+    {"name": "hpc", "args": ["-x", "map-ont", "-c", "-H", "{src}/test/MT-human.fa", "{work}/lr.fq"]}
   ]
 }

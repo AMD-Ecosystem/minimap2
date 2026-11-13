@@ -230,6 +230,16 @@ def simulate(env):
     write_fastq(env.path("rep1.fq"), p1)
     write_fastq(env.path("rep2.fq"), p2)
 
+    # Own generator so the inputs above (and tests/cli/upstream) stay unchanged.
+    rrng = random.Random(42)
+    rep_lr = []
+    for i in range(40):
+        ln = rrng.randint(3000, 9000)
+        s = rrng.randint(0, len(rep) - ln)
+        seq = mutate(rrng, rep[s:s + ln], 0.03, 0.04)
+        rep_lr.append((f"rr{i}", revcomp(seq) if i % 2 else seq, None))
+    write_fastq(env.path("rep_lr.fq"), rep_lr)
+
 
 # ---------------------------------------------------------------------------
 # Presets
@@ -768,8 +778,9 @@ def error_handling(env):
 @case
 def options_rare_flags_and_warnings(env):
     lr, ref, qry = env.path("lr.fq"), env.ref, env.qry
+    gpu_only = (("--gpu-offload-threads", 2),) if env.gpu else ()
     for extra in (("-D", "-Q", "-T", 30, "-e", 2000, "-I", "1G"), ("-x", "splice", "-J", 1), ("-x", "splice", "-u", "n"),
-                  ("--score-N", 2), ("--rmq",), ("--heap-sort=maybe",), ("--dual=maybe",), ("--gpu-offload-threads", 2)):
+                  ("--score-N", 2), ("--rmq",), ("--heap-sort=maybe",), ("--dual=maybe",), *gpu_only):
         out, _ = env.run("-c", *extra, ref, lr)
         check_paf(out, min_lines=0)
     for args, msg in ((("--score-N", 50), "--score-N should be within"), (("-x", "asm7"), "unknown preset"),
@@ -1069,6 +1080,36 @@ def gpu_exact_output_matches_upstream(env):
     if not env.gpu or not os.path.exists("/dev/kfd"):
         raise SystemExit(SKIP)
     _compare_with_upstream(env, "--gpu-chain-exact", "--gpu-align")
+
+
+@case
+def gpu_chain_push_divergence_is_bounded(env):
+    """Default --gpu-chain (push kernel) may break window-boundary ties differently from the CPU; keep it bounded."""
+    if not env.gpu or not os.path.exists("/dev/kfd"):
+        raise SystemExit(SKIP)
+    total = moved = 0
+    for preset in ("map-ont", "map-hifi", "map-pb"):
+        for cap in (5000, 30):  # 30 makes the max_chain_iter window bind on these repeat reads
+            args = ("-t", 2, "-x", preset, "-c", "--max-chain-iter", cap, env.path("repeat.fa"), env.path("rep_lr.fq"))
+            gpu, _ = env.run("--gpu-chain", *args)
+            cpu, _ = env.run("--max-chain-skip", 2147483647, *args)
+            if cap == 5000:
+                expect(sorted(gpu.splitlines()) == sorted(cpu.splitlines()),
+                       f"{preset}: --gpu-chain differs from CPU although the window cap does not bind")
+                continue
+            core = lambda text: {"\t".join(l.split("\t")[:12]) for l in text.splitlines()}
+            total, moved = total + len(core(cpu)), moved + len(core(cpu) - core(gpu))
+            prim = lambda rows: {r[0]: r for r in rows if "tp:A:P" in r}
+            gp, cp = prim(check_paf(gpu)), prim(check_paf(cpu))
+            for name, cr in cp.items():
+                gr = gp.get(name)
+                expect(gr is not None, f"{preset} cap={cap}: {name} lost its primary alignment on GPU")
+                same_locus = gr[5] == cr[5] and gr[4] == cr[4] and int(gr[7]) < int(cr[8]) and int(cr[7]) < int(gr[8])
+                expect(same_locus, f"{preset} cap={cap}: {name} primary moved ({cr[5]}:{cr[7]} -> {gr[5]}:{gr[7]})")
+                tag = lambda r: int(next(t for t in r if t.startswith("AS:i:"))[5:])
+                expect(abs(tag(gr) - tag(cr)) <= 0.02 * abs(tag(cr)),
+                       f"{preset} cap={cap}: {name} AS {tag(cr)} -> {tag(gr)} (>2%)")
+    expect(moved <= 0.02 * total, f"{moved} of {total} records change coordinates or MAPQ under --gpu-chain (>2%)")
 
 
 def main():

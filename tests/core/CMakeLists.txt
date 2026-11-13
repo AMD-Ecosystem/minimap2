@@ -37,6 +37,8 @@ add_executable(test_core
     test_core_units.cpp
     test_aln_invariants.cpp
     test_ksw_reference.cpp
+    test_chain_reference.cpp
+    test_sketch_reference.cpp
 )
 
 target_link_libraries(test_core
