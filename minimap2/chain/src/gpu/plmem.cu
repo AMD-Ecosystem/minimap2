@@ -391,6 +391,8 @@ bool plmem_async_h2d_short_memcpy(gpu_worker_t* worker, size_t uid)
 		sizeof(uint64_t) * 2 * host_mem->total_n, cudaMemcpyHostToDevice,
 		*stream)))
 		return false;
+	if (!HIP_OK(hipEventRecord(worker->staging_copied, *stream)))
+		return false;
 	// start_idx, read_end_idx, cut_start_idx are contiguous on both host
 	// and device (same ALIGN_UP layout).  One H2D covers all three.
 	if (!HIP_OK(cudaMemcpyAsync(dev_mem->d_start_idx, host_mem->start_idx,
@@ -1107,6 +1109,8 @@ bool plmem_stream_initialize(gpu_chain_ctx_t* ctx,
 		size_t sz_staging = ((max_anchors_stream * 2 * sizeof(uint64_t)) + 255) & ~(size_t)255;
 		if (!HIP_OK(cudaMallocHost((void**)&w->staging_raw, sz_staging)))
 			return false;
+		if (!HIP_OK(hipEventCreate(&w->staging_copied)))
+			return false;
 
 		for (int j = 0; j < ctx->score_config.micro_batch; j++) {
 			if (!plmem_malloc_host_mem(&w->host_mems[j], max_anchors_stream,
@@ -1219,6 +1223,10 @@ void plmem_stream_cleanup(gpu_chain_ctx_t* ctx)
 				mm_log_error("[gpu-chain] cudaFreeHost worker[{}] staging failed: {} ({})",
 				    i, (int)err, hipGetErrorString(err));
 			w->staging_raw = NULL;
+		}
+		if (w->staging_copied) {
+			HIP_OK(hipEventDestroy(w->staging_copied));
+			w->staging_copied = nullptr;
 		}
 		for (int j = 0; j < ctx->score_config.micro_batch; j++) {
 			plmem_free_host_mem(&w->host_mems[j]);

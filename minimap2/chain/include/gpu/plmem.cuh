@@ -163,6 +163,7 @@ typedef struct gpu_worker_t {
 	hipMemPool_t device_mempool;
 
 	uint64_t* staging_raw;
+	hipEvent_t staging_copied = nullptr; // staging_raw's H2D copy finished; it may be refilled
 } gpu_worker_t;
 
 typedef struct mm_gpu_chain_ctx_s {
