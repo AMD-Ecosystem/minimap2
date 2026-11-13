@@ -598,6 +598,51 @@ def inversions(env):
     check_sam(out)
 
 
+@case
+def sam_mates_across_contigs_and_unmapped(env):
+    rng = random.Random(17)
+    human = read_fasta(env.ref)[0][1]
+    phage = [s for n, s in read_fasta(env.path("cat.fa")) if n not in ("MT_human", "MT_orang")][0]
+    rs = lambda k: "".join(rng.choice("ACGT") for _ in range(k))
+    m1, m2 = [], []
+    for i in range(20):
+        a, b = rng.randint(0, len(human) - 200), rng.randint(0, len(phage) - 200)
+        m1.append((f"x{i}/1", human[a:a + 150], None))
+        m2.append((f"x{i}/2", revcomp(phage[b:b + 150]), None))
+        m1.append((f"u{i}/1", rs(150), None))
+        m2.append((f"u{i}/2", rs(150), None))
+    write_fastq(env.path("xm1.fq"), m1)
+    write_fastq(env.path("xm2.fq"), m2)
+    rows = check_sam(env.run("-x", "sr", "-a", env.path("cat.fa"), env.path("xm1.fq"), env.path("xm2.fq"))[0])
+    expect(any(r[0].startswith("x") and r[6] not in ("=", "*") for r in rows), "mate on another contig not written")
+    expect(any(r[0].startswith("u") and r[6] == "*" and r[7] == "0" for r in rows), "unmapped pair lost its */0 mate fields")
+
+
+@case
+def splice_paired_strand_and_junction_motifs(env):
+    rng = random.Random(23)
+    rs = lambda k: "".join(rng.choice("ACGT") for _ in range(k))
+    exons = [rs(300) for _ in range(4)]
+    gene = rs(500) + exons[0] + "GT" + rs(796) + "AG" + exons[1] + "GC" + rs(796) + "AG" + exons[2] + "AT" + rs(796) + "AC" + exons[3] + rs(500)
+    with open(env.path("motif.fa"), "w") as f:
+        f.write(f">mg\n{gene}\n")
+    tx = "".join(exons)
+    write_fastq(env.path("motif_tx.fq"), [("tx", tx, None), ("tx_rc", revcomp(tx), None)])
+    out, _ = env.run("-x", "splice", "--write-junc", env.path("motif.fa"), env.path("motif_tx.fq"))
+    expect(len(out.splitlines()) >= 3, "non-canonical junctions not written")
+    p1, p2 = [], []
+    for i in range(20):
+        k = rng.randint(40, 110)
+        p1.append((f"s{i}/1", exons[0][-k:] + exons[1][:150 - k], None))
+        p2.append((f"s{i}/2", revcomp(exons[1][150:300]), None))
+    write_fastq(env.path("sp1.fq"), p1)
+    write_fastq(env.path("sp2.fq"), p2)
+    for extra in ((), ("--no-pairing",)):
+        rows = mapped(check_sam(env.run("-x", "splice:sr", "-a", *extra, env.path("motif.fa"), env.path("sp1.fq"), env.path("sp2.fq"))[0]))
+        expect(any("N" in r[5] for r in rows), f"paired spliced reads not spliced {extra}")
+        expect(all("ts:A:" in "\t".join(r) for r in rows if "N" in r[5]), f"spliced mates missing ts:A {extra}")
+
+
 # ---------------------------------------------------------------------------
 # Indexing
 # ---------------------------------------------------------------------------
@@ -718,6 +763,27 @@ def error_handling(env):
     ):
         _, err = env.run(*args, rc=None)
     out, err = env.run("-c", env.ref, env.path("nonexistent.fq"), rc=None)
+
+
+@case
+def options_rare_flags_and_warnings(env):
+    lr, ref, qry = env.path("lr.fq"), env.ref, env.qry
+    for extra in (("-D", "-Q", "-T", 30, "-e", 2000, "-I", "1G"), ("-x", "splice", "-J", 1), ("-x", "splice", "-u", "n"),
+                  ("--score-N", 2), ("--rmq",), ("--heap-sort=maybe",), ("--dual=maybe",), ("--gpu-offload-threads", 2)):
+        out, _ = env.run("-c", *extra, ref, lr)
+        check_paf(out, min_lines=0)
+    for args, msg in ((("--score-N", 50), "--score-N should be within"), (("-x", "asm7"), "unknown preset"),
+                      (("-x", "sr", env.path("r1.fq")), "no more than two query files"),
+                      (("-o", env.path("no_such_dir", "out.paf")), "failed to write the output")):
+        _, err = env.run("-c", *args, ref, qry, qry, rc=None) if "sr" in args else env.run("-c", *args, ref, qry, rc=None)
+        expect(msg in err, f"{args}: expected '{msg}'")
+    for rg, msg in (("ID:x", "not started with @RG"), ("@RG\tID:x", "literal <tab>"), (r"@RG\tSM:x", "no ID"),
+                    (r"@RG\tID:" + "x" * 300, "longer than 255")):
+        _, err = env.run("-a", "-R", rg, ref, qry, rc=None)
+        expect(msg in err, f"bad read group {rg[:12]!r}: expected '{msg}'")
+    d = env.path("env_dump")
+    env.run("-c", "--dump-intermediates=JSON", ref, qry, extra_env={"MM2_EXTRA_OUT_DIR": d})
+    expect(os.path.isdir(os.path.join(d, "chains")), "MM2_EXTRA_OUT_DIR was not used as the dump directory")
 
 
 @case
@@ -889,6 +955,37 @@ def gpu_align_accumulator_fallbacks(env):
     cpu, _ = env.run("--cap-sw-mem", "50m", *args)
     gpu, _ = env.run("--gpu-align", "--cap-sw-mem", "50m", *args)
     expect(_primary(cpu) == _primary(gpu), "--cap-sw-mem: GPU primary placements differ from CPU")
+
+
+@case
+def gpu_align_options_match_cpu(env):
+    _need_gpu(env)
+    rng = random.Random(29)
+    ref, stress = _stress_data(env)
+    seq = read_fasta(ref)[0][1]
+    write_fastq(env.path("del.fq"), [(f"del{i}", mutate(rng, seq[s:s + 1500], 0.01, 0) + mutate(rng, seq[s + 16500:s + 18000], 0.01, 0), None)
+                                     for i, s in enumerate(range(10000, 100000, 15000))])
+    with open(env.path("alt_gpu.txt"), "w") as f:
+        f.write("MT_orang\n")
+    x3s_ref, x3s_qry = _x3s(env)
+    with open(env.path("spsc_gpu.tsv"), "w") as f:
+        for pos in range(60, 300, 7):
+            f.write(f"ref\t{pos}\t+\tD\t{(pos % 11) - 5}\nref\t{pos + 3}\t-\tA\t{(pos % 7) - 3}\n")
+    strip = lambda t: sorted(l for l in t.splitlines() if not l.startswith("@PG"))
+    lr = env.path("lr.fq")
+    for args in (
+        ("-c", "--qstrand", env.ref, lr),
+        ("-a", "--no-end-flt", "-P", ref, env.path("del.fq")),
+        ("-a", "--cap-sw-mem", "1k", "--cap-kalloc", "1m", "--cap-kalloc-largest", "64k", ref, stress),
+        ("-a", "--alt", env.path("alt_gpu.txt"), env.path("cat.fa"), env.qry),
+        ("-a", "-x", "splice", "-u", "b", x3s_ref, x3s_qry),
+        ("-a", "-x", "splice", "--spsc", env.path("spsc_gpu.tsv"), x3s_ref, x3s_qry),
+        ("-a", "-x", "map-iclr", env.ref, lr),
+        ("-c", "-D", env.path("repeat.fa"), env.path("repeat.fa")),
+    ):
+        cpu, _ = env.run("-t", 2, *args)
+        gpu, _ = env.run("-t", 2, "--gpu-align", *args, extra_env={"MM_GPU_FLUSH_STATS": "1"})
+        expect(strip(cpu) == strip(gpu), f"--gpu-align {args[:-2]}: output differs from CPU")
 
 
 @case

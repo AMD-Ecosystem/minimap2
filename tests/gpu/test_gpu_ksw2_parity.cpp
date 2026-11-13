@@ -35,8 +35,14 @@
 #include "test_gpu_common.h"
 #include "align_internal.h"
 #include "gpu/ksw2_gpu_batch.h"
+#include "gpu/align_batch_priv.h"
+#include <atomic>
 #include <random>
 #include <sstream>
+#include <thread>
+
+void mm_process_left_ext_result(align_state_t* st, align_task_t* t);
+void mm_process_right_ext_result(int qlen, align_state_t* st, align_task_t* t);
 
 namespace
 {
@@ -159,9 +165,9 @@ class KswParity
 		return ez;
 	}
 
-	gpu_batch_t* makeBatch(int max_align) const
+	gpu_batch_t* makeBatch(int max_align, size_t avail_mem = size_t(1) << 31) const
 	{
-		return ksw_extd2_gpu_batch_init(size_t(1) << 31, max_align, opt_.q, opt_.e, opt_.q2, opt_.e2, opt_.bw,
+		return ksw_extd2_gpu_batch_init(avail_mem, max_align, opt_.q, opt_.e, opt_.q2, opt_.e2, opt_.bw,
 		    opt_.zdrop, opt_.a, opt_.b, opt_.transition, opt_.sc_ambi, splice_, opt_.noncan, opt_.junc_bonus,
 		    opt_.junc_pen, NULL, NULL);
 	}
@@ -176,6 +182,7 @@ class KswParity
 	}
 
 	const char* name() const { return mode_.name; }
+	const mm_mapopt_t& opt() const { return opt_; }
 
       private:
 	std::vector<uint8_t> randomSeq(int n)
@@ -346,6 +353,218 @@ TEST(GpuKswFaultInjection, FailedFlushLeavesBatchReusable)
 		free(ez[i].cigar);
 	}
 	ksw_extd2_gpu_batch_destroy(b);
+}
+
+struct ExecRoute {
+	const char* name;
+	int offload_mcells;
+	size_t avail_mem;
+	bool simulate_oom;
+};
+
+const ExecRoute kExecRoutes[] = {
+    {"gpu", 0, size_t(1) << 31, false},
+    {"cpu_offload", 1, size_t(1) << 31, false},
+    {"over_vram_budget", 0, size_t(1) << 20, false},
+    {"failed_flush", 0, size_t(1) << 31, true},
+};
+
+class GpuAlignBatchExecuteTest : public ::testing::TestWithParam<ExecRoute>
+{
+};
+
+// Every routing decision in align_batch_execute must produce the SSE result.
+TEST_P(GpuAlignBatchExecuteTest, MatchesSseKernels)
+{
+	const ExecRoute& route = GetParam();
+	KswParity p(kModes[0], kTaskKinds[1], 91u);
+	std::vector<Task> tasks = p.makeTasks(false);
+	const int n = (int)tasks.size();
+	gpu_batch_t* gb = p.makeBatch(n + 1, route.avail_mem);
+	ASSERT_NE(gb, nullptr);
+	align_batch_t* ab = align_batch_init(NULL, n);
+	std::vector<std::vector<uint8_t>> rev_q(n);
+	for (int i = 0; i < n; i++) {
+		align_task_t* t = &ab->tasks[ab->n_tasks++];
+		rev_q[i].assign(tasks[i].q.rbegin(), tasks[i].q.rend());
+		t->qlen = (int)tasks[i].q.size(), t->qseq = rev_q[i].data();
+		t->tlen = (int)tasks[i].t.size(), t->tseq = tasks[i].t.data();
+		t->w = tasks[i].w, t->end_bonus = tasks[i].end_bonus, t->zdrop = tasks[i].zdrop, t->flag = tasks[i].flag;
+	}
+
+	EXPECT_EQ(mm_gpu_align_help_offload(), 0);
+	mm_gpu_align_set_offload(route.offload_mcells, 2);
+	std::atomic<bool> stop{false};
+	std::thread helper([&] {
+		while (!stop) {
+			if (!mm_gpu_align_help_offload()) std::this_thread::yield();
+		}
+	});
+	if (route.simulate_oom) setenv("MM_GPU_SIMULATE_OOM", "1", 1);
+	EXPECT_EQ(align_batch_execute(&p.opt(), gb, ab), n);
+	unsetenv("MM_GPU_SIMULATE_OOM");
+	stop = true;
+	helper.join();
+	mm_gpu_align_set_offload(2, 8);
+
+	for (int i = 0; i < n; i++) {
+		ksw_extz_t cpu = p.runCpu(tasks[i]);
+		EXPECT_EQ(diffExtz(cpu, ab->tasks[i].ez), "") << route.name << " " << tasks[i].label;
+		EXPECT_TRUE(std::equal(rev_q[i].begin(), rev_q[i].end(), tasks[i].q.rbegin())) << tasks[i].label;
+		free(cpu.cigar);
+		free(ab->tasks[i].ez.cigar);
+	}
+	align_batch_reset(ab);
+	EXPECT_EQ(ab->n_tasks, 0);
+	EXPECT_EQ(ab->seq_buf_used, 0u);
+	align_batch_destroy(NULL, ab);
+	ksw_extd2_gpu_batch_destroy(gb);
+}
+
+INSTANTIATE_TEST_SUITE_P(Routes, GpuAlignBatchExecuteTest, ::testing::ValuesIn(kExecRoutes),
+    [](const ::testing::TestParamInfo<ExecRoute>& info) { return std::string(info.param.name); });
+
+TEST(GpuKswBatchApi, RejectsInvalidArguments)
+{
+	KswParity p(kModes[0], kTaskKinds[1], 5u);
+	gpu_batch_t* b = p.makeBatch(4);
+	ASSERT_NE(b, nullptr);
+	uint8_t s[4] = {0, 1, 2, 3};
+	ksw_extz_t ez;
+	memset(&ez, 0, sizeof(ez));
+	EXPECT_EQ(ksw_extd2_gpu_batch_add(NULL, 4, s, 4, s, NULL, 10, -1, 400, 0, &ez), -1);
+	EXPECT_EQ(ksw_extd2_gpu_batch_add(b, 4, NULL, 4, s, NULL, 10, -1, 400, 0, &ez), -1);
+	EXPECT_EQ(ksw_extd2_gpu_batch_add(b, 4, s, 4, NULL, NULL, 10, -1, 400, 0, &ez), -1);
+	EXPECT_EQ(ksw_extd2_gpu_batch_add(b, 4, s, 4, s, NULL, 10, -1, 400, 0, NULL), -1);
+	EXPECT_EQ(ksw_extd2_gpu_batch_add(b, 0, s, 4, s, NULL, 10, -1, 400, 0, &ez), -1);
+	EXPECT_EQ(ksw_extd2_gpu_batch_add(b, 4, s, 0, s, NULL, 10, -1, 400, 0, &ez), -1);
+	EXPECT_EQ(ksw_extd2_gpu_task_fits(NULL, 4, 4, 10, 0), 0);
+	EXPECT_EQ(ksw_extd2_gpu_task_fits(b, 0, 4, 10, 0), 0);
+	EXPECT_EQ(ksw_extd2_gpu_task_fits(b, 4, 4, 10, 0), 1);
+	EXPECT_EQ(ksw_extd2_gpu_task_fits(b, 1 << 20, 1 << 20, -1, 0), 0);
+	EXPECT_EQ(ksw_extd2_gpu_batch_flush(NULL), 0);
+	EXPECT_EQ(ksw_extd2_gpu_batch_flush(b), 0);
+	ksw_extd2_gpu_batch_destroy(b);
+	ksw_extd2_gpu_batch_destroy(NULL);
+}
+
+// A zdrop change or a full batch flushes the queued tasks before queuing the new one.
+TEST(GpuKswBatchApi, AutoFlushOnZdropChangeAndCapacity)
+{
+	KswParity p(kModes[0], kTaskKinds[1], 13u);
+	std::vector<Task> tasks = p.makeTasks(false);
+	tasks.resize(4);
+	tasks[1].zdrop = tasks[2].zdrop = tasks[3].zdrop = tasks[0].zdrop / 2;
+	gpu_batch_t* b = p.makeBatch(2);
+	ASSERT_NE(b, nullptr);
+	std::vector<std::vector<uint8_t>> rev_q(tasks.size());
+	std::vector<ksw_extz_t> ez(tasks.size());
+	memset(ez.data(), 0, ez.size() * sizeof(ksw_extz_t));
+	const int expected[] = {0, 1, 0, 1};
+	for (size_t i = 0; i < tasks.size(); i++) EXPECT_EQ(p.add(b, tasks[i], rev_q[i], &ez[i]), expected[i]) << i;
+	EXPECT_EQ(ksw_extd2_gpu_batch_flush(b), 1);
+	for (size_t i = 0; i < tasks.size(); i++) {
+		ksw_extz_t cpu = p.runCpu(tasks[i]);
+		EXPECT_EQ(diffExtz(cpu, ez[i]), "") << tasks[i].label;
+		free(cpu.cigar);
+		free(ez[i].cigar);
+	}
+	ksw_extd2_gpu_batch_destroy(b);
+}
+
+struct ExtCase {
+	const char* name;
+	int reach_end, mqe_t, max_t, max_q;
+	int32_t rs, qs, b0, q0;
+	int32_t want_r, want_q;
+};
+
+// Left: rs/qs are the anchor start, b0/q0 the rs0/qs0 lower bounds.
+const ExtCase kLeftCases[] = {
+    {"reach_end", 1, 29, 5, 5, 100, 50, 10, 5, 70, 5},
+    {"max_cell", 0, 0, 19, 9, 100, 50, 10, 5, 80, 40},
+    {"no_extension", 0, 0, -1, -1, 100, 50, 10, 5, 100, 50},
+    {"clamp_to_lower_bound", 0, 0, 200, 100, 100, 50, 10, 5, 10, 5},
+    {"clamp_to_zero", 0, 0, 200, 100, 100, 50, -5, -3, 0, 0},
+};
+
+// Right: rs/qs are the anchor end, b0/q0 the re0/qe0 upper bounds; qlen is 58.
+const ExtCase kRightCases[] = {
+    {"reach_end", 1, 29, 5, 5, 100, 50, 1000, 55, 130, 55},
+    {"max_cell", 0, 0, 19, 9, 100, 50, 1000, 1000, 120, 58},
+    {"no_extension", 0, 0, -1, -1, 100, 50, 1000, 1000, 100, 50},
+    {"clamp_to_upper_bound", 0, 0, 19, 4, 100, 50, 110, 53, 110, 53},
+};
+
+void setExtResult(align_task_t* t, const ExtCase& c)
+{
+	memset(t, 0, sizeof(*t));
+	t->ez.reach_end = c.reach_end, t->ez.mqe_t = c.mqe_t;
+	t->ez.max_t = c.max_t, t->ez.max_q = c.max_q;
+	t->rs = c.rs, t->qs = c.qs;
+}
+
+TEST(GpuAlignExtResult, LeftExtensionSetsClampedStart)
+{
+	for (const ExtCase& c : kLeftCases) {
+		mm_reg1_t r;
+		memset(&r, 0, sizeof(r));
+		align_state_t st;
+		memset(&st, 0, sizeof(st));
+		st.r = &r, st.rs = c.rs, st.qs = c.qs, st.rs0 = c.b0, st.qs0 = c.q0;
+		align_task_t t;
+		setExtResult(&t, c);
+		mm_process_left_ext_result(&st, &t);
+		EXPECT_EQ(st.rs1, c.want_r) << c.name;
+		EXPECT_EQ(st.qs1, c.want_q) << c.name;
+		EXPECT_EQ(r.p, nullptr) << c.name;
+	}
+}
+
+TEST(GpuAlignExtResult, RightExtensionSetsClampedEnd)
+{
+	for (const ExtCase& c : kRightCases) {
+		mm_reg1_t r;
+		memset(&r, 0, sizeof(r));
+		align_state_t st;
+		memset(&st, 0, sizeof(st));
+		st.r = &r, st.re0 = c.b0, st.qe0 = c.q0;
+		align_task_t t;
+		setExtResult(&t, c);
+		mm_process_right_ext_result(58, &st, &t);
+		EXPECT_EQ(st.re1, c.want_r) << c.name;
+		EXPECT_EQ(st.qe1, c.want_q) << c.name;
+	}
+}
+
+TEST(GpuAlignExtResult, AppendsCigarAndScoreThenFreesCigar)
+{
+	mm_reg1_t r;
+	memset(&r, 0, sizeof(r));
+	align_state_t st;
+	memset(&st, 0, sizeof(st));
+	st.r = &r;
+	align_task_t t;
+	memset(&t, 0, sizeof(t));
+	t.ez.max = 42, t.ez.max_t = t.ez.max_q = -1;
+	t.ez.n_cigar = 2;
+	t.ez.cigar = (uint32_t*)malloc(2 * sizeof(uint32_t));
+	t.ez.cigar[0] = 10 << 4 | MM_CIGAR_MATCH, t.ez.cigar[1] = 2 << 4 | MM_CIGAR_INS;
+	mm_process_left_ext_result(&st, &t);
+	EXPECT_EQ(t.ez.cigar, nullptr);
+	ASSERT_NE(r.p, nullptr);
+	EXPECT_EQ(r.p->dp_score, 42);
+	EXPECT_EQ(r.p->n_cigar, 2u);
+
+	t.ez.max = 8, t.ez.n_cigar = 1;
+	t.ez.cigar = (uint32_t*)malloc(sizeof(uint32_t));
+	t.ez.cigar[0] = 3 << 4 | MM_CIGAR_INS;
+	mm_process_right_ext_result(100, &st, &t);
+	EXPECT_EQ(t.ez.cigar, nullptr);
+	EXPECT_EQ(r.p->dp_score, 50);
+	EXPECT_EQ(r.p->n_cigar, 2u);
+	EXPECT_EQ(r.p->cigar[1], 5u << 4 | MM_CIGAR_INS);
+	free(r.p);
 }
 
 } // namespace

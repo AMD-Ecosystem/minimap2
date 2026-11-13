@@ -34,6 +34,7 @@ add_executable(test_core
     test_json_loader.cpp
     test_sr_regression.cpp
     test_sam_hdr.cpp
+    test_core_units.cpp
 )
 
 target_link_libraries(test_core
