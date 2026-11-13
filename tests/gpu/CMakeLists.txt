@@ -64,12 +64,22 @@ target_compile_definitions(test_gpu PRIVATE MM_ENABLE_HIP)
 # once per process. gtest_discover_tests would create 742 separate processes,
 # each repeating init. Running the full binary as one test avoids this.
 add_test(NAME gpu_tests
-    COMMAND test_gpu
+    COMMAND test_gpu --gtest_filter=-*GpuKswParity*
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
 )
 set_tests_properties(gpu_tests PROPERTIES
     TIMEOUT 600
     RESOURCE_LOCK gpu    # Prevent parallel execution with other GPU tests
+)
+
+# GPU KSW2 vs SSE kernel parity sweeps; split out because they run several minutes under coverage.
+add_test(NAME gpu_ksw2_parity
+    COMMAND test_gpu --gtest_filter=*GpuKswParity*
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+set_tests_properties(gpu_ksw2_parity PROPERTIES
+    TIMEOUT 1200
+    RESOURCE_LOCK gpu
 )
 
 # End-to-end CPU/GPU SAM parity for the three KSW2 DP kernels (extd2/extz2/exts2).

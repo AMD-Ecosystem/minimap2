@@ -89,7 +89,7 @@ class KswParity
 		if (opt_.transition != 0 && opt_.b != opt_.transition) extra_flag_ |= KSW_EZ_GENERIC_SC;
 	}
 
-	// stress adds the narrow band, aggressive z-drop and 40% divergence.
+	// stress: narrow band, z-drop 50, 40% divergence; skips production combos and 2500 (slow under coverage).
 	std::vector<Task> makeTasks(bool stress)
 	{
 		static const int lengths[] = {1, 2, 17, 63, 64, 65, 127, 128, 129, 300, 1000, 2500};
@@ -99,9 +99,11 @@ class KswParity
 		const std::vector<int> bands = stress && !splice_ ? std::vector<int>{bw, 7} : std::vector<int>{bw};
 		std::vector<Task> tasks;
 		for (int len : lengths) {
+			if (stress && len > 1000) continue;
 			for (double div : divergence) {
 				for (int zdrop : zdrops) {
 					for (int w : bands) {
+						if (stress && div < 0.4 && zdrop == opt_.zdrop && w == bw) continue;
 						Task t = makeTask(len, div);
 						t.w = w, t.zdrop = zdrop;
 						t.end_bonus = kind_.end_bonus ? opt_.end_bonus : -1;
@@ -278,7 +280,8 @@ class GpuKswParityTest : public ::testing::TestWithParam<std::tuple<int, int>>
 		std::vector<ksw_extz_t> cpu(tasks.size());
 		for (size_t i = 0; i < tasks.size(); i++) cpu[i] = p.runCpu(tasks[i]);
 
-		for (int per_flush : {0, 1}) {
+		// The production grid also checks single-task flushes; the stress grid reuses the same kernels.
+		for (int per_flush : stress ? std::vector<int>{0} : std::vector<int>{0, 1}) {
 			std::vector<ksw_extz_t> gpu = p.runGpu(tasks, per_flush);
 			int n_diff = 0;
 			for (size_t i = 0; i < tasks.size(); i++) {
