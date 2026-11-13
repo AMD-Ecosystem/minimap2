@@ -48,6 +48,17 @@
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #endif
 
+static inline int mm_seg_independent(const mm_mapopt_t* opt); // defined below
+
+/* GPU chaining builds one parameter set per batch for single-segment reads with
+ * qlen_sum = 0, so joint fragments and --max-frag-len (which scale the gap
+ * limits per read) must be chained on the CPU to match CPU output. */
+static inline int mm_gpu_chain_supported(const mm_mapopt_t* opt)
+{
+	return !(opt->flag & MM_F_RMQ) && opt->max_frag_len <= 0 &&
+	    (!(opt->flag & MM_F_FRAG_MODE) || mm_seg_independent(opt));
+}
+
 // Free chain_read_t pointers except a, u, mini_pos because they are freed in mm_map_align.
 static inline void free_read(chain_read_t* in, void* km)
 {
@@ -275,7 +286,7 @@ static step_t* init_step(pipeline_t* p)
 			}
 			// MM_F_GPU_CHAIN flag indicates --gpu-chain CLI flag was provided
 #ifdef MM_ENABLE_HIP
-		if (s->p->opt->flag & MM_F_GPU_CHAIN && s->p->chain_ctx && s->p->chain_ctx->gpu_chain) {
+		if (s->p->opt->flag & MM_F_GPU_CHAIN && mm_gpu_chain_supported(s->p->opt) && s->p->chain_ctx && s->p->chain_ctx->gpu_chain) {
 			// GPU mode: use auto-derived anchor threshold, increase batch size
 			s->batch_max_anchors = gpu_chain_ctx_target_batch_anchors(s->p->chain_ctx->gpu_chain);
 			// Increase max reads to allow accumulation for short-read datasets
@@ -720,8 +731,6 @@ static void mm_consolidate_timers(step_t* s, pipeline_t* p)
  * strategy that allows chaining (CPU or GPU) to process pending batch while new
  * seeds are collected into the accumulation batch.
  */
-static inline int mm_seg_independent(const mm_mapopt_t* opt); // defined below
-
 static void mm_trbuf_is_full(mm_trbuf_t* tr, step_t* s)
 {
 	while (tr->acc_batch.total_n > s->batch_max_anchors) { // if the batch is full
@@ -1267,7 +1276,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 			 * CPU-fallback loop then dereferences kernel_batch.reads (NULL)
 			 * and segfaults. Falling through to the CPU path here is the
 			 * documented behaviour of the *_ctx() API (NULL ctx -> CPU). */
-			if ((s->p->opt->flag & MM_F_GPU_CHAIN) && !(s->p->opt->flag & MM_F_RMQ) && s->p->chain_ctx != NULL && s->p->chain_ctx->gpu_chain != NULL) {
+			if ((s->p->opt->flag & MM_F_GPU_CHAIN) && mm_gpu_chain_supported(s->p->opt) && s->p->chain_ctx != NULL && s->p->chain_ctx->gpu_chain != NULL) {
 				// GPU chaining path: helper records its own batch timing
 				// (sum + per-batch call_count/min/max) into b->timers.chain.
 				MM_PROFILE_CHAIN("gpu_chain_batch");
@@ -1287,7 +1296,7 @@ static void worker_for(void* _data, long i_in, int tid) // kt_for() callback
 				tr->is_pending = 1;
 #ifdef MM_ENABLE_HIP
 			}
-		} else if ((s->p->opt->flag & MM_F_GPU_CHAIN) && !(s->p->opt->flag & MM_F_RMQ) && s->p->chain_ctx != NULL && s->p->chain_ctx->gpu_chain != NULL) {
+		} else if ((s->p->opt->flag & MM_F_GPU_CHAIN) && mm_gpu_chain_supported(s->p->opt) && s->p->chain_ctx != NULL && s->p->chain_ctx->gpu_chain != NULL) {
 			// Finish GPU chaining at end of input: helper records its own batch timing.
 			assert(i_in == -1 && tr->has_launched);
 			MM_PROFILE_CHAIN("gpu_chain_finish");
@@ -1684,7 +1693,7 @@ int mm_map_batch_ctx(const mm_idx_t* mi, int n_seqs, const char* const* names, c
 	}
 
 #ifdef MM_ENABLE_HIP
-	if ((opt->flag & MM_F_GPU_CHAIN) && pl.chain_ctx && pl.chain_ctx->gpu_chain) {
+	if ((opt->flag & MM_F_GPU_CHAIN) && mm_gpu_chain_supported(opt) && pl.chain_ctx && pl.chain_ctx->gpu_chain) {
 		s->batch_max_anchors = gpu_chain_ctx_target_batch_anchors(pl.chain_ctx->gpu_chain);
 		int gpu_max_reads = gpu_chain_ctx_max_reads(pl.chain_ctx->gpu_chain);
 		size_t computed_max_reads = (s->batch_max_anchors / 10000) + N_ACCUM;
