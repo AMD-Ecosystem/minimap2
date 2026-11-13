@@ -524,10 +524,12 @@ mm_idx_t* mm_idx_str(int w, int k, int is_hpc, int bucket_bits, int n, const cha
 		uint32_t j;
 		if (name && name[i]) {
 			int absent;
+			khint_t itr;
 			p->name = (char*)kmalloc(mi->km, strlen(name[i]) + 1);
 			strcpy(p->name, name[i]);
-			kh_put(str, h, p->name, &absent);
+			itr = kh_put(str, h, p->name, &absent);
 			assert(absent);
+			kh_val(h, itr) = i;
 		}
 		p->offset = sum_len;
 		p->len = strlen(s);
