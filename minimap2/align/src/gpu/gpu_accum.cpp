@@ -605,6 +605,11 @@ void mm_gpu_accum_flush(gpu_align_accum_t* accum, mm_stage_timer_t* t_align, con
 
 		mm_dump_alignments(core_ctx, ctx->qname, 1, ctx->qlen, ctx->out_n_regs, ctx->out_regs, mi);
 
+		/* Same --jump-bed split as the CPU path in mm_map_align(). */
+		if (mi->J && is_splice && !(opt->flag & MM_F_EQX))
+			for (i = 0; i < ctx->n_regs0; ++i)
+				mm_jump_split(km, mi, opt, ctx->qlen, (const uint8_t*)ctx->seq, &ctx->regs0[i], 0);
+
 		kfree(km, ctx->states);
 		kfree(km, ctx->qseq0[0]);
 		kfree(km, ctx->a);
