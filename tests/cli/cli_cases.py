@@ -1035,6 +1035,42 @@ def gpu_chain_config_and_post_chain(env):
     check_paf(out)
 
 
+# ---------------------------------------------------------------------------
+# Byte-for-byte equivalence with upstream minimap2 (tests/cli/upstream)
+# ---------------------------------------------------------------------------
+
+def _compare_with_upstream(env, *extra):
+    up = os.path.join(env.src, "tests", "cli", "upstream")
+    with open(os.path.join(up, "manifest.json")) as f:
+        cases = json.load(f)["cases"]
+    diffs = []
+    for c in cases:
+        args = [a.replace("{src}", env.src).replace("{work}", env.work) for a in c["args"]]
+        out, _ = env.run("-t", 1, *extra, *args)
+        got = "".join(l for l in out.splitlines(keepends=True) if not l.startswith("@PG"))
+        with gzip.open(os.path.join(up, c["name"] + ".out.gz"), "rt") as f:
+            want = f.read()
+        if got != want:
+            g, w = got.splitlines(), want.splitlines()
+            i = next((k for k in range(min(len(g), len(w))) if g[k] != w[k]), min(len(g), len(w)))
+            diffs.append(f"{c['name']}: {len(g)} vs {len(w)} lines, first difference at line {i + 1}:\n"
+                         f"  got:  {g[i][:200] if i < len(g) else '<end>'}\n"
+                         f"  want: {w[i][:200] if i < len(w) else '<end>'}")
+    expect(not diffs, "output differs from upstream minimap2:\n" + "\n".join(diffs))
+
+
+@case
+def upstream_cpu_output_identical(env):
+    _compare_with_upstream(env)
+
+
+@case
+def gpu_exact_output_matches_upstream(env):
+    if not env.gpu or not os.path.exists("/dev/kfd"):
+        raise SystemExit(SKIP)
+    _compare_with_upstream(env, "--gpu-chain-exact", "--gpu-align")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--list", action="store_true")

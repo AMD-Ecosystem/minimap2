@@ -36,6 +36,7 @@
 #include "align_internal.h"
 #include "gpu/ksw2_gpu_batch.h"
 #include "gpu/align_batch_priv.h"
+#include "test_ksw_reference.h"
 #include <atomic>
 #include <random>
 #include <sstream>
@@ -566,5 +567,72 @@ TEST(GpuAlignExtResult, AppendsCigarAndScoreThenFreesCigar)
 	EXPECT_EQ(r.p->cigar[1], 5u << 4 | MM_CIGAR_INS);
 	free(r.p);
 }
+
+struct RefKernel {
+	const char* name;
+	bool dual, generic_sc;
+};
+
+class GpuKswReferenceTest : public ::testing::TestWithParam<RefKernel>
+{
+};
+
+// Unbanded, z-drop-free GPU results must equal a textbook DP (see tests/core/test_ksw_reference.h).
+TEST_P(GpuKswReferenceTest, MatchesTextbookDp)
+{
+	const RefKernel& k = GetParam();
+	const int8_t a = 2, b = 4, tr = k.generic_sc ? 2 : 4, sc_ambi = 1;
+	ksw_ref::Scoring sc;
+	ksw_gen_ts_mat(5, sc.mat, a, b, tr, sc_ambi);
+	sc.q = 4, sc.e = 2, sc.q2 = k.dual ? 24 : 4, sc.e2 = k.dual ? 1 : 2;
+	const int extra = k.generic_sc ? KSW_EZ_GENERIC_SC : 0;
+
+	std::mt19937 rng(21);
+	struct Job {
+		std::vector<uint8_t> q, t, rev_q;
+		int flag, end_bonus;
+		std::string label;
+	};
+	std::vector<Job> jobs;
+	for (int len : {1, 2, 17, 63, 64, 65, 128, 300}) {
+		for (double div : {0.0, 0.05, 0.15, 0.4}) {
+			std::vector<uint8_t> t = ksw_ref::randomSeq(rng, len + (int)(rng() % 8), 0.01);
+			std::vector<uint8_t> q = ksw_ref::mutate(rng, std::vector<uint8_t>(t.begin(), t.begin() + len), div);
+			for (int mode = 0; mode < 2; mode++) {
+				Job j{q, t, std::vector<uint8_t>(q.rbegin(), q.rend()), mode ? KSW_EZ_EXTZ_ONLY : 0, mode ? 5 : -1, ""};
+				j.label = std::string(mode ? "extension" : "global") + " len=" + std::to_string(len) + " div=" + std::to_string(div);
+				jobs.push_back(std::move(j));
+			}
+		}
+	}
+
+	gpu_batch_t* batch = ksw_extd2_gpu_batch_init(size_t(1) << 30, (int)jobs.size() + 1, sc.q, sc.e, sc.q2, sc.e2, -1, -1, a, b, tr,
+	    sc_ambi, 0, 0, 0, 0, NULL, NULL);
+	ASSERT_NE(batch, nullptr);
+	std::vector<ksw_extz_t> ez(jobs.size());
+	memset(ez.data(), 0, ez.size() * sizeof(ksw_extz_t));
+	for (size_t i = 0; i < jobs.size(); i++)
+		ASSERT_GE(ksw_extd2_gpu_batch_add(batch, (int)jobs[i].q.size(), jobs[i].rev_q.data(), (int)jobs[i].t.size(), jobs[i].t.data(), NULL,
+			      -1, jobs[i].end_bonus, -1, jobs[i].flag | extra, &ez[i]),
+		    0);
+	ASSERT_GE(ksw_extd2_gpu_batch_flush(batch), 0);
+	for (size_t i = 0; i < jobs.size(); i++) {
+		const ksw_ref::Result ref = ksw_ref::align(jobs[i].q, jobs[i].t, sc);
+		EXPECT_EQ(ksw_ref::compare(ez[i], ref, jobs[i].q, jobs[i].t, sc, jobs[i].flag & KSW_EZ_EXTZ_ONLY, jobs[i].end_bonus), "")
+		    << k.name << " " << jobs[i].label;
+		free(ez[i].cigar);
+	}
+	ksw_extd2_gpu_batch_destroy(batch);
+}
+
+const RefKernel kRefKernels[] = {
+    {"extd2", true, false},
+    {"extd2_generic_sc", true, true},
+    {"extz2", false, false},
+    {"extz2_generic_sc", false, true},
+};
+
+INSTANTIATE_TEST_SUITE_P(Kernels, GpuKswReferenceTest, ::testing::ValuesIn(kRefKernels),
+    [](const ::testing::TestParamInfo<RefKernel>& info) { return std::string(info.param.name); });
 
 } // namespace

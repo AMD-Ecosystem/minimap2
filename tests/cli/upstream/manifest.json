@@ -1,0 +1,19 @@
+{
+  "description": "Commands whose output must match upstream minimap2 byte-for-byte (SAM @PG lines excluded). {src} is the repo root; {work} holds the deterministic inputs written by simulate() in tests/cli/cli_cases.py. Regenerate the .out files with scripts/generate_upstream_expected.py.",
+  "cases": [
+    {"name": "map_ont_paf_cs", "args": ["-x", "map-ont", "-c", "--cs", "{src}/test/MT-human.fa", "{work}/lr.fq"]},
+    {"name": "map_pb_sam_md_eqx", "args": ["-x", "map-pb", "-a", "--MD", "--eqx", "{src}/test/MT-human.fa", "{work}/lr.fq"]},
+    {"name": "map_hifi_secondaries", "args": ["-x", "map-hifi", "-c", "-N", "5", "--cs=long", "{src}/test/MT-human.fa", "{work}/lr.fq"]},
+    {"name": "map_ont_all_chains_low_zdrop", "args": ["-x", "map-ont", "-c", "-P", "-z", "200,50", "{src}/test/MT-human.fa", "{work}/lr.fq"]},
+    {"name": "lr_hq_sam", "args": ["-x", "lr:hq", "-a", "{src}/test/MT-human.fa", "{work}/lr.fq"]},
+    {"name": "multi_contig_sam", "args": ["-x", "map-ont", "-a", "--secondary=yes", "{work}/cat.fa", "{work}/lr.fq"]},
+    {"name": "sr_paired_sam", "args": ["-x", "sr", "-a", "{src}/test/MT-human.fa", "{work}/r1.fq", "{work}/r2.fq"]},
+    {"name": "sr_interleaved_paf", "args": ["-x", "sr", "-c", "--frag=yes", "{src}/test/MT-human.fa", "{work}/inter.fq"]},
+    {"name": "sr_repeat_pairs", "args": ["-x", "sr", "-a", "{work}/repeat.fa", "{work}/rep1.fq", "{work}/rep2.fq"]},
+    {"name": "asm20_sam", "args": ["-x", "asm20", "-a", "{src}/test/MT-human.fa", "{src}/test/MT-orang.fa"]},
+    {"name": "inversion", "args": ["-c", "--cs", "{src}/test/t-inv.fa", "{src}/test/q-inv.fa"]},
+    {"name": "splice_sam", "args": ["-x", "splice", "-a", "--cs", "{src}/test/x3s-ref.fa", "{src}/test/x3s-qry.fa"]},
+    {"name": "splice_junction_bed", "args": ["-x", "splice", "-c", "-j", "{work}/anno.bed", "{work}/gene.fa", "{work}/jump.fq"]},
+    {"name": "small_pair_gz", "args": ["-c", "--cs", "{src}/test/t2.fa.gz", "{src}/test/q2.fa.gz"]}
+  ]
+}

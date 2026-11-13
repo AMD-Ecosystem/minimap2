@@ -26,6 +26,7 @@ preparing data for the minimap2 aligner.
 |--------|---------|
 | [generate_all_test_data.sh](#generate_all_test_datash) | Batch-build minimap2 and generate JSON test data for all test suites |
 | [generate_test_data.py](#generate_test_datapy) | Generate a single JSON test data file from minimap2 `--dump-intermediates JSON` output |
+| [generate_upstream_expected.py](#generate_upstream_expectedpy) | Regenerate the upstream-minimap2 expected outputs that the CLI tests compare against byte-for-byte |
 | [compare_binary_intermediates.py](#compare_binary_intermediatespy) | Compare per-query FlatBuffers `.bin` intermediate files between two runs |
 | [compare_json_intermediates.py](#compare_json_intermediatespy) | Compare per-query JSON intermediate files (seeds, chains, alignments) between two runs |
 | [flatbuf_to_json.py](#flatbuf_to_jsonpy) | Convert a FlatBuffers intermediate dump (`.bin`) to JSON (single file or batch) |
@@ -544,6 +545,26 @@ To use a custom path for both generation and testing:
 ```bash
 TEST_SUITE_BASE=/custom/path ./scripts/generate_all_test_data.sh
 TEST_SUITE_DIR_ENV=/custom/path ./out/test-cpu/build/tests/core/test_core
+```
+
+---
+
+## generate_upstream_expected.py
+
+Regenerate `tests/cli/upstream/<name>.out.gz` by running every command in
+`tests/cli/upstream/manifest.json` with an **upstream** minimap2 binary, on the
+deterministic inputs written by `simulate()` in `tests/cli/cli_cases.py`. SAM
+`@PG` lines are dropped. The CLI cases `upstream_cpu_output_identical` and
+`gpu_exact_output_matches_upstream` (`--gpu-chain-exact --gpu-align`) require
+this fork's output to match these files byte-for-byte. Rerun after adding a
+command to the manifest or moving to a new upstream release.
+
+```bash
+# Build upstream at a git ref in a temporary worktree (v2.31 = 3c28777)
+python3 scripts/generate_upstream_expected.py --ref 3c28777
+
+# Or use an existing upstream binary
+python3 scripts/generate_upstream_expected.py --minimap2 /path/to/upstream/minimap2
 ```
 
 ---
