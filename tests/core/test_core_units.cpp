@@ -34,6 +34,7 @@
 #include "hit_priv.h"
 #include "index.h"
 #include "misc.h"
+#include "mm_log.h"
 #include "mm_dump.h"
 #include "sdust.h"
 #include "cJSON.h"
@@ -430,6 +431,14 @@ TEST(MiscUtilTest, CheckedFileIoRoundTrip)
 	mm_err_fread(in, sizeof(uint32_t), 4, fp);
 	fclose(fp);
 	EXPECT_EQ(memcmp(in, out, sizeof(out)), 0);
+}
+
+TEST(MiscUtilTest, LogFormatDoesNotTruncateLongMessages)
+{
+	EXPECT_STREQ(mm_log_format("%s=%d", "k", 15), "k=15");
+	const std::string body(2000, 'x');
+	const std::string got = mm_log_format("[%s] %s %d", "tag", body.c_str(), 42);
+	EXPECT_EQ(got, "[tag] " + body + " 42") << "messages over the 512-byte stack buffer must not be cut";
 }
 
 TEST(KallocRelocateTest, MovesDataAndFreesSource)

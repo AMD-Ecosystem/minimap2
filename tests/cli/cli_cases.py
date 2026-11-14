@@ -993,6 +993,11 @@ def gpu_align_options_match_cpu(env):
         ("-a", "-x", "splice", "--spsc", env.path("spsc_gpu.tsv"), x3s_ref, x3s_qry),
         ("-a", "-x", "map-iclr", env.ref, lr),
         ("-c", "-D", env.path("repeat.fa"), env.path("repeat.fa")),
+        # Aggressive z-drop forces the gap-fill CPU redo and second pass after the GPU kernel.
+        ("-c", "-x", "map-ont", "-z", "20,10", env.ref, lr),
+        ("-c", "-x", "map-ont", "-z", "20,10", env.path("repeat.fa"), env.path("rep_lr.fq")),
+        ("-c", "-x", "map-pb", "-z", "15,10", env.data("t-inv.fa"), env.data("q-inv.fa")),
+        ("-c", "-x", "splice", "-z", "20,10", env.path("gene.fa"), env.path("jump.fq")),
     ):
         cpu, _ = env.run("-t", 2, *args)
         gpu, _ = env.run("-t", 2, "--gpu-align", *args, extra_env={"MM_GPU_FLUSH_STATS": "1"})
@@ -1080,6 +1085,23 @@ def gpu_exact_output_matches_upstream(env):
     if not env.gpu or not os.path.exists("/dev/kfd"):
         raise SystemExit(SKIP)
     _compare_with_upstream(env, "--gpu-chain-exact", "--gpu-align")
+
+
+@case
+def gpu_chain_max_occ_rechain(env):
+    """Reads inside the 12-copy repeat only map via the post-chain re-chain with a higher max_occ."""
+    if not env.gpu or not os.path.exists("/dev/kfd"):
+        raise SystemExit(SKIP)
+    cfg = env.path("rechain_min16.json")
+    with open(cfg, "w") as f:
+        json.dump({"min_n": 16}, f)
+    args = ("-t", 2, "-c", env.path("repeat.fa"), env.path("rep1.fq"))
+    names = lambda text: {r[0] for r in records(text)}
+    without, _ = env.run("-f", "5,5", *args)
+    cpu, _ = env.run("-f", "5,4000", *args)
+    expect(len(names(cpu)) > len(names(without)), "re-chain maps no extra reads; the case no longer exercises it")
+    gpu, _ = env.run("-f", "5,4000", "--gpu-chain-exact", "--gpu-cfg", cfg, *args)
+    expect(sorted(gpu.splitlines()) == sorted(cpu.splitlines()), "GPU re-chain differs from CPU")
 
 
 @case
