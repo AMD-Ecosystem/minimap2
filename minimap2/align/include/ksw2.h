@@ -221,39 +221,6 @@ static inline void ksw_backtrack(void* km, int is_rot, int is_rev, int min_intro
 	ksw_backtrack_impl(km, is_rot, is_rev, min_intron_len, p, off, off_end, n_col, i0, j0, m_cigar_, n_cigar_, cigar_);
 }
 
-// Alias kept for call-site compatibility; CIGAR reversal is always done on the CPU.
-static inline void ksw_backtrack_with_gpu(void* km, int is_rot, int is_rev, int min_intron_len, const uint8_t* p, const int* off, const int* off_end, int n_col, int i0, int j0,
-    int* m_cigar_, int* n_cigar_, uint32_t** cigar_)
-{
-	ksw_backtrack_impl(km, is_rot, is_rev, min_intron_len, p, off, off_end, n_col, i0, j0, m_cigar_, n_cigar_, cigar_);
-}
-
-static inline void ksw_cigar2eqx(void* km, const uint8_t* query, const uint8_t* target, int nc0, const uint32_t* ci0, int* mc1, int* nc1, uint32_t** ci1)
-{
-	int i, k, x = 0, y = 0;
-	*nc1 = 0;
-	for (k = 0; k < nc0; ++k) {
-		int op = ci0[k] & 0xf, len = ci0[k] >> 4;
-		if (op == KSW_CIGAR_MATCH) {
-			for (i = 0; i < len; ++i) {
-				if (target[x + i] == query[y + i])
-					ksw_push_cigar(km, nc1, mc1, *ci1, KSW_CIGAR_EQ, 1);
-				else
-					ksw_push_cigar(km, nc1, mc1, *ci1, KSW_CIGAR_X, 1);
-			}
-			x += len, y += len;
-		} else {
-			ksw_push_cigar(km, nc1, mc1, *ci1, op, len);
-			if (op == KSW_CIGAR_DEL || op == KSW_CIGAR_N_SKIP)
-				x += len;
-			else if (op == KSW_CIGAR_INS)
-				y += len;
-			else if (op == KSW_CIGAR_EQ || op == KSW_CIGAR_X)
-				x += len, y += len;
-		}
-	}
-}
-
 static inline void ksw_reset_extz(ksw_extz_t* ez)
 {
 	ez->max_q = ez->max_t = ez->mqe_t = ez->mte_q = -1;

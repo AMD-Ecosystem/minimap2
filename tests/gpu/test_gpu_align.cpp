@@ -639,7 +639,7 @@ TEST_F(GpuAlignRegressionTest, ScNWildcardMaskMatchesCpu)
 //
 // Bug (AIOSS-4672): GpuWorker reused its device p-buffer across alignments
 // without zeroing it first. When a shorter alignment followed a longer one
-// on the same worker, ksw_backtrack_with_gpu read stale traceback bits from
+// on the same worker, the CPU backtrack read stale traceback bits from
 // the previous (longer) alignment's p-buffer tail, producing a corrupt CIGAR
 // and a wrong alignment score.
 //
