@@ -225,7 +225,7 @@ minimap2 uses a **three-level memory hierarchy** to minimize allocation overhead
 
 **Memory Efficiency Pattern:**
 1. `mm_tbuf_init()` creates thread-local memory pool via `km_init()`
-2. Within `worker_for()`, allocations use `km_get()` on local pool (no locks)
+2. Within `worker_for()`, allocations use `kmalloc()` on local pool (no locks)
 3. After chaining/alignment, `mm_trbuf_batch_reset()` bulk-frees batch memory
 4. At pipeline end, `mm_tbuf_destroy()` releases all per-thread pools
 

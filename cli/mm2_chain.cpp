@@ -146,8 +146,8 @@ static void print_usage(const char* prog)
 	mm_log("\nAdvanced chaining options:");
 	mm_log("  --max-chain-skip INT     Max anchors to skip in chaining [25]");
 	mm_log("  --max-chain-iter INT     Max chaining DP iterations [5000]");
-	mm_log("  --chain-gap-scale FLOAT  Gap cost scaling factor [1.0]");
-	mm_log("  --chain-skip-scale FLOAT Skip cost scaling factor [1.0]");
+	mm_log("  --chain-gap-scale FLOAT  Gap cost scaling factor [0.8]");
+	mm_log("  --chain-skip-scale FLOAT Skip cost scaling factor [0]");
 #ifdef MM_ENABLE_HIP
 	mm_log("\nGPU options:");
 	mm_log("  --use-gpu           Enable GPU acceleration for chaining");

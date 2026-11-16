@@ -184,7 +184,7 @@ seeding; 0 to disable [0]. Experimental; not listed by
 .BI -g \ NUM
 Stop chain enlongation if there are no minimizers within
 .IR NUM -bp
-[10k].
+[5000].
 .TP
 .BI -r \ NUM1 [, NUM2 ]
 Bandwidth for chaining and base alignment [500,20k].
@@ -307,7 +307,7 @@ partial chains during chaining [5000]. This is a heuristic to avoid quadratic
 time complexity in the worst case.
 .TP
 .BI --chain-gap-scale \ FLOAT
-Scale of gap cost during chaining [1.0]
+Scale of gap cost during chaining [0.8]
 .TP
 .BI --chain-skip-scale \ FLOAT
 Scale of the cost for the distance between two chained anchors [0.0]
@@ -425,7 +425,7 @@ to improves the contiguity of alignment at the cost of poor alignment in the
 middle.
 .TP
 .BI -s \ INT
-Minimal peak DP alignment score to output [40]. The peak score is computed from
+Minimal peak DP alignment score to output [80]. The peak score is computed from
 the final CIGAR. It is the score of the max scoring segment in the alignment
 and may be different from the total alignment score. Long form:
 .BR --min-dp-score .
@@ -440,7 +440,7 @@ both strands;
 no attempt to match GT-AG [n]
 .TP
 .BI --end-bonus \ INT
-Score bonus when alignment extends to the end of the query sequence [0].
+Score bonus when alignment extends to the end of the query sequence [-1].
 .TP
 .BI --score-N \ INT
 Penalty of a mismatch involving ambiguous bases [1].

@@ -124,8 +124,8 @@ mm2_chain [options] <reference.fa> -s <seeds.json> -o <output.json>
 |--------|-------------|---------||
 | `--max-chain-skip INT` | Max anchors to skip in chaining | 25 |
 | `--max-chain-iter INT` | Max chaining DP iterations | 5000 |
-| `--chain-gap-scale FLOAT` | Gap cost scaling factor | 1.0 |
-| `--chain-skip-scale FLOAT` | Skip cost scaling factor | 1.0 |
+| `--chain-gap-scale FLOAT` | Gap cost scaling factor | 0.8 |
+| `--chain-skip-scale FLOAT` | Skip cost scaling factor | 0 |
 
 **Presets:**
 - `map-ont/map-pb/map-hifi`: Long read mapping (default parameters)

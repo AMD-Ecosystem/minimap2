@@ -562,7 +562,7 @@ watch -n 1 rocm-smi
 | `-O INT[,INT]` | Gap open penalty | 4,24 |
 | `-E INT[,INT]` | Gap extension penalty | 2,1 |
 | `-z INT[,INT]` | Z-drop | 400,200 |
-| `-s INT`, `--min-dp-score INT` | Min peak DP score | 40 |
+| `-s INT`, `--min-dp-score INT` | Min peak DP score | 80 |
 | `--score-N INT` | Penalty for a mismatch involving ambiguous bases | 1 |
 | `--end-bonus INT` | Score bonus when the alignment reaches the end of the query | -1 (10 with `-x sr`) |
 | `--no-end-flt` | Do not filter seeds near chain ends before base alignment | Off |
@@ -621,8 +621,8 @@ watch -n 1 rocm-smi
 | `--extra-out-dir DIR` | Output directory for timer stats and intermediate data | Required for `--dump-intermediates`; timer stats always written |
 | `--dump-intermediates[=STR]` | Dump per-query seeds, chains, and alignments; STR is `FLATBUF` (default) or `JSON` | Requires `--extra-out-dir`; if STR is omitted, defaults to FLATBUF |
 | `--dump-chained-seeds` | Include per-chain seed indices in FLATBUF dump | Opt-in; adds ~1.6% to dump size. Only affects FLATBUF format |
-| `--cap-kalloc NUM` | Free thread-local memory pool if total size exceeds NUM after alignment. Set 0 to disable [1g] | Reduce memory for many small reads |
-| `--cap-kalloc-largest NUM` | Free thread-local memory pool if largest allocation block exceeds NUM. Set 0 to disable [256m] | Tune pool reset frequency for large reads |
+| `--cap-kalloc NUM` | Free thread-local memory pool if total size exceeds NUM after alignment. Set 0 to disable [500m; 100m with `--gpu-chain` or `--gpu-align`] | Reduce memory for many small reads |
+| `--cap-kalloc-largest NUM` | Free thread-local memory pool if largest allocation block exceeds NUM. Set 0 to disable [256m; 32m with `--gpu-chain` or `--gpu-align`] | Tune pool reset frequency for large reads |
 | `--print-qname` | Print query names | Find the query that crashes a run |
 | `--print-seeds` | Print seed positions; runs on one thread | Debugging |
 | `--print-chains` | Print the anchors of each chain to the debug log | Debugging |
@@ -998,8 +998,8 @@ mm2_chain -x map-ont -g 10000 -b 1000 -n 2 -c 20 ref.fa -s seeds.json -o chains.
 **Advanced options:**
 - `--max-chain-skip` max anchors to skip (default: 25)
 - `--max-chain-iter` max DP iterations (default: 5000)
-- `--chain-gap-scale` gap cost scaling (default: 1.0)
-- `--chain-skip-scale` skip cost scaling (default: 1.0)
+- `--chain-gap-scale` gap cost scaling (default: 0.8)
+- `--chain-skip-scale` skip cost scaling (default: 0)
 
 ### <a name="cli-align"></a>mm2_align
 
