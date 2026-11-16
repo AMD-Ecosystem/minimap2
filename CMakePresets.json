@@ -73,7 +73,7 @@
     {
       "name": "debug-analyze",
       "displayName": "Debug Analyze",
-      "description": "Build with debug checks and kernel analysis",
+      "description": "Build with debug checks and print statements",
       "inherits": "default",
       "cacheVariables": {
         "DEBUG_MODE": "analyze",

@@ -66,7 +66,7 @@ cmake --preset profile && cmake --build --preset profile -j$(nproc)
 
 # Debug presets
 cmake --preset debug-info     # Enables DEBUG_PRINT
-cmake --preset debug-analyze  # Enables DEBUG_CHECK + DEBUG_PRINT + GPU kernel analysis
+cmake --preset debug-analyze  # Enables DEBUG_CHECK + DEBUG_PRINT
 cmake --preset debug-verbose  # Full debug output
 
 # Sanitizer builds
@@ -190,7 +190,7 @@ scripts/          # Benchmarking, profiling, test data generation, and validatio
 
 Two logging systems coexist — do not mix them:
 
-- **`mm_print()` / `mm_log()`** — Upstream-compatible, plain `%v` format. Output must remain byte-for-byte identical to upstream minimap2 v2.24. **Never add timestamps, levels, or decorations to these.**
+- **`mm_print()` / `mm_log()`** — Upstream-compatible, plain `%v` format. Output must remain byte-for-byte identical to upstream minimap2 v2.31. **Never add timestamps, levels, or decorations to these.**
 - **`mm_log_info/debug/warn/error()`** — AMD-specific code uses these spdlog-backed macros. They include timestamp + source location automatically. Use fmt-style `{}` in C++ files, printf-style `%d/%s` in C files.
 - spdlog appends newlines automatically — **do not add `\n`** to log format strings.
 - In C++ files, `#include "mm_log.h"` must appear **before** any `extern "C"` block (spdlog templates cannot be inside `extern "C"`).

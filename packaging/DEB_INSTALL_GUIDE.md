@@ -144,11 +144,11 @@ Package: minimap2
 Status: install ok installed
 Priority: optional
 Section: science
-Installed-Size: 3274
+Installed-Size: 4738
 Maintainer: AMD Corporation
 Architecture: amd64
-Version: 2.24.0
-Depends: zlib1g (>= 1:1.2.11), amdrocm-runtime10.0, amdrocm-runtime10.0 (>= 10.0.0~pre4), libc6 (>= 2.38), libgcc-s1 (>= 3.0), libstdc++6 (>= 13.1), zlib1g (>= 1:1.1.4)
+Version: 2.31.0~alpha1
+Depends: zlib1g (>= 1:1.2.11), amdrocm-runtime10.0, amdrocm-runtime10.0 (>= 10.0.0~pre4), libc6 (>= 2.38), libgcc-s1 (>= 3.0), libstdc++6 (>= 12), zlib1g (>= 1:1.1.4)
 Description: A versatile pairwise aligner for genomic and spliced nucleotide sequences
  minimap2 is a fast sequence mapping and alignment program that can find overlaps
  between long noisy reads, or map long reads or their assemblies to a reference
@@ -158,7 +158,7 @@ Homepage: https://github.com/AMD-Ecosystem/minimap2
 
 ```
 $ minimap2 --version
-2.24.0
+2.31.0-alpha.1
 ```
 
 ```
@@ -173,13 +173,14 @@ $ dpkg -L minimap2
 /usr/include/minimap2
 /usr/include/minimap2/minimap.h
 /usr/lib
-/usr/lib/cmake
-/usr/lib/cmake/minimap2
-/usr/lib/cmake/minimap2/minimap2Config.cmake
-/usr/lib/cmake/minimap2/minimap2ConfigVersion.cmake
-/usr/lib/cmake/minimap2/minimap2Targets-release.cmake
-/usr/lib/cmake/minimap2/minimap2Targets.cmake
-/usr/lib/libminimap2.so
+/usr/lib/x86_64-linux-gnu
+/usr/lib/x86_64-linux-gnu/cmake
+/usr/lib/x86_64-linux-gnu/cmake/minimap2
+/usr/lib/x86_64-linux-gnu/cmake/minimap2/minimap2Config.cmake
+/usr/lib/x86_64-linux-gnu/cmake/minimap2/minimap2ConfigVersion.cmake
+/usr/lib/x86_64-linux-gnu/cmake/minimap2/minimap2Targets-release.cmake
+/usr/lib/x86_64-linux-gnu/cmake/minimap2/minimap2Targets.cmake
+/usr/lib/x86_64-linux-gnu/libminimap2.so
 /usr/share
 /usr/share/doc
 /usr/share/doc/minimap2

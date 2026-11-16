@@ -110,7 +110,7 @@ The `DEBUG_MODE` option controls the level of debug output and checks:
 |------|---------|-------------|
 | `NONE` | (none) | Production build, no debug output |
 | `info` | `DEBUG_PRINT` | Enables debug print statements |
-| `analyze` | `DEBUG_CHECK`, `DEBUG_PRINT` | Enables debug checks and print statements, plus GPU kernel analysis |
+| `analyze` | `DEBUG_CHECK`, `DEBUG_PRINT` | Enables debug checks and print statements |
 | `verbose` | `DEBUG_CHECK`, `DEBUG_PRINT`, `DEBUG_VERBOSE` | Full debug output with verbose logging and GPU test flags |
 
 **Using Presets (Recommended):**
@@ -119,7 +119,7 @@ The `DEBUG_MODE` option controls the level of debug output and checks:
 cmake --preset debug-info
 cmake --build --preset debug-info
 
-# Debug with analysis (checks + prints + GPU kernel analysis)
+# Debug with checks (checks + prints)
 cmake --preset debug-analyze
 cmake --build --preset debug-analyze
 
@@ -205,7 +205,7 @@ CMakePresets.json provides pre-configured build configurations for common scenar
 
 **Debug Presets:**
 - `debug-info` - Build with debug print statements
-- `debug-analyze` - Build with debug checks and kernel analysis
+- `debug-analyze` - Build with debug checks and print statements
 - `debug-verbose` - Build with full debug info and verbose output
 
 **Sanitizer Presets:**
@@ -517,7 +517,7 @@ out/${presetName}/install/
 │   ├── minimap2-lite      # (if BUILD_EXTRA=ON)
 │   └── sdust              # (if BUILD_EXTRA=ON)
 ├── lib/
-│   ├── libminimap2.a      # Static library
+│   ├── libminimap2.so     # Shared library
 │   └── cmake/minimap2/    # CMake package config
 │       ├── minimap2Config.cmake
 │       ├── minimap2ConfigVersion.cmake

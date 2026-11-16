@@ -147,7 +147,7 @@ man mm2_align
 ```
 $ rpm -qi minimap2
 Name        : minimap2
-Version     : 2.24.0
+Version     : 2.31.0
 Release     : 0.1.alpha1
 Architecture: x86_64
 License     : MIT
@@ -162,7 +162,7 @@ to a reference genome optionally with GPU acceleration.
 
 ```
 $ minimap2 --version
-2.24.0
+2.31.0-alpha.1
 ```
 
 ```
@@ -172,10 +172,10 @@ $ rpm -ql minimap2
 /usr/bin/mm2_chain
 /usr/bin/mm2_seed
 /usr/include/minimap2/minimap.h
-/usr/lib/cmake/minimap2/minimap2Config.cmake
-/usr/lib/cmake/minimap2/minimap2ConfigVersion.cmake
-/usr/lib/cmake/minimap2/minimap2Targets-release.cmake
-/usr/lib/cmake/minimap2/minimap2Targets.cmake
+/usr/lib64/cmake/minimap2/minimap2Config.cmake
+/usr/lib64/cmake/minimap2/minimap2ConfigVersion.cmake
+/usr/lib64/cmake/minimap2/minimap2Targets-release.cmake
+/usr/lib64/cmake/minimap2/minimap2Targets.cmake
 /usr/lib64/libminimap2.so
 /usr/share/doc/minimap2/LICENSE.txt
 /usr/share/doc/minimap2/NEWS.md

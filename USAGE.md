@@ -453,6 +453,7 @@ watch -n 1 rocm-smi
 - GPU acceleration performance is slightly behind CPU-only execution in this release. Optimization efforts are ongoing.
 - Seeding acceleration is pending.
 - RMQ mode in chaining runs on the CPU.
+- Paired-end reads mapped as joint fragments, and any run that sets `--max-frag-len` (every `-x sr` run does), are chained on the CPU even with `--gpu-chain`.
 - Spliced mRNA alignment runs on the CPU.
 - GPU chaining supports early stopping via `--max-chain-skip`. The default `--gpu-chain` uses `--max-chain-skip=infinity` (a dedicated forward-push kernel that evaluates every predecessor candidate), which is the fastest GPU chaining mode. Any **finite** `--max-chain-skip` (e.g. `--max-chain-skip=25`) routes through a backward-scan kernel that replicates the CPU algorithm exactly.
 `--gpu-chain-exact` selects that exact mode without having to know the preset's
@@ -469,7 +470,7 @@ watch -n 1 rocm-smi
 
 | Option | Description | Example |
 |--------|-------------|---------|
-| `-a` | Output SAM format | `-a` (use with `-x`) |
+| `-a`, `--sam` | Output SAM format | `-a` (use with `-x`) |
 | `-c` | Generate CIGAR (for PAF) | `-c` |
 | `-x STR` | Preset | `-x map-ont` |
 | `-t INT` | Threads | `-t 16` |
@@ -480,8 +481,22 @@ watch -n 1 rocm-smi
 |--------|-------------|----------|
 | `-o FILE` | Output file | stdout |
 | `--sam-hit-only` | No unmapped reads in SAM | Include unmapped |
-| `-L` | Use hard clipping in SAM | Soft clipping |
+| `--paf-no-hit` | Output unmapped queries in PAF | Omit unmapped |
+| `-L` | Write CIGARs with more than 65535 operations at the `CG` tag | In the CIGAR column |
 | `-Y` | Use soft clipping for supplementary | Hard clipping |
+| `-Q` | Ignore base quality in the input | Keep quality |
+| `-R STR` | SAM read group line, e.g. `'@RG\tID:foo\tSM:bar'` | None |
+| `-y` | Copy FASTA/FASTQ comments to the output | Off |
+| `--ds` | Output the `ds` tag, an extension of `cs` that marks uncertainty in INDEL positions (needs `-c` or `-a`) | Off |
+| `--secondary-seq` | Show query sequences for secondary alignments in SAM | Off |
+| `--max-qlen NUM` | Skip query sequences longer than NUM | No limit |
+| `--seed INT` | Seed for randomizing equally best hits | 11 |
+| `-K NUM`, `--mb-size NUM` | Number of bases loaded into memory per mini-batch | 500M |
+| `-2` | Use two I/O threads (one for input, one for output) | One I/O thread |
+| `--split-prefix STR` | Prefix for temporary files; used with a multi-part index | None |
+| `-v INT` | Message verbosity (see [Verbosity Levels](#debug-output)) | 3 |
+| `-V`, `--version` | Print the version and exit | |
+| `-h`, `--help` | Print the help message to stdout | |
 
 ### Indexing Options
 
@@ -490,18 +505,52 @@ watch -n 1 rocm-smi
 | `-d FILE` | Save index to file | Don't save |
 | `-k INT` | K-mer size | 15 (preset-dependent) |
 | `-w INT` | Minimizer window | 10 (preset-dependent) |
-| `-I NUM[G\|K\|M]` | Split index every NUM bp | 4G |
+| `-H` | Use homopolymer-compressed minimizers | Off |
+| `-I NUM[G\|K\|M]` | Split index every NUM bp | 8G |
+| `--idx-no-seq` | Do not store target sequences in the index; such an index cannot be used with `-a` or `-c` | Store sequences |
+| `--alt FILE` | List of ALT contigs | None |
+| `--alt-drop FLOAT` | Drop ALT hits by FLOAT fraction when ranking and computing mapping quality | 0.15 |
+| `--bucket-bits INT` | Number of bits for the first level of the index hash table | 14 |
 
 ### Mapping Options
 
 | Option | Description | Default |
 |--------|-------------|---------|
 | `-f NUM` | Filter out top NUM fraction | 0.0002 |
+| `-U INT[,INT]` | Lower and upper bounds of the k-mer occurrence threshold | 10,1000000 |
+| `--q-occ-frac FLOAT` | Discard a query minimizer that occurs in more than FLOAT of the query minimizers; 0 disables | 0.01 |
+| `-e INT` | Sample a high-frequency minimizer every INT bp | 500 |
+| `-T INT` | SDUST threshold for masking low-complexity query regions before seeding; 0 disables. Experimental, not listed by `--help` | 0 |
 | `-g NUM` | Max gap on reference | 5000 |
-| `-G NUM` | Max intron length (splice) | 200k |
+| `-G NUM`, `--max-intron-len NUM` | Max intron length (splice) | 200k |
+| `-F NUM` | Max fragment length (with `-x sr` or `--frag=yes`) | 800 with `-x sr` |
 | `-r NUM` | Bandwidth | 500 |
+| `-n INT`, `--min-count INT` | Min number of minimizers on a chain | 3 |
+| `-m INT`, `--min-chain-score INT` | Min chaining score | 40 |
+| `-D`, `--no-self` | Ignore diagonal anchors when query and target have the same name and length | Off |
+| `-P`, `--all-chain` | Retain all chains; do not set primary chains | Off |
+| `--dual=yes\|no` | If `no`, skip pairs where the query name is lexicographically greater than the target name | yes |
+| `-X` | Same as `-DP --dual=no --no-long-join`; for all-vs-all overlap | Off |
+| `-M FLOAT`, `--mask-level FLOAT` | Mark a chain secondary if it overlaps a better chain by FLOAT or more of the shorter chain | 0.5 |
+| `--hard-mask-level` | Apply `-M` strictly; disables `--mask-len` | Off |
+| `--mask-len NUM` | Keep an alignment if dropping it leaves an unaligned query region longer than NUM | No limit |
 | `-N NUM` | Max secondary alignments | 5 |
 | `--secondary=no` | Disable secondary alignments | Enabled |
+| `--rmq[=yes\|no]` | Use the minigraph (RMQ) chaining algorithm; always runs on the CPU | no |
+| `--rmq-inner NUM` | Full dynamic programming for anchors within distance NUM (RMQ chaining) | 1000 |
+| `--max-chain-skip INT` | Stop chaining early after INT seeds that are already on chains; `inf` disables | 25 (infinity with `--gpu-chain`) |
+| `--max-chain-iter INT` | Max partial chains checked during chaining | 5000 |
+| `--chain-gap-scale FLOAT` | Scale of the gap cost in chaining | 0.8 |
+| `--chain-skip-scale FLOAT` | Scale of the cost for the distance between two chained anchors | 0 |
+| `--no-long-join` | Disable the long gap patching heuristic | Off |
+| `--sr[=dna\|rna\|no]` | Short-read alignment heuristics | no |
+| `--frag=yes\|no` | Fragment mode | no |
+| `--pairing=strong\|weak\|no` | How to pair paired-end reads | strong |
+| `--for-only` | Map only to the forward strand of the reference | Off |
+| `--rev-only` | Map only to the reverse complement strand of the reference | Off |
+| `--qstrand` | Keep the query on its forward strand: reverse-strand hits are aligned to the reverse complement of the target and reported in its coordinates. Not valid with `-a`, `-H`, `--frag` or `--splice` | Off |
+| `--heap-sort=yes\|no` | Sort anchors with heap merge instead of radix sort | no |
+| `--no-hash-name` | Produce the same alignment for identical sequences regardless of their names | Off |
 
 ### Alignment Options
 
@@ -509,10 +558,17 @@ watch -n 1 rocm-smi
 |--------|-------------|---------|
 | `-A INT` | Matching score | 2 |
 | `-B INT` | Mismatch penalty | 4 |
+| `-b INT` | Mismatch penalty for transitions | Same as `-B` |
 | `-O INT[,INT]` | Gap open penalty | 4,24 |
 | `-E INT[,INT]` | Gap extension penalty | 2,1 |
 | `-z INT[,INT]` | Z-drop | 400,200 |
-| `-s INT` | Min peak DP score | 40 |
+| `-s INT`, `--min-dp-score INT` | Min peak DP score | 40 |
+| `--score-N INT` | Penalty for a mismatch involving ambiguous bases | 1 |
+| `--end-bonus INT` | Score bonus when the alignment reaches the end of the query | -1 (10 with `-x sr`) |
+| `--no-end-flt` | Do not filter seeds near chain ends before base alignment | Off |
+| `--min-dp-len INT` | Split base alignment only at anchors at least INT bases apart on both query and reference | 200 (20 with `-x splice:sr`) |
+| `--max-clip-ratio FLOAT` | Drop an alignment when both query ends are clipped by more than FLOAT of the query length | 1.0 (off) |
+| `--cap-sw-mem NUM` | Skip an alignment whose DP matrix is larger than NUM; 0 disables | 100m |
 
 ### GPU Options
 
@@ -536,10 +592,22 @@ watch -n 1 rocm-smi
 
 | Option | Description |
 |--------|-------------|
+| `--splice` | Enable the splice alignment mode (set by the splice presets) |
 | `--junc-bed FILE` | Junction BED file |
 | `--junc-bonus INT` | Bonus for known junctions |
 | `-G NUM` | Max intron length |
-| `-C NUM` | Cost for non-canonical splice |
+| `-C NUM`, `--cost-non-gt-ag NUM` | Cost for non-canonical splice |
+| `-u CHAR` | How to find GT-AG: `f` transcript strand, `b` both strands, `n` do not match GT-AG (default) |
+| `-J INT` | Splice model: `0` original minimap2 model, `1` miniprot model (default) |
+| `--splice-flank=yes\|no` | Assume the usual base preference next to GT donor and AG acceptor sites; on by default with the splice presets |
+| `-j FILE` | Junctions (BED12 or 5-column BED) used to extend alignments towards read ends; for short RNA-seq reads |
+| `--jump-min-match INT` | Min matching length to create a jump with `-j` (default 3) |
+| `--spsc FILE` | Splice score file |
+| `--spsc0 INT`, `--junc-pen INT` | Penalty for positions not in the `--spsc` file (default 5) |
+| `--spsc-scale FLOAT` | Scale applied to the `--spsc` scores (default 0.7) |
+| `--end-seed-pen INT` | Drop weak terminal anchors to avoid tiny terminal exons (default 6) |
+| `--write-junc` | Output splice junctions in 6-column BED instead of alignments |
+| `--pass1 FILE` | Junction BED written by `--write-junc` in a first pass |
 
 ### Other Options
 
@@ -555,7 +623,23 @@ watch -n 1 rocm-smi
 | `--dump-chained-seeds` | Include per-chain seed indices in FLATBUF dump | Opt-in; adds ~1.6% to dump size. Only affects FLATBUF format |
 | `--cap-kalloc NUM` | Free thread-local memory pool if total size exceeds NUM after alignment. Set 0 to disable [1g] | Reduce memory for many small reads |
 | `--cap-kalloc-largest NUM` | Free thread-local memory pool if largest allocation block exceeds NUM. Set 0 to disable [256m] | Tune pool reset frequency for large reads |
-| `--lj-min-ratio NUM` | Long join min ratio | Ultra-long read optimization |
+| `--print-qname` | Print query names | Find the query that crashes a run |
+| `--print-seeds` | Print seed positions; runs on one thread | Debugging |
+| `--print-chains` | Print the anchors of each chain to the debug log | Debugging |
+| `--print-aln-seq` | Print the sequences passed to base alignment; runs on one thread | Debugging |
+| `--dbg-seed-occ` | Print position, occurrence count and filter status of each query minimizer to stderr | Debugging |
+| `--no-kalloc` | Use the libc allocator instead of the thread-local kalloc allocator; slower | With Valgrind |
+
+### Deprecated Options
+
+Still accepted for backward compatibility.
+
+| Option | Use instead |
+|--------|-------------|
+| `-S` | `--cs=long` |
+| `--no-pairing` | `--pairing=no` |
+| `--min-occ-floor INT` | The first value of `-U` |
+| `--lj-min-ratio NUM` | Nothing; the value is ignored and a warning is printed |
 
 ## <a name="env-vars"></a>Environment Variables
 
@@ -800,14 +884,15 @@ minimap2 -v 3 ...  # Verbose messages (default)
 
 ### Diagnostic Flags
 
-User-facing flags that print internal data to stdout:
+User-facing flags that print internal data to the debug log (stderr unless `--debug-log` is given):
 
 | Flag | Output |
 |------|--------|
 | `--print-chains` | Chaining information |
 | `--print-seeds` | Seeding information |
 | `--print-qname` | Query name information |
-| `--print-aln-seq` | Full CIGAR strings from GPU alignment |
+| `--print-aln-seq` | Sequences passed to base alignment; full CIGAR strings from GPU alignment |
+| `--dbg-seed-occ` | Position, occurrence count and filter status of each query minimizer (plain stderr) |
 
 ### Debug Log (`--debug-log`)
 

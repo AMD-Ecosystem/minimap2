@@ -871,17 +871,17 @@ Every logger is async by default (single background thread, block-on-overflow).
 
 ### Usage Convention
 
-- **Upstream prints** (code originating from minimap2 v2.24): use `mm_print()` for stdout
+- **Upstream prints** (code originating from minimap2 v2.31): use `mm_print()` for stdout
   and `mm_log()` for stderr. These preserve the exact upstream format including `[M::]`,
   `[WARNING]`, `[ERROR]` prefixes and ANSI color codes.
 - **AMD-specific prints** (new GPU/CLI code): use `mm_log_info/debug/warn/error()`.
   These automatically include timestamp and source location via spdlog (`[%s:%#]` pattern).
 
 > **⚠ Do not modify `mm_print()` or `mm_log()` output format.**
-> These two loggers use a plain `%v` pattern to reproduce upstream minimap2 v2.24 output
+> These two loggers use a plain `%v` pattern to reproduce upstream minimap2 v2.31 output
 > byte-for-byte. SAM/PAF records emitted by `mm_print()` and stderr status messages
 > emitted by `mm_log()` (e.g. `[M::mm_idx_gen::*]`, `[WARNING]\033[1;31m ...`) must
-> remain identical to what upstream minimap2 v2.24 produces. Adding timestamps, log
+> remain identical to what upstream minimap2 v2.31 produces. Adding timestamps, log
 > levels, source locations, or any other decoration to these loggers will break
 > downstream tooling that parses minimap2 output.
 
