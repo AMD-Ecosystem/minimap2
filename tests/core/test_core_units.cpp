@@ -40,18 +40,37 @@
 #include "cJSON.h"
 #include <cstdio>
 #include <cstring>
-#include <filesystem>
+#include <dirent.h>
 #include <fstream>
+#include <ftw.h>
 #include <functional>
 #include <random>
 #include <sstream>
 #include <string>
+#include <sys/stat.h>
 #include <vector>
-
-namespace fs = std::filesystem;
 
 namespace
 {
+
+// POSIX instead of <filesystem>: SLES 15's GCC 7 does not ship it.
+int removeEntry(const char* path, const struct stat*, int, struct FTW*) { return remove(path); }
+
+long fileSize(const std::string& fn)
+{
+	struct stat st;
+	return stat(fn.c_str(), &st) == 0 ? (long)st.st_size : -1;
+}
+
+bool dirIsEmpty(const std::string& dir)
+{
+	DIR* d = opendir(dir.c_str());
+	if (!d) return false;
+	int n = 0;
+	while (readdir(d)) ++n;
+	closedir(d);
+	return n == 2;
+}
 
 class TempDir
 {
@@ -65,8 +84,7 @@ class TempDir
 	}
 	~TempDir()
 	{
-		std::error_code ec;
-		if (!path_.empty()) fs::remove_all(path_, ec);
+		if (!path_.empty()) nftw(path_.c_str(), removeEntry, 16, FTW_DEPTH | FTW_PHYS);
 	}
 	const std::string& path() const { return path_; }
 	std::string write(const std::string& name, const std::string& content) const
@@ -563,8 +581,7 @@ TEST_F(MapCtxDumpTest, FlatbufDumpWritesOneFilePerQuery)
 	ASSERT_EQ(mm_dump_init(mapctx_->core_ctx), 0);
 	ASSERT_GT(mapAndCompare(), 0);
 	const std::string fn = dir_.path() + "/" + getQuerySeq(0).name + ".bin";
-	ASSERT_TRUE(fs::exists(fn)) << fn;
-	EXPECT_GT(fs::file_size(fn), 0u);
+	EXPECT_GT(fileSize(fn), 0) << fn;
 }
 
 TEST_F(MapCtxDumpTest, DisabledDumpWritesNothing)
@@ -574,7 +591,7 @@ TEST_F(MapCtxDumpTest, DisabledDumpWritesNothing)
 	mm_core_ctx_set_dump(mapctx_->core_ctx, MM_DUMP_NONE, NULL);
 	EXPECT_EQ(mm_dump_init(mapctx_->core_ctx), 0);
 	ASSERT_GT(mapAndCompare(), 0);
-	EXPECT_TRUE(fs::is_empty(dir_.path()));
+	EXPECT_TRUE(dirIsEmpty(dir_.path()));
 }
 
 TEST(DumpTimerTest, WritesTimerSummary)

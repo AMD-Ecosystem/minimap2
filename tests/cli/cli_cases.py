@@ -74,8 +74,9 @@ class Env:
     def run(self, *args, rc=0, stdin=None, extra_env=None):
         cmd = [self.mm2, *map(str, args)]
         env = dict(os.environ, MM_LOG_LEVEL="warn", **(extra_env or {}))
-        p = subprocess.run(cmd, input=stdin, capture_output=True, text=True,
-                           env=env, timeout=240)
+        # Python 3.6 (SLES 15) has neither capture_output nor text.
+        p = subprocess.run(cmd, input=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           universal_newlines=True, env=env, timeout=240)
         ok = rc == "any" or (p.returncode == rc if rc is not None else p.returncode != 0)
         if not ok:
             raise Failure(f"exit {p.returncode} (expected {'non-zero' if rc is None else rc}): "
