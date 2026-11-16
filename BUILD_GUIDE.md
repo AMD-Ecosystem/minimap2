@@ -340,11 +340,11 @@ cpack -G DEB          # creates the .deb in packages/
 
 ```bash
 # Install
-sudo dpkg -i packages/amd-minimap2-*.deb
+sudo dpkg -i packages/minimap2-*.deb
 sudo apt-get install -f   # resolve any missing dependencies
 
 # Remove
-sudo dpkg -r amd-minimap2
+sudo dpkg -r minimap2
 ```
 
 ### Customizing the Package
@@ -397,16 +397,16 @@ cpack -G RPM          # creates the .rpm in packages/
 
 ```bash
 # Install (Fedora/RHEL 8+/Rocky)
-sudo dnf install packages/amd-minimap2-*.rpm
+sudo dnf install packages/minimap2-*.rpm
 
 # Install (RHEL 7/CentOS 7)
-sudo yum install packages/amd-minimap2-*.rpm
+sudo yum install packages/minimap2-*.rpm
 
 # Install (direct)
-sudo rpm -ivh packages/amd-minimap2-*.rpm
+sudo rpm -ivh packages/minimap2-*.rpm
 
 # Remove
-sudo rpm -e amd-minimap2
+sudo rpm -e minimap2
 ```
 
 ### Customizing the Package

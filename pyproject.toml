@@ -3,7 +3,7 @@ requires = ["scikit-build-core>=0.8", "cython>=3.0"]
 build-backend = "scikit_build_core.build"
 
 [project]
-name = "amd-mappy"
+name = "mappy"
 dynamic = ["version"]
 description = "Minimap2 python binding"
 readme = "python/README.rst"

@@ -60,7 +60,7 @@ docker run -it --rm --entrypoint bash \
 Inside the container, add the ROCm repository (Option B, step 1), then:
 
 ```bash
-dnf install -y /workspace/amd-minimap2-*.rpm
+dnf install -y /workspace/minimap2-*.rpm
 ```
 
 #### Option B: Bare RHEL / Rocky 9
@@ -89,7 +89,7 @@ Use `rhel8` or `rhel10` in the `baseurl` for those releases.
 ##### 2. Install minimap2
 
 ```bash
-sudo dnf install -y ./amd-minimap2-*.rpm
+sudo dnf install -y ./minimap2-*.rpm
 ```
 
 `dnf` will automatically pull in the required ROCm packages.
@@ -118,7 +118,7 @@ sudo zypper --gpg-auto-import-keys refresh
 #### 2. Install minimap2
 
 ```bash
-sudo zypper install ./amd-minimap2-*.rpm
+sudo zypper install ./minimap2-*.rpm
 ```
 
 ---
@@ -127,13 +127,13 @@ sudo zypper install ./amd-minimap2-*.rpm
 
 ```bash
 # Check the installed package
-rpm -qi amd-minimap2      # AMD GPU build
+rpm -qi minimap2
 
 # Verify the binary runs
 minimap2 --version
 
 # List installed files
-rpm -ql amd-minimap2
+rpm -ql minimap2
 
 # View man pages
 man minimap2
@@ -142,13 +142,11 @@ man mm2_chain
 man mm2_align
 ```
 
-**Note:** The RPM package name is `amd-minimap2`, not `minimap2`. However, the binary, shared library, and headers still use the `minimap2` name (e.g. `/usr/bin/minimap2`, `/usr/lib64/libminimap2.so`).
-
 **Expected output:**
 
 ```
-$ rpm -qi amd-minimap2
-Name        : amd-minimap2
+$ rpm -qi minimap2
+Name        : minimap2
 Version     : 2.24.0
 Release     : 0.1.alpha1
 Architecture: x86_64
@@ -168,7 +166,7 @@ $ minimap2 --version
 ```
 
 ```
-$ rpm -ql amd-minimap2
+$ rpm -ql minimap2
 /usr/bin/minimap2
 /usr/bin/mm2_align
 /usr/bin/mm2_chain
@@ -196,19 +194,19 @@ $ rpm -ql amd-minimap2
 **Fedora / RHEL / Rocky:**
 
 ```bash
-sudo dnf remove amd-minimap2
+sudo dnf remove minimap2
 ```
 
 **SLES 15:**
 
 ```bash
-sudo zypper remove amd-minimap2
+sudo zypper remove minimap2
 ```
 
 **Direct RPM removal (any distro):**
 
 ```bash
-sudo rpm -e amd-minimap2
+sudo rpm -e minimap2
 ```
 
 ---

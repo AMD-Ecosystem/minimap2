@@ -66,7 +66,7 @@ Inside the container:
 
 ```bash
 apt update
-apt install -y /workspace/amd-minimap2-*-Linux.deb
+apt install -y /workspace/minimap2-*-Linux.deb
 ```
 
 ### Option B: Bare Ubuntu 24.04
@@ -107,7 +107,7 @@ sudo apt update
 #### 3. Install minimap2
 
 ```bash
-DEBIAN_FRONTEND=noninteractive sudo apt install -y ./amd-minimap2-*-Linux.deb
+DEBIAN_FRONTEND=noninteractive sudo apt install -y ./minimap2-*-Linux.deb
 ```
 
 `apt` will automatically pull in the required ROCm packages
@@ -121,13 +121,13 @@ carry an RPATH to that directory, so no `LD_LIBRARY_PATH` setup is needed.
 
 ```bash
 # Check the installed package
-dpkg -s amd-minimap2
+dpkg -s minimap2
 
 # Verify the binary runs
 minimap2 --version
 
 # List installed files
-dpkg -L amd-minimap2
+dpkg -L minimap2
 
 # View man pages (requires man-db)
 man minimap2
@@ -136,18 +136,11 @@ man mm2_chain
 man mm2_align
 ```
 
-**Note:** The Debian package name is `amd-minimap2`, not `minimap2`. However, the binary, shared library, and headers still use the `minimap2` name (e.g. `/usr/bin/minimap2`, `/usr/lib/libminimap2.so`). Querying the wrong package name will show an error:
-
-```
-$ dpkg -s minimap2
-dpkg-query: package 'minimap2' is not installed and no information is available
-```
-
 **Expected output:**
 
 ```
-$ dpkg -s amd-minimap2
-Package: amd-minimap2
+$ dpkg -s minimap2
+Package: minimap2
 Status: install ok installed
 Priority: optional
 Section: science
@@ -169,7 +162,7 @@ $ minimap2 --version
 ```
 
 ```
-$ dpkg -L amd-minimap2
+$ dpkg -L minimap2
 /usr
 /usr/bin
 /usr/bin/minimap2
@@ -214,20 +207,20 @@ $ dpkg -L amd-minimap2
 > dpkg-divert --quiet --remove --rename /usr/bin/man
 > # Install man-db and reinstall minimap2 so the pages are unpacked
 > apt install -y man-db
-> apt install --reinstall -y ./amd-minimap2-*-Linux.deb
+> apt install --reinstall -y ./minimap2-*-Linux.deb
 > man minimap2
 > ```
 
 ## Uninstalling
 
 ```bash
-sudo dpkg -r amd-minimap2
+sudo dpkg -r minimap2
 ```
 
 Or, to also remove dependencies that are no longer needed:
 
 ```bash
-sudo apt remove amd-minimap2
+sudo apt remove minimap2
 sudo apt autoremove
 ```
 

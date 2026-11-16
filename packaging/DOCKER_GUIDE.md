@@ -221,7 +221,7 @@ DOCKER_BUILDKIT=1 docker build -f packaging/Dockerfile.deb \
   .
 
 ls ./out
-# amd-minimap2_<ver>_amd64.deb  version.txt  minimap2-tests.tar.gz
+# minimap2-<ver>-Linux.deb  version.txt  minimap2-tests.tar.gz
 ```
 
 `BUILD_TESTING` is optional (default `OFF`). Pass `--build-arg BUILD_TESTING=ON`

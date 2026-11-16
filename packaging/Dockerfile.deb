@@ -103,7 +103,7 @@ RUN cmake -S /src -B /build \
 # below (CI artifact). Harmless for standalone builds (only reached if the
 # subsequent /ci-artifacts RUN is executed, which it always is in this stage).
 RUN apt-get update && \
-    apt-get install -y /build/packages/amd-minimap2*.deb && \
+    apt-get install -y /build/packages/minimap2*.deb && \
     rm -rf /var/lib/apt/lists/*
 
 FROM builder AS ci-artifacts-builder
@@ -112,7 +112,7 @@ FROM builder AS ci-artifacts-builder
 # minimap2-tests.tar.gz ships the source tree + CTest metadata so the
 # downstream tester image can run `ctest` against the installed .deb.
 RUN mkdir -p /ci-artifacts && \
-    DEB=$(find /build/packages -maxdepth 1 -name "amd-minimap2*.deb" | head -1) && \
+    DEB=$(find /build/packages -maxdepth 1 -name "minimap2*.deb" | head -1) && \
     cp "${DEB}" /ci-artifacts/ && \
     VERSION=$(minimap2 --version 2>/dev/null | sed 's/^minimap2-//' || true) && \
     echo "${VERSION:-unknown}" > /ci-artifacts/version.txt && \
@@ -145,17 +145,17 @@ SHELL ["/bin/bash", "-c"]
 # Install .deb with runtime deps and smoke-test atomically in one layer.
 # pipefail is critical so failures inside `dpkg -L ... | grep -q` pipelines
 # propagate (otherwise only grep's exit code would be seen).
-COPY --from=builder /build/packages/amd-minimap2*.deb /tmp/
+COPY --from=builder /build/packages/minimap2*.deb /tmp/
 RUN set -euxo pipefail; \
     apt-get update; \
-    apt-get install -y /tmp/amd-minimap2*.deb; \
+    apt-get install -y /tmp/minimap2*.deb; \
     rm -f /tmp/*.deb; \
     apt-get clean; \
     rm -rf /var/lib/apt/lists/*; \
     echo "=== DEB package info ==="; \
-    dpkg -s amd-minimap2; \
+    dpkg -s minimap2; \
     echo "=== Installed files ==="; \
-    dpkg -L amd-minimap2; \
+    dpkg -L minimap2; \
     echo "=== Verify binaries ==="; \
     minimap2 --version; \
     mm2_seed  -h >/dev/null; \
@@ -165,13 +165,13 @@ RUN set -euxo pipefail; \
     mm2_chain -h | head -n 3 || true; \
     mm2_align -h | head -n 3 || true; \
     echo "=== Verify docs/man package payload entries ==="; \
-    dpkg -L amd-minimap2 | grep -q '^/usr/share/man/man1/minimap2\.1\.gz$'; \
-    dpkg -L amd-minimap2 | grep -q '^/usr/share/man/man1/mm2_seed\.1\.gz$'; \
-    dpkg -L amd-minimap2 | grep -q '^/usr/share/man/man1/mm2_chain\.1\.gz$'; \
-    dpkg -L amd-minimap2 | grep -q '^/usr/share/man/man1/mm2_align\.1\.gz$'; \
-    dpkg -L amd-minimap2 | grep -q '^/usr/share/doc/minimap2/USAGE\.md$'; \
-    dpkg -L amd-minimap2 | grep -q '^/usr/share/doc/minimap2/LICENSE\.txt$'; \
-    dpkg -L amd-minimap2 | grep -q '^/usr/share/doc/minimap2/NEWS\.md$'; \
+    dpkg -L minimap2 | grep -q '^/usr/share/man/man1/minimap2\.1\.gz$'; \
+    dpkg -L minimap2 | grep -q '^/usr/share/man/man1/mm2_seed\.1\.gz$'; \
+    dpkg -L minimap2 | grep -q '^/usr/share/man/man1/mm2_chain\.1\.gz$'; \
+    dpkg -L minimap2 | grep -q '^/usr/share/man/man1/mm2_align\.1\.gz$'; \
+    dpkg -L minimap2 | grep -q '^/usr/share/doc/minimap2/USAGE\.md$'; \
+    dpkg -L minimap2 | grep -q '^/usr/share/doc/minimap2/LICENSE\.txt$'; \
+    dpkg -L minimap2 | grep -q '^/usr/share/doc/minimap2/NEWS\.md$'; \
     echo "=== Verify docs/man runtime files (best-effort) ==="; \
     if [ -f /usr/share/man/man1/minimap2.1.gz ]; then \
         test -f /usr/share/man/man1/mm2_seed.1.gz; \

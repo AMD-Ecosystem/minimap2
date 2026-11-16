@@ -95,22 +95,22 @@ RUN dnf install -y /tmp/*.rpm \
 # Smoke tests: verify installed files and all CLI tools
 RUN set -eux; \
     echo "=== RPM package info ==="; \
-    rpm -qi amd-minimap2; \
+    rpm -qi minimap2; \
     echo "=== Installed files ==="; \
-    rpm -ql amd-minimap2; \
+    rpm -ql minimap2; \
     echo "=== Verify binaries ==="; \
     minimap2 --version; \
         mm2_seed  -h | head -3; \
         mm2_chain -h | head -3; \
         mm2_align -h | head -3; \
         echo "=== Verify docs/man package payload entries ==="; \
-        rpm -ql amd-minimap2 | grep -q '^/usr/share/man/man1/minimap2\.1\.gz$'; \
-        rpm -ql amd-minimap2 | grep -q '^/usr/share/man/man1/mm2_seed\.1\.gz$'; \
-        rpm -ql amd-minimap2 | grep -q '^/usr/share/man/man1/mm2_chain\.1\.gz$'; \
-        rpm -ql amd-minimap2 | grep -q '^/usr/share/man/man1/mm2_align\.1\.gz$'; \
-        rpm -ql amd-minimap2 | grep -q '^/usr/share/doc/minimap2/USAGE\.md$'; \
-        rpm -ql amd-minimap2 | grep -q '^/usr/share/doc/minimap2/LICENSE\.txt$'; \
-        rpm -ql amd-minimap2 | grep -q '^/usr/share/doc/minimap2/NEWS\.md$'; \
+        rpm -ql minimap2 | grep -q '^/usr/share/man/man1/minimap2\.1\.gz$'; \
+        rpm -ql minimap2 | grep -q '^/usr/share/man/man1/mm2_seed\.1\.gz$'; \
+        rpm -ql minimap2 | grep -q '^/usr/share/man/man1/mm2_chain\.1\.gz$'; \
+        rpm -ql minimap2 | grep -q '^/usr/share/man/man1/mm2_align\.1\.gz$'; \
+        rpm -ql minimap2 | grep -q '^/usr/share/doc/minimap2/USAGE\.md$'; \
+        rpm -ql minimap2 | grep -q '^/usr/share/doc/minimap2/LICENSE\.txt$'; \
+        rpm -ql minimap2 | grep -q '^/usr/share/doc/minimap2/NEWS\.md$'; \
         echo "=== Verify docs/man runtime files (best-effort) ==="; \
         if [ -f /usr/share/man/man1/minimap2.1.gz ]; then \
             test -f /usr/share/man/man1/mm2_seed.1.gz; \
