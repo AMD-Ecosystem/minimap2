@@ -1,5 +1,5 @@
 [build-system]
-requires = ["scikit-build-core>=0.8", "cython>=3.0"]
+requires = ["scikit-build-core>=0.10", "cython>=3.0"]
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -35,7 +35,7 @@ Repository = "https://github.com/AMD-Ecosystem/minimap2"
 
 [tool.scikit-build]
 cmake.args = ["-DBUILD_PYTHON=ON", "-DBUILD_PYTHON_ONLY=ON", "-DBUILD_CLI_TOOLS=OFF", "-DBUILD_TESTING=OFF"]
-cmake.targets = ["mappy"]
+build.targets = ["mappy"]
 wheel.packages = []
 wheel.install-dir = "."
 sdist.include = ["python/*", "minimap2/**", "cJSON/*", "CMakeLists.txt", "cmake/*", "VERSION"]
