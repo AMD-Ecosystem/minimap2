@@ -27,7 +27,7 @@
 
 #ifdef DEBUG_VERBOSE
 
-void debug_print_chain(mm128_t* a, uint64_t* u, int32_t n_u, char* qname)
+void debug_print_chain(mm128_t* a, uint64_t* u, int32_t n_u, const char* qname)
 {
 	static FILE* fout_chain = NULL;
 	if (fout_chain == NULL) {
@@ -53,7 +53,7 @@ void debug_print_chain(mm128_t* a, uint64_t* u, int32_t n_u, char* qname)
 	}
 }
 
-void debug_print_backtrack_params(char* qname, int64_t n, int32_t* f, int64_t* p, int32_t min_cnt, int64_t min_score, float max_drop)
+void debug_print_backtrack_params(const char* qname, int64_t n, int32_t* f, int64_t* p, int32_t min_cnt, int64_t min_score, float max_drop)
 {
 	mm_log_debug("");
 	mm_log_debug("=== GPU Backtracking Parameters ===");

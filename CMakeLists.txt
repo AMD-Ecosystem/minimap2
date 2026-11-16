@@ -590,7 +590,7 @@ if(GPU STREQUAL "AMD")
         list(APPEND GPU_FLAGS "--offload-arch=${_gpuarch}")
     endforeach()
     set(GPU_ANALYZE_FLAGS -Rpass-analysis=kernel-resource-usage)
-    set(GPU_TEST_FLAGS -G -ggdb)
+    set(GPU_TEST_FLAGS -ggdb)
     
     # Note: MM_ENABLE_HIP is passed only to GPU sources and files that need it,
     # not globally, to avoid SSE files trying to include hip_runtime.h

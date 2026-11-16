@@ -46,7 +46,6 @@ static inline double gpu_chain_wtime(void)
 }
 
 #ifdef DEBUG_CHECK
-#include "planalyze.cuh"
 #include "debug.h"
 #endif // DEBUG_CHECK
 
