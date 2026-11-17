@@ -1,7 +1,28 @@
 # Docker Guide
 
-This guide covers building and using minimap2 Docker images for testing
-DEB, RPM, and SLES RPM packages.
+This guide covers using the released minimap2 Docker image (`rocm/minimap2`)
+and building images locally for testing DEB, RPM, and SLES RPM packages.
+
+## Released Image
+
+> **Placeholder.** `<TAG>` stands for a release tag and will be replaced when
+> the image is published.
+
+The release image is published as `rocm/minimap2`. It is the `runtime` stage of
+`packaging/Dockerfile.deb`: Ubuntu 24.04 with the released `.deb` installed, so
+it contains minimap2, the staged CLI tools and the ROCm runtime. The host only
+needs Docker and, for GPU acceleration, the AMD GPU driver.
+
+```bash
+docker pull rocm/minimap2:<TAG>
+export IMAGE="rocm/minimap2:<TAG>"
+
+# Check the image
+docker run --rm "$IMAGE" minimap2 --version
+```
+
+Then follow [Running the Image](#running-the-image). The image has no
+entrypoint, so the program to run is given explicitly.
 
 ## Overview
 
@@ -122,6 +143,17 @@ docker build -f packaging/Dockerfile.sles \
 
 ## Running the Image
 
+Set `IMAGE` to the image to run: the released image, or one built locally.
+
+```bash
+export IMAGE="rocm/minimap2:<TAG>"   # released image
+export IMAGE=minimap2-deb-test       # built from packaging/Dockerfile.deb
+```
+
+Input files are read from a bind-mounted directory. SAM/PAF output goes to
+stdout, so redirect it on the host (do not pass `-t`, which would mix terminal
+control characters into the output).
+
 ### GPU mode
 
 Requires `--device` flags for GPU access. `--group-add=44` (`video`) and
@@ -130,16 +162,15 @@ Requires `--device` flags for GPU access. `--group-add=44` (`video`) and
 [Docker run flags reference](#docker-run-flags-reference) for details).
 
 ```bash
-docker run --rm -it \
+docker run --rm \
   --device=/dev/kfd \
   --device=/dev/dri \
   --group-add=44 \
   --group-add=109 \
   -v /path/to/data:/data \
-  minimap2-deb-test \
-  minimap2 -ax map-ont \
-    --gpu-chain --gpu-cfg /usr/share/minimap2/configs/gpu_config.json --gpu-align \
-    /data/ref.fa /data/reads.fq > /data/aln.sam
+  "$IMAGE" \
+  minimap2 -ax map-ont --gpu-chain --gpu-align \
+    /data/ref.fa /data/reads.fq > aln.sam
 ```
 
 ### CPU-only mode (no GPU flags)
@@ -147,8 +178,8 @@ docker run --rm -it \
 ```bash
 docker run --rm \
   -v /path/to/data:/data \
-  minimap2-deb-test \
-  minimap2 -ax map-ont /data/ref.fa /data/reads.fq > /data/aln.sam
+  "$IMAGE" \
+  minimap2 -ax map-ont /data/ref.fa /data/reads.fq > aln.sam
 ```
 
 ### Interactive shell
@@ -160,7 +191,7 @@ docker run --rm -it \
   --group-add=44 \
   --group-add=109 \
   -v /path/to/data:/data \
-  minimap2-deb-test \
+  "$IMAGE" \
   bash
 ```
 
@@ -168,16 +199,16 @@ docker run --rm -it \
 
 ```bash
 # Seeding
-docker run --rm -v /path/to/data:/data minimap2-deb-test \
+docker run --rm -v /path/to/data:/data "$IMAGE" \
   mm2_seed -x map-ont /data/ref.fa /data/reads.fq -o /data/seeds.json
 
 # Chaining
 docker run --rm --device=/dev/kfd --device=/dev/dri --group-add=44 --group-add=109 \
-  -v /path/to/data:/data minimap2-deb-test \
+  -v /path/to/data:/data "$IMAGE" \
   mm2_chain -x map-ont /data/ref.fa -s /data/seeds.json -o /data/chains.json
 
 # Alignment
-docker run --rm -v /path/to/data:/data minimap2-deb-test \
+docker run --rm -v /path/to/data:/data "$IMAGE" \
   mm2_align -x map-ont /data/ref.fa /data/reads.fq -c /data/chains.json -o /data/aln.sam
 ```
 
@@ -192,15 +223,15 @@ docker run --rm -v /path/to/data:/data minimap2-deb-test \
 
 ```bash
 # Check version
-docker run --rm minimap2-deb-test minimap2 --version
+docker run --rm "$IMAGE" minimap2 --version
 
 # Verify GPU access
 docker run --rm --device=/dev/kfd --device=/dev/dri \
   --group-add=44 --group-add=109 \
-  minimap2-deb-test /opt/rocm/core-10.0/bin/rocminfo | head -10
+  "$IMAGE" /opt/rocm/core-10.0/bin/rocminfo | head -10
 
 # List installed binaries
-docker run --rm minimap2-deb-test which minimap2 mm2_seed mm2_chain mm2_align
+docker run --rm "$IMAGE" which minimap2 mm2_seed mm2_chain mm2_align
 ```
 
 ## Extracting Packages from Docker

@@ -1,10 +1,12 @@
 # Installing minimap2 from a Debian Package
 
-This guide covers installing the minimap2 `.deb` package on Ubuntu 24.04 systems.
+This guide covers installing the minimap2 `.deb` package on Ubuntu, either
+from the AMD apt repository or from a `.deb` file.
 
 ## Table of Contents
 
 - [Prerequisites](#prerequisites)
+- [Install from the AMD Repository](#install-from-the-amd-repository)
 - [CPU-only Package](#cpu-only-package)
 - [AMD GPU Package](#amd-gpu-package)
   - [Option A: ROCm Docker Image (Recommended)](#option-a-rocm-docker-image-recommended)
@@ -15,10 +17,78 @@ This guide covers installing the minimap2 `.deb` package on Ubuntu 24.04 systems
 
 ## Prerequisites
 
-- Ubuntu 22.04 (Jammy) or 24.04 (Noble Numbat), amd64
+- Ubuntu 24.04 (Noble) or 26.04, amd64. The released `.deb` is built on
+  Ubuntu 24.04 and is used unchanged on 26.04. It needs glibc 2.38 or newer,
+  so it does not install on Ubuntu 22.04; for 22.04, build the package from
+  source (see [DOCKER_GUIDE.md](DOCKER_GUIDE.md#building-the-deb-image-ubuntu)).
 - For the **AMD GPU** build:
   - ROCm 10.0 apt repository configured (see below)
   - Supported AMD GPU: **MI300X / MI325X** (gfx942) or **MI350X / MI355X** (gfx950)
+
+---
+
+## Install from the AMD Repository
+
+> **Placeholders.** The repository details are not final and will be replaced
+> when the packages are published:
+> `<AMD_APT_REPO_URL>` (repository URL), `<AMD_REPO_KEY_URL>` (signing key),
+> `<AMD_REPO_HOST>` (host name in the repository URL), `<SUITE>` and
+> `<COMPONENT>`.
+
+Ubuntu 24.04 and 26.04 use the same repository URL and the same package.
+
+### 1. Add the ROCm repository
+
+The package depends on the ROCm runtime. Follow steps 1 and 2 of
+[Option B](#option-b-bare-ubuntu-2404) below; they pick the ROCm repository
+for the running Ubuntu release (24.04 or 26.04).
+
+### 2. Add the AMD repository that serves minimap2
+
+```bash
+wget -qO- "<AMD_REPO_KEY_URL>" | \
+    gpg --dearmor | sudo tee /etc/apt/keyrings/amd-repo.gpg > /dev/null
+sudo tee /etc/apt/sources.list.d/amd-repo.sources << EOF
+Types: deb
+URIs: <AMD_APT_REPO_URL>
+Suites: <SUITE>
+Components: <COMPONENT>
+Architectures: amd64
+Signed-By: /etc/apt/keyrings/amd-repo.gpg
+EOF
+```
+
+### 3. Prefer the AMD package over Ubuntu's
+
+Ubuntu has its own `minimap2` package (upstream minimap2 without GPU
+acceleration: 2.26 on 24.04, 2.27 on 26.04). `apt` installs whichever version
+is higher, so pin the AMD repository to always get the AMD package:
+
+```bash
+sudo tee /etc/apt/preferences.d/minimap2 << EOF
+Package: minimap2
+Pin: origin "<AMD_REPO_HOST>"
+Pin-Priority: 1001
+EOF
+```
+
+### 4. Install minimap2
+
+```bash
+sudo apt update
+apt-cache policy minimap2        # the candidate should come from the AMD repository
+sudo apt install -y minimap2
+```
+
+To upgrade later:
+
+```bash
+sudo apt update && sudo apt install --only-upgrade minimap2
+```
+
+Then see [Verifying the Installation](#verifying-the-installation). To install
+a `.deb` file instead (downloaded, or built from source), use the sections
+below.
 
 ---
 

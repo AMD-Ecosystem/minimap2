@@ -1,11 +1,15 @@
 # Installing minimap2 from an RPM Package
 
 This guide covers installing the minimap2 `.rpm` package on RPM-based Linux
-distributions (RHEL, Rocky Linux, CentOS, Fedora, SLES 15).
+distributions (RHEL, Rocky Linux, CentOS, Fedora, SLES 15), either from the AMD
+repository or from an `.rpm` file.
 
 ## Table of Contents
 
 - [Prerequisites](#prerequisites)
+- [Install from the AMD Repository](#install-from-the-amd-repository)
+  - [RHEL / Rocky 9](#rhel--rocky-9)
+  - [SLES 15](#sles-15)
 - [Standard RPM (RHEL / Rocky / Fedora)](#standard-rpm-rhel--rocky--fedora)
   - [AMD GPU Package](#amd-gpu-package)
     - [Option A: ROCm Docker Image (Recommended)](#option-a-rocm-docker-image-recommended)
@@ -18,11 +22,66 @@ distributions (RHEL, Rocky Linux, CentOS, Fedora, SLES 15).
 
 ## Prerequisites
 
-- **Standard RPM:** RHEL 9, Rocky Linux 9, or Fedora 38+ (x86_64)
-- **SLES RPM:** SLES 15 SP5+ (x86_64)
+- **Standard RPM:** RHEL 9, Rocky Linux 9, or Fedora 38+ (x86_64). The
+  released package is built on RHEL 9 (UBI 9).
+- **SLES RPM:** SLES 15 (x86_64). The released package is built on SLES 15 SP7
+  and needs glibc 2.38 or newer.
 - For the **AMD GPU** build:
   - ROCm 10.0 repository configured
   - Supported AMD GPU: **MI300X / MI325X** (gfx942) or **MI350X / MI355X** (gfx950)
+
+---
+
+## Install from the AMD Repository
+
+> **Placeholders.** The repository details are not final and will be replaced
+> when the packages are published:
+> `<AMD_RPM_REPO_URL>` (RHEL repository URL), `<AMD_SLES_REPO_URL>` (SLES
+> repository URL) and `<AMD_REPO_KEY_URL>` (signing key).
+
+The package depends on the ROCm runtime, so the ROCm repository is registered
+first. The package manager then pulls the ROCm packages in automatically.
+
+### RHEL / Rocky 9
+
+```bash
+# 1. ROCm repository: step 1 of "Option B: Bare RHEL / Rocky 9" below
+
+# 2. AMD repository that serves minimap2
+sudo tee /etc/yum.repos.d/amd-repo.repo << EOF
+[amd-repo]
+name=AMD repository
+baseurl=<AMD_RPM_REPO_URL>
+enabled=1
+gpgcheck=1
+gpgkey=<AMD_REPO_KEY_URL>
+EOF
+
+# 3. Install
+sudo dnf install -y minimap2
+```
+
+To upgrade later: `sudo dnf upgrade minimap2`.
+
+### SLES 15
+
+```bash
+# 1. ROCm repository: step 1 of "AMD GPU Package (SLES 15)" below
+
+# 2. AMD repository that serves minimap2
+sudo rpm --import "<AMD_REPO_KEY_URL>"
+sudo zypper addrepo --refresh "<AMD_SLES_REPO_URL>" amd-repo
+sudo zypper --gpg-auto-import-keys refresh
+
+# 3. Install
+sudo zypper install minimap2
+```
+
+To upgrade later: `sudo zypper update minimap2`.
+
+Then see [Verifying the Installation](#verifying-the-installation). To install
+an `.rpm` file instead (downloaded, or built from source), use the sections
+below.
 
 ---
 

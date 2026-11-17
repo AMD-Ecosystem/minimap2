@@ -21,16 +21,69 @@ three times as fast as BWA-MEM and Bowtie2, and as accurate on simulated data.
 Detailed evaluations are available from the
 [minimap2 paper](https://doi.org/10.1093/bioinformatics/bty191).
 
+## Installation
+
+> **Placeholders.** The release locations are not final. `<TAG>`,
+> `<AMD_APT_REPO_URL>`, `<AMD_RPM_REPO_URL>` and `<AMD_SLES_REPO_URL>` will be
+> replaced when the artefacts are published.
+
+minimap2 is released as a Docker image and as native packages:
+
+| Artefact | Platform | Location | Guide |
+|----------|----------|----------|-------|
+| Docker image | Any Linux host with Docker | `rocm/minimap2:<TAG>` | [Docker guide](packaging/DOCKER_GUIDE.md#released-image) |
+| `.deb` | Ubuntu 24.04 and 26.04 (one package, one repository) | `<AMD_APT_REPO_URL>` | [DEB guide](packaging/DEB_INSTALL_GUIDE.md#install-from-the-amd-repository) |
+| `.rpm` | RHEL 9 | `<AMD_RPM_REPO_URL>` | [RPM guide](packaging/RPM_INSTALL_GUIDE.md#install-from-the-amd-repository) |
+| `.rpm` | SLES 15 | `<AMD_SLES_REPO_URL>` | [RPM guide](packaging/RPM_INSTALL_GUIDE.md#sles-15) |
+
+GPU acceleration needs an AMD Instinct MI300X / MI325X (gfx942) or
+MI350X / MI355X (gfx950) with the AMD GPU driver installed on the host.
+
+### Docker image
+
+The image contains minimap2 and the ROCm runtime; nothing else has to be
+installed.
+
+```sh
+docker pull rocm/minimap2:<TAG>
+
+# GPU-accelerated mapping; reads and writes the current directory
+docker run --rm \
+  --device=/dev/kfd --device=/dev/dri --group-add=44 --group-add=109 \
+  -v "$PWD":/data \
+  rocm/minimap2:<TAG> \
+  minimap2 -ax map-ont --gpu-chain --gpu-align /data/ref.fa /data/ont.fq.gz > aln.sam
+```
+
+### Native packages
+
+Register the ROCm repository and the AMD repository that serves minimap2 (one
+time, see the guide for your distribution), then install with the system
+package manager. The ROCm runtime is pulled in as a dependency.
+
+```sh
+sudo apt install minimap2      # Ubuntu
+sudo dnf install minimap2      # RHEL
+sudo zypper install minimap2   # SLES
+```
+
+To build from source instead, see [BUILD_GUIDE.md](BUILD_GUIDE.md).
+
 ## Quick Start
 
 ```sh
+# Check the installation
+minimap2 --version
+
 # Map Oxford Nanopore reads to a reference genome
 minimap2 -ax map-ont ref.fa ont.fq.gz > aln.sam
 
-# GPU-accelerated alignment (AMD GPU package only)
-minimap2 -ax map-ont --gpu-chain --gpu-cfg /usr/share/minimap2/configs/gpu_config.json --gpu-align \
-  ref.fa ont.fq.gz > aln.sam
+# GPU-accelerated chaining and alignment
+minimap2 -ax map-ont --gpu-chain --gpu-align ref.fa ont.fq.gz > aln.sam
 ```
+
+With the Docker image, run the same commands through `docker run` as shown
+under [Docker image](#docker-image).
 
 See [USAGE.md](USAGE.md) for the complete usage guide — presets, command-line
 options, output formats, GPU configuration, troubleshooting, and more.
@@ -50,6 +103,9 @@ options, output formats, GPU configuration, troubleshooting, and more.
 
 | Document | Description |
 |----------|-------------|
+| [packaging/DOCKER_GUIDE.md](packaging/DOCKER_GUIDE.md) | Using the released Docker image; building images locally |
+| [packaging/DEB_INSTALL_GUIDE.md](packaging/DEB_INSTALL_GUIDE.md) | Installing on Ubuntu from the AMD repository or a `.deb` file |
+| [packaging/RPM_INSTALL_GUIDE.md](packaging/RPM_INSTALL_GUIDE.md) | Installing on RHEL and SLES from the AMD repository or an `.rpm` file |
 | [BUILD_GUIDE.md](BUILD_GUIDE.md) | Building minimap2 from source (CPU, AMD GPU), packaging, installing |
 
 ### Developer Guides

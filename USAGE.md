@@ -64,6 +64,10 @@ Detailed evaluations are available from the
 
 ## <a name="started"></a>Quick Start
 
+To install minimap2 (Docker image, `.deb` or `.rpm`), see the Installation
+section of [README.md](README.md). The commands below use `./minimap2` from a
+source build; with an installed package the command is `minimap2`.
+
 ```sh
 # long sequences against a reference genome
 ./minimap2 -a test/MT-human.fa test/MT-orang.fa > test.sam
