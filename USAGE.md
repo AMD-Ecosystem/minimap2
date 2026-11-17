@@ -445,6 +445,7 @@ watch -n 1 rocm-smi
 ### <a name="gpu-supported"></a>GPU Supported Features
 
 - Chaining and alignment stages can run on the GPU.
+- Spliced alignment (`-x splice`, `-x splice:hq`) runs on the GPU with `--gpu-align`.
 - Mixed CPU/GPU configuration is supported — indexing and seeding run on the CPU while chaining and alignment run on the GPU.
 - The CLI tools `mm2_seed`, `mm2_chain`, and `mm2_align` allow running each pipeline stage separately for debugging and analysis.
 
@@ -458,7 +459,7 @@ watch -n 1 rocm-smi
 - Seeding acceleration is pending.
 - RMQ mode in chaining runs on the CPU.
 - Paired-end reads mapped as joint fragments, and any run that sets `--max-frag-len` (every `-x sr` run does), are chained on the CPU even with `--gpu-chain`.
-- Spliced mRNA alignment runs on the CPU.
+- Short-read mode (`-x sr`), paired-end (multi-segment) reads, and runs without base-level alignment (neither `-a` nor `-c`) are aligned on the CPU even with `--gpu-align`.
 - GPU chaining supports early stopping via `--max-chain-skip`. The default `--gpu-chain` uses `--max-chain-skip=infinity` (a dedicated forward-push kernel that evaluates every predecessor candidate), which is the fastest GPU chaining mode. Any **finite** `--max-chain-skip` (e.g. `--max-chain-skip=25`) routes through a backward-scan kernel that replicates the CPU algorithm exactly.
 `--gpu-chain-exact` selects that exact mode without having to know the preset's
 `--max-chain-skip` value.
