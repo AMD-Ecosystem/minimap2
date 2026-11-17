@@ -764,6 +764,8 @@ value is honoured.
 Use GPU for the alignment (DP extension) stage. Works with
 .BR -t .
 No configuration file is required for GPU alignment.
+Reads in short-read mode (the sr preset), paired-end reads and runs without
+base-level alignment are aligned on the CPU.
 .TP
 .BI --gpu-cfg \ FILE
 Optional GPU chaining configuration JSON file. Every value is derived from the
