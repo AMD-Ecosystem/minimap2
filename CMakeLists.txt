@@ -598,6 +598,8 @@ if(GPU STREQUAL "AMD")
     # not globally, to avoid SSE files trying to include hip_runtime.h
     
     # Find HIP runtime library (required)
+    # CMAKE_PREFIX_PATH outranks HINTS and may name the unversioned /opt/rocm of another ROCm release.
+    find_library(HIP_RT_LIB amdhip64 HINTS ${ROCM_PATH}/lib NO_DEFAULT_PATH)
     find_library(HIP_RT_LIB amdhip64 HINTS ${ROCM_PATH}/lib /opt/rocm/lib REQUIRED)
     set(GPU_LIBS ${HIP_RT_LIB})
     
