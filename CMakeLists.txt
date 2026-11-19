@@ -573,6 +573,8 @@ if(GPU STREQUAL "AMD")
             "$<$<COMPILE_LANGUAGE:HIP>:SHELL:-Xoffload-linker ${_mm_prf_anchor_bc}>"
             "$<$<COMPILE_LANGUAGE:HIP>:SHELL:-Xoffload-linker ${_mm_dev_prof_rt}>"
         )
+        # The exit-time device profile drain needs an HSA queue created before exit (see mm_gpu_create_device_list).
+        add_compile_definitions(MM_HIP_DEVICE_COVERAGE)
         # ROCm 10.1+ splits the host device-profile drain into profile_rocm, which the driver links only with --hip-link.
         if(EXISTS "${_mm_clang_res}/lib/linux/libclang_rt.profile_rocm-x86_64.a")
             add_link_options(--hip-link)

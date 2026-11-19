@@ -111,6 +111,12 @@ static int* gpu_get_visible_devices(int* out_count)
 
 gpu_device_list_t mm_gpu_create_device_list(const int* device_ids, int num_devices)
 {
+#ifdef MM_HIP_DEVICE_COVERAGE
+	// ROCm 10's exit-time device profile drain crashes or hangs unless an HSA queue already exists.
+	hipStream_t coverage_stream = NULL;
+	if (hipStreamCreate(&coverage_stream) == hipSuccess)
+		(void)hipStreamDestroy(coverage_stream);
+#endif
 	int actual_count = num_devices;
 	int* devices_to_use = NULL;
 	int should_free_devices = 0;

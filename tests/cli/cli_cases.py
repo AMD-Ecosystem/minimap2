@@ -76,7 +76,7 @@ class Env:
         env = dict(os.environ, MM_LOG_LEVEL="warn", **(extra_env or {}))
         p = subprocess.run(cmd, input=stdin, capture_output=True, text=True,
                            env=env, timeout=240)
-        ok = rc == "any" or (p.returncode == rc if rc is not None else p.returncode != 0)
+        ok = rc == "any" or (p.returncode == rc if rc is not None else p.returncode > 0)
         if not ok:
             raise Failure(f"exit {p.returncode} (expected {'non-zero' if rc is None else rc}): "
                           f"{' '.join(cmd)}\n{p.stderr[-2000:]}")
