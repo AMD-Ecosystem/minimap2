@@ -958,13 +958,6 @@ int main(int argc, char* argv[])
 
 	mm_timer_stats_t* ts = mapctx->timer_stats;
 
-	// The spdlog print sink ignores fwrite errors, so also check the stream error flag.
-	errno = 0;
-	if (fflush(stdout) == EOF || ferror(stdout)) {
-		mm_log("[ERROR] failed to write the results%s%s", errno ? ": " : "", errno ? strerror(errno) : "");
-		exit(EXIT_FAILURE);
-	}
-
 	{
 		double wall_time = realtime() - mm_realtime0;
 		double cpu_t = cputime();
@@ -1021,6 +1014,13 @@ int main(int argc, char* argv[])
 	mm_logger_destroy(logger);
 	/* Otherwise the async logging thread is still draining while static destructors run at exit. */
 	mm_logger_shutdown_all();
+
+	// Checked after the shutdown: the async logger writes the results and its sink ignores write errors.
+	errno = 0;
+	if (fflush(stdout) == EOF || ferror(stdout)) {
+		fprintf(stderr, "[ERROR] failed to write the results%s%s\n", errno ? ": " : "", errno ? strerror(errno) : "");
+		return EXIT_FAILURE;
+	}
 
 	return 0;
 }
