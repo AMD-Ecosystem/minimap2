@@ -75,11 +75,11 @@ Apptainer does **not** automatically mount arbitrary host paths. Use `--bind` to
 
 ```bash
 # Single directory
-apptainer exec --bind /scratch/project:/data docker-archive:minimap2.tar \
+apptainer exec --bind /path/to/project:/data docker-archive:minimap2.tar \
   minimap2 -ax map-ont /data/ref.fa /data/reads.fq > aln.sam
 
 # Multiple directories
-apptainer exec --bind /scratch/ref:/ref,/scratch/reads:/reads docker-archive:minimap2.tar \
+apptainer exec --bind /path/to/ref:/ref,/path/to/reads:/reads docker-archive:minimap2.tar \
   minimap2 -ax map-ont /ref/hg38.fa /reads/sample.fq > aln.sam
 
 # Current working directory
@@ -133,7 +133,7 @@ For GPU flags, supported features, and limitations, see the GPU Acceleration sec
 Use `--bind` to mount host directories:
 
 ```bash
-apptainer exec --bind /scratch/mydata:/data docker-archive:minimap2.tar \
+apptainer exec --bind /path/to/data:/data docker-archive:minimap2.tar \
   minimap2 -ax map-ont /data/ref.fa /data/reads.fq
 ```
 

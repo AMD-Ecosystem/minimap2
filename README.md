@@ -23,18 +23,14 @@ Detailed evaluations are available from the
 
 ## Installation
 
-> **Placeholders.** The release locations are not final. `<TAG>`,
-> `<AMD_APT_REPO_URL>`, `<AMD_RPM_REPO_URL>` and `<AMD_SLES_REPO_URL>` will be
-> replaced when the artefacts are published.
-
 minimap2 is released as a Docker image and as native packages:
 
 | Artefact | Platform | Location | Guide |
 |----------|----------|----------|-------|
-| Docker image | Any Linux host with Docker | `rocm/minimap2:<TAG>` | [Docker guide](packaging/DOCKER_GUIDE.md#released-image) |
-| `.deb` | Ubuntu 24.04 and 26.04 (one package, one repository) | `<AMD_APT_REPO_URL>` | [DEB guide](packaging/DEB_INSTALL_GUIDE.md#install-from-the-amd-repository) |
-| `.rpm` | RHEL 9 | `<AMD_RPM_REPO_URL>` | [RPM guide](packaging/RPM_INSTALL_GUIDE.md#install-from-the-amd-repository) |
-| `.rpm` | SLES 15 | `<AMD_SLES_REPO_URL>` | [RPM guide](packaging/RPM_INSTALL_GUIDE.md#sles-15) |
+| Docker image | Any Linux host with Docker | `rocm/minimap2:2.31` | [Docker guide](packaging/DOCKER_GUIDE.md#released-image) |
+| `.deb` | Ubuntu 24.04 and 26.04 (one package, one repository) | `https://repo.radeon.com/minimap2/apt/2.31/` | [DEB guide](packaging/DEB_INSTALL_GUIDE.md#install-from-the-amd-repository) |
+| `.rpm` | RHEL 9 | `https://repo.radeon.com/minimap2/el9/2.31/main/` | [RPM guide](packaging/RPM_INSTALL_GUIDE.md#install-from-the-amd-repository) |
+| `.rpm` | SLES 15 | `https://repo.radeon.com/minimap2/zyp/2.31/main/` | [RPM guide](packaging/RPM_INSTALL_GUIDE.md#sles-15) |
 
 GPU acceleration needs an AMD Instinct MI300X / MI325X (gfx942) or
 MI350X / MI355X (gfx950) with the AMD GPU driver installed on the host.
@@ -45,13 +41,13 @@ The image contains minimap2 and the ROCm runtime; nothing else has to be
 installed.
 
 ```sh
-docker pull rocm/minimap2:<TAG>
+docker pull rocm/minimap2:2.31
 
 # GPU-accelerated mapping; reads and writes the current directory
 docker run --rm \
   --device=/dev/kfd --device=/dev/dri --group-add=44 --group-add=109 \
   -v "$PWD":/data \
-  rocm/minimap2:<TAG> \
+  rocm/minimap2:2.31 \
   minimap2 -ax map-ont --gpu-chain --gpu-align /data/ref.fa /data/ont.fq.gz > aln.sam
 ```
 

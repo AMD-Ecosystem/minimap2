@@ -1369,7 +1369,7 @@ python3 scripts/download_preset_data.py [OPTIONS]
 
 | Argument | Default | Description |
 |----------|---------|-------------|
-| `--dest` | `/data/rocm-ls/minimap2/input` | Destination directory for downloaded files |
+| `--dest` | `data/preset_data` | Destination directory for downloaded files (a relative path is taken from the current directory) |
 | `--presets` | `all` | Comma-separated preset names to download, or `all` |
 | `--dry-run` | off | Show what would be downloaded without actually downloading |
 | `--verify` | off | Verify SHA-256 checksums of existing files |
@@ -1469,7 +1469,7 @@ python3 scripts/download_verification_data.py [OPTIONS]
 
 | Argument | Default | Description |
 |----------|---------|-------------|
-| `--dest` | `/scratch/users/rocm-ls/minimap2/input/preset_data` | Destination preset_data root |
+| `--dest` | `data/preset_data` | Destination preset_data root (a relative path is taken from the current directory) |
 | `--components` | `all` | Comma-separated: `anno,giab,giab-reads` or `all` (`all` excludes the heavy `giab-reads`) |
 | `--giab-region` | `chr20` | Chromosome to stream for `--components giab-reads` |
 | `--url` | — | Fetch a single explicit URL (for SG-NEx/ENCODE accessions) |

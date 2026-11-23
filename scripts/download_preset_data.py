@@ -502,7 +502,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--dest",
-        default="/data/rocm-ls/minimap2/input",
+        default="data/preset_data",
         help="destination directory (default: %(default)s)",
     )
     parser.add_argument(

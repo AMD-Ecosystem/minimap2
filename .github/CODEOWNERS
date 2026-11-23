@@ -1,5 +1,5 @@
-# ROCm-LS team owns the AMD GPU fork of minimap2
-* @AMD-AIOSS/rocm-ls
+# AMD Life Science team owns the AMD GPU fork of minimap2
+* @AMD-Ecosystem/aioss-verticals-developers
 
 # CI and pipeline scripts
-.github/ @AMD-AIOSS/rocm-ls
+.github/ @AMD-Ecosystem/aioss-verticals-developers

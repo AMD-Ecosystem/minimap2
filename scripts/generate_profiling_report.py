@@ -45,7 +45,7 @@ Usage:
 
     # Full report with graphs and Markdown:
     python3 generate_profiling_report.py cpu/analysis.json gpu/analysis.json \\
-        --output-dir /data/rocm-ls/minimap2/output/profiling/report
+        --output-dir /data/profiling/report
 """
 
 import argparse

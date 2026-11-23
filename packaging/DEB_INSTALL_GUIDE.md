@@ -29,12 +29,6 @@ from the AMD apt repository or from a `.deb` file.
 
 ## Install from the AMD Repository
 
-> **Placeholders.** The repository details are not final and will be replaced
-> when the packages are published:
-> `<AMD_APT_REPO_URL>` (repository URL), `<AMD_REPO_KEY_URL>` (signing key),
-> `<AMD_REPO_HOST>` (host name in the repository URL), `<SUITE>` and
-> `<COMPONENT>`.
-
 Ubuntu 24.04 and 26.04 use the same repository URL and the same package.
 
 ### 1. Add the ROCm repository
@@ -46,13 +40,13 @@ for the running Ubuntu release (24.04 or 26.04).
 ### 2. Add the AMD repository that serves minimap2
 
 ```bash
-wget -qO- "<AMD_REPO_KEY_URL>" | \
+wget -qO- "https://repo.radeon.com/rocm/rocm.gpg.key" | \
     gpg --dearmor | sudo tee /etc/apt/keyrings/amd-repo.gpg > /dev/null
 sudo tee /etc/apt/sources.list.d/amd-repo.sources << EOF
 Types: deb
-URIs: <AMD_APT_REPO_URL>
-Suites: <SUITE>
-Components: <COMPONENT>
+URIs: https://repo.radeon.com/minimap2/apt/2.31/
+Suites: stable
+Components: main
 Architectures: amd64
 Signed-By: /etc/apt/keyrings/amd-repo.gpg
 EOF
@@ -67,7 +61,7 @@ is higher, so pin the AMD repository to always get the AMD package:
 ```bash
 sudo tee /etc/apt/preferences.d/minimap2 << EOF
 Package: minimap2
-Pin: origin "<AMD_REPO_HOST>"
+Pin: origin "repo.radeon.com"
 Pin-Priority: 1001
 EOF
 ```

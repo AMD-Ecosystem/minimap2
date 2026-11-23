@@ -56,7 +56,7 @@ NO_COLOR = os.environ.get("NO_COLOR") is not None
 CHUNK_SIZE = 8 * 1024 * 1024
 SEP = "━" * 72
 
-DEFAULT_DEST = "/scratch/users/rocm-ls/minimap2/input/preset_data"
+DEFAULT_DEST = "data/preset_data"
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PAFTOOLS = REPO_ROOT / "misc" / "paftools.js"
 

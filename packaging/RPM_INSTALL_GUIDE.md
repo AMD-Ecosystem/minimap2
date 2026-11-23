@@ -23,7 +23,9 @@ repository or from an `.rpm` file.
 ## Prerequisites
 
 - **Standard RPM:** RHEL 9, Rocky Linux 9, or Fedora 38+ (x86_64). The
-  released package is built on RHEL 9 (UBI 9).
+  released package is built on RHEL 9 (UBI 9) and needs glibc 2.34 or newer,
+  so it does not install on RHEL 8. For RHEL 8, build the package on RHEL 8
+  (see the [Docker guide](DOCKER_GUIDE.md#building-the-rpm-image-rhelubi)).
 - **SLES RPM:** SLES 15 (x86_64). The released package is built on SLES 15 SP7
   and needs glibc 2.38 or newer.
 - For the **AMD GPU** build:
@@ -33,11 +35,6 @@ repository or from an `.rpm` file.
 ---
 
 ## Install from the AMD Repository
-
-> **Placeholders.** The repository details are not final and will be replaced
-> when the packages are published:
-> `<AMD_RPM_REPO_URL>` (RHEL repository URL), `<AMD_SLES_REPO_URL>` (SLES
-> repository URL) and `<AMD_REPO_KEY_URL>` (signing key).
 
 The package depends on the ROCm runtime, so the ROCm repository is registered
 first. The package manager then pulls the ROCm packages in automatically.
@@ -51,10 +48,10 @@ first. The package manager then pulls the ROCm packages in automatically.
 sudo tee /etc/yum.repos.d/amd-repo.repo << EOF
 [amd-repo]
 name=AMD repository
-baseurl=<AMD_RPM_REPO_URL>
+baseurl=https://repo.radeon.com/minimap2/el9/2.31/main/
 enabled=1
 gpgcheck=1
-gpgkey=<AMD_REPO_KEY_URL>
+gpgkey=https://repo.radeon.com/rocm/rocm.gpg.key
 EOF
 
 # 3. Install
@@ -69,8 +66,8 @@ To upgrade later: `sudo dnf upgrade minimap2`.
 # 1. ROCm repository: step 1 of "AMD GPU Package (SLES 15)" below
 
 # 2. AMD repository that serves minimap2
-sudo rpm --import "<AMD_REPO_KEY_URL>"
-sudo zypper addrepo --refresh "<AMD_SLES_REPO_URL>" amd-repo
+sudo rpm --import "https://repo.radeon.com/rocm/rocm.gpg.key"
+sudo zypper addrepo --refresh "https://repo.radeon.com/minimap2/zyp/2.31/main/" amd-repo
 sudo zypper --gpg-auto-import-keys refresh
 
 # 3. Install
@@ -142,8 +139,6 @@ EOF
 
 sudo dnf clean all
 ```
-
-Use `rhel8` or `rhel10` in the `baseurl` for those releases.
 
 ##### 2. Install minimap2
 

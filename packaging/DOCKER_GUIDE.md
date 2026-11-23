@@ -5,17 +5,14 @@ and building images locally for testing DEB, RPM, and SLES RPM packages.
 
 ## Released Image
 
-> **Placeholder.** `<TAG>` stands for a release tag and will be replaced when
-> the image is published.
-
-The release image is published as `rocm/minimap2`. It is the `runtime` stage of
+The release image is published as `rocm/minimap2:2.31`. It is the `runtime` stage of
 `packaging/Dockerfile.deb`: Ubuntu 24.04 with the released `.deb` installed, so
 it contains minimap2, the staged CLI tools and the ROCm runtime. The host only
 needs Docker and, for GPU acceleration, the AMD GPU driver.
 
 ```bash
-docker pull rocm/minimap2:<TAG>
-export IMAGE="rocm/minimap2:<TAG>"
+docker pull rocm/minimap2:2.31
+export IMAGE="rocm/minimap2:2.31"
 
 # Check the image
 docker run --rm "$IMAGE" minimap2 --version
@@ -146,7 +143,7 @@ docker build -f packaging/Dockerfile.sles \
 Set `IMAGE` to the image to run: the released image, or one built locally.
 
 ```bash
-export IMAGE="rocm/minimap2:<TAG>"   # released image
+export IMAGE="rocm/minimap2:2.31"    # released image
 export IMAGE=minimap2-deb-test       # built from packaging/Dockerfile.deb
 ```
 
