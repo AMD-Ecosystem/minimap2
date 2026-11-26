@@ -464,9 +464,6 @@ watch -n 1 rocm-smi
 `--max-chain-skip` value.
 - **GPU chaining output parity.** A finite `--max-chain-skip` is **bit-exact** with the CPU (byte-identical PAF verified on full map-ont/map-hifi/map-pb). The default `--max-chain-skip=infinity` (push kernel) is bit-exact on the vast majority of reads but **not guaranteed bit-exact**: on a tiny fraction of high-anchor repeat reads (~0.012% on map-ont; none observed on map-hifi/map-pb) it may produce a slightly different chain composition (`cm:i` off by 1–2; same mapping locus, identical `dv:f`) when the `--max-chain-iter` window cap binds and an equal-score predecessor tie is broken differently at the window boundary. This is deterministic and does not affect alignment quality. **Use a finite `--max-chain-skip` when byte-identical output to the CPU is required.**
 - **GPU alignment output parity.** With `--gpu-align`, a small discrepancy (<1%) may be observed in CIGAR strings versus CPU (e.g. on the PacBio dataset), because the tie-breaking logic in the CPU and GPU alignment kernels is not identical. This does not affect mapping correctness — multiple CIGAR strings can validly represent the same alignment.
-- **Limited Testing:** This version has not undergone rigorous validation across diverse datasets and use cases.
-- **Potential Defects:** Users should expect bugs and edge cases that have not been identified or resolved.
-- **Production Use:** Strongly discouraged. This release is for evaluation purposes only and should not be deployed in production environments or used for critical research workflows.
 
 ## <a name="options"></a>Command-Line Options
 
