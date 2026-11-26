@@ -399,9 +399,9 @@ from the cores left over after the `-t` mapping threads (between 1 and 8). Disab
 [GPU Known Limitations](#gpu-limitations).
 
 The offload cutoff is a fixed value, not measured at run time, so which alignments go to the CPU
-(and therefore the output) does not depend on timing. The defaults were tuned on an NVIDIA H100 host with
-many cores for `map-hifi` and `map-pb`; on hosts with few cores or a different GPU, try other values
-for `--gpu-offload-cells` and `--gpu-offload-threads`.
+(and therefore the output) does not depend on timing. The defaults were tuned for `map-hifi` and
+`map-pb` on a single host with many cores; on other hosts, in particular hosts with few cores, try
+other values for `--gpu-offload-cells` and `--gpu-offload-threads`.
 
 ### <a name="gpu-verify"></a>Verifying GPU Accuracy
 
@@ -456,7 +456,6 @@ watch -n 1 rocm-smi
 ### <a name="gpu-limitations"></a>GPU Known Limitations
 
 - GPU acceleration performance is slightly behind CPU-only execution in this release. Optimization efforts are ongoing.
-- Seeding acceleration is pending.
 - RMQ mode in chaining runs on the CPU.
 - Paired-end reads mapped as joint fragments, and any run that sets `--max-frag-len` (every `-x sr` run does), are chained on the CPU even with `--gpu-chain`.
 - Short-read mode (`-x sr`), paired-end (multi-segment) reads, and runs without base-level alignment (neither `-a` nor `-c`) are aligned on the CPU even with `--gpu-align`.
