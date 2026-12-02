@@ -11,17 +11,19 @@
 minimap2 on ROCm documentation
 ******************************
 
-minimap2 2.31.0 on ROCm is a HIP-enabled port of `minimap2 upstream version 2.31.0 <TODO_UPSTREAM_URL>`_. It is compatible with upstream minimap2 without requiring any code changes.
+minimap2 is a widely used pairwise sequence aligner for long reads and assemblies, developed by Heng Li and released under the MIT license. It aligns Oxford Nanopore and PacBio HiFi/CLR reads, spliced cDNA and RNA reads, short reads, and whole genome assemblies against large reference genomes.
 
-minimap2 on ROCm is built on top of `PyTorch for AMD ROCm <https://pytorch.org/blog/pytorch-for-amd-rocm-platform-now-available-as-python-package/>`_, enabling GPU acceleration with AMD Instinct™ GPUs.
+minimap2 on ROCm adds optional GPU acceleration on AMD Instinct™ GPUs through ROCm/HIP. The chaining stage (``--gpu-chain``) and base-level alignment stage (``--gpu-align``) can run on the GPU, while indexing and seeding remain on the CPU. Without these options, the program behaves identically to upstream minimap2 and produces the same output.
 
 The minimap2 on ROCm key features include:
 
-- TODO: feature 1.
+- GPU-accelerated chaining and base-level alignment via HIP.
 
-- TODO: feature 2.
+- Full compatibility with upstream minimap2 input and output formats.
 
-- TODO: feature 3.
+- Docker, Apptainer, Debian, and RPM packaging for AMD ROCm environments.
+
+- Python bindings for programmatic access with ROCm support.
 
 The code is open and hosted at `<https://github.com/AMD-Ecosystem/minimap2>`_.
 
