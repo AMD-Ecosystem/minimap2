@@ -38,7 +38,7 @@ The documentation is structured as follows:
 
   .. grid-item-card:: Reference
 
-    * :doc:`reference/support-limitations`
+    * :doc:`reference/supported-features`
     * `minimap2 upstream documentation <https://TODO-minimap2-upstream-docs>`_
 
   .. grid-item-card:: Related content

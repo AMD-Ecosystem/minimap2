@@ -15,8 +15,9 @@ subtrees:
 
 - caption: Reference
   entries:
-  - file: reference/support-limitations
-  - url: https://TODO-minimap2-upstream-docs
+  - file: reference/supported-features
+    title: Supported features
+  - url: https://github.com/lh3/minimap2/blob/master/README.md
     title: minimap2 upstream documentation
 
 - caption: Related content
