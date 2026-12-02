@@ -30,7 +30,7 @@ Two pipeline stages can run on the GPU and are switched on independently: chaini
    * - ``--gpu-cfg FILE``
      - Optional tuning file for GPU chaining. Without it, batch sizes are derived from the GPU and the host at start-up.
 
-What runs on the GPU, by preset (all other work for that preset stays on the CPU):
+The following table shows what runs on the GPU for each preset; all other work for that preset runs on the CPU.
 
 .. list-table::
    :header-rows: 1
@@ -62,7 +62,7 @@ What runs on the GPU, by preset (all other work for that preset stays on the CPU
    * - ``ava-ont`` / ``ava-pb``
      - Read overlap
      - GPU
-     - GPU when ``-c`` is given (overlap runs do no base-level alignment by default)
+     - GPU when ``-c`` is given (overlap mode skips base-level alignment by default)
    * - ``asm5`` / ``asm10`` / ``asm20`` / ``lr:hqae``
      - Assembly to reference
      - CPU (these presets use RMQ chaining)
@@ -78,7 +78,7 @@ What runs on the GPU, by preset (all other work for that preset stays on the CPU
 
 The tests and the benchmark for this release exercise the GPU options with ``map-ont``, ``map-hifi``, ``map-pb``, ``splice``, ``sr``, and ``asm20``; the other rows follow from the same routing rules in the code.
 
-The GPU kernels behind these options (HIP code, built for gfx942 and gfx950; the chaining kernels derive from mm2-gb):
+The following GPU kernels power these options (HIP code, built for gfx942 and gfx950; the chaining kernels derive from mm2-gb):
 
 .. list-table::
    :header-rows: 1

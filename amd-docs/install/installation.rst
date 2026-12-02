@@ -11,6 +11,8 @@
 Installing minimap2 on ROCm
 *****************************
 
+This page covers system requirements, installation, and verification for minimap2 on ROCm.
+
 System requirements
 ===================
 
@@ -34,7 +36,7 @@ System requirements
      - MI300X / MI325X (gfx942) or MI355X (gfx950). Not needed for CPU-only use.
 
 For GPU acceleration, install the AMD GPU driver (``amdgpu``) on the host and give your user access
-to the GPU  by following the
+to the GPU by following the
 `Install AMD ROCm 10.0.0 <https://rocm.docs.amd.com/en/docs-10.0.0/install/rocm.html>`_ guide:
 
 .. code-block:: bash
@@ -124,7 +126,7 @@ Docker image
 
 The image contains minimap2 and the ROCm runtime; the host needs only Docker and, for GPU runs,
 the AMD GPU driver. The image has no entrypoint, so pass the program explicitly. Output goes to
-stdout — redirect it on the host and do not pass ``-t`` to ``docker run``. ``--group-add=44``
+stdout. Redirect it on the host and do not pass ``-t`` to ``docker run``. ``--group-add=44``
 (video) and ``--group-add=109`` (render) are the usual group IDs on Ubuntu hosts; use the IDs
 for your host (``getent group video render``).
 
@@ -230,7 +232,7 @@ and comparing. ``--gpu-chain-exact`` is the GPU chaining mode whose output is id
    minimap2 -a --gpu-chain-exact --gpu-align ref.fa reads.fq > gpu.sam
    diff <(grep -v '^@PG' cpu.sam) <(grep -v '^@PG' gpu.sam) && echo "GPU output matches CPU"
 
-On large data sets ``--gpu-align`` may report a different but equivalent CIGAR for a small share
+On large data sets ``--gpu-align`` might report a different but equivalent CIGAR for a small share
 of reads (see :doc:`../reference/supported-features`); use a small input such as the
 ``test/MT-human.fa`` and ``test/MT-orang.fa`` pair from the repository for this check.
 
