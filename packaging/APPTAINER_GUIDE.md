@@ -1,17 +1,16 @@
-# Minimap2 Docker Image Tar — Apptainer Guide
+# Minimap2 Docker Image — Apptainer Guide
 
-Guide to running the minimap2 Docker image tar (`minimap2.tar`) with Apptainer on HPC clusters and workstations.
+Guide to running the released minimap2 Docker image (`rocm/minimap2:2.31`) with Apptainer on HPC clusters and workstations.
 
-For minimap2 usage details — presets, command-line options, output formats, GPU flags, CLI tools, and workflows — see the bundled documentation:
+For minimap2 usage details — presets, command-line options, output formats, GPU flags, CLI tools, and workflows — see the bundled documentation (after pulling the image, see [Quick Start](#quick-start)):
 
 ```bash
-apptainer exec docker-archive:minimap2.tar cat /usr/share/doc/minimap2/USAGE.md
+apptainer exec minimap2.sif cat /usr/share/doc/minimap2/USAGE.md
 ```
 
 ## Table of Contents
 
 - [Quick Start](#quick-start)
-- [Converting to SIF (Optional)](#converting-to-sif-optional)
 - [Prerequisites](#prerequisites)
 - [Bind-Mounting Data](#bind-mounting-data)
 - [GPU Mode](#gpu-mode)
@@ -22,34 +21,30 @@ apptainer exec docker-archive:minimap2.tar cat /usr/share/doc/minimap2/USAGE.md
 
 ## Quick Start
 
-Apptainer can run a Docker image tar directly using the `docker-archive:` prefix:
+Pull the released Docker image once; Apptainer converts it to a native SIF file:
+
+```bash
+apptainer pull minimap2.sif docker://rocm/minimap2:2.31
+```
+
+Then run it:
 
 ```bash
 # Verify the container
-apptainer exec docker-archive:minimap2.tar minimap2 --version
+apptainer exec minimap2.sif minimap2 --version
 
 # CPU alignment
-apptainer exec --bind /path/to/data:/data docker-archive:minimap2.tar \
+apptainer exec --bind /path/to/data:/data minimap2.sif \
   minimap2 -ax map-ont /data/ref.fa /data/reads.fq > aln.sam
 
 # GPU-accelerated alignment
-apptainer exec --rocm --bind /path/to/data:/data docker-archive:minimap2.tar \
-  minimap2 -ax map-ont \
-    --gpu-chain --gpu-cfg /usr/share/minimap2/configs/gpu_config.json --gpu-align \
+apptainer exec --rocm --bind /path/to/data:/data minimap2.sif \
+  minimap2 -ax map-ont --gpu-chain --gpu-align \
     /data/ref.fa /data/reads.fq > aln.sam
 ```
 
----
-
-## Converting to SIF (Optional)
-
-For repeated use, convert the Docker image tar to a native SIF file to avoid the per-invocation conversion overhead:
-
-```bash
-apptainer build minimap2.sif docker-archive:minimap2.tar
-```
-
-After conversion, use `minimap2.sif` in place of `docker-archive:minimap2.tar` in all commands below.
+To build the SIF from a locally built image instead, see
+[Apptainer / Singularity](DOCKER_GUIDE.md#apptainer--singularity) in the Docker guide.
 
 ---
 
@@ -75,15 +70,15 @@ Apptainer does **not** automatically mount arbitrary host paths. Use `--bind` to
 
 ```bash
 # Single directory
-apptainer exec --bind /path/to/project:/data docker-archive:minimap2.tar \
+apptainer exec --bind /path/to/project:/data minimap2.sif \
   minimap2 -ax map-ont /data/ref.fa /data/reads.fq > aln.sam
 
 # Multiple directories
-apptainer exec --bind /path/to/ref:/ref,/path/to/reads:/reads docker-archive:minimap2.tar \
+apptainer exec --bind /path/to/ref:/ref,/path/to/reads:/reads minimap2.sif \
   minimap2 -ax map-ont /ref/hg38.fa /reads/sample.fq > aln.sam
 
 # Current working directory
-apptainer exec --bind "$PWD":/work docker-archive:minimap2.tar \
+apptainer exec --bind "$PWD":/work minimap2.sif \
   minimap2 -ax map-ont /work/ref.fa /work/reads.fq > aln.sam
 ```
 
@@ -96,27 +91,30 @@ apptainer exec --bind "$PWD":/work docker-archive:minimap2.tar \
 Add `--rocm` to expose AMD GPU devices inside the container:
 
 ```bash
-apptainer exec --rocm --bind /path/to/data:/data docker-archive:minimap2.tar \
-  minimap2 -ax map-ont \
-    --gpu-chain --gpu-cfg /usr/share/minimap2/configs/gpu_config.json --gpu-align \
+apptainer exec --rocm --bind /path/to/data:/data minimap2.sif \
+  minimap2 -ax map-ont --gpu-chain --gpu-align \
     /data/ref.fa /data/reads.fq > aln.sam
 ```
 
 ### Verify GPU Access
 
 ```bash
-apptainer exec --rocm docker-archive:minimap2.tar /opt/rocm/core-10.0/bin/rocminfo | grep "Name:.*gfx"
+apptainer exec --rocm minimap2.sif /opt/rocm/core-10.0/bin/rocminfo | grep "Name:.*gfx"
 ```
 
 ### Available GPU Configs
 
 ```bash
-apptainer exec docker-archive:minimap2.tar ls /usr/share/minimap2/configs/
+apptainer exec minimap2.sif ls /usr/share/minimap2/configs/
 ```
 
 | Config File | Use Case |
 |-------------|----------|
 | `gpu_config.json` | General-purpose default |
+
+The config file is optional: GPU settings are derived from the hardware at
+startup. To override them, pass a file with `--gpu-cfg`, for example
+`--gpu-cfg /usr/share/minimap2/configs/gpu_config.json`.
 
 For GPU flags, supported features, and limitations, see the GPU Acceleration section in USAGE.md.
 
@@ -133,7 +131,7 @@ For GPU flags, supported features, and limitations, see the GPU Acceleration sec
 Use `--bind` to mount host directories:
 
 ```bash
-apptainer exec --bind /path/to/data:/data docker-archive:minimap2.tar \
+apptainer exec --bind /path/to/data:/data minimap2.sif \
   minimap2 -ax map-ont /data/ref.fa /data/reads.fq
 ```
 
@@ -172,25 +170,35 @@ Non-fatal warning — the container functions correctly without it.
 ### Common Commands
 
 ```bash
+# Pull the released image (once)
+apptainer pull minimap2.sif docker://rocm/minimap2:2.31
+
 # Verify version
-apptainer exec docker-archive:minimap2.tar minimap2 --version
+apptainer exec minimap2.sif minimap2 --version
 
 # View full usage documentation
-apptainer exec docker-archive:minimap2.tar cat /usr/share/doc/minimap2/USAGE.md
+apptainer exec minimap2.sif cat /usr/share/doc/minimap2/USAGE.md
 
 # List GPU configs
-apptainer exec docker-archive:minimap2.tar ls /usr/share/minimap2/configs/
+apptainer exec minimap2.sif ls /usr/share/minimap2/configs/
 
 # CPU alignment
-apptainer exec --bind /data:/data docker-archive:minimap2.tar \
+apptainer exec --bind /data:/data minimap2.sif \
   minimap2 -ax map-ont -t 16 /data/ref.fa /data/reads.fq > aln.sam
 
 # GPU alignment
-apptainer exec --rocm --bind /data:/data docker-archive:minimap2.tar \
-  minimap2 -ax map-ont \
-    --gpu-chain --gpu-cfg /usr/share/minimap2/configs/gpu_config.json --gpu-align \
+apptainer exec --rocm --bind /data:/data minimap2.sif \
+  minimap2 -ax map-ont --gpu-chain --gpu-align \
     /data/ref.fa /data/reads.fq > aln.sam
 
+# Staged CLI tools
+apptainer exec --bind /data:/data minimap2.sif \
+  mm2_seed -x map-ont /data/ref.fa /data/reads.fq -o /data/seeds.json
+apptainer exec --rocm --bind /data:/data minimap2.sif \
+  mm2_chain -x map-ont /data/ref.fa -s /data/seeds.json -o /data/chains.json
+apptainer exec --bind /data:/data minimap2.sif \
+  mm2_align -x map-ont /data/ref.fa /data/reads.fq -c /data/chains.json -o /data/aln.sam
+
 # Interactive shell
-apptainer shell --rocm --bind /data:/data docker-archive:minimap2.tar
+apptainer shell --rocm --bind /data:/data minimap2.sif
 ```

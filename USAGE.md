@@ -455,7 +455,7 @@ watch -n 1 rocm-smi
 
 ### <a name="gpu-limitations"></a>GPU Known Limitations
 
-- GPU acceleration performance is slightly behind CPU-only execution in this release. Optimization efforts are ongoing.
+- GPU acceleration does not speed up every workload. `--gpu-align` gives the largest gain on PacBio CLR reads (`-x map-pb`) and runs close to CPU-only speed for `-x map-ont` and `-x map-hifi`; `--gpu-chain` is currently slower than CPU chaining. Optimization efforts are ongoing.
 - RMQ mode in chaining runs on the CPU.
 - Paired-end reads mapped as joint fragments, and any run that sets `--max-frag-len` (every `-x sr` run does), are chained on the CPU even with `--gpu-chain`.
 - Short-read mode (`-x sr`), paired-end (multi-segment) reads, and runs without base-level alignment (neither `-a` nor `-c`) are aligned on the CPU even with `--gpu-align`.

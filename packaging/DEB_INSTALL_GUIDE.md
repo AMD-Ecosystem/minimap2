@@ -1,16 +1,14 @@
 # Installing minimap2 from a Debian Package
 
-This guide covers installing the minimap2 `.deb` package on Ubuntu, either
-from the AMD apt repository or from a `.deb` file.
+This guide covers installing the minimap2 `.deb` package on Ubuntu from the
+AMD apt repository, and installing a `.deb` built from source.
 
 ## Table of Contents
 
 - [Prerequisites](#prerequisites)
 - [Install from the AMD Repository](#install-from-the-amd-repository)
-- [CPU-only Package](#cpu-only-package)
-- [AMD GPU Package](#amd-gpu-package)
-  - [Option A: ROCm Docker Image (Recommended)](#option-a-rocm-docker-image-recommended)
-  - [Option B: Bare Ubuntu 24.04](#option-b-bare-ubuntu-2404)
+  - [Installing in a Docker Container](#installing-in-a-docker-container)
+- [Install a Package Built from Source](#install-a-package-built-from-source)
 - [Verifying the Installation](#verifying-the-installation)
 - [Uninstalling](#uninstalling)
 - [Next Steps](#next-steps)
@@ -31,126 +29,24 @@ from the AMD apt repository or from a `.deb` file.
 
 Ubuntu 24.04 and 26.04 use the same repository URL and the same package.
 
-### 1. Add the ROCm repository
-
-The package depends on the ROCm runtime. Follow steps 1 and 2 of
-[Option B](#option-b-bare-ubuntu-2404) below; they pick the ROCm repository
-for the running Ubuntu release (24.04 or 26.04).
-
-### 2. Add the AMD repository that serves minimap2
-
-```bash
-wget -qO- "https://repo.radeon.com/rocm/rocm.gpg.key" | \
-    gpg --dearmor | sudo tee /etc/apt/keyrings/amd-repo.gpg > /dev/null
-sudo tee /etc/apt/sources.list.d/amd-repo.sources << EOF
-Types: deb
-URIs: https://repo.radeon.com/minimap2/apt/2.31/
-Suites: stable
-Components: main
-Architectures: amd64
-Signed-By: /etc/apt/keyrings/amd-repo.gpg
-EOF
-```
-
-### 3. Prefer the AMD package over Ubuntu's
-
-Ubuntu has its own `minimap2` package (upstream minimap2 without GPU
-acceleration: 2.26 on 24.04, 2.27 on 26.04). `apt` installs whichever version
-is higher, so pin the AMD repository to always get the AMD package:
-
-```bash
-sudo tee /etc/apt/preferences.d/minimap2 << EOF
-Package: minimap2
-Pin: origin "repo.radeon.com"
-Pin-Priority: 1001
-EOF
-```
-
-### 4. Install minimap2
-
-```bash
-sudo apt update
-apt-cache policy minimap2        # the candidate should come from the AMD repository
-sudo apt install -y minimap2
-```
-
-To upgrade later:
-
-```bash
-sudo apt update && sudo apt install --only-upgrade minimap2
-```
-
-Then see [Verifying the Installation](#verifying-the-installation). To install
-a `.deb` file instead (downloaded, or built from source), use the sections
-below.
-
----
-
-## CPU-only Package
-
-The CPU-only `.deb` has no ROCm dependency:
-
-```bash
-sudo apt install ./minimap2-*-Linux.deb
-```
-
----
-
-## AMD GPU Package
-
-The AMD GPU `.deb` depends on `amdrocm-runtime<major.minor>` (e.g.
-`amdrocm-runtime10.0`) of the ROCm release it was built against, which is
-provided by the ROCm apt repository. Choose the installation path that matches
-your environment.
-
-### Option A: ROCm Docker Image (Recommended)
-
-If you are using a ROCm Docker image (e.g. `rocm/dev-ubuntu-24.04:10.0.0-full`),
-the ROCm packages are already installed. Install the `.deb` directly:
-
-```bash
-docker run -it --rm --entrypoint bash \
-  --device=/dev/kfd --device=/dev/dri \
-  --group-add=44 --group-add=109 \
-  --ipc=host --cap-add=SYS_PTRACE \
-  --security-opt seccomp=unconfined \
-  --shm-size=128G \
-  -v ./:/workspace \
-  rocm/dev-ubuntu-24.04:10.0.0-full
-```
-
-| Flag | Purpose |
-|------|---------|
-| `--device=/dev/kfd` | AMD GPU kernel fusion driver — required for GPU compute access |
-| `--device=/dev/dri` | GPU render nodes — required for GPU device access |
-| `--group-add=44` | Add the `video` group (GID 44) — grants permission to access `/dev/dri` |
-| `--group-add=109` | Add the `render` group (GID 109) — grants permission to access `/dev/kfd` |
-
-Inside the container:
-
-```bash
-apt update
-apt install -y /workspace/minimap2-*-Linux.deb
-```
-
-### Option B: Bare Ubuntu 24.04
-
-On a system without ROCm, you must first add the ROCm apt repository so that
-`amdrocm-runtime<major.minor>` and its dependencies can be resolved. See the
+The package depends on the ROCm runtime (`amdrocm-runtime10.0`), so the ROCm
+apt repository is registered first; `apt` then pulls the ROCm packages in
+automatically. See the
 [ROCm installation guide](https://rocm.docs.amd.com/en/docs-10.0.0/install/rocm.html)
 for driver setup and GPU access permissions.
 
-#### 1. Install prerequisites
+### 1. Install prerequisites
 
 ```bash
 sudo apt update
 sudo apt install -y wget gpg
 ```
 
-#### 2. Add the ROCm repository
+### 2. Add the ROCm repository
 
 Register the ROCm stable repository and its signing key (the distro path,
-e.g. `ubuntu2404`, is derived from `/etc/os-release`):
+e.g. `ubuntu2404`, is derived from `/etc/os-release`, so the same command
+works on 24.04 and 26.04):
 
 ```bash
 . /etc/os-release && \
@@ -165,19 +61,109 @@ Components: main
 Architectures: amd64
 Signed-By: /etc/apt/keyrings/amdrocm.gpg
 EOF
-sudo apt update
 ```
 
-#### 3. Install minimap2
+### 3. Add the AMD repository that serves minimap2
 
 ```bash
+wget -qO- "https://repo.radeon.com/rocm/rocm.gpg.key" | \
+    gpg --dearmor | sudo tee /etc/apt/keyrings/amd-repo.gpg > /dev/null
+sudo tee /etc/apt/sources.list.d/amd-repo.sources << EOF
+Types: deb
+URIs: https://repo.radeon.com/minimap2/apt/2.31/
+Suites: stable
+Components: main
+Architectures: amd64
+Signed-By: /etc/apt/keyrings/amd-repo.gpg
+EOF
+```
+
+### 4. Prefer the AMD package over Ubuntu's
+
+Ubuntu has its own `minimap2` package (upstream minimap2 without GPU
+acceleration: 2.26 on 24.04, 2.27 on 26.04). `apt` installs whichever version
+is higher, so pin the AMD repository to always get the AMD package:
+
+```bash
+sudo tee /etc/apt/preferences.d/minimap2 << EOF
+Package: minimap2
+Pin: origin "repo.radeon.com"
+Pin-Priority: 1001
+EOF
+```
+
+### 5. Install minimap2
+
+```bash
+sudo apt update
+apt-cache policy minimap2        # the candidate should come from the AMD repository
+sudo apt install -y minimap2
+```
+
+`apt` pulls in the required ROCm packages (`amdrocm-runtime10.0`,
+`amdrocm-llvm10.0`, `amdrocm-sysdeps10.0`, etc.). ROCm 10 installs under
+`/opt/rocm/core-<major.minor>/`; the minimap2 binaries carry an RPATH to that
+directory, so no `LD_LIBRARY_PATH` setup is needed.
+
+To upgrade later:
+
+```bash
+sudo apt update && sudo apt install --only-upgrade minimap2
+```
+
+Then see [Verifying the Installation](#verifying-the-installation).
+
+### Installing in a Docker Container
+
+To only run minimap2 in a container, use the released image `rocm/minimap2:2.31`
+(see the [Docker guide](DOCKER_GUIDE.md#released-image)). To install the
+package into a container of your own, start from a ROCm Docker image (e.g.
+`rocm/dev-ubuntu-24.04:10.0.0-full`), where the ROCm packages are already
+installed:
+
+```bash
+docker run -it --rm --entrypoint bash \
+  --device=/dev/kfd --device=/dev/dri \
+  --group-add=44 --group-add=109 \
+  rocm/dev-ubuntu-24.04:10.0.0-full
+```
+
+| Flag | Purpose |
+|------|---------|
+| `--device=/dev/kfd` | AMD GPU kernel fusion driver — required for GPU compute access |
+| `--device=/dev/dri` | GPU render nodes — required for GPU device access |
+| `--group-add=44` | Add the `video` group (GID 44) — grants permission to access `/dev/dri` |
+| `--group-add=109` | Add the `render` group (GID 109) — grants permission to access `/dev/kfd` |
+
+Inside the container, run steps 1, 3, 4 and 5 above without `sudo` (step 2 is
+not needed, because the image already has the ROCm packages).
+
+---
+
+## Install a Package Built from Source
+
+To build the `.deb` yourself, use the `deb-package-amd` preset (or
+`deb-package` for a CPU-only build) described in
+[Building a Debian Package](../BUILD_GUIDE.md#building-a-debian-package-deb),
+or build it in Docker and copy it out (see
+[Extracting Packages from Docker](DOCKER_GUIDE.md#extracting-packages-from-docker)).
+Then install the file with `apt`.
+
+**AMD GPU package.** It depends on `amdrocm-runtime<major.minor>` (e.g.
+`amdrocm-runtime10.0`) of the ROCm release it was built against, so register
+the ROCm repository first (steps 1 and 2 of
+[Install from the AMD Repository](#install-from-the-amd-repository)):
+
+```bash
+sudo apt update
 DEBIAN_FRONTEND=noninteractive sudo apt install -y ./minimap2-*-Linux.deb
 ```
 
-`apt` will automatically pull in the required ROCm packages
-(`amdrocm-runtime10.0`, `amdrocm-llvm10.0`, `amdrocm-sysdeps10.0`, etc.).
-ROCm 10 installs under `/opt/rocm/core-<major.minor>/`; the minimap2 binaries
-carry an RPATH to that directory, so no `LD_LIBRARY_PATH` setup is needed.
+**CPU-only package.** It has no ROCm dependency:
+
+```bash
+sudo apt install ./minimap2-*-Linux.deb
+```
 
 ---
 
@@ -208,10 +194,10 @@ Package: minimap2
 Status: install ok installed
 Priority: optional
 Section: science
-Installed-Size: 4738
+Installed-Size: 4746
 Maintainer: AMD Corporation
 Architecture: amd64
-Version: 2.31.0~alpha1
+Version: 2.31.0
 Depends: zlib1g (>= 1:1.2.11), amdrocm-runtime10.0, amdrocm-runtime10.0 (>= 10.0.0~pre4), libc6 (>= 2.38), libgcc-s1 (>= 3.0), libstdc++6 (>= 12), zlib1g (>= 1:1.1.4)
 Description: A versatile pairwise aligner for genomic and spliced nucleotide sequences
  minimap2 is a fast sequence mapping and alignment program that can find overlaps
@@ -222,7 +208,7 @@ Homepage: https://github.com/AMD-Ecosystem/minimap2
 
 ```
 $ minimap2 --version
-2.31.0-alpha.1
+2.31.0
 ```
 
 ```
@@ -272,7 +258,7 @@ $ dpkg -L minimap2
 > dpkg-divert --quiet --remove --rename /usr/bin/man
 > # Install man-db and reinstall minimap2 so the pages are unpacked
 > apt install -y man-db
-> apt install --reinstall -y ./minimap2-*-Linux.deb
+> apt install --reinstall -y minimap2
 > man minimap2
 > ```
 
@@ -295,6 +281,6 @@ sudo apt autoremove
 
 Once minimap2 is installed, see the following guides:
 
-- [USAGE.md](/usr/share/doc/minimap2/USAGE.md) — Full usage documentation covering presets, GPU acceleration, command-line options, output formats, workflows, and troubleshooting.
+- [USAGE.md](../USAGE.md) (installed as `/usr/share/doc/minimap2/USAGE.md`) — Full usage documentation covering presets, GPU acceleration, command-line options, output formats, workflows, and troubleshooting.
 - `man minimap2` — Man page with a complete option reference.
 - `man mm2_seed`, `man mm2_chain`, `man mm2_align` — Man pages for the CLI pipeline tools.

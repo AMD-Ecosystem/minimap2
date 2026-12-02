@@ -37,7 +37,7 @@ preparing data for the minimap2 aligner.
 | [run_giab_concordance.py](#run_giab_concordancepy) | GIAB HG002 small-variant concordance (`hap.py` + Clair3) across one or more minimap2 builds/modes |
 | [coverage.sh](#coveragesh) | Generate code coverage reports (HTML, XML, JSON, Markdown) |
 | [run_static_analysis.sh](#run_static_analysissh) | Run clang-tidy and/or cppcheck over the compile database, fork-only (upstream excluded) by default |
-| [run_gpu_asan.sh](#run_gpu_asansh) | Run a GPU binary under device AddressSanitizer with the correct env and full, symbolized reports (logs to a file) |
+| [run_gpu_asan.sh](../docs/CODE_ANALYSIS_GUIDE.md) | Run a GPU binary under device AddressSanitizer with the correct env and full, symbolized reports (logs to a file) |
 
 ### Data Utilities
 

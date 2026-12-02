@@ -1,8 +1,8 @@
 # Installing minimap2 from an RPM Package
 
 This guide covers installing the minimap2 `.rpm` package on RPM-based Linux
-distributions (RHEL, Rocky Linux, CentOS, Fedora, SLES 15), either from the AMD
-repository or from an `.rpm` file.
+distributions (RHEL, Rocky Linux, Fedora, SLES 15) from the AMD
+repository, and installing an `.rpm` built from source.
 
 ## Table of Contents
 
@@ -10,23 +10,19 @@ repository or from an `.rpm` file.
 - [Install from the AMD Repository](#install-from-the-amd-repository)
   - [RHEL / Rocky 9](#rhel--rocky-9)
   - [SLES 15](#sles-15)
-- [Standard RPM (RHEL / Rocky / Fedora)](#standard-rpm-rhel--rocky--fedora)
-  - [AMD GPU Package](#amd-gpu-package)
-    - [Option A: ROCm Docker Image (Recommended)](#option-a-rocm-docker-image-recommended)
-    - [Option B: Bare RHEL / Rocky 9](#option-b-bare-rhel--rocky-9)
-- [SLES 15 RPM](#sles-15-rpm)
-  - [AMD GPU Package (SLES 15)](#amd-gpu-package-sles-15)
+  - [Installing in a Docker Container](#installing-in-a-docker-container)
+- [Install a Package Built from Source](#install-a-package-built-from-source)
 - [Verifying the Installation](#verifying-the-installation)
 - [Uninstalling](#uninstalling)
 - [Next Steps](#next-steps)
 
 ## Prerequisites
 
-- **Standard RPM:** RHEL 9, Rocky Linux 9, or Fedora 38+ (x86_64). The
+- **RHEL-family package:** RHEL 9, Rocky Linux 9, or Fedora 38+ (x86_64). The
   released package is built on RHEL 9 (UBI 9) and needs glibc 2.34 or newer,
   so it does not install on RHEL 8. For RHEL 8, build the package on RHEL 8
   (see the [Docker guide](DOCKER_GUIDE.md#building-the-rpm-image-rhelubi)).
-- **SLES RPM:** SLES 15 (x86_64). The released package is built on SLES 15 SP7
+- **SLES package:** SLES 15 (x86_64). The released package is built on SLES 15 SP7
   and needs glibc 2.38 or newer.
 - For the **AMD GPU** build:
   - ROCm 10.0 repository configured
@@ -37,12 +33,22 @@ repository or from an `.rpm` file.
 ## Install from the AMD Repository
 
 The package depends on the ROCm runtime, so the ROCm repository is registered
-first. The package manager then pulls the ROCm packages in automatically.
+first. The package manager then pulls the ROCm packages in automatically. See
+the [ROCm installation guide](https://rocm.docs.amd.com/en/docs-10.0.0/install/rocm.html)
+for driver setup, EPEL/CRB prerequisites, and GPU access permissions.
 
 ### RHEL / Rocky 9
 
 ```bash
-# 1. ROCm repository: step 1 of "Option B: Bare RHEL / Rocky 9" below
+# 1. ROCm repository
+sudo tee /etc/yum.repos.d/amdrocm-stable.repo << EOF
+[amdrocm-stable]
+name=ROCm
+baseurl=https://stable.repo.amd.com/rocm/core/packages/rhel9/x86_64
+enabled=1
+gpgcheck=1
+gpgkey=https://stable.repo.amd.com/rocm/gpg/packages.gpg
+EOF
 
 # 2. AMD repository that serves minimap2
 sudo tee /etc/yum.repos.d/amd-repo.repo << EOF
@@ -55,6 +61,7 @@ gpgkey=https://repo.radeon.com/rocm/rocm.gpg.key
 EOF
 
 # 3. Install
+sudo dnf clean all
 sudo dnf install -y minimap2
 ```
 
@@ -62,8 +69,16 @@ To upgrade later: `sudo dnf upgrade minimap2`.
 
 ### SLES 15
 
+SLES 15 uses `zypper` as its package manager and has different package
+naming conventions (e.g. `libz1` instead of `zlib`), so it has its own package
+and repository.
+
 ```bash
-# 1. ROCm repository: step 1 of "AMD GPU Package (SLES 15)" below
+# 1. ROCm repository
+sudo rpm --import https://stable.repo.amd.com/rocm/gpg/packages.gpg
+sudo zypper addrepo --refresh \
+  "https://stable.repo.amd.com/rocm/core/packages/sles15/x86_64" \
+  amdrocm-stable
 
 # 2. AMD repository that serves minimap2
 sudo rpm --import "https://repo.radeon.com/rocm/rocm.gpg.key"
@@ -76,33 +91,19 @@ sudo zypper install minimap2
 
 To upgrade later: `sudo zypper update minimap2`.
 
-Then see [Verifying the Installation](#verifying-the-installation). To install
-an `.rpm` file instead (downloaded, or built from source), use the sections
-below.
+Then see [Verifying the Installation](#verifying-the-installation).
 
----
+### Installing in a Docker Container
 
-## Standard RPM (RHEL / Rocky / Fedora)
-
-### AMD GPU Package
-
-The AMD GPU `.rpm` depends on `amdrocm-runtime<major.minor>` (e.g.
-`amdrocm-runtime10.0`) of the ROCm release it was built against, which is
-provided by the ROCm repository.
-
-#### Option A: ROCm Docker Image (Recommended)
-
-AMD does not publish a RHEL-family ROCm 10 dev image, so start from a UBI
-image and add the ROCm repository as in Option B:
+To only run minimap2 in a container, use the released image `rocm/minimap2:2.31`
+(see the [Docker guide](DOCKER_GUIDE.md#released-image)). To install the
+package into a container of your own: AMD does not publish a RHEL-family
+ROCm 10 dev image, so start from a UBI image:
 
 ```bash
 docker run -it --rm --entrypoint bash \
   --device=/dev/kfd --device=/dev/dri \
   --group-add=44 --group-add=109 \
-  --ipc=host --cap-add=SYS_PTRACE \
-  --security-opt seccomp=unconfined \
-  --shm-size=128G \
-  -v ./:/workspace \
   registry.access.redhat.com/ubi9/ubi
 ```
 
@@ -113,67 +114,33 @@ docker run -it --rm --entrypoint bash \
 | `--group-add=44` | Add the `video` group (GID 44) — grants permission to access `/dev/dri` |
 | `--group-add=109` | Add the `render` group (GID 109) — grants permission to access `/dev/kfd` |
 
-Inside the container, add the ROCm repository (Option B, step 1), then:
-
-```bash
-dnf install -y /workspace/minimap2-*.rpm
-```
-
-#### Option B: Bare RHEL / Rocky 9
-
-On a system without ROCm, add the ROCm repository first. See the
-[ROCm installation guide](https://rocm.docs.amd.com/en/docs-10.0.0/install/rocm.html)
-for driver setup, EPEL/CRB prerequisites, and GPU access permissions.
-
-##### 1. Add the ROCm repository
-
-```bash
-sudo tee /etc/yum.repos.d/amdrocm-stable.repo << EOF
-[amdrocm-stable]
-name=ROCm
-baseurl=https://stable.repo.amd.com/rocm/core/packages/rhel9/x86_64
-enabled=1
-gpgcheck=1
-gpgkey=https://stable.repo.amd.com/rocm/gpg/packages.gpg
-EOF
-
-sudo dnf clean all
-```
-
-##### 2. Install minimap2
-
-```bash
-sudo dnf install -y ./minimap2-*.rpm
-```
-
-`dnf` will automatically pull in the required ROCm packages.
+Inside the container, run the [RHEL / Rocky 9](#rhel--rocky-9) steps above
+without `sudo`.
 
 ---
 
-## SLES 15 RPM
+## Install a Package Built from Source
 
-SLES 15 uses `zypper` as its package manager and has different package
-naming conventions (e.g. `libz1` instead of `zlib`).
+To build the `.rpm` yourself, use the `rpm-package-amd` preset
+([RHEL / Rocky / Fedora](../BUILD_GUIDE.md#building-an-rpm-package-rpm)) or the
+`sles-rpm-package-amd` preset
+([SLES 15](../BUILD_GUIDE.md#building-a-sles-15-rpm-package-rpm)), or build it
+in Docker and copy it out (see
+[Extracting Packages from Docker](DOCKER_GUIDE.md#extracting-packages-from-docker)).
 
-### AMD GPU Package (SLES 15)
-
-#### 1. Add the ROCm repository
-
-```bash
-sudo rpm --import https://stable.repo.amd.com/rocm/gpg/packages.gpg
-
-sudo zypper addrepo --refresh \
-  "https://stable.repo.amd.com/rocm/core/packages/sles15/x86_64" \
-  amdrocm-stable
-
-sudo zypper --gpg-auto-import-keys refresh
-```
-
-#### 2. Install minimap2
+The AMD GPU `.rpm` depends on `amdrocm-runtime<major.minor>` (e.g.
+`amdrocm-runtime10.0`) of the ROCm release it was built against, so register
+the ROCm repository first (step 1 for your distribution in
+[Install from the AMD Repository](#install-from-the-amd-repository)). Then
+install the file; the package manager pulls in the required ROCm packages:
 
 ```bash
-sudo zypper install ./minimap2-*.rpm
+sudo dnf install -y ./minimap2-*.rpm      # RHEL / Rocky / Fedora
+sudo zypper install ./minimap2-*.rpm      # SLES 15
 ```
+
+A CPU-only package (`rpm-package` or `sles-rpm-package` preset) has no ROCm
+dependency and installs the same way without the ROCm repository.
 
 ---
 
@@ -202,7 +169,7 @@ man mm2_align
 $ rpm -qi minimap2
 Name        : minimap2
 Version     : 2.31.0
-Release     : 0.1.alpha1
+Release     : 1
 Architecture: x86_64
 License     : MIT
 Group       : Applications/Engineering
@@ -216,8 +183,10 @@ to a reference genome optionally with GPU acceleration.
 
 ```
 $ minimap2 --version
-2.31.0-alpha.1
+2.31.0+g39c306a
 ```
+
+The part after `+` is the source commit of the build and can differ.
 
 ```
 $ rpm -ql minimap2
@@ -269,5 +238,5 @@ sudo rpm -e minimap2
 
 Once minimap2 is installed, see the following guides:
 
-- [USAGE.md](/usr/share/doc/minimap2/USAGE.md) — Full usage documentation covering presets, GPU acceleration, command-line options, output formats, workflows, and troubleshooting.
+- [USAGE.md](../USAGE.md) (installed as `/usr/share/doc/minimap2/USAGE.md`) — Full usage documentation covering presets, GPU acceleration, command-line options, output formats, workflows, and troubleshooting.
 - `man minimap2` — Man page with a complete option reference.

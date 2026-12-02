@@ -99,9 +99,10 @@ options, output formats, GPU configuration, troubleshooting, and more.
 
 | Document | Description |
 |----------|-------------|
-| [packaging/DOCKER_GUIDE.md](packaging/DOCKER_GUIDE.md) | Using the released Docker image; building images locally |
-| [packaging/DEB_INSTALL_GUIDE.md](packaging/DEB_INSTALL_GUIDE.md) | Installing on Ubuntu from the AMD repository or a `.deb` file |
-| [packaging/RPM_INSTALL_GUIDE.md](packaging/RPM_INSTALL_GUIDE.md) | Installing on RHEL and SLES from the AMD repository or an `.rpm` file |
+| [packaging/DOCKER_GUIDE.md](packaging/DOCKER_GUIDE.md) | Using the released Docker image; building images from source |
+| [packaging/APPTAINER_GUIDE.md](packaging/APPTAINER_GUIDE.md) | Running the released Docker image with Apptainer |
+| [packaging/DEB_INSTALL_GUIDE.md](packaging/DEB_INSTALL_GUIDE.md) | Installing on Ubuntu from the AMD repository, or a `.deb` built from source |
+| [packaging/RPM_INSTALL_GUIDE.md](packaging/RPM_INSTALL_GUIDE.md) | Installing on RHEL and SLES from the AMD repository, or an `.rpm` built from source |
 | [BUILD_GUIDE.md](BUILD_GUIDE.md) | Building minimap2 from source (CPU, AMD GPU), packaging, installing |
 
 ### Developer Guides

@@ -555,5 +555,5 @@ if (!ctx.init(ref_path, query_path, k, w)) return 1;
 
 ## Related Documentation
 
-- [minimap2 man page](../minimap2.1)
+- [minimap2 man page](../man/minimap2.1)
 - [Algorithm overview](../docs/ARCHITECTURE_GUIDE.md)
