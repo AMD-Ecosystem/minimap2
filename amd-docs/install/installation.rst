@@ -22,22 +22,17 @@ System requirements
    * - ROCm version
      - OS
      - AMD Instinct™ GPU
-   * - 10.0
+   * - 10.0.0
      - Docker image: any Linux host with Docker.
 
-       Native packages (x86_64): Ubuntu 24.04 and 26.04
-       (one ``.deb``), RHEL 9 (``.rpm``), SLES 15 SP7 (``.rpm``).
-
-       .. note::
-
-          The ``.deb`` and the SLES ``.rpm`` require glibc 2.38 or newer,
-          so the ``.deb`` does not install on Ubuntu 22.04.
-
-     - MI300X / MI325X (gfx942) or MI355X (gfx950). Not needed for CPU-only use.
+       Native packages: Ubuntu 24.04 or 26.04
+       (same ``.deb`` package), RHEL 9 (``.rpm``), SLES 15 SP7 (``.rpm``).
+       
+     - MI300X, MI325X, or MI355X. A GPU is not needed for CPU-only use.
 
 For GPU acceleration, install the AMD GPU driver (``amdgpu``) on the host and give your user access
-to the GPU by following the
-`Install AMD ROCm 10.0.0 <https://rocm.docs.amd.com/en/docs-10.0.0/install/rocm.html>`_ guide:
+to the GPU by following 
+`Install AMD ROCm 10.0.0 <https://rocm.docs.amd.com/en/docs-10.0.0/install/rocm.html>`_:
 
 .. code-block:: bash
 
