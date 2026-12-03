@@ -26,12 +26,12 @@ System requirements
      - Docker image: any Linux host with Docker.
 
        Native packages: Ubuntu 24.04 or 26.04
-       (same ``.deb`` package), RHEL 9 (``.rpm``), SLES 15 SP7 (``.rpm``).
+       (same ``.deb`` package), RHEL 9 (``.rpm``), or SLES 15 SP7 (``.rpm``).
        
      - MI300X, MI325X, or MI355X. A GPU is not needed for CPU-only use.
 
 For GPU acceleration, install the AMD GPU driver (``amdgpu``) on the host and give your user access
-to the GPU by following 
+to the GPU by following the instructions on  
 `Install AMD ROCm 10.0.0 <https://rocm.docs.amd.com/en/docs-10.0.0/install/rocm.html>`_:
 
 .. code-block:: bash
