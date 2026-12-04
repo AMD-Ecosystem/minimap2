@@ -122,7 +122,7 @@ for your host (``getent group video render``).
    docker run --rm -v "$PWD":/data "$IMAGE" \
      minimap2 -ax map-ont /data/ref.fa /data/reads.fq > aln.sam
 
-Native packages
+Installing using native packages
 ---------------
 
 Register the ROCm repository (previous section) and the AMD repository that serves minimap2,
