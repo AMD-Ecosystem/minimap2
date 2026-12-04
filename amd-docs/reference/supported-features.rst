@@ -128,5 +128,5 @@ Memory requirements
 
 The GPU options use host memory as well as GPU memory.
 
-- **Host memory.** GPU chaining needs considerably more host memory than a CPU-only run; the amount grows with the installed RAM and the thread count. For ``map-ont`` with ``--gpu-chain`` and ``--gpu-align`` together, use a host with 128 GB RAM or more, or enable only one of the two options.
+- **Host memory:** GPU chaining needs considerably more host memory than a CPU-only run; the amount grows with the installed RAM and the thread count. For ``map-ont`` with ``--gpu-chain`` and ``--gpu-align`` together, use a host with 128 GB RAM or more, or enable only one of the two options.
 - **GPU memory.** ``--gpu-align`` budgets up to 4 GB per thread and at most half of the free GPU memory; the budget can be lowered with ``--gpu-batch-max-mem``.
