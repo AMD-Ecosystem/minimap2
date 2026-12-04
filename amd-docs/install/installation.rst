@@ -182,8 +182,7 @@ To confirm ROCm sees your AMD Instinct GPU and that minimap2 is installed, run t
    minimap2 --version                                             # 2.31.x
    man minimap2                                                   # option reference (also mm2_seed, mm2_chain, mm2_align)
 
-Then confirm that the GPU path produces correct results by mapping the same reads on CPU and GPU
-and comparing. ``--gpu-chain-exact`` is the GPU chaining mode whose output is identical to the CPU:
+To confirm that the GPU path produces correct results, map the same reads on CPU and GPU and compare the output. ``--gpu-chain-exact`` is the GPU chaining mode whose output is identical to the CPU:
 
 .. code-block:: bash
 
