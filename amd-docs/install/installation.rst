@@ -171,7 +171,7 @@ SLES 15:
 A downloaded package file installs the same way once the ROCm repository is registered:
 ``sudo apt install ./minimap2-*.deb`` or ``sudo zypper install ./minimap2-*.rpm``.
 
-Verify
+Verify installation
 ======
 
 Confirm that ROCm sees your AMD Instinct GPU and that minimap2 is installed. When using the
