@@ -97,7 +97,7 @@ called ``minimap2``; the packages also install the staged tools ``mm2_seed``, ``
      - SLES 15
      - ``https://repo.radeon.com/minimap2/zyp/2.31/main/``
 
-Docker image
+Installing using Docker image
 ------------
 
 The image contains minimap2 and the ROCm runtime; the host needs only Docker and, for GPU runs,
