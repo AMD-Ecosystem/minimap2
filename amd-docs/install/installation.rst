@@ -174,8 +174,7 @@ A downloaded package file installs the same way once the ROCm repository is regi
 Verify installation
 ======
 
-Confirm that ROCm sees your AMD Instinct GPU and that minimap2 is installed. When using the
-Docker image, run these commands through ``docker run`` with the GPU flags shown above.
+To confirm ROCm sees your AMD Instinct GPU and that minimap2 is installed, run the following. When using the Docker image, run these commands through ``docker run`` with the GPU flags shown in the Docker image section.
 
 .. code-block:: bash
 
