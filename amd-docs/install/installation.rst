@@ -26,7 +26,7 @@ System requirements
      - Docker image: any Linux host with Docker.
 
        Native packages: Ubuntu 24.04 or 26.04
-       (same ``.deb`` package), RHEL 9 (``.rpm``), or SLES 15 SP7 (``.rpm``).
+       (same ``.deb`` package), or SLES 15 SP7 (``.rpm``).
        
      - MI300X, MI325X, or MI355X. A GPU is not needed for CPU-only use.
 
@@ -66,20 +66,6 @@ Ubuntu 24.04 / 26.04:
    EOF
    sudo apt update
 
-RHEL 9:
-
-.. code-block:: bash
-
-   sudo tee /etc/yum.repos.d/amdrocm-stable.repo << EOF
-   [amdrocm-stable]
-   name=ROCm
-   baseurl=https://stable.repo.amd.com/rocm/core/packages/rhel9/x86_64
-   enabled=1
-   gpgcheck=1
-   gpgkey=https://stable.repo.amd.com/rocm/gpg/packages.gpg
-   EOF
-   sudo dnf clean all
-
 SLES 15:
 
 .. code-block:: bash
@@ -109,9 +95,6 @@ called ``minimap2``; the packages also install the staged tools ``mm2_seed``, ``
    * - ``.deb``
      - Ubuntu 24.04 and 26.04
      - ``https://repo.radeon.com/minimap2/apt/2.31/``
-   * - ``.rpm``
-     - RHEL 9
-     - ``https://repo.radeon.com/minimap2/el9/2.31/main/``
    * - ``.rpm``
      - SLES 15
      - ``https://repo.radeon.com/minimap2/zyp/2.31/main/``
@@ -177,21 +160,6 @@ Ubuntu 24.04 / 26.04:
    apt-cache policy minimap2        # the candidate should come from the AMD repository
    sudo apt install -y minimap2
 
-RHEL 9:
-
-.. code-block:: bash
-
-   # AMD repository that serves minimap2
-   sudo tee /etc/yum.repos.d/amd-repo.repo << EOF
-   [amd-repo]
-   name=AMD repository
-   baseurl=https://repo.radeon.com/minimap2/el9/2.31/main/
-   enabled=1
-   gpgcheck=1
-   gpgkey=https://repo.radeon.com/rocm/rocm.gpg.key
-   EOF
-   sudo dnf install -y minimap2
-
 SLES 15:
 
 .. code-block:: bash
@@ -203,8 +171,7 @@ SLES 15:
    sudo zypper install minimap2
 
 A downloaded package file installs the same way once the ROCm repository is registered:
-``sudo apt install ./minimap2-*.deb``, ``sudo dnf install ./minimap2-*.rpm``, or
-``sudo zypper install ./minimap2-*.rpm``.
+``sudo apt install ./minimap2-*.deb`` or ``sudo zypper install ./minimap2-*.rpm``.
 
 Verify
 ======
@@ -236,7 +203,7 @@ Build from source
 
 Building requires CMake 3.18 or newer, a C/C++ compiler, and, for the GPU build, the ROCm 10.0
 development package (``amdrocm-runtime-dev10.0`` on Ubuntu, ``amdrocm-runtime-devel10.0`` on
-RHEL and SLES), which provides ``hipcc``. The build is driven by CMake presets; ``BUILD_GUIDE.md``
+SLES), which provides ``hipcc``. The build is driven by CMake presets; ``BUILD_GUIDE.md``
 in the repository lists all presets (CPU-only, gfx942, packaging, and others).
 
 .. code-block:: bash
