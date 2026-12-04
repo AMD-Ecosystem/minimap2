@@ -121,7 +121,7 @@ Known differences between GPU and CPU output
 Representative performance
 ==========================
 
-Measured on MI355X at 16 threads, relative to upstream minimap2 2.31 on the same host: ``--gpu-align`` is 2.34× faster on ``map-pb``, 1.08× faster on ``map-ont``, and roughly even (0.99×) on ``map-hifi``. ``--gpu-chain`` does not yet outperform CPU chaining in this release.
+Measured on MI355X at 16 threads, relative to upstream minimap2 2.31 on the same host: ``--gpu-align`` is 2.34× faster on ``map-pb``, 1.08× faster on ``map-ont``, and roughly even (0.99×) on ``map-hifi``. ``--gpu-chain`` does not currenlty outperform CPU chaining.
 
 Memory requirements
 ===================
