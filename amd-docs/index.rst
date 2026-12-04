@@ -39,7 +39,7 @@ The documentation is structured as follows:
   .. grid-item-card:: Reference
 
     * :doc:`reference/supported-features`
-    * `minimap2 upstream documentation <https://TODO-minimap2-upstream-docs>`_
+    * `minimap2 upstream documentation <https://github.com/lh3/minimap2/blob/master/README.md>`_
 
   .. grid-item-card:: Related content
 
