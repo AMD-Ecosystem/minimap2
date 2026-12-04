@@ -14,7 +14,7 @@ Supported features
 GPU-accelerated operations
 ==========================
 
-minimap2's mapping pipeline has three stages: seeding, chaining, and alignment. Two of these can run on the GPU and are switched on independently: chaining with ``--gpu-chain`` (or ``--gpu-chain-exact``) and base-level alignment with ``--gpu-align``. Without these options, minimap2 runs entirely on the CPU and its output is byte-identical to upstream minimap2 2.31.
+minimap2's mapping pipeline has three stages: seeding, chaining, and alignment. Two of these can run on the GPU and are switched on independently: chaining with ``--gpu-chain`` (or ``--gpu-chain-exact``) and base-level alignment with ``--gpu-align``. Without these options, minimap2 runs entirely on the CPU and its output is byte-identical to upstream minimap2 2.31. Indexing and seeding always run on the CPU.
 
 .. list-table::
    :header-rows: 1
