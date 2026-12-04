@@ -8,10 +8,10 @@ developed by Heng Li. The package uses the MIT License.
 ```{include} ../LICENSE.txt
 ```
 
-## Third-party dependencies
+## Third-party components
 
-| Package | License | Use |
-| --- | --- | --- |
-| zlib | zlib | Compressed FASTQ and BAM input |
-| HIP runtime | MIT | GPU kernel dispatch on AMD Instinct GPUs |
-| mm2-gb | MIT | GPU chaining kernels (basis for `--gpu-chain`) |
+GPU chaining is derived from mm2-gb (Dong et al., 2024). The source tree includes simde (MIT),
+cJSON (MIT) and spdlog (MIT), and, for tests and profiling builds only, googletest (BSD-3-Clause)
+and ittapi (BSD-3-Clause / GPL-2.0). FlatBuffers (Apache-2.0) is linked statically into
+`libminimap2.so`. The packages depend on the ROCm runtime, which is installed separately under
+its own licenses.
