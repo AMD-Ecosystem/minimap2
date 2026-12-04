@@ -130,7 +130,7 @@ then install with the system package manager. The ROCm runtime is pulled in as a
 On Ubuntu, the distribution ships its own ``minimap2`` package (upstream minimap2 without GPU
 acceleration: 2.26 on 24.04, 2.27 on 26.04), so the AMD repository is pinned to ensure
 ``apt`` always selects the AMD package.
-
+Pick the commands for your distribution:
 Ubuntu 24.04 / 26.04:
 
 .. code-block:: bash
