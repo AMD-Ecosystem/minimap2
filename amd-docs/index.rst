@@ -21,9 +21,9 @@ The minimap2 on ROCm key features include:
 
 - Full compatibility with upstream minimap2 input and output formats.
 
-- Docker, Apptainer, Debian, and RPM packaging for AMD ROCm environments.
+- Docker image and native Debian (``.deb``) and RPM packages for AMD ROCm environments.
 
-- Python bindings for programmatic access with ROCm support.
+- Python bindings (``mappy``) with the GPU options when built from source.
 
 The code is open and hosted at `<https://github.com/AMD-Ecosystem/minimap2>`_.
 
