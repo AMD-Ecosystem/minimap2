@@ -30,9 +30,7 @@ System requirements
        
      - MI300X, MI325X, or MI355X. A GPU is not needed for CPU-only use.
 
-For GPU acceleration, install the AMD GPU driver (``amdgpu``) on the host and give your user access
-to the GPU by following the instructions on  
-`Install AMD ROCm 10.0.0 <https://rocm.docs.amd.com/en/docs-10.0.0/install/rocm.html>`_:
+For GPU acceleration, install the AMD GPU driver (amdgpu) on the host by following the `Install AMD ROCm 10.0.0 <https://rocm.docs.amd.com/en/docs-10.0.0/install/rocm.html>`_ guide, then add your user to the render and video groups so it can access the GPU device nodes:
 
 .. code-block:: bash
 
