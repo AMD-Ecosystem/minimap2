@@ -106,7 +106,7 @@ The following operations run on the CPU even when the GPU options are given. The
 
 - **Indexing and seeding.** Minimizer sketching, index construction, and seed lookup run on the CPU.
 - **RMQ chaining** (``--rmq``, used by the ``asm5`` / ``asm10`` / ``asm20`` and ``lr:hqae`` presets) runs on the CPU.
-- **Fragment chaining.** Paired-end reads mapped as joint fragments, and every run that sets ``--max-frag-len`` (all ``-x sr`` runs), are chained on the CPU.
+- **Fragment chaining.** Paired-end reads mapped as joint fragments, and every run that sets a maximum fragment length (``-F``; all ``-x sr`` runs do), are chained on the CPU.
 - **Short-read, multi-segment, and no-CIGAR alignment.** With ``--gpu-align``, reads in short-read mode (``-x sr``), multi-segment (paired) reads, and runs without base-level alignment (no ``-a`` / ``-c``) are aligned on the CPU.
 - **Very large single alignments.** Alignment tasks above a fixed size cutoff are aligned on CPU threads while the GPU processes the rest of the batch (``--gpu-offload-cells``, ``--gpu-offload-threads``).
 
