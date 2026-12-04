@@ -118,7 +118,7 @@ Known differences between GPU and CPU output
 - **By default**, ``--gpu-chain`` **is not guaranteed bit-exact:** It evaluates every predecessor (``--max-chain-skip`` infinity). On a very small share of repeat-rich reads (about 0.012% of a full ``map-ont`` dataset; none seen on ``map-hifi`` / ``map-pb``) the chain differs slightly from the CPU (same locus, ``cm:i`` off by 1–2). The result is deterministic. Use ``--gpu-chain-exact`` when output identical to the CPU is required; it is slower.
 - **--gpu-align CIGAR ties.** On large datasets, a small share of reads (below 1%) can get a different CIGAR that represents an equally good alignment, because ties are broken differently from the CPU kernel.
 
-Representative performance
+GPU performance relative to upstream minimap2
 ==========================
 
 Measured on MI355X at 16 threads, relative to upstream minimap2 2.31 on the same host: ``--gpu-align`` is 2.34× faster on ``map-pb``, 1.08× faster on ``map-ont``, and roughly even (0.99×) on ``map-hifi``. ``--gpu-chain`` does not currenlty outperform CPU chaining.
