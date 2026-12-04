@@ -20,11 +20,6 @@ subtrees:
   - url: https://github.com/lh3/minimap2/blob/master/README.md
     title: minimap2 upstream documentation
 
-- caption: Related content
-  entries:
-  - url: https://TODO-minimap2-blog
-    title: minimap2 on ROCm blog
-
 - caption: About
   entries:
   - file: license

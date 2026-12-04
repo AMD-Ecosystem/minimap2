@@ -41,10 +41,3 @@ The documentation is structured as follows:
     * :doc:`reference/supported-features`
     * `minimap2 upstream documentation <https://github.com/lh3/minimap2/blob/master/README.md>`_
 
-  .. grid-item-card:: Related content
-
-    * `minimap2 on ROCm blog <https://TODO-minimap2-blog>`_
-
-  .. grid-item-card:: About
-
-    * :doc:`license`
