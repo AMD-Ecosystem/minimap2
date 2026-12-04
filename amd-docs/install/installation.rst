@@ -197,10 +197,7 @@ of reads (see :doc:`../reference/supported-features`); use a small input such as
 Build from source
 =================
 
-Building requires CMake 3.18 or newer, a C/C++ compiler, and, for the GPU build, the ROCm 10.0
-development package (``amdrocm-runtime-dev10.0`` on Ubuntu, ``amdrocm-runtime-devel10.0`` on
-SLES), which provides ``hipcc``. The build is driven by CMake presets; ``BUILD_GUIDE.md``
-in the repository lists all presets (CPU-only, gfx942, packaging, and others).
+To build from source, you need CMake 3.18 or newer and a C/C++ compiler. The GPU build also needs the ROCm 10.0 development package, which provides ``hipcc``: ``amdrocm-runtime-dev10.0`` on Ubuntu or ``amdrocm-runtime-devel10.0`` on SLES. The build is driven by CMake presets; ``BUILD_GUIDE.md``
 
 .. code-block:: bash
 
