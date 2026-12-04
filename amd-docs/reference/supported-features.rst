@@ -10,7 +10,7 @@
 *******************************
 Supported features
 *******************************
-
+This page describes which minimap2 operations are GPU-accelerated on ROCm, where GPU and CPU output can differ, and the performance and memory characteristics of the GPU options.
 GPU-accelerated operations
 ==========================
 
