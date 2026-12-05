@@ -30,51 +30,15 @@ System requirements
        
      - MI300X, MI325X, or MI355X. A GPU is not needed for CPU-only use.
 
-For GPU acceleration, install the AMD GPU driver (amdgpu) on the host by following the `Install AMD ROCm 10.0.0 <https://rocm.docs.amd.com/en/docs-10.0.0/install/rocm.html>`_ guide, then add your user to the render and video groups so it can access the GPU device nodes:
+For GPU acceleration, install the AMD GPU driver (``amdgpu``) on the host by following the `Install AMD ROCm 10.0.0 <https://rocm.docs.amd.com/en/docs-10.0.0/install/rocm.html>`_ guide, then add your user to the render and video groups so it can access the GPU device nodes:
 
 .. code-block:: bash
 
    # GPU access for the current user (log out/in or reboot to apply)
    sudo usermod -a -G render,video $LOGNAME
 
-Install ROCm 10.0
-=================
-
-The native minimap2 packages depend on the ROCm runtime package ``amdrocm-runtime10.0``. Register
-the public ROCm repository once; the package manager then installs the ROCm runtime together with
-minimap2. Skip this section when using the Docker image, which already contains the ROCm runtime.
-One package serves both GPU families (gfx942 and gfx950).
-
-Ubuntu 24.04 / 26.04:
-
-.. code-block:: bash
-
-   sudo apt update && sudo apt install -y wget gpg
-   . /etc/os-release && \
-       sudo mkdir -p --mode=0755 /etc/apt/keyrings && \
-       wget -qO- https://stable.repo.amd.com/rocm/gpg/packages.gpg | \
-           gpg --dearmor | sudo tee /etc/apt/keyrings/amdrocm.gpg > /dev/null && \
-       sudo tee /etc/apt/sources.list.d/amdrocm-stable.sources << EOF
-   Types: deb
-   URIs: https://stable.repo.amd.com/rocm/core/packages/${ID}${VERSION_ID//./}/
-   Suites: stable
-   Components: main
-   Architectures: amd64
-   Signed-By: /etc/apt/keyrings/amdrocm.gpg
-   EOF
-   sudo apt update
-
-SLES 15:
-
-.. code-block:: bash
-
-   sudo rpm --import https://stable.repo.amd.com/rocm/gpg/packages.gpg
-   sudo zypper addrepo --refresh \
-     "https://stable.repo.amd.com/rocm/core/packages/sles15/x86_64" amdrocm-stable
-   sudo zypper --gpg-auto-import-keys refresh
-
-Install minimap2
-================
+Locations for the Docker image and native packages
+==================================================
 
 minimap2 is released as a Docker image and as native packages. The package and program are both
 called ``minimap2``; the packages also install the staged tools ``mm2_seed``, ``mm2_chain``, and
@@ -98,7 +62,7 @@ called ``minimap2``; the packages also install the staged tools ``mm2_seed``, ``
      - ``https://repo.radeon.com/minimap2/zyp/2.31/main/``
 
 Installing using Docker image
-------------
+=============================
 
 The image contains minimap2 and the ROCm runtime; the host needs only Docker and, for GPU runs,
 the AMD GPU driver. The image has no entrypoint, so pass the program explicitly. Output goes to
@@ -123,14 +87,23 @@ for your host (``getent group video render``).
      minimap2 -ax map-ont /data/ref.fa /data/reads.fq > aln.sam
 
 Installing using native packages
----------------
+================================
 
-Register the ROCm repository (previous section) and the AMD repository that serves minimap2,
-then install with the system package manager. The ROCm runtime is pulled in as a dependency.
+Register the ROCm 10.0 package repository
+-----------------------------------------  
+
+The native minimap2 packages depend on the ROCm runtime package ``amdrocm-runtime10.0``. Register
+the public ROCm repository once by following the instructions on `Install AMD ROCm 10.0.0 <https://rocm.docs.amd.com/en/docs-10.0.0/install/rocm.html>`_: select your system information and your Linux distribution in the installation selector, and follow the steps under the **Register ROCm repositories**.
+
+Install the minimap2 package
+-----------------------------
+
+Install minimap2 with the system package manager. The ROCm runtime is pulled in as a dependency.
 On Ubuntu, the distribution ships its own ``minimap2`` package (upstream minimap2 without GPU
 acceleration: 2.26 on 24.04, 2.27 on 26.04), so the AMD repository is pinned to ensure
 ``apt`` always selects the AMD package.
 Pick the commands for your distribution:
+
 Ubuntu 24.04 / 26.04:
 
 .. code-block:: bash
@@ -172,7 +145,7 @@ A downloaded package file installs the same way once the ROCm repository is regi
 ``sudo apt install ./minimap2-*.deb`` or ``sudo zypper install ./minimap2-*.rpm``.
 
 Verify installation
-======
+===================
 
 To confirm ROCm sees your AMD Instinct GPU and that minimap2 is installed, run the following. When using the Docker image, run these commands through ``docker run`` with the GPU flags shown in the Docker image section.
 
@@ -197,7 +170,8 @@ of reads (see :doc:`../reference/supported-features`); use a small input such as
 Build from source
 =================
 
-To build from source, you need CMake 3.18 or newer and a C/C++ compiler. The GPU build also needs the ROCm 10.0 development package, which provides ``hipcc``: ``amdrocm-runtime-dev10.0`` on Ubuntu or ``amdrocm-runtime-devel10.0`` on SLES. The build is driven by CMake presets; ``BUILD_GUIDE.md``
+To build from source, you need CMake 3.18 or newer and a C/C++ compiler. The GPU build also needs the ROCm 10.0 development package, which provides ``hipcc``: ``amdrocm-runtime-dev10.0`` on Ubuntu or ``amdrocm-runtime-devel10.0`` on SLES. 
+The build is driven by CMake presets; ``BUILD_GUIDE.md`` in the repository lists all presets (CPU-only, gfx942, packaging, and others).
 
 .. code-block:: bash
 
