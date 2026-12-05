@@ -10,7 +10,11 @@
 *******************************
 Supported features
 *******************************
+
 This page describes which minimap2 operations are GPU-accelerated on ROCm, where GPU and CPU output can differ, and the performance and memory characteristics of the GPU options.
+
+These features have been validated on MI355X (gfx950) and MI300X / MI325X (gfx942).
+
 GPU-accelerated operations
 ==========================
 
@@ -76,7 +80,7 @@ The following table shows what runs on the GPU for each preset; all other work f
      - CPU
      - CPU for paired-end reads
 
-The tests and the benchmark for this release exercise the GPU options with ``map-ont``, ``map-hifi``, ``map-pb``, ``splice``, ``sr``, and ``asm20``; the other rows follow from the same routing rules in the code.
+The tests and benchmark for this release exercise the GPU options with ``map-ont``, ``map-hifi``, ``map-pb``, ``splice``, ``sr``, and ``asm20``. GPU routing for the remaining presets follows the same logic.
 
 The following GPU kernels power these options (HIP code, built for gfx942 and gfx950; the chaining kernels derive from mm2-gb):
 
@@ -100,7 +104,7 @@ The following GPU kernels power these options (HIP code, built for gfx942 and gf
 
 
 Operations not GPU-accelerated
-=====================
+==============================
 
 The following operations run on the CPU even when the GPU options are given. The results are still correct, they are just not accelerated:
 
@@ -119,9 +123,9 @@ Known differences between GPU and CPU output
 - **--gpu-align CIGAR ties.** On large datasets, a small share of reads (below 1%) can get a different CIGAR that represents an equally good alignment, because ties are broken differently from the CPU kernel.
 
 GPU performance relative to upstream minimap2
-==========================
+=============================================
 
-Measured on MI355X at 16 threads, relative to upstream minimap2 2.31 on the same host: ``--gpu-align`` is 2.34× faster on ``map-pb``, 1.08× faster on ``map-ont``, and roughly even (0.99×) on ``map-hifi``. ``--gpu-chain`` does not currenlty outperform CPU chaining.
+Measured on MI355X at 16 threads, relative to upstream minimap2 2.31 on the same host: ``--gpu-align`` is 2.34× faster on ``map-pb``, 1.08× faster on ``map-ont``, and roughly even (0.99×) on ``map-hifi``. ``--gpu-chain`` does not currently outperform CPU chaining.
 
 Memory requirements
 ===================
