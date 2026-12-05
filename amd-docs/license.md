@@ -3,8 +3,7 @@
 
 # License
 
-The `minimap2` package is an AMD port of [minimap2](https://github.com/lh3/minimap2),
-developed by Heng Li. The package uses the MIT License.
+The `minimap2` package is an AMD port of [minimap2](https://github.com/lh3/minimap2). The package uses the MIT License.
 ```{include} ../LICENSE.txt
 ```
 
