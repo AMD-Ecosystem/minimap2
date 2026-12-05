@@ -1,5 +1,5 @@
 .. SPDX-FileCopyrightText: Copyright (C) 2026 Advanced Micro Devices, Inc. All rights reserved.
-.. SPDX-License-Identifier: Apache-2.0
+.. SPDX-License-Identifier: MIT
 
 .. meta::
    :description: minimap2 on ROCm supported features, GPU-accelerated operations, known differences, and memory requirements.

@@ -1,5 +1,5 @@
 .. SPDX-FileCopyrightText: Copyright (C) 2026 Advanced Micro Devices, Inc. All rights reserved.
-.. SPDX-License-Identifier: Apache-2.0
+.. SPDX-License-Identifier: MIT
 
 .. meta::
    :description: minimap2 is a widely used pairwise sequence aligner for long reads and assemblies with optional GPU acceleration on AMD Instinct GPUs.
