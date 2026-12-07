@@ -26,7 +26,7 @@ System requirements
      - Docker image: any Linux host with Docker.
 
        Native packages: Ubuntu 24.04 or 26.04
-       (same ``.deb`` package), or SLES 15 SP7 (``.rpm``).
+       (same ``.deb`` package), RHEL 9.8 (``.rpm``), or SLES 15 SP7 (``.rpm``).
        
      - MI300X, MI325X, or MI355X. A GPU is not needed for CPU-only use.
 
@@ -57,6 +57,9 @@ called ``minimap2``; the packages also install the staged tools ``mm2_seed``, ``
    * - ``.deb``
      - Ubuntu 24.04 and 26.04
      - ``https://repo.radeon.com/minimap2/apt/2.31/``
+   * - ``.rpm``
+     - RHEL 9.8
+     - ``https://repo.radeon.com/minimap2/el9/2.31/main/``
    * - ``.rpm``
      - SLES 15
      - ``https://repo.radeon.com/minimap2/zyp/2.31/main/``
@@ -131,6 +134,21 @@ Ubuntu 24.04 / 26.04:
    apt-cache policy minimap2        # the candidate should come from the AMD repository
    sudo apt install -y minimap2
 
+RHEL 9.8:
+
+.. code-block:: bash
+
+   # AMD repository that serves minimap2
+   sudo tee /etc/yum.repos.d/amd-repo.repo << EOF
+   [amd-repo]
+   name=AMD repository
+   baseurl=https://repo.radeon.com/minimap2/el9/2.31/main/
+   enabled=1
+   gpgcheck=1
+   gpgkey=https://repo.radeon.com/rocm/rocm.gpg.key
+   EOF
+   sudo dnf install -y minimap2
+
 SLES 15:
 
 .. code-block:: bash
@@ -142,7 +160,7 @@ SLES 15:
    sudo zypper install minimap2
 
 A downloaded package file installs the same way once the ROCm repository is registered:
-``sudo apt install ./minimap2-*.deb`` or ``sudo zypper install ./minimap2-*.rpm``.
+``sudo apt install ./minimap2-*.deb``, ``sudo dnf install ./minimap2-*.rpm``, or ``sudo zypper install ./minimap2-*.rpm``.
 
 Verify installation
 ===================
@@ -170,7 +188,7 @@ of reads (see :doc:`../reference/supported-features`); use a small input such as
 Build from source
 =================
 
-To build from source, you need CMake 3.18 or newer and a C/C++ compiler. The GPU build also needs the ROCm 10.0 development package, which provides ``hipcc``: ``amdrocm-runtime-dev10.0`` on Ubuntu or ``amdrocm-runtime-devel10.0`` on SLES. 
+To build from source, you need CMake 3.18 or newer and a C/C++ compiler. The GPU build also needs the ROCm 10.0 development package, which provides ``hipcc``: ``amdrocm-runtime-dev10.0`` on Ubuntu or ``amdrocm-runtime-devel10.0`` on RHEL and SLES. 
 The build is driven by CMake presets; ``BUILD_GUIDE.md`` in the repository lists all presets (CPU-only, gfx942, packaging, and others).
 
 .. code-block:: bash
