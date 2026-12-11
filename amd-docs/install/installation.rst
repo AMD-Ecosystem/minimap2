@@ -24,8 +24,8 @@ System requirements
      - OS
      - AMD Instinct™ GPU
    * - Docker image
-     - 10.0.0 (included in the Docker image)
-     - Ubuntu 24.04 (included in the Docker image)
+     - 10.0.0
+     - Ubuntu 24.04
      - MI355X, MI325X, MI300X
    * - Native packages
      - 10.0.0
