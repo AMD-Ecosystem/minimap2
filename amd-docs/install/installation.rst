@@ -31,7 +31,7 @@ System requirements
      - 10.0.0
      - Ubuntu 24.04 or 26.04, 
        RHEL 9.8, or
-       SLES 15 SP7
+       SLES 15.7
      - MI355X, MI325X, MI300X
 
 For GPU acceleration, install the AMD GPU driver (``amdgpu``) on the host by following the `Install AMD ROCm 10.0.0 <https://rocm.docs.amd.com/en/docs-10.0.0/install/rocm.html>`_ guide, then add your user to the render and video groups so it can access the GPU device nodes:
