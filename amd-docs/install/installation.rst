@@ -11,7 +11,7 @@
 Installing minimap2 on ROCm
 *****************************
 
-This page covers system requirements, installation, and verification for minimap2 on ROCm.
+This page covers system requirements, installation, and verification for minimap2 on ROCm with AMD Instinct™ GPU.
 
 System requirements
 ===================
@@ -22,7 +22,7 @@ System requirements
    * - Installation method
      - ROCm version
      - OS
-     - AMD Instinct™ GPU
+     - AMD Instinct GPU
    * - Docker image
      - 10.0.0
      - Ubuntu 24.04
@@ -100,7 +100,8 @@ Register the ROCm 10.0 package repository
 -----------------------------------------  
 
 The native minimap2 packages depend on the ROCm runtime package ``amdrocm-runtime10.0``. Register
-the public ROCm repository once by following the instructions on `Install AMD ROCm 10.0.0 <https://rocm.docs.amd.com/en/docs-10.0.0/install/rocm.html>`_: select your system information and your Linux distribution in the installation selector, and follow the steps under the **Register ROCm repositories**.
+the public ROCm repository once. Open `Install AMD ROCm 10.0.0 <https://rocm.docs.amd.com/en/docs-10.0.0/install/rocm.html>`_, select your system information 
+and your Linux distribution in the installation selector, and follow the steps under the **Register ROCm repositories**. The section appears after you make your selections. 
 
 Install the minimap2 package
 -----------------------------
@@ -153,7 +154,7 @@ RHEL 9.8:
    EOF
    sudo dnf install -y minimap2
 
-SLES 15:
+SLES 15.7:
 
 .. code-block:: bash
 
