@@ -187,7 +187,7 @@ To confirm that the GPU path produces correct results, map the same reads on CPU
    diff <(grep -v '^@PG' cpu.sam) <(grep -v '^@PG' gpu.sam) && echo "GPU output matches CPU"
 
 On large data sets ``--gpu-align`` might report a different but equivalent CIGAR for a small share
-of reads (see :doc:`../reference/supported-features`); use a small input such as the
+of reads (see :doc:`../reference/supported-features-limitations`); use a small input such as the
 ``test/MT-human.fa`` and ``test/MT-orang.fa`` pair from the repository for this check.
 
 Build from source

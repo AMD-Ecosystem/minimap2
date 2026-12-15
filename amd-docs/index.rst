@@ -38,6 +38,6 @@ The documentation is structured as follows:
 
   .. grid-item-card:: Reference
 
-    * :doc:`reference/supported-features`
+    * :doc:`reference/supported-features-limitations`
     * `minimap2 upstream documentation <https://github.com/lh3/minimap2/blob/master/README.md>`_
 

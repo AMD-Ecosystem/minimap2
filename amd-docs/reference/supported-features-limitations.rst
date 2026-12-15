@@ -5,7 +5,7 @@
    :description: minimap2 on ROCm supported features and limitations, GPU-accelerated operations, known differences, and memory requirements.
    :keywords: ROCm-LS, life sciences, minimap2 supported features, GPU acceleration, AMD ROCm
 
-.. _minimap2-supported-features:
+.. _minimap2-supported-features-limitations:
 
 ***************************************
 Supported features and limitations

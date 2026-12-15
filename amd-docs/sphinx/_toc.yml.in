@@ -15,7 +15,7 @@ subtrees:
 
 - caption: Reference
   entries:
-  - file: reference/supported-features
+  - file: reference/supported-features-limitations
     title: Supported features and limitations
   - url: https://github.com/lh3/minimap2/blob/master/README.md
     title: minimap2 upstream documentation
