@@ -96,7 +96,7 @@ for your host (``getent group video render``).
 Installing using native packages
 ================================
 
-Register the ROCm 10.0 package repository
+Register the ROCm 10.0.0 package repository
 -----------------------------------------  
 
 The native minimap2 packages depend on the ROCm runtime package ``amdrocm-runtime10.0``. Register

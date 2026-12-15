@@ -11,7 +11,7 @@
 minimap2 on ROCm documentation
 ******************************
 
-minimap2 is a widely used pairwise sequence aligner for long reads and assemblies. It aligns Oxford Nanopore and PacBio HiFi/CLR reads, spliced cDNA and RNA reads, short reads, and whole genome assemblies against large reference genomes.
+minimap2 is a widely used pairwise sequence aligner for long reads and assemblies. It aligns `Oxford Nanopore <https://nanoporetech.com/platform/technology>`_ and PacBio `HiFi <https://www.pacb.com/technology/hifi-sequencing/>`_/`CLR <https://www.pacb.com/wp-content/uploads/From-CLR-to-HiFi-for-genome-assembly.pdf>`_ reads, spliced cDNA and RNA reads, short reads, and whole genome assemblies against large reference genomes.
 
 minimap2 on ROCm adds optional GPU acceleration on AMD Instinct™ GPUs through ROCm/HIP. The chaining stage (``--gpu-chain``) and base-level alignment stage (``--gpu-align``) can run on the GPU, while indexing and seeding remain on the CPU. Without these options, the program behaves identically to upstream minimap2 and produces the same output.
 

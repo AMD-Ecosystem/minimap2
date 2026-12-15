@@ -2,14 +2,14 @@
 .. SPDX-License-Identifier: MIT
 
 .. meta::
-   :description: minimap2 on ROCm supported features, GPU-accelerated operations, known differences, and memory requirements.
+   :description: minimap2 on ROCm supported features and limitations, GPU-accelerated operations, known differences, and memory requirements.
    :keywords: ROCm-LS, life sciences, minimap2 supported features, GPU acceleration, AMD ROCm
 
 .. _minimap2-supported-features:
 
-*******************************
-Supported features
-*******************************
+***************************************
+Supported features and limitations
+***************************************
 
 This page describes which minimap2 operations are GPU-accelerated on ROCm, where GPU and CPU output can differ, and the performance and memory characteristics of the GPU options.
 
