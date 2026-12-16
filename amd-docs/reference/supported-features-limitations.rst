@@ -103,7 +103,7 @@ The following GPU kernels power these options (HIP code, built for gfx942 and gf
      - For each anchor, the range of predecessor anchors the chaining score computation must consider
 
 
-Non-GPU-accelerated operations
+Operations not GPU-accelerated
 ==============================
 
 The following operations run on the CPU even when the GPU options are given. The results are still correct, they are just not accelerated:
