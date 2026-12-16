@@ -21,7 +21,15 @@ from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 
 html_theme = "rocm_docs_theme"
-html_theme_options = {"flavor": "rocm-ls"}
+html_theme_options = {
+    "flavor": "rocm-ls",
+    "repository_url": "https://github.com/AMD-Ecosystem/minimap2",
+    "path_to_docs": "amd-docs",
+    "repository_branch": "docs/26.11",
+    "use_repository_button": True,
+    "use_issues_button": True,
+    "use_download_button": True,
+}
 
 html_context = {
     "docs_header_version": "26.11"
