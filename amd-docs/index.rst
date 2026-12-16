@@ -41,3 +41,9 @@ The documentation is structured as follows:
     * :doc:`reference/supported-features-limitations`
     * `minimap2 upstream documentation <https://github.com/lh3/minimap2/blob/master/README.md>`_
 
+To contribute to minimap2 on ROCm, refer to
+`Contributing to minimap2 on ROCm <https://github.com/AMD-Ecosystem/minimap2/blob/amd-develop/CONTRIBUTING.md>`_.
+
+You can find licensing information on the
+:doc:`Licensing <license>` page.
+
