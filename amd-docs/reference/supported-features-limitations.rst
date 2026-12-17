@@ -105,10 +105,6 @@ The following GPU kernels power these options (HIP code, built for gfx942 and gf
    * - ``range_selection_kernel_*`` (``plrange.cu``)
      - For each anchor, the range of predecessor anchors the chaining score computation must consider
 
-
-Limitations
-===========
-
 Operations not GPU-accelerated
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -119,6 +115,9 @@ The following operations run on the CPU even when the GPU options are given. The
 - **Fragment chaining.** Paired-end reads mapped as joint fragments, and every run that sets a maximum fragment length (``-F``; all ``-x sr`` runs do), are chained on the CPU.
 - **Short-read, multi-segment, and no-CIGAR alignment.** With ``--gpu-align``, reads in short-read mode (``-x sr``), multi-segment (paired) reads, and runs without base-level alignment (no ``-a`` / ``-c``) are aligned on the CPU.
 - **Very large single alignments.** Alignment tasks above a fixed size cutoff are aligned on CPU threads while the GPU processes the rest of the batch (``--gpu-offload-cells``, ``--gpu-offload-threads``).
+
+Limitations
+===========
 
 .. _minimap2-known-differences:
 
