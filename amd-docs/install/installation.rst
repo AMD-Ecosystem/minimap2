@@ -60,13 +60,13 @@ called ``minimap2``; the packages also install the staged tools ``mm2_seed``, ``
      - ``rocm/minimap2:2.31``
    * - ``.deb``
      - Ubuntu 24.04 and 26.04
-     - ``https://repo.radeon.com/minimap2/apt/2.31/``
+     - ``https://repo.radeon.com/minimap2/apt/2.31.0/``
    * - ``.rpm``
      - RHEL 9.8
-     - ``https://repo.radeon.com/minimap2/el9/2.31/main/``
+     - ``https://repo.radeon.com/minimap2/el9/2.31.0/main/``
    * - ``.rpm``
      - SLES 15
-     - ``https://repo.radeon.com/minimap2/zyp/2.31/main/``
+     - ``https://repo.radeon.com/minimap2/zyp/2.31.0/main/``
 
 Installing using Docker image
 =============================
@@ -125,7 +125,7 @@ Ubuntu 24.04 / 26.04:
        gpg --dearmor | sudo tee /etc/apt/keyrings/amd-repo.gpg > /dev/null
    sudo tee /etc/apt/sources.list.d/amd-repo.sources << EOF
    Types: deb
-   URIs: https://repo.radeon.com/minimap2/apt/2.31/
+   URIs: https://repo.radeon.com/minimap2/apt/2.31.0/
    Suites: stable
    Components: main
    Architectures: amd64
@@ -151,7 +151,7 @@ RHEL 9.8:
    sudo tee /etc/yum.repos.d/amd-repo.repo << EOF
    [amd-repo]
    name=AMD repository
-   baseurl=https://repo.radeon.com/minimap2/el9/2.31/main/
+   baseurl=https://repo.radeon.com/minimap2/el9/2.31.0/main/
    enabled=1
    gpgcheck=1
    gpgkey=https://repo.radeon.com/rocm/rocm.gpg.key
@@ -164,7 +164,7 @@ SLES 15.7:
 
    # AMD repository that serves minimap2
    sudo rpm --import "https://repo.radeon.com/rocm/rocm.gpg.key"
-   sudo zypper addrepo --refresh "https://repo.radeon.com/minimap2/zyp/2.31/main/" amd-repo
+   sudo zypper addrepo --refresh "https://repo.radeon.com/minimap2/zyp/2.31.0/main/" amd-repo
    sudo zypper --gpg-auto-import-keys refresh
    sudo zypper install minimap2
 
