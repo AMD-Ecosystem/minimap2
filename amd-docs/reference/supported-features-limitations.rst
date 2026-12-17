@@ -15,8 +15,11 @@ This page describes which minimap2 operations are GPU-accelerated on ROCm, where
 
 These features have been validated on MI355X (gfx950) and MI300X / MI325X (gfx942).
 
+Supported features
+==================
+
 GPU-accelerated operations
-==========================
+~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 minimap2's mapping pipeline has three stages: seeding, chaining, and alignment. Two of these can run on the GPU and are switched on independently: chaining with ``--gpu-chain`` (or ``--gpu-chain-exact``) and base-level alignment with ``--gpu-align``. Without these options, minimap2 runs entirely on the CPU and its output is byte-identical to upstream minimap2 2.31. Indexing and seeding always run on the CPU.
 
@@ -103,8 +106,11 @@ The following GPU kernels power these options (HIP code, built for gfx942 and gf
      - For each anchor, the range of predecessor anchors the chaining score computation must consider
 
 
+Limitations
+===========
+
 Operations not GPU-accelerated
-==============================
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 The following operations run on the CPU even when the GPU options are given. The results are still correct, they are just not accelerated:
 
@@ -117,18 +123,18 @@ The following operations run on the CPU even when the GPU options are given. The
 .. _minimap2-known-differences:
 
 Known differences between GPU and CPU output
-============================================
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 - **By default**, ``--gpu-chain`` **is not guaranteed bit-exact:** It evaluates every predecessor (``--max-chain-skip`` infinity). On a very small share of repeat-rich reads (about 0.012% of a full ``map-ont`` dataset; none seen on ``map-hifi`` / ``map-pb``) the chain differs slightly from the CPU (same locus, ``cm:i`` off by 1–2). The result is deterministic. Use ``--gpu-chain-exact`` when output identical to the CPU is required; it is slower.
 - **--gpu-align CIGAR ties.** On large datasets, a small share of reads (below 1%) can get a different CIGAR that represents an equally good alignment, because ties are broken differently from the CPU kernel.
 
 GPU performance relative to upstream minimap2
-=============================================
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Measured on MI355X at 16 threads, relative to upstream minimap2 2.31 on the same host: ``--gpu-align`` is 2.34× faster on ``map-pb``, 1.08× faster on ``map-ont``, and roughly even (0.99×) on ``map-hifi``. ``--gpu-chain`` does not currently outperform CPU chaining.
 
 Memory requirements
-===================
+~~~~~~~~~~~~~~~~~~~
 
 The GPU options use host memory as well as GPU memory.
 
