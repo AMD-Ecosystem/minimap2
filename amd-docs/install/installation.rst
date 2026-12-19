@@ -126,7 +126,7 @@ Ubuntu 24.04 / 26.04:
    sudo tee /etc/apt/sources.list.d/amd-repo.sources << EOF
    Types: deb
    URIs: https://repo.radeon.com/minimap2/apt/2.31.0/
-   Suites: stable
+   Suites: noble
    Components: main
    Architectures: amd64
    Signed-By: /etc/apt/keyrings/amd-repo.gpg
