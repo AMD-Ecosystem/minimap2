@@ -457,7 +457,7 @@ watch -n 1 rocm-smi
 
 - GPU acceleration does not speed up every workload. `--gpu-align` gives the largest gain on PacBio CLR reads (`-x map-pb`) and runs close to CPU-only speed for `-x map-ont` and `-x map-hifi`; `--gpu-chain` is currently slower than CPU chaining. Optimization efforts are ongoing.
 - RMQ mode in chaining runs on the CPU.
-- Paired-end reads mapped as joint fragments, and any run that sets `--max-frag-len` (every `-x sr` run does), are chained on the CPU even with `--gpu-chain`.
+- Paired-end reads mapped as joint fragments, and any run that sets the maximum fragment length `-F` (every `-x sr` run does), are chained on the CPU even with `--gpu-chain`.
 - Short-read mode (`-x sr`), paired-end (multi-segment) reads, and runs without base-level alignment (neither `-a` nor `-c`) are aligned on the CPU even with `--gpu-align`.
 - GPU chaining supports early stopping via `--max-chain-skip`. The default `--gpu-chain` uses `--max-chain-skip=infinity` (a dedicated forward-push kernel that evaluates every predecessor candidate), which is the fastest GPU chaining mode. Any **finite** `--max-chain-skip` (e.g. `--max-chain-skip=25`) routes through a backward-scan kernel that replicates the CPU algorithm exactly.
 `--gpu-chain-exact` selects that exact mode without having to know the preset's
