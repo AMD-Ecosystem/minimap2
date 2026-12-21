@@ -27,7 +27,8 @@ AMD apt repository, and installing a `.deb` built from source.
 
 ## Install from the AMD Repository
 
-Ubuntu 24.04 and 26.04 use the same repository URL and the same package.
+Ubuntu 24.04 and 26.04 use the same repository URL and the same package. The
+repository has one suite, `noble`, which is used on 26.04 as well.
 
 The package depends on the ROCm runtime (`amdrocm-runtime10.0`), so the ROCm
 apt repository is registered first; `apt` then pulls the ROCm packages in
@@ -70,8 +71,8 @@ wget -qO- "https://repo.radeon.com/rocm/rocm.gpg.key" | \
     gpg --dearmor | sudo tee /etc/apt/keyrings/amd-repo.gpg > /dev/null
 sudo tee /etc/apt/sources.list.d/amd-repo.sources << EOF
 Types: deb
-URIs: https://repo.radeon.com/minimap2/apt/2.31/
-Suites: stable
+URIs: https://repo.radeon.com/minimap2/apt/2.31.0/
+Suites: noble
 Components: main
 Architectures: amd64
 Signed-By: /etc/apt/keyrings/amd-repo.gpg

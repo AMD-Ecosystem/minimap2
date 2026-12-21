@@ -19,8 +19,9 @@ repository, and installing an `.rpm` built from source.
 ## Prerequisites
 
 - **RHEL-family package:** RHEL 9, Rocky Linux 9, or Fedora 38+ (x86_64). The
-  released package is built on RHEL 9 (UBI 9) and needs glibc 2.34 or newer,
-  so it does not install on RHEL 8. For RHEL 8, build the package on RHEL 8
+  released package is built and tested on RHEL 9.8 (UBI 9.8) and needs glibc
+  2.34 or newer, so it does not install on RHEL 8. For RHEL 8, build the
+  package on RHEL 8
   (see the [Docker guide](DOCKER_GUIDE.md#building-the-rpm-image-rhelubi)).
 - **SLES package:** SLES 15 (x86_64). The released package is built on SLES 15 SP7
   and needs glibc 2.38 or newer.
@@ -54,7 +55,7 @@ EOF
 sudo tee /etc/yum.repos.d/amd-repo.repo << EOF
 [amd-repo]
 name=AMD repository
-baseurl=https://repo.radeon.com/minimap2/el9/2.31/main/
+baseurl=https://repo.radeon.com/minimap2/el9/2.31.0/main/
 enabled=1
 gpgcheck=1
 gpgkey=https://repo.radeon.com/rocm/rocm.gpg.key
@@ -82,7 +83,7 @@ sudo zypper addrepo --refresh \
 
 # 2. AMD repository that serves minimap2
 sudo rpm --import "https://repo.radeon.com/rocm/rocm.gpg.key"
-sudo zypper addrepo --refresh "https://repo.radeon.com/minimap2/zyp/2.31/main/" amd-repo
+sudo zypper addrepo --refresh "https://repo.radeon.com/minimap2/zyp/2.31.0/main/" amd-repo
 sudo zypper --gpg-auto-import-keys refresh
 
 # 3. Install

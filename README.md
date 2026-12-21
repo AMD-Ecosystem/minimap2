@@ -28,9 +28,9 @@ minimap2 is released as a Docker image and as native packages:
 | Artefact | Platform | Location | Guide |
 |----------|----------|----------|-------|
 | Docker image | Any Linux host with Docker | `rocm/minimap2:2.31` | [Docker guide](packaging/DOCKER_GUIDE.md#released-image) |
-| `.deb` | Ubuntu 24.04 and 26.04 (one package, one repository) | `https://repo.radeon.com/minimap2/apt/2.31/` | [DEB guide](packaging/DEB_INSTALL_GUIDE.md#install-from-the-amd-repository) |
-| `.rpm` | RHEL 9 | `https://repo.radeon.com/minimap2/el9/2.31/main/` | [RPM guide](packaging/RPM_INSTALL_GUIDE.md#install-from-the-amd-repository) |
-| `.rpm` | SLES 15 | `https://repo.radeon.com/minimap2/zyp/2.31/main/` | [RPM guide](packaging/RPM_INSTALL_GUIDE.md#sles-15) |
+| `.deb` | Ubuntu 24.04 and 26.04 (one package, one repository) | `https://repo.radeon.com/minimap2/apt/2.31.0/` | [DEB guide](packaging/DEB_INSTALL_GUIDE.md#install-from-the-amd-repository) |
+| `.rpm` | RHEL 9.8 | `https://repo.radeon.com/minimap2/el9/2.31.0/main/` | [RPM guide](packaging/RPM_INSTALL_GUIDE.md#install-from-the-amd-repository) |
+| `.rpm` | SLES 15 | `https://repo.radeon.com/minimap2/zyp/2.31.0/main/` | [RPM guide](packaging/RPM_INSTALL_GUIDE.md#sles-15) |
 
 GPU acceleration needs an AMD Instinct MI300X / MI325X (gfx942) or
 MI350X / MI355X (gfx950) with the AMD GPU driver installed on the host.
